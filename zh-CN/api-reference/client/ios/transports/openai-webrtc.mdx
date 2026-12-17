@@ -1,0 +1,94 @@
+---
+title: "OpenAI Realtime WebRTC 传输"
+"og:title": "OpenAI Realtime WebRTC 传输 - iOS SDK"
+sidebarTitle: "OpenAI Realtime"
+description: "Pipecat iOS SDK 的 OpenAIRealTimeWebRTCTransport：让 Swift 应用通过 WebRTC 直连 OpenAI Realtime API。"
+---
+
+## 概述
+
+OpenAI Realtime WebRTC 传输实现通过 WebRTC 直连 [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime-webrtc) 的语音到语音服务，进行实时音频通信。它负责媒体设备管理、音频/视频流以及连接的状态管理。
+
+## 安装
+
+将 OpenAI 传输包添加到你的项目：
+
+```swift
+.package(url: "https://github.com/pipecat-ai/pipecat-client-ios-openai-realtime.git", from: "0.0.1"),
+
+// Add to your target dependencies
+.target(name: "YourApp", dependencies: [
+    .product(name: "PipecatClientIOSOpenAIRealtimeWebrtc", package: "pipecat-client-ios-openai-realtime")
+],
+```
+
+## Usage
+
+创建客户端：
+
+```swift
+let rtviClientOptions = RTVIClientOptions.init(
+    enableMic: currentSettings.enableMic,
+    enableCam: false,
+    params: .init(config: [
+        .init(
+            service: "llm",
+            options: [
+                .init(name: "api_key", value: .string(openaiAPIKey)),
+                .init(name: "initial_messages", value: .array([
+                    .object([
+                        "role": .string("user"), // "user" | "system"
+                        "content": .string("Start by introducing yourself.")
+                    ])
+                ])),
+                .init(name: "session_config", value: .object([
+                    "instructions": .string("You are Chatbot, a friendly and helpful assistant who provides useful information, including weather updates."),
+                    "voice": .string("echo"),
+                    "input_audio_noise_reduction": .object([
+                        "type": .string("near_field")
+                    ]),
+                    "turn_detection": .object([
+                        "type": .string("semantic_vad")
+                    ])
+                ])),
+            ]
+        )
+    ])
+)
+self.rtviClientIOS = RTVIClient.init(
+    transport: OpenAIRealtimeTransport.init(options: rtviClientOptions),
+    options: rtviClientOptions
+)
+try await rtviClientIOS.start()
+```
+
+<Note type="warning">目前，无效的会话配置会导致 OpenAI 连接失败。</Note>
+
+## API 参考
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-client-ios-openai-realtime-webrtc-demo"
+  >
+    Simple Chatbot OpenAI 演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-ios-openai-realtime-webrtc"
+  >
+    iOS OpenAI Realtime WebRTC
+  </Card>
+</CardGroup>
+<Card
+  title="Pipecat iOS Client 参考"
+  icon="book-open"
+  href="https://docs-ios.pipecat.ai/PipecatClientIOSOpenAIRealtimeWebrtc/documentation/pipecatclientiosopenairealtimewebrtc"
+>
+  OpenAI 传输实现的完整 API 文档
+</Card>

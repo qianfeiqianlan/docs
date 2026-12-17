@@ -1,0 +1,92 @@
+---
+title: "Silero 语音活动检测（VAD）"
+sidebarTitle: "Silero"
+description: "SileroVADAnalyzer 使用 Silero VAD ONNX 模型进行语音活动检测（VAD），在 Pipecat 管道中高效检测音频流中的语音。"
+---
+
+## 概述
+
+`SileroVADAnalyzer` 是一个语音活动检测（VAD）分析器，使用 Silero VAD ONNX 模型检测音频流中的语音。它基于 ONNX runtime 进行高效处理，提供高精度语音检测。
+
+## 安装
+
+Silero VAD 分析器现已作为核心依赖提供：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 构造函数参数
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。必须为 8000 或 16000。为 `None`
+  时使用管道的输入采样率。即使设置了该参数，管道的 `audio_in_sample_rate`
+  也必须是 8000 或 16000；其他采样率会在管道启动时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="params" type="VADParams" default="VADParams()">
+  语音活动检测（VAD）参数对象
+  <Expandable title="属性">
+    <ParamField path="confidence" type="float" default="0.7">
+      语音检测的置信度阈值。值越高，检测越严格。必须在 0 到 1 之间。
+    </ParamField>
+
+    <ParamField path="start_secs" type="float" default="0.2">
+      语音需被持续检测到的时长（秒），之后才切换到 SPEAKING 状态。
+    </ParamField>
+
+    <ParamField path="stop_secs" type="float" default="0.2">
+      切换回 QUIET 状态前所需的静音时长（秒）。
+    </ParamField>
+
+    <ParamField path="min_volume" type="float" default="0.6">
+      语音检测的最低音量阈值。必须在 0 到 1 之间。
+    </ParamField>
+
+  </Expandable>
+</ParamField>
+
+## 用法示例
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+context = LLMContext(messages)
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.2)),
+    ),
+)
+```
+
+## 技术细节
+
+### 采样率要求
+
+该分析器支持两种采样率：
+
+- 8000 Hz（每帧 256 个采样）
+- 16000 Hz（每帧 512 个采样）
+
+模型管理
+
+- 使用 ONNX runtime 进行高效推理
+- 在整段音频流中保持模型状态，从不在流中途重置
+- 默认在 CPU 上运行，保证性能一致
+- 内置模型文件
+
+## 注意事项
+
+- 高精度语音检测
+- 基于 ONNX 的高效处理
+- 管道处理线程安全
+- 内置模型文件
+- 针对 CPU 优化的推理
+- 支持 8kHz 与 16kHz 音频

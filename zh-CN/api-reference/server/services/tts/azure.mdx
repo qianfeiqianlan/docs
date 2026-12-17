@@ -1,0 +1,253 @@
+---
+title: "Azure 语音合成（TTS）"
+sidebarTitle: "Azure"
+description: "Azure 认知服务上的语音合成（TTS）：AzureTTSService 实时 WebSocket 流式合成，AzureHttpTTSService 提供较简单的 HTTP 合成。"
+---
+
+## 概述
+
+Azure 认知服务提供高质量语音合成，有两种服务实现：`AzureTTSService`（基于
+WebSocket）提供低延迟实时流式合成，`AzureHttpTTSService`（基于 HTTP）用于批量合成。需要流式能力的交互式应用推荐使用
+`AzureTTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Azure TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.azure.tts.html"
+  >
+    Azure TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-azure.py"
+  >
+    流式合成的完整示例
+  </Card>
+  <Card
+    title="Azure 语音服务文档"
+    icon="book"
+    href="https://docs.microsoft.com/en-us/azure/cognitive-services/speech-service/"
+  >
+    Azure 语音服务官方文档
+  </Card>
+  <Card
+    title="音色库"
+    icon="microphone"
+    href="https://speech.microsoft.com/portal/voicegallery"
+  >
+    浏览可用的音色与语言
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Azure 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[azure]"
+```
+
+## 前置条件
+
+### Azure 账号设置
+
+使用 Azure TTS 服务前，需要：
+
+1. **Azure 账号**：在 [Azure 门户](https://portal.azure.com/) 注册
+2. **语音服务**：在你的 Azure 订阅中创建 Speech 资源
+3. **API 密钥与区域**：获取订阅密钥与服务区域
+4. **音色选择**：从[音色库](https://speech.microsoft.com/portal/voicegallery)中选择可用音色
+
+### 必需的环境变量
+
+- `AZURE_SPEECH_API_KEY`：你的 Azure 语音服务 API 密钥
+- `AZURE_SPEECH_REGION`：你的 Azure 语音服务区域（如 "eastus"
+  ）。使用 Private Link 时，改为通过 `private_endpoint` 传入端点 URL
+
+## 配置
+
+### AzureTTSService
+
+<ParamField path="api_key" type="str" required>
+  Azure 认知服务订阅密钥。
+</ParamField>
+
+<ParamField path="region" type="str">
+  Azure 区域标识符（如 `"eastus"`、`"westus2"` ）。未提供 `private_endpoint`
+  时必填。两者都未设置时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="private_endpoint" type="str">
+  Azure 语音服务的自定义端点 URL（如
+  `"https://my-resource.cognitiveservices.azure.com/"` ）。通过 Private Link
+  或自定义域连接时使用。同时设置 `region` 时，`region` 会被忽略。参见 [Azure
+  Private Link
+  文档](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-private-link)。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须为
+  8000、16000、22050、24000、44100 或 48000：其他采样率下 Azure 返回 24 kHz
+  音频，播放速度会不对。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="AzureTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### AzureHttpTTSService
+
+HTTP 服务接受与流式服务相同的参数，包括 `text_aggregation_mode`：
+
+<ParamField path="api_key" type="str" required>
+  Azure 认知服务订阅密钥。
+</ParamField>
+
+<ParamField path="region" type="str">
+  Azure 区域标识符。未提供 `private_endpoint` 时必填。
+</ParamField>
+
+<ParamField path="private_endpoint" type="str">
+  Azure 语音服务的自定义端点 URL。通过 Private Link 或自定义域连接时使用。参见
+  [Azure Private Link
+  文档](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-private-link)。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。支持的采样率与 `AzureTTSService` 相同。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="AzureHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `AzureTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型              | 默认值               | 说明                                                                                                                                                                                  |
+| ------------------ | ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`            | `str`             | `None`               | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                                                                                       |
+| `voice`            | `str`             | `"en-US-SaraNeural"` | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                                               |
+| `language`         | `Language \| str` | `"en-US"`            | 合成语言。_（继承自基础 TTS 设置。）_                                                                                                                                                 |
+| `effect`           | `str`             | `None`               | 补偿目标设备播放失真的音频效果处理器：`"eq_car"` 用于封闭车内，`"eq_telecomhp8k"` 用于窄带电话（配合 8 kHz 管道使用）。Azure 会忽略无法识别的值。                                     |
+| `emphasis`         | `str`             | `None`               | SSML 的重读级别。                                                                                                                                                                     |
+| `force_locale`     | `bool`            | `False`              | 用 SSML `<lang>` 包裹文本，强制使用配置的 `language` 口音，而不是自动检测。                                                                                                           |
+| `pitch`            | `str`             | `None`               | 音高调整。                                                                                                                                                                            |
+| `rate`             | `str`             | `None`               | 语速。                                                                                                                                                                                |
+| `role`             | `str`             | `None`               | SSML 的角色。仅在设置了 `style` 时应用。                                                                                                                                              |
+| `style`            | `str`             | `None`               | 说话风格。                                                                                                                                                                            |
+| `style_degree`     | `str`             | `None`               | 说话风格的强度。仅在设置了 `style` 时应用。                                                                                                                                           |
+| `voice_parameters` | `str`             | `None`               | HD 音色的模型参数，即 SSML `<voice>` 上以分号分隔的 `parameters` 属性（如 `"temperature=0.7;top_p=0.8;top_k=22;cfg_scale=1.4"` 或 `"enhancePronunciation=true"`）。标准音色忽略该项。 |
+| `volume`           | `str`             | `None`               | 音量级别。                                                                                                                                                                            |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.azure.tts import AzureTTSService
+
+tts = AzureTTSService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region=os.getenv("AZURE_SPEECH_REGION"),
+    settings=AzureTTSService.Settings(
+        voice="en-US-SaraNeural",
+    ),
+)
+```
+
+### 自定义音色
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = AzureTTSService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region="eastus",
+    settings=AzureTTSService.Settings(
+        voice="en-US-JennyMultilingualNeural",
+        language=Language.EN_US,
+        style="cheerful",
+        style_degree="1.5",
+        rate="1.1",
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+from pipecat.services.azure.tts import AzureHttpTTSService
+
+tts = AzureHttpTTSService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region=os.getenv("AZURE_SPEECH_REGION"),
+    settings=AzureHttpTTSService.Settings(voice="en-US-SaraNeural"),
+)
+```
+
+### 使用私有端点
+
+```python
+from pipecat.services.azure.tts import AzureTTSService
+
+tts = AzureTTSService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    private_endpoint="https://my-resource.cognitiveservices.azure.com/",
+    settings=AzureTTSService.Settings(
+        voice="en-US-SaraNeural",
+    ),
+)
+```
+
+## 注意事项
+
+- **流式与 HTTP**：流式服务（`AzureTTSService`）提供词级时间戳与更低延迟，更适合交互式对话。HTTP
+  服务更简单，但一次性返回完整音频。
+- **SSML 支持**：两个服务都会根据 `Settings`
+  自动构造 SSML。文本中的特殊字符会自动转义。
+- **词级时间戳**：`AzureTTSService`
+  支持词级时间戳，用于文本同步显示。中日韩语言有特殊处理，把单个字符合并成有意义的词单元。
+- **8kHz 变通方案**：在 8kHz 采样率下，Azure
+  报告的音频时长可能与词边界偏移不一致。此时服务改用词边界偏移做计时。

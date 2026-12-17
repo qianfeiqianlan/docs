@@ -1,0 +1,323 @@
+---
+title: "用户输入静音"
+sidebarTitle: "输入静音"
+description: "了解如何在对话机器人中控制用户语音何时被处理：通过 LLMUserAggregator 的 user_mute_strategies 配置静音策略（user mute strategy），在机器人说话或执行函数调用期间屏蔽用户输入。"
+---
+
+## 概述
+
+在对话式应用中，有些时刻你并不想处理用户语音，例如机器人做开场介绍或执行函数调用时。Pipecat 的用户静音策略让你可以根据不同的对话状态选择性地“静音”用户输入。
+
+## 何时使用静音策略
+
+静音用户输入的常见场景包括：
+
+- **开场介绍期间**：防止机器人在最初问候时被打断
+- **处理函数期间**：机器人在获取外部数据时屏蔽输入
+- **机器人说话期间**：减少机器人说话时的错误转写
+- **引导式对话**：以清晰的轮流发言构建更有结构的交互
+
+## 工作原理
+
+用户静音策略通过阻止特定的用户相关帧流经管道来工作。静音期间，以下帧会被过滤：
+
+- 语音活动检测（VAD）事件
+- 打断信号
+- 原始音频输入帧
+- 转写帧（中间结果与最终结果）
+
+这样，静音期间的用户语音就不会被处理。
+
+<Note>
+  静音策略通过 `user_mute_strategies` 参数配置在 `LLMUserAggregator` 上。
+</Note>
+
+## 静音策略
+
+Pipecat 提供了多个内置策略，用于判断何时静音用户输入：
+
+<CardGroup cols={2}>
+  <Card
+    title="FirstSpeechUserMuteStrategy"
+    icon="microphone-slash"
+    iconType="duotone"
+  >
+    仅在机器人第一段语音期间静音。适用于开场介绍场景：希望机器人先完整说完问候语，用户才能开口。
+  </Card>
+  <Card
+    title="MuteUntilFirstBotCompleteUserMuteStrategy"
+    icon="hourglass-half"
+    iconType="duotone"
+  >
+    从静音状态开始，直到机器人第一段话结束才解除静音。确保机器人的初始指示被完整传达。
+  </Card>
+  <Card title="FunctionCallUserMuteStrategy" icon="gear" iconType="duotone">
+    在函数调用期间静音。防止用户在机器人处理外部数据请求时说话。
+  </Card>
+  <Card title="AlwaysUserMuteStrategy" icon="volume-xmark" iconType="duotone">
+    只要机器人在说话就静音。形成严格的轮流发言对话模式。
+  </Card>
+</CardGroup>
+
+<Warning>
+  `FirstSpeechUserMuteStrategy` 与 `MuteUntilFirstBotCompleteUserMuteStrategy`
+  两个策略不应同时使用，因为它们对机器人第一段语音的处理方式不同。
+</Warning>
+
+## 基本实现
+
+导入并配置所需的静音策略：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_mute import AlwaysUserMuteStrategy
+
+# Configure with one or more strategies
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[AlwaysUserMuteStrategy()],
+    ),
+)
+```
+
+## 组合多个策略
+
+多个策略可以组合使用。它们采用 OR 逻辑——只要**任意一个**策略判定应当静音用户，输入就会被屏蔽：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+from pipecat.turns.user_mute import (
+    MuteUntilFirstBotCompleteUserMuteStrategy,
+    FunctionCallUserMuteStrategy,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            MuteUntilFirstBotCompleteUserMuteStrategy(),  # Mute until first response
+            FunctionCallUserMuteStrategy(),               # Mute during function calls
+        ],
+    ),
+)
+```
+
+## 构建自定义策略
+
+当内置策略都不适用时，可以子类化 `BaseUserMuteStrategy`（位于 `pipecat.turns.user_mute`）。策略对每一帧只需回答一个问题：此刻是否应当静音用户？重写 `process_frame(self, frame: Frame) -> bool` 来更新内部状态并返回当前的静音判定。
+
+### 哪些帧会到达策略
+
+凡是经过用户聚合器的每一帧都会调用策略的 `process_frame`，**例外**是 `StartFrame`、`EndFrame` 和 `CancelFrame`。包括：
+
+- 来自输入传输和 STT 的用户方向帧：`TranscriptionFrame`、`InterimTranscriptionFrame`、`UserStartedSpeakingFrame`、`UserStoppedSpeakingFrame`、`ProposedUserStartedSpeakingFrame`、`ProposedUserStoppedSpeakingFrame`、`VADUserStartedSpeakingFrame`、`VADUserStoppedSpeakingFrame`、`InputAudioRawFrame`、`InterruptionFrame`
+- 来自管道其他位置的机器人与函数调用生命周期帧：`BotStartedSpeakingFrame`、`BotStoppedSpeakingFrame`、`FunctionCallsStartedFrame`、`FunctionCallResultFrame`、`FunctionCallCancelFrame`
+
+<Note>
+  不会自然到达用户聚合器的帧（例如从 LLM 或 TTS 向下游流动的 `LLMTextFrame` 或
+  `TTSTextFrame`）不会被策略直接看到。要对这些信号作出反应，可以在这些帧流经的位置放置一个配套的
+  `FrameProcessor`，由它来切换你策略上的状态。参见下文[在运行时切换策略](#在运行时切换策略)。
+</Note>
+
+### 静音时哪些帧会被丢弃
+
+策略返回 `True` 会设置聚合器的静音状态。静音期间，实际上只有以下帧类型会被丢弃：
+
+- `InterruptionFrame`
+- `VADUserStartedSpeakingFrame`、`VADUserStoppedSpeakingFrame`
+- `UserStartedSpeakingFrame`、`UserStoppedSpeakingFrame`
+- `ProposedUserStartedSpeakingFrame`、`ProposedUserStoppedSpeakingFrame`
+- `InputAudioRawFrame`
+- `InterimTranscriptionFrame`、`TranscriptionFrame`
+
+其余所有帧继续流动，管道的其余部分保持正常运作。
+
+### 在运行时切换策略
+
+策略就是普通的 Python 对象。任何持有策略引用的代码都可以在帧与帧之间翻转其状态，这意味着放在管道其他位置的配套处理器可以依据策略无法直接观察到的信号（LLM 文本、工具结果、外部事件）来驱动静音判定。
+
+下面的示例策略添加了自己的 `enable`/`disable` 方法（不属于基类约定），并在 `process_frame` 中返回其状态：
+
+```python
+from pipecat.frames.frames import Frame
+from pipecat.turns.user_mute import BaseUserMuteStrategy
+
+
+class ToggleableUserMuteStrategy(BaseUserMuteStrategy):
+    def __init__(self):
+        super().__init__()
+        self._muted = False
+
+    def enable(self):
+        self._muted = True
+
+    def disable(self):
+        self._muted = False
+
+    async def process_frame(self, frame: Frame) -> bool:
+        await super().process_frame(frame)
+        return self._muted
+```
+
+配套处理器监视触发短语并切换策略：
+
+```python
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    Frame,
+    LLMTextFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+
+class DisclaimerGuardProcessor(FrameProcessor):
+    def __init__(self, strategy: ToggleableUserMuteStrategy, trigger_phrase: str, **kwargs):
+        super().__init__(**kwargs)
+        self._strategy = strategy
+        self._trigger = trigger_phrase
+        # Keep a small sliding window so cross-frame matches work without
+        # the buffer growing unbounded if the trigger never appears.
+        self._max_buffer = max(len(trigger_phrase) * 4, 512)
+        self._buffer = ""
+        self._active = False
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, BotStartedSpeakingFrame):
+            # Start each bot turn with a fresh buffer.
+            self._buffer = ""
+        elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
+            self._buffer = (self._buffer + frame.text)[-self._max_buffer :]
+            if not self._active and self._trigger in self._buffer:
+                self._active = True
+                self._strategy.enable()
+        elif isinstance(frame, BotStoppedSpeakingFrame) and self._active:
+            self._active = False
+            self._buffer = ""
+            self._strategy.disable()
+
+        await self.push_frame(frame, direction)
+```
+
+把同一个策略实例同时传给聚合器和处理器，即可将两者连接起来：
+
+```python
+mute_strategy = ToggleableUserMuteStrategy()
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(user_mute_strategies=[mute_strategy]),
+)
+
+disclaimer_guard = DisclaimerGuardProcessor(
+    strategy=mute_strategy,
+    trigger_phrase="Please read the following disclosure",
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    llm,
+    disclaimer_guard,   # positioned where LLMTextFrame flows downstream
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+## 响应静音事件
+
+你可以注册事件处理器，在静音开始或结束时收到通知。这对向用户提供视觉反馈尤其有用：
+
+```python
+@user_aggregator.event_handler("on_user_mute_started")
+async def on_user_mute_started(aggregator):
+    logger.info("User mute started")
+    # Send a visual indicator to your client
+    # e.g., show a "Bot is speaking" indicator
+
+@user_aggregator.event_handler("on_user_mute_stopped")
+async def on_user_mute_stopped(aggregator):
+    logger.info("User mute stopped")
+    # Update your client UI
+    # e.g., show a "You can speak now" indicator
+```
+
+只要静音状态发生变化，这些事件就会触发，让你可以保持 UI 与机器人状态同步。
+
+### RTVI 事件
+
+静音策略激活或停用时，服务器会自动向客户端发送 RTVI 消息（`user-mute-started` 和 `user-mute-stopped`）。你可以在 JavaScript 客户端中监听这些消息来更新 UI：
+
+<Note>
+  静音期间客户端应照常发送音频。这些事件纯粹是信息性的——静音发生在服务器侧。
+</Note>
+
+<CodeGroup>
+
+```typescript JavaScript
+import { PipecatClient, RTVIEvent } from "@pipecat-ai/client-js";
+
+const pcClient = new PipecatClient({
+  callbacks: {
+    onUserMuteStarted: () => {
+      // Show a visual indicator that the bot is not listening
+      // e.g., disable a microphone button or show "Bot is speaking..."
+    },
+    onUserMuteStopped: () => {
+      // Remove the indicator, show the user they can speak
+    },
+  },
+});
+
+// Or using event listeners
+pcClient.on(RTVIEvent.UserMuteStarted, () => {
+  console.log("Server is ignoring user audio");
+});
+pcClient.on(RTVIEvent.UserMuteStopped, () => {
+  console.log("Server is listening to user audio again");
+});
+```
+
+</CodeGroup>
+
+## 最佳实践
+
+- **谨慎选择策略**：只选择用例所需的最少策略集合
+- **测试用户体验**：过度静音会让用户感到沮丧；要在控制与易用性之间取得平衡
+- **提供反馈**：利用静音事件处理器在用户被静音时显示视觉提示，改善体验
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card
+    title="用户静音策略参考"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies"
+  >
+    阅读所有可用静音策略及其行为的完整 API 参考文档。
+  </Card>
+
+  <Card
+    title="用户轮次策略"
+    icon="arrows-turn-to-dots"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies"
+  >
+    了解如何配置轮次检测行为，以便更精细地控制对话流程。
+  </Card>
+</CardGroup>
+
+尝试不同的静音策略，为你的应用找到合适的平衡点。

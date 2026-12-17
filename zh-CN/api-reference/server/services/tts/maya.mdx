@@ -1,0 +1,172 @@
+---
+title: "Maya 语音合成（TTS）"
+sidebarTitle: "Maya"
+description: "MayaTTSService 流式输出印度语言语音（TTS），或用 MayaHttpTTSService 走 HTTP 合成，用于 Pipecat 管道。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Maya Research"
+  maintainerUrl="https://github.com/MayaResearch"
+  repo="https://github.com/MayaResearch/pipecat-maya"
+/>
+
+## 概述
+
+[Maya Research](https://www.mayaresearch.ai/) 为其语音合成 API
+维护了本集成。对话式智能体使用 `MayaTTSService`：它跨轮次保持 WebSocket
+打开，音频随到随流式播放，并在用户打断时取消进行中的轮次。`MayaHttpTTSService` 使用 HTTP 流式 API。
+
+两个服务都支持 Maya 2 Native 与 Maya Calyx。该包负责线上协议、文本分块以及到
+Pipecat 音频帧的转换。它可以搭配你现有的 STT、LLM 与传输使用。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/MayaResearch/pipecat-maya"
+  >
+    安装、可运行示例、测试与 issue 跟踪
+  </Card>
+  <Card
+    title="Maya API 参考"
+    icon="book"
+    href="https://www.mayaresearch.ai/llm.txt"
+  >
+    当前的模型、音色、语言、格式与 API 行为
+  </Card>
+</CardGroup>
+
+## 安装
+
+从该包的带版本号的 Git release 安装：
+
+```bash
+uv add "pipecat-maya @ git+https://github.com/MayaResearch/pipecat-maya.git@v0.1.0"
+```
+
+或安装到现有的 Python 环境：
+
+```bash
+python -m pip install "pipecat-maya @ git+https://github.com/MayaResearch/pipecat-maya.git@v0.1.0"
+```
+
+## 前置条件
+
+向 [Maya Research](mailto:charan@mayaresearch.ai) 申请 API 密钥，然后在服务器环境中设置
+`MAYA_API_KEY`。密钥不要放进浏览器代码。
+
+```bash
+export MAYA_API_KEY="your-api-key"
+```
+
+## 配置
+
+向任一服务传入 API 密钥与可选的运行时设置：
+
+```python
+import os
+
+from pipecat_maya import MayaTTSService
+
+tts = MayaTTSService(
+    api_key=os.environ["MAYA_API_KEY"],
+    settings=MayaTTSService.Settings(
+        model="Maya 2 Native",
+        voice="Ananya",
+    ),
+)
+```
+
+### Settings
+
+设置通过 `MayaTTSService.Settings(...)` 或
+`MayaHttpTTSService.Settings(...)` 传入。对话中途可用
+[`TTSUpdateSettingsFrame`](/zh-CN/pipecat/fundamentals/service-settings)
+更改。
+
+| 参数       | 类型                      | 默认值            | 说明                                                                                             |
+| ---------- | ------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
+| `model`    | `str`                     | `"Maya 2 Native"` | `"Maya 2 Native"` 或 `"Maya Calyx"`。名称区分大小写。                                            |
+| `voice`    | `str`                     | `"Ananya"`        | 属于所选模型的、区分大小写的音色名称。                                                           |
+| `language` | `Language \| str \| None` | `None`            | 省略时自动检测。仅当与文本匹配时才设置受支持的语言。                                             |
+| `speed`    | `float \| None`           | `None`            | 仅 Maya 2 Native 支持，`0.5` 至 `1.25`。`None` 会把 Native 重置为 `1.0`，并在 Calyx 上省略语速。 |
+
+Maya 2 Native 提供 `Ananya` 与 `Arjun`。Maya Calyx 有独立的音色阵容，包括
+`Aarav` 与 `Tarini`。切换模型时，请在同一次设置更新中一并更改音色。完整音色目录见
+[Maya API 参考](https://www.mayaresearch.ai/llm.txt)。切换到 Calyx
+时，用 `speed=None` 清除仅限 Native 的语速设置。在 Native 上，`speed=None` 或
+`speed=1.0` 会恢复正常语速。
+
+支持的语言代码为 `hi`、`bn`、`gu`、`kn`、`ml`、`mr`、`or`、`pa`、`ta`、
+`te` 与 `en`。`en` 是印度英语。混合语言文本请保持 `language=None`。显式指定的语言与文本不匹配时，即使 API
+接受请求，也可能读错发音。
+
+### HTTP 合成
+
+HTTP 服务放在管道中的同一位置：
+
+```python
+import os
+
+from pipecat_maya import MayaHttpTTSService
+
+tts = MayaHttpTTSService(
+    api_key=os.environ["MAYA_API_KEY"],
+    settings=MayaHttpTTSService.Settings(
+        model="Maya Calyx",
+        voice="Aarav",
+    ),
+)
+```
+
+Maya Calyx 支持 8、16 与 24 kHz 的 HTTP 音频，编码为 PCM 或 G.711
+mu-law。Maya 2 Native 输出 24 kHz PCM。该集成会把服务商音频转换为 Pipecat
+期望的 PCM 帧。传输与音频格式选项见[包文档](https://github.com/MayaResearch/pipecat-maya)。
+
+## Usage
+
+把服务放在 LLM 之后、传输输出之前。助手上下文聚合器放在输出传输之后：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        transport.output(),
+        context_aggregator.assistant(),
+    ]
+)
+```
+
+其中的 `transport`、`stt`、`llm` 与 `context_aggregator`
+是你现有的管道组件。完整可运行示例见
+[包 README](https://github.com/MayaResearch/pipecat-maya#readme)。
+
+### 文本分块与打断
+
+流式 LLM 输出请使用默认的句子聚合。WebSocket
+服务会把分块关联到对应的 Pipecat 上下文，并在文本生成结束时收尾该轮。调用方不需要管理 Maya 上下文 ID、续传标志或取消消息。
+
+使用 Pipecat 的 [打断处理](/zh-CN/pipecat/fundamentals/interruptions)，让播放随打断立即停止。服务会取消生成并丢弃被打断上下文的迟到音频。只停止生成，无法移除自定义客户端已经缓冲的音频。
+
+发送纯文本。Maya 会照字面朗读 SSML 与标记；当你的 LLM 产出标记时，使用 Pipecat 的
+[文本处理](/zh-CN/pipecat/learn/text-to-speech)。Maya 不提供词时间戳，因此该集成无法报告精确的词级播放时间。
+
+<Warning>
+  验证发现部分 Calyx/Amit HTTP
+  响应中的句子不完整。该包在其[验证报告](https://github.com/MayaResearch/pipecat-maya/blob/main/docs/validation.md)中记录了服务商层面的复现方法与经过测试的
+  Native 默认配置。API 接受请求并不保证音色或语言质量。
+</Warning>
+
+## 兼容性
+
+本版本要求并固定 Pipecat v1.8.1。要加入需要其他 Pipecat
+版本的环境前，请先确认兼容性。测试过的 Python 版本、release
+变更日志与验证结果见[包仓库](https://github.com/MayaResearch/pipecat-maya)。

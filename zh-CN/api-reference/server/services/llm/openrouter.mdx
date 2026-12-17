@@ -1,0 +1,206 @@
+---
+title: "OpenRouter 大语言模型（LLM）"
+sidebarTitle: "OpenRouter"
+description: "OpenRouterLLMService 经由 OpenAI 兼容流式接口接入 OpenRouter 的多服务商语言模型（LLM）目录。"
+---
+
+## 概述
+
+`OpenRouterLLMService` 经由 OpenAI 兼容接口提供 OpenRouter 语言模型的访问。它继
+承自 `OpenAILLMService`，支持流式响应、函数调用与上下文管理，通过单一 API 访问
+多家模型服务商。
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenRouter LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openrouter.llm.html"
+  >
+    OpenRouter 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-openrouter.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="OpenRouter 文档"
+    icon="book"
+    href="https://openrouter.ai/docs/api-reference/chat-completion"
+  >
+    OpenRouter API 官方文档与功能说明
+  </Card>
+  <Card title="OpenRouter 平台" icon="microphone" href="https://openrouter.ai/">
+    访问多家模型服务商并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 OpenRouter 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openrouter]"
+```
+
+## 前置条件
+
+### OpenRouter 账号设置
+
+使用 OpenRouter LLM 服务之前，需要：
+
+1. **OpenRouter 账号**：在 [OpenRouter](https://openrouter.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：从不同服务商的数百个可用模型中选择
+4. **额度**：为账号充值以使用模型
+
+### 必需的环境变量
+
+- `OPENROUTER_API_KEY`：用于身份验证的 OpenRouter API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 OpenRouter API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenRouterLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="OpenRouterLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://openrouter.ai/api/v1">
+  OpenRouter API 端点的 base URL。
+</ParamField>
+
+### Settings
+
+通过 `OpenRouterLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配
+置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务在 `OpenAILLMService.Settings` 的基础上增加了 OpenRouter 专属参数：
+
+<ParamField
+  path="provider"
+  type="OpenRouterProviderPreferences | dict | None"
+  default="None"
+>
+  哪些上游服务商可以服务该请求。控制 OpenRouter 的服务商路由偏好——哪些服务商可
+  以服务请求、按什么顺序，以及在延迟、吞吐量、价格、量化与数据保留方面的约束。
+  接受 `OpenRouterProviderPreferences` 实例或普通 dict（会转换为
+  `OpenRouterProviderPreferences`）。未设置或为 `None` 时，OpenRouter 按默认顺
+  序路由。完整字段参考参见下文[服务商路由](#服务商路由)。
+</ParamField>
+
+其余设置（model、temperature、max_completion_tokens 等）参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.openrouter.llm import OpenRouterLLMService
+
+llm = OpenRouterLLMService(
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+    settings=OpenRouterLLMService.Settings(
+        model="openai/gpt-4.1",  # Default model
+    ),
+)
+```
+
+### 使用其他服务商的模型
+
+```python
+from pipecat.services.openrouter.llm import OpenRouterLLMService
+
+llm = OpenRouterLLMService(
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+    settings=OpenRouterLLMService.Settings(
+        model="anthropic/claude-sonnet-4",
+        temperature=0.7,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+### 使用服务商路由偏好
+
+```python
+from pipecat.services.openrouter.llm import OpenRouterLLMService
+
+# Optimize for latency
+llm = OpenRouterLLMService(
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+    settings=OpenRouterLLMService.Settings(
+        model="openai/gpt-4.1",
+        provider={"sort": "latency"},
+    ),
+)
+
+# Route to specific providers only
+llm = OpenRouterLLMService(
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+    settings=OpenRouterLLMService.Settings(
+        model="openai/gpt-4.1",
+        provider={"only": ["azure"], "allow_fallbacks": False},
+    ),
+)
+
+# Set throughput and latency constraints
+llm = OpenRouterLLMService(
+    api_key=os.getenv("OPENROUTER_API_KEY"),
+    settings=OpenRouterLLMService.Settings(
+        model="openai/gpt-4.1",
+        provider={
+            "preferred_min_throughput": {"p90": 50},
+            "preferred_max_latency": {"p90": 1.5},
+        },
+    ),
+)
+```
+
+## 服务商路由
+
+OpenRouter 可以把每个模型的请求路由到多个上游服务商。`Settings` 中的
+`provider` 参数控制这些路由偏好。
+
+### OpenRouterProviderPreferences 字段
+
+| 参数                       | 类型                                           | 默认值 | 说明                                                                                                             |
+| -------------------------- | ---------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------- |
+| `order`                    | `list[str]`                                    | `None` | 优先尝试的服务商 slug 列表，按顺序。会关闭负载均衡。                                                             |
+| `allow_fallbacks`          | `bool`                                         | `None` | 是否回退到 `order`、`only`、`quantizations` 之外的服务商。`None` 保持 OpenRouter 默认值 `True`。                 |
+| `require_parameters`       | `bool`                                         | `None` | 只路由到支持请求中所有参数的服务商。`None` 保持 OpenRouter 默认值 `False`。                                      |
+| `data_collection`          | `"allow" \| "deny"`                            | `None` | `"deny"` 限制为不收集用户数据的服务商。`None` 保持 OpenRouter 默认值 `"allow"`。                                 |
+| `zdr`                      | `bool`                                         | `None` | 只路由到零数据保留端点。                                                                                         |
+| `tee`                      | `bool`                                         | `None` | 只路由到 TEE 端点——请求以服务商 enclave 内持有的密钥加密。                                                       |
+| `enforce_distillable_text` | `bool`                                         | `None` | 只路由到允许文本蒸馏的模型。                                                                                     |
+| `only`                     | `list[str]`                                    | `None` | 只路由到这些服务商 slug，排除其他所有。                                                                          |
+| `ignore`                   | `list[str]`                                    | `None` | 绝不路由到这些服务商 slug。                                                                                      |
+| `quantizations`            | `list[str]`                                    | `None` | 接受的量化级别，如 `["fp8", "bf16"]`。                                                                           |
+| `sort`                     | `"price" \| "throughput" \| "latency" \| dict` | `None` | 用于给服务商排序的属性，或对象 `{"by": ..., "partition": "model" \| "none"}`。会关闭负载均衡。                   |
+| `preferred_min_throughput` | `float \| dict`                                | `None` | 吞吐量低于该值（tokens/sec）的服务商被降权。数字或百分位阈值（`"p50"`、`"p75"`、`"p90"`、`"p99"`）。             |
+| `preferred_max_latency`    | `float \| dict`                                | `None` | 延迟高于该值（秒）的服务商被降权。数字或百分位阈值（`"p50"`、`"p75"`、`"p90"`、`"p99"`）。                       |
+| `max_price`                | `dict`                                         | `None` | 以 USD 计的成本上限：`"prompt"` 与 `"completion"` 按每百万 Token，`"request"` 按每次请求，`"image"` 按每张图像。 |
+
+服务商 slug 与完整路由语义参见 [OpenRouter 服务商选择指南](https://openrouter.ai/docs/guides/routing/provider-selection)。
+
+## 注意事项
+
+- OpenRouter 模型标识符使用 `provider/model` 格式（如 `openai/gpt-4o`、
+  `anthropic/claude-sonnet-4`、`google/gemini-2.5-pro`）。
+- 默认模型为 `openai/gpt-4.1`。
+- **Developer 消息转换**：OpenRouter 请求默认把 `developer` 消息转换为 `user`
+  消息。要使用支持 `developer` 角色的模型，请在实例化后设置
+  `llm.supports_developer_role = True`，或子类化 `OpenRouterLLMService` 覆盖该行
+  为。
+- 通过 OpenRouter 使用 Gemini 模型时，服务会自动处理只允许一条系统消息的约束：
+  把额外的系统消息转换为用户消息。

@@ -1,0 +1,183 @@
+---
+title: "Beyond Presence 传输（Transport）"
+sidebarTitle: "Beyond Presence"
+description: "BeyTransport 基于 Daily 的 WebRTC 基础设施，为 Pipecat 智能体生成实时 Beyond Presence 视频数字人。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="bey-dev"
+  maintainerUrl="https://github.com/bey-dev"
+  repo="https://github.com/bey-dev/pipecat-bey"
+/>
+
+## 概述
+
+`BeyTransport` 使用
+[Beyond Presence](https://www.beyondpresence.ai/) 为你的 Pipecat 智能体生成实时视频数字人。Beyond Presence 数字人提供同步的视频与音频输出，而对话逻辑由你的机器人处理。该传输构建在 Daily 传输之上：Pipecat 机器人、Bey 数字人与用户都加入同一个 Daily 房间。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/bey-dev/pipecat-bey"
+  >
+    Beyond Presence 集成的源代码、示例与问题反馈
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-ai-bey/"
+  >
+    PyPI 上的 `pipecat-ai-bey` 包
+  </Card>
+  <Card
+    title="Beyond Presence"
+    icon="image"
+    href="https://www.beyondpresence.ai/"
+  >
+    进一步了解 Beyond Presence 视频数字人
+  </Card>
+  <Card title="Beyond Presence 文档" icon="book" href="https://docs.bey.dev">
+    文档，包括默认数字人 ID
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-ai-bey
+```
+
+## 前置条件
+
+使用 Beyond Presence 传输之前，你需要：
+
+- 一个 [Beyond Presence API 密钥](https://www.beyondpresence.ai/)
+- 一个 [Daily.co API 密钥](https://www.daily.co/)（该传输构建在 Daily 之上）
+- 你的 STT/TTS/LLM 服务的 API 密钥（例如 OpenAI）
+
+### 必需的环境变量
+
+- `BEY_API_KEY`：你的 Beyond Presence API 密钥
+- `DAILY_API_KEY`：你的 Daily API 密钥
+- `DAILY_ROOM_URL`：会话所在的 Daily 房间 URL
+
+## 配置
+
+`BeyTransport` 的构造函数参数：
+
+<ParamField path="bot_name" type="str" required>
+  Pipecat 机器人的名称。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于异步 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="bey_api_key" type="str" required>
+  用于身份验证的 Beyond Presence API 密钥。
+</ParamField>
+
+<ParamField path="daily_api_key" type="str" required>
+  用于 Daily 服务的 Daily API 密钥。
+</ParamField>
+
+<ParamField path="avatar_id" type="str" required>
+  用于视频生成的数字人 ID。可用数字人 ID 参见 [Beyond Presence
+  文档](https://docs.bey.dev)。
+</ParamField>
+
+<ParamField path="room_url" type="str" required>
+  会话使用的 Daily 房间 URL。
+</ParamField>
+
+<ParamField path="params" type="BeyParams" default="BeyParams()">
+  Bey 专属配置参数。参见下文 [Params](#params)。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输的可选名称。
+</ParamField>
+
+### Params
+
+`BeyParams` 扩展了 Pipecat 的 `DailyParams`，并添加以下字段。通过 `params` 构造参数用 `BeyParams(...)` 传入。
+
+| 参数                     | 类型   | 默认值  | 说明                           |
+| ------------------------ | ------ | ------- | ------------------------------ |
+| `audio_in_enabled`       | `bool` | `True`  | 是否启用来自参与者的音频输入。 |
+| `audio_out_enabled`      | `bool` | `True`  | 是否启用发往参与者的音频输出。 |
+| `microphone_out_enabled` | `bool` | `False` | 是否启用麦克风输出轨道。       |
+
+<Note>
+  `BeyParams` 继承 `DailyParams` 的全部字段（例如
+  `transcription_enabled`）。权威且最新的列表参见
+  [源代码仓库](https://github.com/bey-dev/pipecat-bey)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+import aiohttp
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+from pipecat_bey import BeyParams, BeyTransport
+
+async with aiohttp.ClientSession() as session:
+    transport = BeyTransport(
+        bot_name="Pipecat bot",
+        session=session,
+        bey_api_key=os.environ["BEY_API_KEY"],
+        daily_api_key=os.environ["DAILY_API_KEY"],
+        avatar_id="b9be11b8-89fb-4227-8f86-4a881393cbdb",  # Default "Ege" avatar
+        room_url=os.environ["DAILY_ROOM_URL"],
+        params=BeyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            microphone_out_enabled=False,
+        ),
+    )
+
+    context_aggregator = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.2)),
+        ),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            context_aggregator.user(),
+            llm,
+            tts,
+            transport.output(),
+            context_aggregator.assistant(),
+        ]
+    )
+```
+
+完整可运行示例参见源代码仓库中的
+[example.py](https://github.com/bey-dev/pipecat-bey/blob/main/example.py)。
+
+## 兼容性
+
+已使用 Pipecat v0.0.89 测试。最新测试版本与变更日志请查看
+[源代码仓库](https://github.com/bey-dev/pipecat-bey)。

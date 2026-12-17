@@ -1,0 +1,243 @@
+---
+title: "Akapulu Labs 数字人视频"
+sidebarTitle: "Akapulu Labs"
+description: "AkapuluAvatar 把助手音频发送给 Akapulu Labs worker，生成与 Pipecat 智能体音频同步的实时数字人视频。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Akapulu Labs"
+  maintainerUrl="https://github.com/Akapulu"
+  repo="https://github.com/Akapulu/pipecat-akapulu"
+/>
+
+## 概述
+
+`AkapuluAvatar` 是一个 Pipecat 处理器，位于你的语音模型之后。它把助手音频发送给
+[Akapulu Labs](https://akapulu.com) 的 worker。该 worker 加入当次通话的 Daily
+房间并发布数字人视频与音频。你的语音机器人本身不发布摄像头或麦克风。
+
+收到 `InterruptionFrame` 时，处理器会通知 worker 掐断正在进行的回复，以便来电者插话时数字人能停止说话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Akapulu/pipecat-akapulu"
+  >
+    Akapulu Labs 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-akapulu/"
+  >
+    PyPI 上的 `pipecat-akapulu` 包
+  </Card>
+  <Card
+    title="Akapulu Labs 文档"
+    icon="book"
+    href="https://docs.akapulu.com/guides/calls/your-bot"
+  >
+    创建 Daily 房间、启动 live 会话并接好 `AkapuluAvatar`
+  </Card>
+  <Card title="Akapulu Labs" icon="key" href="https://akapulu.com">
+    创建账号并获取 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-akapulu
+```
+
+你还需要带 Daily 以及你所用的 STT、TTS、LLM extra 的 Pipecat。
+
+## 前置条件
+
+### Akapulu Labs 账号设置
+
+使用 Akapulu Labs 数字人视频前，你需要：
+
+1. **Akapulu Labs API 密钥**：在 [Akapulu Labs](https://akapulu.com) 创建账号
+2. **Avatar ID**：公开或私有数字人的 UUID。公开数字人参见我们的
+   [目录](https://akapulu.com/catalog)。私有数字人在企业版套餐中提供。
+3. **Daily API 密钥**：调用 `create_akapulu_call` 时用
+   [Daily](https://dashboard.daily.co) 创建房间
+
+你还需要管道中所用 STT、TTS、LLM 服务的 API 密钥。
+
+### 必需的环境变量
+
+- `AKAPULU_API_KEY`：你的 Akapulu Labs API 密钥
+- `DAILY_API_KEY`：你的 Daily API 密钥（`create_akapulu_call` 会读取它）
+
+## 配置
+
+### `create_akapulu_call`
+
+在语音机器人启动前，先在你的服务器上运行它。它会创建一个供三名参与者使用的私有
+Daily 房间，并签发浏览器、语音机器人与数字人 worker 的
+token。它用你的 `AKAPULU_API_KEY` 向 Akapulu Labs POST
+`/api/live-sessions/`。它返回 `room_url`、`bot_token`、`browser_token` 和
+`session_id`。worker token 会发给 Akapulu Labs，不会返回。
+
+<ParamField path="avatar_id" type="str" required>
+  公开或私有数字人的 UUID。公开数字人参见我们的
+  [目录](https://akapulu.com/catalog)。私有数字人在企业版套餐中提供。
+</ParamField>
+
+<ParamField path="show_ai_label" type="bool" required>
+  是否在直播数字人视频画面上显示可见的「This is AI」标签。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于创建 Daily 房间以及发送 Akapulu Labs live 会话请求的 HTTP 客户端。
+</ParamField>
+
+<ParamField path="room_exp_secs" type="float" default="7200">
+  Daily 房间的存活时长（秒）。默认两小时。房间到期后 Daily 会移除所有人。
+</ParamField>
+
+<Note>
+  `create_akapulu_call` 会启动一个数字人 worker。该 worker 可能需要 5 到 10
+  秒才能启动完成。
+
+worker 启动期间，`AkapuluAvatar` 会推送
+[RTVI](/zh-CN/api-reference/server/rtvi/introduction) 服务器消息：
+
+- `type`：`status`
+- `call_is_ready`：第一帧视频发布后为 true
+- `completion_percent`
+- `latest_update_text`
+
+在 `call_is_ready` 变为 true 之前，保持加载状态。
+
+</Note>
+
+如果你想自己创建 Daily 房间，可以跳过 `create_akapulu_call`。我们推荐这些房间设置：
+
+- `privacy`：`private`
+- `max_participants`：`3`（终端用户以 `You` 加入，语音机器人以你传给
+  `DailyTransport` 的名字加入——下例中为 `Assistant`，数字人 worker 以
+  `Avatar` 加入）
+- `enable_chat`：关闭
+- `enable_prejoin_ui`：关闭
+- `eject_at_room_exp`：开启，这样房间 `exp` 到期时 Daily 会移除所有人
+
+然后签发数字人 worker token，并用 `avatar_id`、`show_ai_label`、`room_url` 和
+`avatar_token` 向 Akapulu Labs POST `/api/live-sessions/`。响应是
+`session_id`。
+
+<Note>
+  数字人 worker 以 `Avatar` 身份加入房间并发布音视频。它的 token 需要有发送音频和视频的权限。
+
+Daily 显示终端用户和数字人。语音机器人在房间里，但没有自己的画面格子。
+
+`create_akapulu_call` 已经替你完成了这些。
+
+</Note>
+
+### `AkapuluAvatar`
+
+`AkapuluAvatar` 的构造函数参数：
+
+<ParamField path="session_id" type="str" required>
+  `create_akapulu_call` 或 `POST /api/live-sessions/` 返回的 live 会话 ID。
+</ParamField>
+
+<ParamField path="tail_secs" type="float" default="0">
+  `TTSStoppedFrame`
+  之后等待多少秒才认定音频已停止，让数字人得以从说话状态回到空闲状态。我们推荐
+  `0`。音频流入较慢的定制工程化管道可能需要不同的值。参见我们的[企业版套餐](https://akapulu.com/pricing/)。
+</ParamField>
+
+<Note>
+  权威且最新的参数列表、加载状态 RTVI
+  消息与完整示例，参见[源代码仓库](https://github.com/Akapulu/pipecat-akapulu)。
+</Note>
+
+## Usage
+
+构造语音机器人并创建传输处理器时，关闭音频输出与视频输出。你的语音机器人不会向
+Daily 房间发布音频或视频。音视频由 Akapulu Labs 数字人 worker
+发布。把 `AkapuluAvatar` 加在 TTS 处理器之后，让它把音频转发给数字人 worker。
+
+```python
+import aiohttp
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+from pipecat_akapulu import AkapuluAvatar, create_akapulu_call
+
+async with aiohttp.ClientSession() as http:
+    room_url, bot_token, browser_token, session_id = await create_akapulu_call(
+        avatar_id="your-avatar-uuid",
+        show_ai_label=True,
+        session=http,
+    )
+
+    transport = DailyTransport(
+        room_url=room_url,
+        token=bot_token,
+        bot_name="Assistant",
+        params=DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=False,
+            video_out_enabled=False,
+        ),
+    )
+    avatar = AkapuluAvatar(session_id=session_id)
+
+    pipeline = Pipeline([
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        avatar,  # Forwards assistant audio to the Akapulu Labs worker
+        transport.output(),
+        context_aggregator.assistant(),
+    ])
+```
+
+浏览器以 `browser_token` 作为 `You` 加入，并保持订阅 `Avatar`
+的麦克风。通话者听到的声音就是这条轨道。Pipecat 会把语音机器人订阅到每个远程麦克风。`Avatar`
+加入时，把那路麦克风关掉，语音机器人就只听得到来电者。调用一次即可。不要在参与者更新时再次设置订阅。
+
+```python
+@transport.event_handler("on_participant_joined")
+async def on_participant_joined(_transport, participant):
+    # Avatar publishes the spoken audio. Turn that microphone off for the voice bot.
+    if participant["info"]["userName"] != "Avatar":
+        return
+    await transport.update_subscriptions(
+        participant_settings={
+            participant["id"]: {"media": {"microphone": "unsubscribed"}},
+        },
+    )
+```
+
+<Note>
+  数字人 worker 开始渲染视频前需要约 800 毫秒的助手音频。给定音频后，渲染本身只需约
+  150ms。
+
+即使你的 TTS 服务商 TTFA 很低，由于这段缓冲积累，你也可能看到机器人响应的额外延迟。
+
+音频流入缓慢的 TTS 会让缓冲填得很晚，响应更慢，数字人的手势也更少。
+
+我们推荐按波形分批送出音频的 TTS。
+
+在我们的测试中，[Cartesia](/zh-CN/api-reference/server/services/tts/cartesia) 表现最好。
+
+</Note>
+
+完整的 Daily 管道参见[基础示例](https://github.com/Akapulu/pipecat-akapulu/blob/main/examples/foundational.py)与
+[akapulu-examples](https://github.com/Akapulu/akapulu-examples)。
+
+## 兼容性
+
+已在 Pipecat v1.14.0、v1.15.0 与 v1.16.0（Python 3.11 到 3.14）上测试。要求 Pipecat 1.12.0 或更新版本。最新测试版本与变更日志请查看[源代码仓库](https://github.com/Akapulu/pipecat-akapulu)。

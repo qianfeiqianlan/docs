@@ -1,0 +1,158 @@
+---
+title: "ServiceSwitcher"
+"og:title": "ServiceSwitcher - 服务切换器"
+description: "ServiceSwitcher 借助可配置策略在运行时于多个服务实例之间动态切换，支持手动切换与自动故障转移。"
+---
+
+## 概述
+
+`ServiceSwitcher` 是一种特化的并行管道，支持在运行时于多个服务实例之间动态切换。当你需要根据用户偏好、成本、性能要求或其他运行时条件，在不同的 STT 服务商、TTS 服务商或其他帧处理器之间切换时，它会很有用。
+
+切换器使用策略模式决定哪个服务处于激活状态。内置两种策略：用于显式控制的手动切换，以及用于处理服务错误的自动故障转移。
+
+## 工作原理
+
+`ServiceSwitcher` 把多个服务包进一个并行管道，其中只有激活的服务处理帧。每个服务都被"夹"在两个过滤器之间，这两个过滤器会先检查它是否是当前激活的服务，再决定是否放行帧。切换服务时，过滤器会更新，把帧流重定向到新激活的服务。
+
+来自切换器之外服务的 `ServiceMetadataFrame` 会到达每个成员（无论是否激活），因此读取其他服务元数据的成员在变为激活时就已经持有这些数据。只有激活服务自身的元数据会离开切换器。
+
+## 构造函数
+
+```python
+from pipecat.pipeline.service_switcher import ServiceSwitcher
+
+# Uses ServiceSwitcherStrategyManual by default
+switcher = ServiceSwitcher(services=[stt_service1, stt_service2])
+
+# Or explicitly specify a strategy
+from pipecat.pipeline.service_switcher import ServiceSwitcherStrategyFailover
+switcher = ServiceSwitcher(
+    services=[stt_service1, stt_service2],
+    strategy_type=ServiceSwitcherStrategyFailover
+)
+```
+
+<ParamField path="services" type="List[FrameProcessor]" required>
+  要在其间切换的服务实例列表。可以是任何帧处理器（STT、TTS 或自定义处理器）。
+</ParamField>
+
+<ParamField
+  path="strategy_type"
+  type="Type[ServiceSwitcherStrategy]"
+  default="ServiceSwitcherStrategyManual"
+>
+  用于切换逻辑的策略类。传入类本身，而不是实例。默认为
+  ``ServiceSwitcherStrategyManual``。
+</ParamField>
+
+## 切换策略
+
+### ServiceSwitcherStrategyManual
+
+手动策略允许通过向管道推送 `ManuallySwitchServiceFrame`
+帧，显式控制哪个服务处于激活状态。
+
+**初始状态**：默认激活列表中的第一个服务。
+
+**切换**：推送一个携带目标服务实例的 `ManuallySwitchServiceFrame`。
+
+### ServiceSwitcherStrategyFailover
+
+故障转移策略会在激活服务无法再完成其工作时自动切换走。这让服务故障无需人工干预即可自动恢复。
+
+**初始状态**：默认激活列表中的第一个服务。
+
+**自动故障转移**：激活服务可以从中继续工作的错误会被忽略。当某个错误让它彻底无法工作——API
+密钥被拒绝、模型或音色未知——策略会切换到列表中下一个仍能工作的服务，到列表末尾后从头循环。setup
+阶段连接失败的服务已经不可用，因此切换发生在管道启动之前，每一帧都会到达一个已连接的服务。
+
+**恢复**：出错的服务仍留在列表中。用
+[`set_usable(True)`](/zh-CN/api-reference/server/events/frame-processor-events)
+恢复它，然后手动切换过去，或在 `on_service_switched`
+事件处理器中由应用逻辑切换过去。
+
+```python
+from pipecat.pipeline.service_switcher import ServiceSwitcher, ServiceSwitcherStrategyFailover
+
+switcher = ServiceSwitcher(
+    services=[primary_stt, backup_stt],
+    strategy_type=ServiceSwitcherStrategyFailover
+)
+
+@switcher.strategy.event_handler("on_service_switched")
+async def on_switched(strategy, service):
+    # Application decides when/how to recover the failed service
+    print(f"Switched to: {service.name}")
+```
+
+### 自定义策略
+
+继承 `ServiceSwitcherStrategy` 并实现 `handle_frame` 和/或 `handle_error`
+方法，即可创建自己的切换策略。
+
+- **`handle_frame(frame, direction)`**：针对控制帧（如
+  `ManuallySwitchServiceFrame`）调用。发生切换时应返回新激活的服务，否则返回
+  `None`。
+- **`handle_error(error)`**：针对激活服务报告的每个错误调用，无论它能否从中继续。重写此方法来决定哪些错误值得切换离开——`error.processor.is_usable`
+  可以区分一个已彻底不可用的服务与一个只是暂时出状况的服务，两种情况策略都可以自由切换。发生切换时应返回新激活的服务，否则返回
+  `None`。
+
+此外，如果你希望自定义策略仍然保留手动切换或自动故障转移的能力，新策略应分别继承
+`ServiceSwitcherStrategyManual` 或 `ServiceSwitcherStrategyFailover`。
+
+## 用法示例
+
+### 在 TTS 服务之间切换
+
+```python
+from pipecat.frames.frames import ManuallySwitchServiceFrame
+from pipecat.pipeline.service_switcher import ServiceSwitcher
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.services.cartesia.tts import CartesiaTTSService
+
+# Create TTS services
+elevenlabs = ElevenLabsTTSService(
+    api_key=os.getenv("ELEVENLABS_API_KEY"),
+    settings=ElevenLabsTTSService.Settings(voice=os.getenv("ELEVENLABS_VOICE_ID")),
+)
+cartesia = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(voice=os.getenv("CARTESIA_VOICE_ID")),
+)
+
+# Create switcher with both services (uses ServiceSwitcherStrategyManual by default)
+tts_switcher = ServiceSwitcher(services=[elevenlabs, cartesia])
+
+# Use in pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts_switcher,
+    transport.output(),
+    context_aggregator.assistant()
+])
+
+# Later, switch to Cartesia
+await worker.queue_frame(ManuallySwitchServiceFrame(service=cartesia))
+```
+
+## Event Handlers
+
+| 事件                  | 说明           |
+| --------------------- | -------------- |
+| `on_service_switched` | 激活服务已切换 |
+
+```python
+@switcher.strategy.event_handler("on_service_switched")
+async def on_service_switched(strategy, service):
+    print(f"Switched to: {service.name}")
+```
+
+**参数：**
+
+| 参数       | 类型                      | 说明         |
+| ---------- | ------------------------- | ------------ |
+| `strategy` | `ServiceSwitcherStrategy` | 切换器的策略 |
+| `service`  | `FrameProcessor`          | 新激活的服务 |

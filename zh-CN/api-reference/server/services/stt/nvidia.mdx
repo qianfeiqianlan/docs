@@ -1,0 +1,363 @@
+---
+title: "NVIDIA Nemotron 语音识别（STT）"
+sidebarTitle: "NVIDIA Nemotron Speech"
+description: "NvidiaSTTService、NvidiaSegmentedSTTService 及 SageMaker 变体的实时语音识别（STT），运行 NVIDIA Nemotron Speech 模型。"
+---
+
+## 概述
+
+NVIDIA Nemotron Speech 提供三种 STT 服务实现：
+
+- **`NvidiaSTTService`** —— 使用 Nemotron ASR Streaming 模型的实时流式转写，支持中间结果与连续音频处理。
+- **`NvidiaSegmentedSTTService`** —— 使用离线模型的分段转写，默认为多语言 Parakeet，具备高级语言支持、词语增强与企业级准确率。
+- **`NvidiaSageMakerSTTService`** —— 经由 AWS SageMaker 双向流端点使用 NVIDIA Nemotron ASR 的流式转写，出错时自动重连。
+
+<CardGroup cols={2}>
+  <Card
+    title="NVIDIA Nemotron Speech STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.nvidia.stt.html"
+  >
+    NVIDIA Nemotron Speech STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-nvidia.py"
+  >
+    NVIDIA 服务集成的完整示例
+  </Card>
+  <Card
+    title="NVIDIA ASR NIM 文档"
+    icon="book"
+    href="https://docs.nvidia.com/nim/speech/latest/asr/"
+  >
+    NVIDIA ASR NIM 官方文档
+  </Card>
+  <Card
+    title="NVIDIA 开发者门户"
+    icon="microphone"
+    href="https://developer.nvidia.com"
+  >
+    获取 API 密钥与 Nemotron Speech 服务
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 NVIDIA Nemotron Speech 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[nvidia]"
+```
+
+## 前置条件
+
+### NVIDIA Nemotron Speech 设置
+
+使用 NVIDIA Nemotron Speech STT 服务之前，需要：
+
+1. **NVIDIA 开发者账号**（云端部署）：在 [NVIDIA 开发者门户](https://developer.nvidia.com) 注册
+2. **API 密钥**（云端部署）：为 Nemotron Speech 服务生成 NVIDIA API 密钥
+3. **模型选择**：在 Nemotron ASR Streaming（流式）与多语言 Parakeet（分段）模型之间选择
+
+本地部署可以在本地运行 NVIDIA ASR NIM，无需 API 密钥。部署步骤参见
+[NVIDIA ASR NIM 文档](https://docs.nvidia.com/nim/speech/latest/asr/)。
+
+### 环境变量
+
+- `NVIDIA_API_KEY`：用于认证的 NVIDIA API 密钥（云端端点必需，本地部署不需要）
+
+## NvidiaSTTService
+
+使用 NVIDIA Nemotron Speech 流式 ASR 模型的实时流式转写。
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于认证的 NVIDIA API 密钥。使用云端端点时必需；本地部署不需要。
+</ParamField>
+
+<ParamField path="server" type="str" default="grpc.nvcf.nvidia.com:443">
+  NVIDIA Nemotron Speech 服务器地址。本地部署传入本地地址（如
+  `localhost:50051`）。
+</ParamField>
+
+<ParamField
+  path="model_function_map"
+  type="Mapping[str, str]"
+  default='{"function_id": "bb0837de-8c7b-481f-9ec8-ef5663e9c1fa", "model_name": "nemotron-asr-streaming"}'
+>
+  包含 ASR 模型 `function_id` 与 `model_name` 的映射。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="NvidiaSTTService.InputParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NvidiaSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="NvidiaSTTService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="use_ssl" type="bool" default="True">
+  gRPC 连接是否使用 SSL。NVIDIA 云端端点默认 `True`；本地部署设为 `False`。
+</ParamField>
+
+<ParamField path="audio_channel_count" type="int" default="1">
+  音频通道数。
+</ParamField>
+
+<ParamField path="start_history" type="int" default="-1">
+  VAD 开始历史（帧数）。`-1` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="start_threshold" type="float" default="-1.0">
+  VAD 开始阈值。`-1.0` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="stop_history" type="int" default="320">
+  VAD 停止历史（帧数）。`-1` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="stop_threshold" type="float" default="-1.0">
+  VAD 停止阈值。`-1.0` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="stop_history_eou" type="int" default="-1">
+  话语结束的停止历史（帧数）。`-1` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="stop_threshold_eou" type="float" default="-1.0">
+  话语结束的停止阈值。`-1.0` 表示使用 Nemotron Speech 默认值。
+</ParamField>
+
+<ParamField path="custom_configuration" type="str" default='""'>
+  自定义 Nemotron Speech 配置字符串（如
+  `"enable_vad_endpointing:true,neural_vad.onset:0.65"`）。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="NVIDIA_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                       | 类型              | 默认值                     | 说明                                                                                                                                                                                                                              |
+| -------------------------- | ----------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                    | `str`             | `"nemotron-asr-streaming"` | STT 模型标识，取自 `model_function_map`。_（继承自基础 STT 设置。）_                                                                                                                                                              |
+| `language`                 | `Language \| str` | `Language.EN_US`           | 转写目标语言。_（继承自基础 STT 设置。）_                                                                                                                                                                                         |
+| `profanity_filter`         | `bool`            | `False`                    | 是否过滤结果中的脏话。                                                                                                                                                                                                            |
+| `automatic_punctuation`    | `bool`            | `True`                     | 是否添加自动标点。                                                                                                                                                                                                                |
+| `verbatim_transcripts`     | `bool`            | `True`                     | 是否返回逐字转写。                                                                                                                                                                                                                |
+| `boosted_lm_words`         | `list[str]`       | `None`                     | 要在语言模型中增强的词语列表。                                                                                                                                                                                                    |
+| `boosted_lm_score`         | `float`           | `4.0`                      | 指定词语的增强分数。                                                                                                                                                                                                              |
+| `max_alternatives`         | `int`             | `1`                        | 识别候选结果的最大数量。                                                                                                                                                                                                          |
+| `interim_results`          | `bool`            | `True`                     | 是否返回中间（部分）结果。                                                                                                                                                                                                        |
+| `word_time_offsets`        | `bool`            | `False`                    | 是否包含词级时间偏移。                                                                                                                                                                                                            |
+| `speaker_diarization`      | `bool`            | `False`                    | 是否启用说话人分离。最终结果的每段连续说话人片段会作为独立的帧推送，NVIDIA 的说话人标签（从 `1` 开始编号）放在 `speaker.label` 中。结果里有未标记的词、没有词级信息，或词无法在其转写中定位时，整个结果原样推送且不带 `speaker`。 |
+| `max_speakers`             | `int`             | `0`                        | 分离的最大说话人数。                                                                                                                                                                                                              |
+| `diarization_max_speakers` | `int`             | `None`                     | *自 1.16.0 起弃用，2.0.0 移除。*改用 `max_speakers`。                                                                                                                                                                             |
+| `speaker_format`           | `str \| None`     | `None`                     | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。运行时更新该项不会触发重连。                  |
+
+### Usage
+
+```python
+import os
+
+from pipecat.services.nvidia.stt import NvidiaSTTService
+
+stt = NvidiaSTTService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+)
+```
+
+### 注意事项
+
+- **初始化后不能更换模型**：用构造函数的 `model_function_map` 参数指定模型与 function ID。
+- **流式**：通过连续音频流提供实时的中间与最终结果。
+- **自动重连**：gRPC 流意外断开时服务会自动重连，保持连续转写。
+- **说话人分离**：设置 `speaker_diarization=True` 后，最终结果中同一说话人的每段连续词语会作为独立的转写帧推送，NVIDIA 的说话人标签（从 `1` 开始编号）放在 `speaker.label` 中。可用 `speaker_format`（例如 `"Speaker {speaker_number}: {text}"`）为文本加标签。最终结果里有未标记的词、没有词级信息，或词无法在其转写中定位时，结果不拆分、不套格式地整体推送且不带 `speaker`。中间结果总是以这种方式推送。运行时修改 `speaker_format` 不会重连流。
+- **指标支持**：该服务支持指标生成（`can_generate_metrics()` 返回 `True`）。
+
+## NvidiaSegmentedSTTService
+
+使用 NVIDIA Nemotron Speech 离线模型的批量/分段转写，默认为多语言 Parakeet。在 VAD 检测出语音边界后处理完整的音频段。
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于认证的 NVIDIA API 密钥。使用云端端点时必需；本地部署不需要。
+</ParamField>
+
+<ParamField path="server" type="str" default="grpc.nvcf.nvidia.com:443">
+  NVIDIA Nemotron Speech 服务器地址。本地部署传入本地地址（如
+  `localhost:50051`）。
+</ParamField>
+
+<ParamField
+  path="model_function_map"
+  type="Mapping[str, str]"
+  default='{"function_id": "71203149-d3b7-4460-8231-1be2543a1fca", "model_name": "parakeet-1.1b-rnnt-multilingual"}'
+>
+  包含 ASR 模型 `function_id` 与 `model_name` 的映射。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="NvidiaSegmentedSTTService.InputParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NvidiaSegmentedSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="NvidiaSegmentedSTTService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+<ParamField path="use_ssl" type="bool" default="True">
+  gRPC 连接是否使用 SSL。NVIDIA 云端端点默认 `True`；本地部署设为 `False`。
+</ParamField>
+
+<ParamField path="custom_configuration" type="str" default='""'>
+  自定义 Nemotron Speech 配置字符串（如
+  `"enable_vad_endpointing:true,neural_vad.onset:0.65"`）。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="NVIDIA_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaSegmentedSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                       | 类型              | 默认值                              | 说明                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ----------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                    | `str`             | `"parakeet-1.1b-rnnt-multilingual"` | STT 模型标识，取自 `model_function_map`。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                    |
+| `language`                 | `Language \| str` | `Language.EN_US`                    | 转写目标语言。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                                               |
+| `profanity_filter`         | `bool`            | `False`                             | 是否过滤结果中的脏话。                                                                                                                                                                                                                                                                  |
+| `automatic_punctuation`    | `bool`            | `True`                              | 是否添加自动标点。                                                                                                                                                                                                                                                                      |
+| `verbatim_transcripts`     | `bool`            | `False`                             | 是否返回逐字转写。                                                                                                                                                                                                                                                                      |
+| `boosted_lm_words`         | `list[str]`       | `None`                              | 要在语言模型中增强的词语列表。                                                                                                                                                                                                                                                          |
+| `boosted_lm_score`         | `float`           | `4.0`                               | 指定词语的增强分数。                                                                                                                                                                                                                                                                    |
+| `max_alternatives`         | `int`             | `1`                                 | 识别候选结果的最大数量。                                                                                                                                                                                                                                                                |
+| `word_time_offsets`        | `bool`            | `False`                             | 是否包含词级时间偏移。                                                                                                                                                                                                                                                                  |
+| `speaker_diarization`      | `bool`            | `False`                             | 是否启用说话人分离。最终结果的每段连续说话人片段会作为独立的帧推送，NVIDIA 的说话人标签（从 `1` 开始编号）放在 `speaker.label` 中。结果里有未标记的词、没有词级信息，或词无法在其转写中定位时，整个结果原样推送且不带 `speaker`。需要能返回词级信息的模型，如 `parakeet-ctc-1.1b-asr`。 |
+| `max_speakers`             | `int`             | `0`                                 | 分离的最大说话人数。                                                                                                                                                                                                                                                                    |
+| `diarization_max_speakers` | `int`             | `None`                              | *自 1.16.0 起弃用，2.0.0 移除。*改用 `max_speakers`。                                                                                                                                                                                                                                   |
+| `speaker_format`           | `str \| None`     | `None`                              | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。                                                                                                    |
+
+### Usage
+
+```python
+from pipecat.services.nvidia.stt import NvidiaSegmentedSTTService
+from pipecat.transcriptions.language import Language
+
+stt = NvidiaSegmentedSTTService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+    settings=NvidiaSegmentedSTTService.Settings(
+        language=Language.ES,
+        automatic_punctuation=True,
+        boosted_lm_words=["Pipecat", "NVIDIA"],
+        boosted_lm_score=6.0,
+    ),
+)
+```
+
+### 注意事项
+
+- **初始化后不能更换模型**：用构造函数的 `model_function_map` 参数指定模型与 function ID。
+- **分段处理**：处理完整的音频段，相比流式获得更高准确率。
+- **语言支持**：各模型支持的语言参见
+  [NVIDIA ASR NIM 文档](https://docs.nvidia.com/nim/speech/latest/reference/support-matrix/asr.html#supported-languages-by-model-type)。
+- **词语增强**：使用 `boosted_lm_words` 与 `boosted_lm_score` 提升领域术语的识别率。
+
+## NvidiaSageMakerSTTService
+
+经由 AWS SageMaker 双向流端点使用 NVIDIA Nemotron ASR 的流式语音识别。该服务维护一条到已部署 SageMaker 端点的持久 HTTP/2 双向流连接，由该端点代理到 NVIDIA NIM 的实时 WebSocket API。
+
+<ParamField path="endpoint_name" type="str" required>
+  已部署 SageMaker 端点的名称。
+</ParamField>
+
+<ParamField path="region" type="str" default="us-west-2">
+  端点部署所在的 AWS 区域。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="NvidiaSageMakerSTTService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-3)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float | None" default="1.5">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaSageMakerSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。用 `STTUpdateSettingsFrame` 发送的变更会被保存，但不会应用到已打开的会话。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                                                     | 说明                          |
+| ---------- | ----------------- | ---------------------------------------------------------- | ----------------------------- |
+| `model`    | `str`             | `cache-aware-parakeet-rnnt-en-US-asr-streaming-sortformer` | STT 模型标识。                |
+| `language` | `Language \| str` | `en-US`                                                    | 传给 NIM 的 BCP-47 语言代码。 |
+
+### Usage
+
+```python
+from pipecat.services.nvidia.sagemaker.stt import NvidiaSageMakerSTTService
+
+stt = NvidiaSageMakerSTTService(
+    endpoint_name=os.getenv("SAGEMAKER_ASR_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION", "us-west-2"),
+    settings=NvidiaSageMakerSTTService.Settings(
+        language="en-US",
+    ),
+)
+```
+
+### 注意事项
+
+- **需要 AWS SageMaker 部署**：该服务需要运行 NVIDIA Nemotron ASR NIM 的已部署 SageMaker 端点。设置步骤参见
+  [部署示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-sagemaker-nvidia)。
+- **AWS 凭据**：需要 `AWS_ACCESS_KEY_ID` 与 `AWS_SECRET_ACCESS_KEY` 环境变量做 SageMaker 认证。
+- **环境变量**：`SAGEMAKER_ASR_ENDPOINT_NAME` 指定端点名称。
+- **自动重连**：出错时服务自动重连，保持连续转写。
+- **会话启动失败**：SageMaker 会话启动失败时，服务推送一个归类为 `RATE_LIMIT`、`SERVER`、`CONNECTIVITY` 或 `INVALID_REQUEST` 的 `ErrorFrame`，并被标记为不可用（`is_usable` 为 `False`）。
+- **NIM 驱动的最终化**：NIM 返回中间转写即推送，NIM 完成一段话语时推送最终转写。VAD 事件不触发最终化。
+- **指标支持**：该服务支持指标生成（`can_generate_metrics()` 返回 `True`）。

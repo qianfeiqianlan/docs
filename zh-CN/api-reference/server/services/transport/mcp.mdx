@@ -1,0 +1,133 @@
+---
+title: "MCP 传输（Transport）"
+sidebarTitle: "MCP"
+description: "pipecat-mcp-transport 把 Pipecat 机器人作为 MCP 服务器对外提供，任何带 MCP 客户端的智能体（如 Claude Code）都能与之对话。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Softcery"
+  maintainerUrl="https://github.com/softcery"
+  repo="https://github.com/softcery/pipecat-mcp-transport"
+/>
+
+## 概述
+
+`pipecat-mcp-transport` 把你的 Pipecat 机器人作为 MCP 服务器对外提供，任何带 MCP 客户端的智能体——例如 Claude Code——都能与机器人对话。机器人保留自己的管道、工具与历史。这是 MCP 的服务器侧。要在机器人中调用 MCP 工具，参见 [MCPClient](/zh-CN/api-reference/server/utilities/mcp/mcp)。服务器通过 Streamable HTTP 暴露 `start` 与 `chat` 两个工具。`start` 运行你的机器人函数并返回一个会话句柄；`chat` 向该会话的上下文追加一行，运行 LLM，并把完整回复作为一个文本块返回。
+
+一个句柄就是一个会话：一条管道、一个上下文、一份历史。传输会在管道启动时推送 `LLMConfigureOutputFrame(skip_tts=True)`，因此每个轮次都不产生 TTS 请求，语音机器人也不需要第二条代码路径。
+
+<CardGroup cols={2}>
+  <Card
+    title="源码仓库"
+    icon="github"
+    href="https://github.com/softcery/pipecat-mcp-transport"
+  >
+    传输、服务器、示例机器人与测试
+  </Card>
+  <Card
+    title="PyPI 软件包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-mcp-transport/"
+  >
+    PyPI 上的 `pipecat-mcp-transport` 软件包
+  </Card>
+  <Card
+    title="Streamable HTTP"
+    icon="book"
+    href="https://modelcontextprotocol.io/specification/latest/basic/transports"
+  >
+    本服务器使用的 MCP 传输
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+pip install pipecat-mcp-transport
+```
+
+## 前置条件
+
+### MCP 客户端
+
+任何支持 Streamable HTTP 的 MCP 客户端，例如 Claude Code。传输本身不需要账号，也不需要 API 密钥。
+
+### 必需的环境变量
+
+传输无需任何环境变量。机器人中的服务保留各自的密钥，例如示例机器人中 OpenAI 服务的 `OPENAI_API_KEY`。
+
+## 配置
+
+`McpBotServer` 接收你的机器人函数并对外提供。
+
+| 参数                 | 默认值            | 含义                                                                 |
+| -------------------- | ----------------- | -------------------------------------------------------------------- |
+| `name`               | `pipecat`         | 服务器向客户端报告的名称。                                           |
+| `host`               | `127.0.0.1`       | 绑定地址。默认只绑定 localhost。                                     |
+| `port`               | `7870`            | 绑定端口。                                                           |
+| `path`               | `/mcp`            | Streamable HTTP 端点的路径。                                         |
+| `params`             | `TransportParams` | 构建单个会话的传输参数。                                             |
+| `transport_security` | `None`            | MCP SDK 的 `TransportSecuritySettings`。`None` 采用 SDK 的环回设置。 |
+| `sessions`           | `32`              | 打开会话数的上限。超过后 `start` 调用返回工具错误。                  |
+| `handle_seconds`     | `300`             | 会话在没有 `chat` 调用情况下的存活秒数。                             |
+| `sweep_seconds`      | `30`              | 两次清扫会话表之间的间隔秒数。                                       |
+
+## Usage
+
+你的机器人从 runner 参数中获取传输。这一分支就是传输增加的唯一一行代码。
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+from pipecat_mcp_transport import McpBotServer, McpRunnerArguments
+
+
+async def bot(runner_args):
+    if isinstance(runner_args, McpRunnerArguments):
+        transport = runner_args.transport
+    else:
+        transport = await create_transport(runner_args, {"webrtc": voice_params})
+
+    pipeline = Pipeline([...])
+    worker = PipelineWorker(
+        pipeline, idle_timeout_secs=runner_args.pipeline_idle_timeout_secs
+    )
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+    await runner.run()
+
+
+if __name__ == "__main__":
+    McpBotServer(bot).run()
+```
+
+把客户端指向服务器打印的 URL：
+
+```bash
+claude mcp add --transport http pipecat http://127.0.0.1:7870/mcp
+```
+
+## 工具
+
+| 工具    | 参数             | 返回             |
+| ------- | ---------------- | ---------------- |
+| `start` | 无               | 新对话的句柄     |
+| `chat`  | `handle`、`line` | 对该行的完整回复 |
+
+空的 `line` 不会开启轮次，而是返回进行中轮次的回复。一次调用读取过的轮次即被消费，因此下一个空 `line` 返回空文本块。
+
+## 限制
+
+- 回复在轮次结束后作为一个文本块到达，没有 token 流式输出。
+- `chat` 调用不携带音频块，也不携带图像块。
+- 会话存在于单个进程中。第二个副本需要按句柄做粘性路由。
+- 服务器默认绑定 `127.0.0.1`，而句柄本身就是不记名凭据。开放绑定时要在前面加一层带身份验证的代理。
+
+[README](https://github.com/softcery/pipecat-mcp-transport#readme) 说明了轮次结束规则、会话生命周期、`transport_security` 设置以及完整的限制列表。
+
+## 兼容性
+
+在 Python 3.12、3.13 与 3.14 上，以 pipecat 1.10.0 与 mcp 2.2.0 完成测试。

@@ -1,0 +1,129 @@
+---
+title: "Pipecat 开源框架"
+sidebarTitle: "Pipecat"
+description: "Pipecat 开源 Python 框架概览：在管道（Pipeline）中编排 STT、LLM、TTS 等 AI 服务与传输（Transport），构建语音与多模态 AI 智能体，并支持基于总线（Bus）的多智能体协作。"
+---
+
+Pipecat 是一个用于构建语音与多模态 AI 智能体的开源 Python 框架。它编排 AI 服务、网络传输（Transport）与音频处理，实现自然、响应灵敏的超低延迟对话。
+
+<Card
+  title="快速开始"
+  icon="rocket"
+  href="/zh-CN/pipecat/get-started/quickstart"
+>
+  想直接上手？构建并运行你的第一个 Pipecat 应用
+</Card>
+
+## 你可以构建什么
+
+<CardGroup cols={3}>
+  <Card
+    title="语音助手"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot">
+    使用语音识别与语音合成，实现自然流畅的实时 AI 对话
+  </Card>
+
+<Card
+  title="电话智能体"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot"
+>
+  通过电话接入你的智能体，处理客服支持、信息登记与客户服务场景
+</Card>
+
+<Card
+  title="多模态应用"
+  icon="layer-group"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/vision/vision-openai.py"
+>
+  融合语音、视频、图像与文本，构建丰富的交互应用
+</Card>
+
+<Card
+  title="创意体验"
+  icon="wand-magic-sparkles"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/storytelling-chatbot"
+>
+  吸引用户的互动叙事体验与社交陪伴应用
+</Card>
+
+<Card
+  title="互动游戏"
+  icon="gamepad"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/word-wrangler-gemini-live"
+>
+  语音控制的游戏，以及带实时 AI 响应的互动体验
+</Card>
+
+  <Card
+    title="多智能体系统"
+    icon="users"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker">
+    多个智能体协作完成同一场对话，并实时驱动界面展示
+  </Card>
+</CardGroup>
+
+## 工作原理
+
+Pipecat 在一条**管道**（Pipeline）中编排各类 AI 服务。管道由一系列处理器（Processor）组成，以超低延迟处理实时的音频、文本与视频帧。
+
+一次典型语音对话的流程如下：
+
+1. **传输（Transport）** 接收用户的音频（浏览器、电话等）
+2. **语音识别** 实时把语音转换为文本
+3. **LLM** 根据上下文生成智能回复
+4. **语音合成** 把回复转换回自然语音
+5. **传输（Transport）** 把音频流式传回给用户
+
+大多数情况下，整个往返交互在 500-800ms 内完成，为用户带来自然的对话体验。
+
+<img
+  src="/images/pipecat-overview.png"
+  alt="Pipecat 总览"
+  className="rounded-lg"
+/>
+
+## 多智能体系统
+
+一个典型的机器人是单个智能体，但 Pipecat 同时也是一个多智能体系统：你可以协调多个智能体，让它们通过共享消息**总线**（Bus）相互通信。驱动单个机器人的同一个 `WorkerRunner` 同样能协调多个智能体，因此任何 Pipecat 应用都天然具备多智能体能力。
+
+- **`WorkerRunner`** 持有总线，并管理每个智能体的生命周期与发现。
+- 每个智能体都是一个 **worker**。`BaseWorker` 是最基础的形态，完全通过总线进行协调，自身没有管道；`PipelineWorker` 和 `LLMWorker` 则在总线之上增加了 Pipecat 管道。
+- 任何智能体都可以在运行时**启动其他智能体**：由 worker 添加子 worker（或由 runner 添加），新智能体会立即加入共享总线。
+- 智能体之间的协作方式不止一种。**交接**（Handoff）把对话的控制权移交给另一个智能体；**任务**（job）与**任务组**（job group）则把工作并行分派给一个或多个智能体，并收集它们的执行结果。
+
+多个智能体可以通过进程内总线在同一个进程中一起运行，也可以通过 Redis 或 Postgres 总线分布在不同的进程和机器上，而且无需修改你的智能体代码。
+
+<Card
+  title="构建一个多智能体系统"
+  icon="users"
+  href="/zh-CN/pipecat/learn/your-first-agent"
+>
+  了解智能体、runner 与总线如何协同工作
+</Card>
+
+## 准备好开始构建了吗？
+
+<CardGroup cols={2}>
+  <Card
+    title="快速开始"
+    icon="rocket"
+    href="/zh-CN/pipecat/get-started/quickstart"
+  >
+    构建并运行你的第一个 Pipecat 应用
+  </Card>
+  <Card title="核心概念" icon="book-open" href="/zh-CN/pipecat/learn/overview">
+    了解管道、处理器、传输与上下文管理
+  </Card>
+  <Card
+    title="支持的服务"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/server/services/supported-services"
+  >
+    浏览 150+ AI 服务集成的完整列表
+  </Card>
+  <Card title="部署" icon="cloud" href="/zh-CN/pipecat/deployment/overview">
+    部署到 Pipecat Cloud，或在自己的基础设施上自托管
+  </Card>
+</CardGroup>

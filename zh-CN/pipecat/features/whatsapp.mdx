@@ -1,0 +1,214 @@
+---
+title: "WhatsApp Business 语音通话 API"
+description: "使用 WhatsApp Business Calling API 与 WhatsAppClient 在 Pipecat 应用中接听 WhatsApp 语音来电，基于 WhatsApp Cloud API 与 SmallWebRTC，涵盖 Webhook 配置、访问令牌与常见故障排查。"
+---
+
+## 概述
+
+本指南介绍如何使用 **WhatsApp Cloud API** 与 **SmallWebRTC** 把 WhatsApp Business 语音通话集成到你的 Pipecat 应用中。配置完成后，Pipecat 机器人就能直接接听并处理来自 WhatsApp 用户的实时语音来电。
+
+## 前提条件
+
+### WhatsApp Business 准备工作
+
+开始之前，请确保已完成以下步骤：
+
+1. **Facebook 账号**——在 [facebook.com](https://facebook.com) 注册一个
+2. **Facebook 开发者账号**——在 [developers.facebook.com](https://developers.facebook.com) 注册
+3. **WhatsApp Business 应用**——通过 [Meta for Developers](https://developers.facebook.com/apps) 创建一个新应用
+4. **电话号码**——添加并验证一个 WhatsApp Business 电话号码
+5. **企业认证（Business Verification）**——生产环境必需
+6. **Webhook 配置**——需要一个公网可访问的 webhook URL 来接收通话事件
+
+> **注意**：语音通话仅对已开通通话功能的 WhatsApp Business API 号码可用。
+
+参考资料：
+
+- [WhatsApp Cloud API 入门](https://developers.facebook.com/docs/whatsapp/cloud-api/get-started/)
+- [语音通话 API 文档](https://developers.facebook.com/docs/whatsapp/cloud-api/calling/)
+- [Webhook 设置](https://developers.facebook.com/docs/whatsapp/webhooks/)
+
+## WhatsApp 配置
+
+> **注意**：进行这些设置时，你必须已登录 **Meta Developer Console** 并进入你的**应用**。
+
+### 1. 开通语音通话
+
+为你的号码开通语音通话：
+
+- 进入 **WhatsApp** → **Configuration → Phone Numbers → Manage Phone Numbers**
+- 选择你的 WhatsApp 号码
+- 在 **Calls** 标签页下，启用 **“Allow voice calls”**
+- 保存配置
+
+> 用于开发时，Meta 提供**免费测试号码**，有效期为 **90 天**。
+
+<Note>
+**测试号码显示“Unverified”？Calls 标签页不会出现。**
+
+如果你的号码在 WhatsApp Manager 中状态为 **Unverified**，就不会有 **Calls** 标签页。必须先注册该号码：
+
+```bash
+curl -X POST “https://graph.facebook.com/v22.0/<PHONE_NUMBER_ID>/register” \
+  -H “Authorization: Bearer <YOUR_ACCESS_TOKEN>” \
+  -H “Content-Type: application/json” \
+  -d '{“messaging_product”: “whatsapp”, “pin”: “000000”}'
+```
+
+- `<PHONE_NUMBER_ID>`——位于 **WhatsApp → API Setup** 下
+- `<YOUR_ACCESS_TOKEN>`——来自 [Graph API Explorer](https://developers.facebook.com/tools/explorer) 或 **WhatsApp → API Setup**
+- `pin`——任意 6 位数字（为该号码设置 2FA PIN）
+
+完成后，[WhatsApp Manager → Phone Numbers](https://business.facebook.com/latest/whatsapp_manager/phone_numbers) 中的号码状态应变为 **Connected**，**Calls** 标签页也会出现。请生成新的访问令牌并更新你的 `WHATSAPP_TOKEN`。
+
+</Note>
+
+### 2. 配置 Webhook
+
+设置 webhook 以接收 **WhatsApp 通话事件**。
+
+1. 在 **Meta Developer Console** 中，进入
+   **WhatsApp → Configuration → Webhooks**
+2. **设置回调 URL**——WhatsApp 会把来电通知发送到这里。
+
+   #### 本地开发
+   - 确保本地 Pipecat 服务器正在运行（例如 `http://localhost:7860`）。
+   - 使用 **ngrok**（或类似的隧道工具）把本地服务器暴露到公网：
+     ```bash
+     ngrok http --domain=YOUR_NGROK_DOMAIN http://localhost:7860
+     ```
+   - 复制生成的 HTTPS URL，并将 webhook 设置为：
+     `https://YOUR_NGROK_DOMAIN/whatsapp`
+   - ✅ **重要：** webhook URL 末尾务必带上 `/whatsapp` 路径。
+
+   #### Pipecat Cloud
+   - 确保你的 Pipecat 智能体已**部署并正在运行**。
+   - webhook URL 使用以下格式：
+     ```
+     https://api.pipecat.daily.co/v1/public/webhooks/$ORGANIZATION_ID/$AGENT_NAME/whatsapp
+     ```
+   - ✅ **重要：** webhook URL 末尾务必带上 `/whatsapp` 路径。
+
+3. **填写验证令牌（Verify Token）**
+   - **本地开发**时，将环境变量
+     `WHATSAPP_WEBHOOK_VERIFICATION_TOKEN` 设置为你在 Meta 中填写的验证令牌。
+   - **Pipecat Cloud** 时，将验证令牌设置为你的**公开 API 密钥**。
+4. 点击 **Verify and Save** 确认 webhook 配置。
+5. 在 **Webhook Fields** 下，启用以下事件类型：
+   - `calls` → _（接收语音通话事件所必需）_
+
+### 3. 配置访问令牌
+
+1. 进入 **WhatsApp → API Setup**
+2. 点击 **Generate Access Token**
+3. 将生成的令牌用作 `WHATSAPP_TOKEN` 环境变量（或 secret）
+4. 记下你的 **Phone Number ID**，并将其配置为 `PHONE_NUMBER_ID`
+
+> 这会创建一个临时访问令牌，通常在不到 2 小时后过期。
+
+> 如需创建永久访问令牌，可参考 Meta 的[这篇文档](https://developers.facebook.com/blog/post/2022/12/05/auth-tokens/)。
+
+### 4. 配置 App secret
+
+1. 进入 **App settings → Basic**
+2. 点击显示你的 **App secret**
+3. 将该应用密钥用作 `WHATSAPP_APP_SECRET` 环境变量（或 secret）
+
+> 该密钥用于验证你收到的 webhook 确实来自 WhatsApp。
+
+## Pipecat 集成
+
+WhatsApp 可与任何使用 `SmallWebRTCTransport` 的机器人配合工作。
+
+你只需按照上文配置好 WhatsApp，并在启动 Pipecat 机器人时提供正确的环境变量。
+
+确保你的 `.env` 文件包含：
+
+```bash
+WHATSAPP_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_APP_SECRET=
+
+# Only needed for local development
+WHATSAPP_WEBHOOK_VERIFICATION_TOKEN=pk_**
+```
+
+> 如果使用 Pipecat Cloud，必须把这些值配置为 secret。
+
+### 示例
+
+```python
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+transport = SmallWebRTCTransport(
+    webrtc_connection=webrtc_connection,
+    params=TransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+)
+```
+
+## 测试集成
+
+1. 在 WhatsApp 应用中拨打你注册的 WhatsApp Business 号码。
+2. 通话会被路由到你的 Pipecat 应用。
+3. 机器人应自动接听并开始对话。
+
+<Warning>
+**Meta 测试号码与国家限制**
+
+Meta 的沙盒测试号码位于美国。由于 [Meta 近期的政策变更](https://developers.facebook.com/community/threads/2215489342276947/)，这些号码**被限制向巴西及其他一些国家的用户发送消息或拨打电话**（错误码 130497）。如果你在这些国家测试且电话始终无法接通，原因很可能就在这里。请使用受支持国家的正式 WhatsApp Business 号码，或改用不受限制国家的电话号码进行测试。
+
+</Warning>
+
+## 完整演示
+
+<Card
+  horizontal
+  title="演示"
+  icon="play"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/pipecat-cloud"
+>
+  Pipecat Cloud WhatsApp 演示
+</Card>
+
+## 故障排查
+
+常见问题与解决方法：
+
+1. **WhatsApp 令牌过期**
+
+   ```bash
+   Error validating access token
+   ```
+
+   - 在 **WhatsApp → API Setup** 下生成新的访问令牌，然后更新 `WHATSAPP_TOKEN` 并重新部署智能体。
+
+2. **Webhook 验证失败**
+   - 确保 Meta Developer Console 中的验证令牌与环境变量一致。
+   - 如果使用 Pipecat Cloud，必须是你的公开 API 密钥。
+   - 确认 webhook URL 可从公网访问。
+
+3. **机器人不接听电话**
+   - 检查你的电话号码是否已开通通话功能。
+   - 检查环境变量是否设置正确。
+   - 确保 Pipecat 正在运行且可访问。
+
+4. **电话始终无法接通（错误码 130497——国家限制）**
+
+   由于[近期政策变更](https://developers.facebook.com/community/threads/2215489342276947/)，Meta 的沙盒测试号码位于美国，且被限制联系巴西及其他国家的用户。请使用受支持国家的正式 WhatsApp Business 号码，或改用不受限制国家的电话号码进行测试。
+
+## 注意事项
+
+- 语音通话需要 WhatsApp Business API 权限。
+- 开发模式下测试号码有效期为 90 天。
+- 生产部署需要通过认证的企业凭据。
+
+## 参考资料
+
+- [WhatsApp Cloud API – 入门](https://developers.facebook.com/docs/whatsapp/cloud-api/get-started/)
+- [语音通话 API 文档](https://developers.facebook.com/docs/whatsapp/cloud-api/calling/)
+- [Webhook 配置](https://developers.facebook.com/docs/whatsapp/webhooks/)
+- [SDP 概述与示例](https://developers.facebook.com/docs/whatsapp/cloud-api/calling/reference#sdp-overview-and-sample-sdp-structures)

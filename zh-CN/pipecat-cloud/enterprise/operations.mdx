@@ -1,0 +1,84 @@
+---
+title: "Pipecat Enterprise 运维"
+sidebarTitle: "运维"
+description: "自托管区域上线后的运维：用 helm upgrade 升级区域安装包、证书生命周期与自动续期、高可用副本配置、重建集群、退役区域，以及 Argo CD 与 Flux 等 GitOps 工具的使用要点。"
+---
+
+import { productNameSingular } from "/snippets/self-hosted-vars.mdx";
+
+{productNameSingular}（自托管区域）激活之后，其生命周期的大部分都是自动完成的。本页介绍需要你执行的运维操作，以及那些自行发生的操作。
+
+## 升级区域安装包
+
+升级只涉及版本号。你的 values 文件不包含任何镜像引用，因此新版本会让所有平台组件一起更新：
+
+```bash
+helm upgrade pipecat oci://registry.pipecat.daily.co/pcc/pcc-region \
+  --version <new version> \
+  --namespace pipecat-system \
+  -f values-pce-acme-us-east.yaml \
+  --set global.regionKey=pce-acme-us-east \
+  --wait --timeout 10m
+```
+
+平台自定义资源的 schema 更新作为升级的一部分、在新组件启动之前应用，因此没有单独的步骤。如果你使用 `--reuse-values`，请改用 `--reset-then-reuse-values`：单纯的 `--reuse-values` 会把上一个安装包的默认值沿用下去，并把每个镜像都钉在旧版本上。
+
+升级不会重启运行中的智能体。影响智能体 Pod 构建方式的平台变更（例如[智能体 Pod 设置](/zh-CN/pipecat-cloud/enterprise/configuration)）会在每个智能体下一次部署时生效。
+
+Pipecat Cloud 会记录每个区域运行的安装包版本，并在区域落后于支持范围时提醒你。至少在 Daily 要求时升级；除此之外，没有必须跟进每个版本的要求。
+
+## 证书生命周期
+
+你的区域使用登记（enrollment）时签发的证书向 Pipecat Cloud 认证。共有两级证书，都会自动续期、无需干预：
+
+- **区域的证书颁发机构**有效期约一年，在度过三分之二生命周期后会自动续期。续期由当前证书认证，因此不需要新的登记令牌。其过期时间可见于 `pipecat cloud regions show` 和控制台的区域页面。
+- **region agent 自身的证书**有效期 90 天，会在过期前 15 天于集群内重新签发。agent 无需重启即可换用新证书，已有连接不受影响。
+
+唯一需要你介入的情况：如果区域的证书颁发机构被放任**过期**——例如集群关机数月——它将无法自行续期，区域也会停止连接。恢复方法是重新登记：签发一个新的登记令牌，暂存到集群中，删除 `pipecat-system` 中的 `pipecat-region-ca` Secret，然后用你常用的 values 运行 `helm upgrade`。登记作业会再次运行，区域重新连接。区域记录、你的智能体和你引用的密钥都不会有任何变化。
+
+## 高可用
+
+默认情况下，安装包运行两个 region agent（区域代理）副本和两个会话激活服务副本，各自配有 `PodDisruptionBudget`。每个 region agent 副本都持有自己到 Pipecat Cloud 的连接，控制平面会把请求分摊到各副本上，因此单个副本被驱逐或故障都不会中断部署或会话启动。会话记录在区域内缓冲，待有连接可用时投递，因此完全断连只会延迟它们，而不会丢失。
+
+随着 WebSocket 会话量增长，扩容激活服务（`pipecat-bot-starter.replicaCount`）——每条 WebSocket 会话的每一帧都要经由它转发。
+
+## 重建集群
+
+区域记录保存在 Pipecat Cloud 中，集群销毁也不受影响。重建步骤：
+
+1. 删除旧集群（或卸载 release）。
+2. 在新集群上安装平台前置组件，签发一个**新的**登记令牌并暂存到集群中。
+3. 使用**相同的区域密钥（region key）**和 values 安装安装包。不要重新注册区域——记录没有变化。
+4. 在工作负载命名空间中重建每一个[引用密钥](/zh-CN/pipecat-cloud/enterprise/secrets)；Pipecat Cloud 仍会列出它们，但在其重新存在之前状态为 `pending`。
+5. 重新部署你的智能体，或等待下一次部署——部署会在其服务下一次部署时于新集群中重新创建。
+
+在区域的生命周期内复用同一区域密钥。为重建的集群注册新键会被视为一个额外的区域，占用你组织的区域配额。
+
+## 退役区域
+
+删除区域是一个需要明确意图的操作，只要仍有任何东西依赖它，就会被拒绝：
+
+1. 删除或迁移部署到该区域的每个智能体（`pipecat cloud project delete <name>`），并等所有活跃会话结束。删除智能体时会先将其从区域中移除，待区域确认后才从 Pipecat Cloud 移除，因此如果区域不可达，删除会被拒绝并返回可重试的错误，一切保持不变——恢复区域，或在集群已永久消失时[联系 Daily](/zh-CN/pipecat-cloud/support)。
+2. 删除区域：
+
+   ```bash
+   pipecat cloud regions delete pce-acme-us-east
+   ```
+
+   只要区域仍有已部署的智能体或活跃会话，请求就会被拒绝；响应中会说明是哪一种。在控制台中，使用区域页面上的 **Revoke Region**。
+
+3. 从集群卸载 release（`helm uninstall pipecat -n pipecat-system`）。工作负载命名空间及其中你放入的一切——包括你的 Secret——都会被有意保留。
+
+删除后，区域的连接会在片刻之内被切断，并从区域选择器中消失。之后用同一区域密钥再次注册会恢复该区域及其原有设置（你传入的任何选项会覆盖它们），并再次占用你组织的区域配额。它恢复时处于 `pending` 状态，需要一个新的登记令牌。
+
+## GitOps 管理的集群
+
+该安装包可以在 Argo CD、Flux 及类似工具下使用，需要两处调整：
+
+- 设置 `workloadsNamespace.create: false` 并自行管理工作负载命名空间，包括[环境要求](/zh-CN/pipecat-cloud/enterprise/requirements)中描述的 Pod Security 标签。平台会为它添加一个管理标签；不要在 prune 时移除该标签。
+- 登记令牌只在首次安装时消耗一次。不要把它放进你的仓库：在首次同步之前用 `kubectl`（或你的密钥工具）暂存它，与[安装指南](/zh-CN/pipecat-cloud/enterprise/setup)中的做法完全一致。
+
+- broker 密码请通过 values（`externalBroker.password`）由你的密钥工具提供，而不是通过 Secret 名称：使用 `helm template` 渲染的工具没有集群可读取 Secret，chart 在这种情况下会拒绝渲染。参见 [Broker](/zh-CN/pipecat-cloud/enterprise/configuration)。
+- 激活密钥无需额外处理：默认的安装前作业会在 Argo CD 的 pre-sync 阶段运行并创建它一次。如果你的流水线统一管理所有 Secret，参见[由你提供选项](/zh-CN/pipecat-cloud/enterprise/configuration)。
+
+以相同 values 连续渲染 chart 两次的结果逐字节一致，因此重复同步不会产生任何变更。

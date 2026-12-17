@@ -1,0 +1,190 @@
+---
+title: "Sarvam AI 大语言模型（LLM）"
+sidebarTitle: "Sarvam"
+description: "SarvamLLMService 在 Sarvam AI 的 OpenAI 兼容 API 上生成聊天补全（LLM），支持流式与函数调用。"
+---
+
+## 概述
+
+`SarvamLLMService` 使用 Sarvam 的 OpenAI 兼容 API 提供聊天补全能力。它支持流式
+响应、函数调用，以及 wiki grounding 和可配置推理力度等 Sarvam 专属功能。
+
+<CardGroup cols={2}>
+  <Card
+    title="Sarvam LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.sarvam.llm.html"
+  >
+    Sarvam 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-sarvam.py"
+  >
+    Sarvam 函数调用示例
+  </Card>
+  <Card title="Sarvam 文档" icon="book" href="https://sarvam.ai/">
+    Sarvam 官方文档
+  </Card>
+  <Card title="Sarvam 平台" icon="globe" href="https://dashboard.sarvam.ai/">
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Sarvam LLM 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[sarvam]"
+```
+
+## 前置条件
+
+### Sarvam 账号设置
+
+使用 Sarvam LLM 服务之前，需要：
+
+1. **Sarvam 账号**：在 [Sarvam](https://sarvam.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型**：服务支持 `deepseekv4.1-flash`、`deepseekv4.1-flash-1017`、`deepseekv4.1-flash-1017-interactive`、`gemma4`、`glm5.3`、`glm5.3-flash`、`qwen38-27b`、`sarvam-105b` 和 `sarvam-105b-conversations` 模型
+
+### 必需的环境变量
+
+- `SARVAM_API_KEY`：用于身份验证的 Sarvam API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  Sarvam API 密钥，同时用于 OpenAI 认证与 Sarvam 订阅头。为空时抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str | None" default="None">
+  Sarvam OpenAI 兼容 base URL。为 `None` 时在构造时按模型解析：
+  `sarvam-105b-conversations` 用 `/v1`，其他模型用 `/v2`。运行时更改 `model` 不
+  会改变端点。使用其他端点时覆盖。
+</ParamField>
+
+<ParamField path="settings" type="SarvamLLMService.Settings" default="None">
+  运行时可配置的模型设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="default_headers" type="Mapping[str, str]" default="None">
+  随每个请求发送的附加 HTTP 头。
+</ParamField>
+
+### Settings
+
+通过 `SarvamLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                            | 类型                                              | 默认值          | 说明                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                         | `str`                                             | `"sarvam-105b"` | Sarvam 模型标识符。支持的模型：`deepseekv4.1-flash`、`deepseekv4.1-flash-1017`、`deepseekv4.1-flash-1017-interactive`、`gemma4`、`glm5.3`、`glm5.3-flash`、`qwen38-27b`、`sarvam-105b`、`sarvam-105b-conversations`。构造时遇到其他模型抛出 `ValueError`。 |
+| `system_instruction`            | `str`                                             | `None`          | 模型的系统指令/提示词。                                                                                                                                                                                                                                    |
+| `wiki_grounding`                | `bool`                                            | `None`          | 启用或禁用 wiki grounding 功能。Sarvam 专属参数。`None` 表示请求中省略。                                                                                                                                                                                   |
+| `reasoning_effort`              | `Literal["none", "low", "medium", "high", "max"]` | `None`          | 设置推理力度。Sarvam 专属参数。`None` 表示请求中省略。`"none"` 会关闭 `sarvam-105b`、`gemma4`、`deepseekv4.1-flash` 系列和 `qwen38-27b` 的推理；`glm5.3` 与 `glm5.3-flash` 总是推理，只接受 `"low"`、`"high"` 和 `"max"`。参见[推理默认值](#推理默认值)。  |
+| `use_provider_thinking_default` | `bool`                                            | `False`         | 为 `True` 时不发送默认 `reasoning_effort`，每个模型都按 Sarvam 的默认值运行。_（继承自基础设置。）_                                                                                                                                                        |
+| `temperature`                   | `float`                                           | `NOT_GIVEN`     | 采样温度（0.0 到 2.0）。值越低越聚焦，越高越有创造性。                                                                                                                                                                                                     |
+| `max_tokens`                    | `int`                                             | `NOT_GIVEN`     | 生成的最大 Token 数。                                                                                                                                                                                                                                      |
+| `max_completion_tokens`         | `int`                                             | `NOT_GIVEN`     | 以 `max_tokens` 发送给 API。显式 `max_tokens` 优先。                                                                                                                                                                                                       |
+| `top_p`                         | `float`                                           | `NOT_GIVEN`     | Top-p（nucleus）采样（0.0 到 1.0），控制输出的多样性。                                                                                                                                                                                                     |
+| `frequency_penalty`             | `float`                                           | `NOT_GIVEN`     | 对高频 Token 的惩罚（-2.0 到 2.0）。正值抑制重复。                                                                                                                                                                                                         |
+| `presence_penalty`              | `float`                                           | `NOT_GIVEN`     | 对新话题的惩罚（-2.0 到 2.0）。正值鼓励模型谈论新话题。                                                                                                                                                                                                    |
+| `seed`                          | `int`                                             | `NOT_GIVEN`     | 用于确定性输出的随机种子。                                                                                                                                                                                                                                 |
+| `top_k`                         | `int`                                             | `None`          | 本服务不发送该参数，因此无效。                                                                                                                                                                                                                             |
+
+### 推理默认值
+
+未设置 `reasoning_effort` 时，`gemma4`、`qwen38-27b`、`deepseekv4.1-flash`、
+`deepseekv4.1-flash-1017` 和 `deepseekv4.1-flash-1017-interactive` 会发送
+`"none"`，`glm5.3` 和 `glm5.3-flash` 会发送 `"low"`——这是 Sarvam `/v2` API 对各
+模型接受的最低设置。默认模型 `sarvam-105b` 保持 Sarvam 的默认值并会推理；设
+`reasoning_effort="none"` 可加快回复，但会影响印地语和印英混合语的函数调用。
+`base_url` 以 `/v1` 结尾时（只接受 `"low"`、`"medium"`、`"high"`），或
+`use_provider_thinking_default` 为 `True` 时不发送默认值。
+
+<Note>
+  `NOT_GIVEN` 值会完全从 API 请求中省略，由 Sarvam API 使用自己的默认值。这与
+  `None` 不同——`None` 会被显式发送。
+</Note>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.sarvam.llm import SarvamLLMService
+
+llm = SarvamLLMService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+import os
+from pipecat.services.sarvam.llm import SarvamLLMService
+
+llm = SarvamLLMService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamLLMService.Settings(
+        model="sarvam-105b",
+        temperature=0.7,
+        max_tokens=1000,
+        wiki_grounding=True,
+        reasoning_effort="high",
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `LLMUpdateSettingsFrame` 修改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.sarvam.llm import SarvamLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=SarvamLLMSettings(
+            temperature=0.3,
+            reasoning_effort="medium",
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **OpenAI 兼容性**：Sarvam 的 API 与 OpenAI 兼容，可以使用熟悉的模式与参数。
+- **模型专属能力**：使用了模型不具备的能力的请求不会被发送；服务改为推送
+  `ErrorFrame`。
+  - **视觉**：`gemma4` 和 `qwen38-27b` 支持通过内联 data-URI 图像输入图像。
+  - **推理**：除 `sarvam-105b-conversations` 外的所有模型都支持 `reasoning_effort` 参数。
+  - **Wiki Grounding**：`gemma4` 和 `sarvam-105b` 支持 `wiki_grounding` 参数。
+- **函数调用**：支持 OpenAI 风格的工具/函数调用格式。带 `tool_choice` 但 `tools`
+  列表为空的请求不会被发送；服务改为推送 `ErrorFrame`。
+- **不支持的参数**：Sarvam 的 API 不支持部分 OpenAI 参数，会自动从请求中移除：
+  `stream_options` 和 `service_tier`。
+
+## Event Handlers
+
+`SarvamLLMService` 支持以下事件处理器，继承自 [LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用                 |
+| `on_function_calls_started`   | 收到函数调用且即将开始执行时调用       |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用 |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

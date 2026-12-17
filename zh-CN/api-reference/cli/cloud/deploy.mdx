@@ -1,0 +1,650 @@
+---
+title: "pipecat cloud deploy（部署）"
+sidebarTitle: "deploy"
+description: "pipecat cloud deploy 创建或更新 Pipecat Cloud 智能体部署，根据选项构建部署清单，并监控部署状态直到智能体就绪。"
+---
+
+import {
+  cliMinVersion,
+  SelfHostedCliNote,
+} from "/snippets/self-hosted-vars.mdx";
+
+`deploy` 命令创建新的智能体部署或更新现有部署。它会用提供的参数构建一份部署清单，并监控部署状态，直到智能体就绪。
+
+未指定镜像时，CLI 会提议用 [Pipecat Cloud Build](/zh-CN/pipecat-cloud/guides/cloud-builds) 构建你的智能体。这样无需自己管理容器仓库即可完成构建与部署。构建上下文目录中必须有 `Dockerfile`。
+
+如果智能体名已存在，会提示你确认更新。使用 `--force` 跳过该提示，并即使配置没有变化也强制创建一次新部署（替换所有正在运行的 pod）。
+
+该命令会等待当前部署/修订版本进入就绪状态后才返回。如果部署失败，命令会以一个[错误](/zh-CN/pipecat-cloud/fundamentals/error-codes)退出，其中包含更多信息。
+
+智能体就绪后，命令会打印它在控制台中 Sandbox 的链接，你可以在浏览器里与智能体对话。如果你的组织没有 Sandbox 所需的公共 API 密钥，命令还会打印 [`organizations keys create`](/zh-CN/api-reference/cli/cloud/organizations#keys-create) 命令。使用 `--output json` 时，结果以 `sandboxUrl` 携带该链接；部署尚未就绪时为 `null`。
+
+## Usage
+
+```shell
+pipecat cloud deploy [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string">
+  智能体部署的唯一字符串标识。不能包含空格。默认取 `pcc-deploy.toml` 中的
+  `agent_name`；两者都未设置时，deploy 以退出码 1 结束。
+</ParamField>
+
+<ParamField path="image" type="string">
+  要部署的 Docker 镜像 URL。必须是有效的 Docker 镜像 URL，例如
+  `docker.io/my-repo/my-image:latest`。使用[云端构建](/zh-CN/pipecat-cloud/guides/cloud-builds)或
+  `--build-id` 时不需要。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--config-file" type="string">
+  备用部署配置文件的路径。默认为当前目录下的 `pcc-deploy.toml`。也可以通过
+  `PIPECAT_DEPLOY_CONFIG_PATH` 环境变量设置，flag 优先。
+</ParamField>
+
+<ParamField path="--credentials / -c" type="string">
+  用于访问私有仓库的镜像拉取密钥名称。该密钥必须已用 `pipecat cloud secrets
+  image-pull-secret` 命令创建，且部署时必须处于
+  [`ready`](/zh-CN/pipecat-cloud/fundamentals/secrets) 状态。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  部署智能体到哪个组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--secrets / -s" type="string">
+  部署使用的密钥集名称。密钥集必须存在于指定组织中，且必须处于
+  [`ready`](/zh-CN/pipecat-cloud/fundamentals/secrets) 状态——绑定 `pending` 或
+  `failed` 集合的部署会被拒绝。
+</ParamField>
+
+<ParamField path="--min-agents / -min" type="number" default="0">
+  始终保持热实例的最小智能体实例数。默认 0，即不使用时智能体缩容到零。设为 1
+  或更高可避免冷启动。
+</ParamField>
+
+<ParamField path="--max-agents / -max" type="number">
+  允许的最大智能体实例数，至少为
+  1。省略时不发送该值：已有智能体保持当前上限，新智能体取 10。上限为
+  50，自托管区域除外（无上限）；如需更多智能体，请通过 help@daily.co 或
+  [Discord](https://discord.gg/dailyco) 联系我们。
+</ParamField>
+
+<ParamField path="--krisp-viva-audio-filter" type="string">
+  用指定的音频滤波模型启用 Krisp VIVA 降噪。有效值：
+
+- `tel`：电话模型（最高 16kHz）
+- `pro`：WebRTC 模型（最高 32kHz）
+
+除该 flag 外，还需要为你的传输启用 `KrispVivaFilter()`。详见
+[Krisp VIVA](/zh-CN/api-reference/server/services/audio-filters/krisp-viva-filter) 文档。
+
+</ParamField>
+
+<ParamField path="--max-session-duration" type="number" default="7200">
+  会话最大时长（秒）。会话达到该上限时即被停止：机器人被取消，没有机会先道别。有效范围
+  `60` 到 `14400`（4 小时）。未设置时默认 `7200`（2 小时）。
+
+详见[会话时长限制](/zh-CN/pipecat-cloud/fundamentals/active-sessions)。
+
+</ParamField>
+
+<ParamField path="--profile / -p" type="string">
+  用于资源分配的算力规格：平台算力规格（`agent-1x`、`agent-2x`、`agent-3x`），或在自托管区域中你的组织用 [`agent profiles
+  create`](/zh-CN/api-reference/cli/cloud/project#profiles-create) 定义的规格。省略时 CLI
+  不发送算力规格，新智能体取平台默认值 `agent-1x`。
+
+详见[算力规格](/zh-CN/pipecat-cloud/fundamentals/deploy)。
+
+</ParamField>
+
+<ParamField path="--resources" type="string">
+  为[自托管区域](/zh-CN/pipecat-cloud/enterprise/sizing)中的智能体显式指定规格，格式为
+  `cpu=<quantity>,memory=<quantity>`（如 `cpu=2,memory=4Gi`）。与
+  `--profile` 互斥：传入其一会从 `pcc-deploy.toml` 中清除另一个。需要
+  `pipecatcloud` {cliMinVersion} 或更高版本。
+</ParamField>
+
+<ParamField path="--architecture" type="string">
+  智能体镜像所需的 CPU 架构：`amd64` 或 `arm64`。省略时使用区域默认值。当通过
+  flag 或 `pcc-deploy.toml`
+  设置了区域时，会在上传任何内容之前对照该区域支持的架构（见 [`regions
+  list`](/zh-CN/api-reference/cli/cloud/regions#list)）校验这一选择。必须与镜像的构建方式一致。需要
+  `pipecatcloud` {cliMinVersion} 或更高版本。
+</ParamField>
+
+<ParamField path="--region / -r" type="string">
+  部署智能体的区域。未指定时使用组织的默认区域（通常为
+  `us-west`）。为获得最佳延迟，请选择靠近用户的区域。必须是在用组织的区域之一。
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  即使配置没有变化也强制创建一次新部署，替换所有正在运行的 pod。适用于使用
+  `latest` 这类可变 tag 时拉取更新后的镜像，或刷新已修改的密钥值。
+</ParamField>
+
+<ParamField path="--yes / -y" type="boolean" default="false">
+  跳过所有确认提示，包括云端构建提示。适用于 CI/CD
+  管道。不带镜像使用时，自动触发一次云端构建。
+</ParamField>
+
+<ParamField path="--build-id / -b" type="string">
+  用已有的云端构建 ID 部署，而不是构建新镜像。优先于 `image`。可以用 `pipecat
+  cloud build list` 找到构建 ID。
+</ParamField>
+
+<ParamField path="--no-credentials / -nc" type="boolean" default="false">
+  不带镜像拉取密钥部署。不带 `--yes` 或 `--force` 时，既未指定 `--credentials`
+  也未在配置文件中指定 `image_credentials`
+  的镜像部署会被拒绝，因为私有镜像会拉取失败。镜像为公共镜像时传该选项。
+</ParamField>
+
+<ParamField path="--build-dir / -d" type="string">
+  云端构建的构建上下文目录。默认为当前目录。
+</ParamField>
+
+<ParamField path="--dockerfile" type="string">
+  云端构建的 Dockerfile 路径。默认为构建上下文目录中的 `Dockerfile`。
+</ParamField>
+
+### GitHub 源
+
+创建一个从 GitHub 仓库而非镜像构建的智能体。组织必须先[连接到 GitHub](/zh-CN/api-reference/cli/cloud/github#connect)。
+
+<ParamField path="--repo" type="string">
+  仓库，格式为 `owner/repo`。完全跳过镜像的构建与推送——由 Pipecat Cloud
+  从仓库构建。
+</ParamField>
+
+<ParamField path="--branch" type="string">
+  用于构建和部署的分支。
+</ParamField>
+
+<ParamField path="--dockerfile-path" type="string" default="Dockerfile">
+  Dockerfile 在仓库中的路径。与 `--dockerfile`
+  不同，后者用于本地上下文的云端构建。
+</ParamField>
+
+<ParamField path="--subdirectory" type="string">
+  仓库中的构建上下文子目录。
+</ParamField>
+
+<Warning>
+  `--repo` 只在**创建**智能体时生效。如果智能体已存在，deploy 会以退出码 1
+  结束，并指向 [`agent
+  link`](/zh-CN/api-reference/cli/cloud/project#link)——它用于重新指向已有智能体。
+</Warning>
+
+GitHub 源不能与 `image`、`--build-id` 或 `--resources` / `[resources]`
+组合使用：一次部署要么从仓库构建，要么从镜像构建，不能两者兼有，GitHub
+源的智能体用 `--profile` 定规格。首次部署会跟进其构建过程，因此命令会报告构建是否成功，而不是入队即返回。
+
+## 示例
+
+**部署一个新智能体：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds
+```
+
+**用新镜像更新已有智能体：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.2 --credentials dockerhub-creds
+```
+
+**使用指定密钥集部署：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --secrets my-secret-set
+```
+
+**不带镜像拉取密钥部署公共镜像：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --no-credentials
+```
+
+**保持一个实例始终热实例以避免冷启动：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --min-agents 1
+```
+
+**限制最大智能体实例数：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --max-agents 5
+```
+
+**部署到指定区域：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --region eu-central
+```
+
+**启用 Krisp VIVA 降噪部署：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --krisp-viva-audio-filter tel
+```
+
+**限制会话时长（适合作为短交互智能体的安全兜底）：**
+
+```shell
+pipecat cloud deploy my-first-agent your-docker-repository/my-first-agent:0.1 --credentials dockerhub-creds --max-session-duration 300
+```
+
+**使用云端构建部署（交互式）：**
+
+```shell
+pipecat cloud deploy
+```
+
+**在 CI/CD 中使用云端构建部署（无提示）：**
+
+```shell
+pipecat cloud deploy --yes
+```
+
+**使用已有构建部署：**
+
+```shell
+pipecat cloud deploy --build-id abc12345-6789-0abc-def0-123456789abc
+```
+
+**创建一个从 GitHub 仓库构建的智能体：**
+
+```shell
+pipecat cloud deploy my-agent --repo my-org/my-bot --branch main
+```
+
+**使用备用配置文件部署：**
+
+```shell
+pipecat cloud deploy --config-file pcc-deploy.staging.toml
+```
+
+## 配置文件（pcc-deploy.toml）
+
+`deploy` 命令支持用配置文件实现可复现的部署。在项目根目录创建 `pcc-deploy.toml`，即可定义可跨团队共享、可纳入版本控制的部署设置。
+
+### 文件位置
+
+把 `pcc-deploy.toml` 放在你运行 `pipecat cloud deploy` 命令的同一目录下，CLI 会自动检测并使用它。
+
+要使用备用配置文件（例如针对不同环境），传 `--config-file`：
+
+```shell
+pipecat cloud deploy --config-file pcc-deploy.staging.toml
+```
+
+也可以设置 `PIPECAT_DEPLOY_CONFIG_PATH` 环境变量，`--config-file` flag 优先。
+
+### 优先级
+
+各值按以下优先级应用：
+
+1. CLI 参数（最高优先级）
+2. `pcc-deploy.toml` 中的值
+3. 默认值（最低优先级）
+
+这样你可以在配置文件中定义默认值，需要时仍可通过 CLI flag 覆盖特定值。
+
+### 配置项
+
+#### 必填字段
+
+<ParamField path="agent_name" type="string" required>
+要部署的智能体名称。必须以小写字母或数字开头，可包含连字符，并以小写字母或数字结尾。最长 54 个字符。
+
+```toml
+agent_name = "my-voice-agent"
+```
+
+</ParamField>
+
+<ParamField path="image" type="string">
+带 tag 的 Docker 镜像 URL。不使用云端构建或 `build_id` 时必填。
+
+```toml
+image = "your-dockername/my-agent:0.1"
+```
+
+</ParamField>
+
+<Note>
+  必须指定 `image` 或 `build_id` 之一，或两者都省略以在部署时触发一次云端构建。
+</Note>
+
+#### 可选字段
+
+<ParamField path="build_id" type="string">
+要部署的已有云端构建 ID。不能与 `image` 同时使用。
+
+```toml
+build_id = "abc12345-6789-0abc-def0-123456789abc"
+```
+
+</ParamField>
+
+<ParamField path="region" type="string">
+部署智能体的区域。未指定时使用组织的默认区域（通常为 `us-west`）。
+
+```toml
+region = "us-east"
+```
+
+</ParamField>
+
+<ParamField path="secret_set" type="string">
+用于环境变量的密钥集名称。密钥集必须与智能体位于同一区域，且必须处于
+[`ready`](/zh-CN/pipecat-cloud/fundamentals/secrets) 状态——绑定 `pending` 或
+`failed` 集合的部署会被拒绝。
+
+```toml
+secret_set = "my-agent-secrets"
+```
+
+</ParamField>
+
+<ParamField path="image_credentials" type="string">
+私有仓库的镜像拉取密钥名称。镜像拉取密钥必须与智能体位于同一区域，且必须处于 [`ready`](/zh-CN/pipecat-cloud/fundamentals/secrets) 状态。
+
+```toml
+image_credentials = "dockerhub-credentials"
+```
+
+</ParamField>
+
+<ParamField path="agent_profile" type="string">
+用于资源分配的算力规格。取值与 `--profile` 相同。
+
+```toml
+agent_profile = "agent-2x"
+```
+
+</ParamField>
+
+<ParamField path="architecture" type="string">
+智能体镜像所需的 CPU 架构：`amd64` 或 `arm64`。省略时使用区域默认值。参见 [Pipecat Enterprise Agent Sizing](/zh-CN/pipecat-cloud/enterprise/sizing)。
+
+```toml
+architecture = "arm64"
+```
+
+</ParamField>
+
+<ParamField path="[resources]" type="table">
+为[自托管区域](/zh-CN/pipecat-cloud/enterprise/sizing)中的智能体显式指定规格，使用 Kubernetes 数量单位。与
+`agent_profile` 互斥。
+
+```toml
+[resources]
+cpu = "1"
+memory = "2Gi"
+```
+
+</ParamField>
+
+<ParamField path="max_session_duration" type="number" default="7200">
+会话最大时长（秒）。会话达到该上限时即被停止：机器人被取消，没有机会先道别。有效范围
+`60` 到 `14400`（4 小时）。详见
+[会话时长限制](/zh-CN/pipecat-cloud/fundamentals/active-sessions)。
+
+```toml
+max_session_duration = 300
+```
+
+</ParamField>
+
+<ParamField path="websocket_auth" type="string" default="none">
+智能体 WebSocket 端点上要求的身份验证。`none` 表示不验证，`token`
+表示要求来自 `/start` 的 HMAC 会话令牌。参见
+[WebSocket 身份验证](/zh-CN/pipecat-cloud/guides/websocket-authentication)。
+省略时，对已有智能体的部署会把它重置为 `none`，CLI 会在你确认前给出警告。
+
+```toml
+websocket_auth = "token"
+```
+
+</ParamField>
+
+<ParamField path="whatsapp_auth" type="string" default="none">
+智能体 WhatsApp webhook 上要求的身份验证。`none` 表示不验证，`token`
+表示要求你的组织的公共 API 密钥。省略时，对已有智能体的部署会把它重置为
+`none`，CLI 会在你确认前给出警告。使用 `token`
+时，若部署后 API 未确认该设置，CLI 会再发出警告。
+
+```toml
+whatsapp_auth = "token"
+```
+
+</ParamField>
+
+#### 扩缩容配置
+
+在 `[scaling]` 一节中定义自动扩缩容行为：
+
+<ParamField path="scaling.min_agents" type="number" default="0">
+保持热实例的最小智能体实例数。设为 0 允许缩容到零，但可能带来冷启动。
+
+```toml
+[scaling]
+min_agents = 1
+```
+
+</ParamField>
+
+<ParamField path="scaling.max_agents" type="number">
+允许的最大智能体实例数，至少为 1。省略时已有智能体保持当前上限。
+
+```toml
+[scaling]
+max_agents = 20
+```
+
+</ParamField>
+
+#### Krisp VIVA 配置
+
+在 `[krisp_viva]` 一节中配置 Krisp VIVA 降噪：
+
+<ParamField path="krisp_viva.audio_filter" type="string">
+Krisp VIVA 音频滤波模型。有效值：`tel`（电话，最高 16kHz）或
+`pro`（WebRTC，最高 32kHz）。省略或设为 `null` 表示禁用。
+
+```toml
+[krisp_viva]
+audio_filter = "tel"
+```
+
+</ParamField>
+
+#### 云端构建配置
+
+在 `[build]` 一节中配置云端构建行为：
+
+<ParamField path="build.context_dir" type="string" default=".">
+用作构建上下文的目录。默认为当前目录。
+
+```toml
+[build]
+context_dir = "."
+```
+
+</ParamField>
+
+<ParamField path="build.dockerfile" type="string" default="Dockerfile">
+Dockerfile 在构建上下文中的路径。
+
+```toml
+[build]
+dockerfile = "Dockerfile"
+```
+
+</ParamField>
+
+<ParamField path="build.exclude.patterns" type="string[]">
+要从构建上下文中额外排除的文件模式。`.git`、`.env`、`__pycache__`、`.venv`
+等常见模式会自动排除。
+
+```toml
+[build.exclude]
+patterns = ["*.md", "tests/", "docs/"]
+```
+
+</ParamField>
+
+#### GitHub 源配置
+
+在 `[git]` 一节中从仓库而非镜像构建。命令行 flag 优先于这些值。
+
+<ParamField path="git.repo" type="string">
+仓库，格式为 `owner/repo`。
+
+```toml
+[git]
+repo = "my-org/my-bot"
+```
+
+</ParamField>
+
+<ParamField path="git.branch" type="string">
+用于构建和部署的分支。
+
+```toml
+[git]
+branch = "main"
+```
+
+</ParamField>
+
+<ParamField path="git.dockerfile_path" type="string" default="Dockerfile">
+Dockerfile 在仓库中的路径。
+
+```toml
+[git]
+dockerfile_path = "docker/Dockerfile"
+```
+
+</ParamField>
+
+<ParamField path="git.subdirectory" type="string">
+仓库中的构建上下文子目录。
+
+```toml
+[git]
+subdirectory = "bot"
+```
+
+</ParamField>
+
+<Note>
+  与 `--repo` 一样，`[git]` 一节只在智能体创建时生效。智能体存在后，带 `[git]`
+  一节运行 `pipecat cloud deploy` 会以退出码 1
+  结束，因此首次部署后请删掉该节，后续提交改用 [`agent deploy
+  --github`](/zh-CN/api-reference/cli/cloud/project#deploy) 发布。
+</Note>
+
+### 完整示例
+
+<Tabs>
+  <Tab title="使用云端构建">
+    ```toml
+    # Basic agent configuration
+    agent_name = "my-voice-agent"
+    region = "us-west"
+
+    # Secrets
+    secret_set = "my-agent-secrets"
+
+    # Resource allocation
+    agent_profile = "agent-1x"
+
+    # Auto-scaling configuration
+    [scaling]
+    min_agents = 1
+    max_agents = 20
+
+    # Cloud build configuration (optional, shown with defaults)
+    [build]
+    context_dir = "."
+    dockerfile = "Dockerfile"
+
+    [build.exclude]
+    patterns = ["*.md", "tests/"]
+    ```
+
+  </Tab>
+  <Tab title="使用自定义镜像">
+    ```toml
+    # Basic agent configuration
+    agent_name = "my-voice-agent"
+    image = "your-dockername/my-voice-agent:0.1"
+    region = "us-west"
+
+    # Secrets and credentials
+    secret_set = "my-agent-secrets"
+    image_credentials = "dockerhub-credentials"
+
+    # Resource allocation
+    agent_profile = "agent-1x"
+
+    # Auto-scaling configuration
+    [scaling]
+    min_agents = 1
+    max_agents = 20
+
+    # Krisp VIVA noise cancellation
+    [krisp_viva]
+    audio_filter = "tel"
+    ```
+
+  </Tab>
+  <Tab title="自托管区域">
+    ```toml
+    # Basic agent configuration
+    agent_name = "my-voice-agent"
+    image = "your-dockername/my-voice-agent:0.1"
+    region = "pce-acme-us-east"
+    architecture = "arm64"
+
+    # Referenced secrets (Kubernetes Secrets in your cluster)
+    secret_set = "my-agent-secrets"
+    image_credentials = "my-registry-creds"
+
+    # Explicit sizing instead of an agent profile
+    [resources]
+    cpu = "1"
+    memory = "2Gi"
+
+    # Auto-scaling configuration
+    [scaling]
+    min_agents = 1
+    max_agents = 50
+    ```
+
+  </Tab>
+</Tabs>
+
+### 使用配置文件
+
+有了 `pcc-deploy.toml` 之后，直接运行：
+
+```shell
+pipecat cloud deploy
+```
+
+CLI 会自动加载你的配置。仍可以用 CLI flag 覆盖任意值：
+
+```shell
+# Use config file but override the region
+pipecat cloud deploy --region eu-central
+
+# Use config file but force update without confirmation
+pipecat cloud deploy --force
+```

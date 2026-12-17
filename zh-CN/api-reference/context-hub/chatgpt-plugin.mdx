@@ -1,0 +1,80 @@
+---
+title: "Context Hub ChatGPT 插件"
+sidebarTitle: "ChatGPT Plugin"
+description: "仅技能型 ChatGPT 插件：搭建 Pipecat Context Hub 并运行 Setup、Explore、Build、Deploy 工作流，服务 Pipecat 智能体开发。"
+---
+
+[Pipecat Context Hub
+插件](https://github.com/pipecat-ai/pipecat-context-hub/tree/main/plugins/pipecat-context-hub)
+是一个仅技能型（skills-only）ChatGPT 插件，用于探索、构建和部署语音与多模态
+Pipecat 智能体。它提供 Setup、Explore、Build 和 Deploy
+工作流，并以本地 [Context Hub](/zh-CN/api-reference/context-hub/overview) CLI
+查询作为依据。
+
+## 安装插件
+
+[在 ChatGPT 中安装 Pipecat Context
+Hub](https://chatgpt.com/plugins/plugins_6ac6b44c8d1881919f9dc3ffefbc6007)。
+
+该插件是 Pipecat CLI 的封装，可以从 ChatGPT 桌面应用调用。安装插件会添加其技能与品牌资源。当被要求上手时，Setup
+可以在所选执行环境中安装或复用 Pipecat CLI、Context Hub 运行时、Cloud 扩展与本地索引。它也可以启动 Pipecat Cloud
+账号与登录设置；变更由你确认，浏览器身份验证由你自行完成。它不会安装凭据，也不会预配 Cloud
+基础设施。部分现有的 Pipecat CLI 发行版已捆绑 Context Hub；否则 Setup
+会随 CLI 一起安装它。Build 和 Deploy 仍需要本地命令执行，Cloud
+工作流还需要一个已通过身份验证的 Pipecat Cloud 环境。插件使用 Context Hub
+CLI 查询，不需要 MCP。
+
+激活插件后，对话可能会让你**"设置 Pipecat Context
+Hub"**。插件会检查本地 CLI 与索引，然后用有据可查的 Context Hub 查询执行
+Explore、Build 和 Deploy。
+
+其他编码客户端请[直接搭建 Context
+Hub](/zh-CN/api-reference/context-hub/overview)。该搭建流程不会安装或配置
+ChatGPT 插件。
+
+打包与发布细节见插件的
+[README](https://github.com/pipecat-ai/pipecat-context-hub/blob/main/plugins/pipecat-context-hub/README.md)
+与[更新日志](https://github.com/pipecat-ai/pipecat-context-hub/blob/main/plugins/pipecat-context-hub/CHANGELOG.md)。
+
+## 内联推荐
+
+三种载体都可以显式安装，但只有 ChatGPT
+插件能由 ChatGPT 或 Codex 在桌面应用中内联推荐。当用户正在讨论如何构建智能体时，插件可能被推荐；CLI 与 MCP
+不是内联推荐载体。
+
+| 载体                                             | 显式安装                                                                                                      | ChatGPT/Codex 桌面应用中的内联推荐 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| [CLI](/zh-CN/api-reference/context-hub/overview) | 手动安装 `pipecat-ai[cli]`                                                                                    | 否                                 |
+| [MCP](/zh-CN/api-reference/context-hub/overview) | 运行 `pipecat context-hub install` 或手动注册服务器                                                           | 否                                 |
+| ChatGPT 插件                                     | [在 ChatGPT 中安装 Pipecat Context Hub](https://chatgpt.com/plugins/plugins_6ac6b44c8d1881919f9dc3ffefbc6007) | 是，由宿主控制                     |
+
+<Note>
+  插件的内联呈现、激活与确认行为仍由宿主和用户控制。通过上方链接显式安装与内联推荐是两回事，并非每次对话都会触发推荐。插件无法更改
+  ChatGPT 的确认设置。
+</Note>
+
+## 插件的工作方式
+
+插件的常规工作流是：
+
+1. **Setup** 检查宿主能否运行所需命令、Context Hub 是否已安装、以及是否存在可用的本地索引。
+2. **Explore** 在给出 Pipecat 专属建议之前，先检索相关文档、示例与 API 细节。
+3. **Build** 发现已安装的 Pipecat CLI，校验所请求的脚手架选项，并在明确的构建请求之后创建或改造应用。
+4. **Deploy** 检查应用与 Cloud 目标，准备确切的部署与密钥变更提案，并在实际执行部署或密钥变更前等待批准。
+
+智能体在给出框架专属的 API 结论之前，应先检索相关源码。检索是实现层面的依据，不能替代运行测试或校验服务商凭据。
+
+插件会复用健康的安装与索引。它不会悄悄刷新索引、替换已安装的 CLI、上传凭据或部署应用。
+
+例如，一个"构建带 TTS 和 STT 的 Daily 机器人"的请求，应引导智能体在使用
+[Context Hub 工具](/zh-CN/api-reference/context-hub/overview)写代码之前，先找到相关概念、示例、API
+面与生命周期状态：
+
+```text
+search_docs("Daily + TTS + STT")
+search_examples("Daily TTS STT", domain="backend")
+search_api("DailyTransport")
+check_deprecation("PipelineTask")
+```
+
+插件基于标准的 Context Hub 索引工作，因此[自定义源](/zh-CN/api-reference/context-hub/overview)与[索引新鲜度检查](/zh-CN/api-reference/context-hub/overview)对它同样适用。

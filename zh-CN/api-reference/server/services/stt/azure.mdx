@@ -1,0 +1,162 @@
+---
+title: "Azure 语音识别（STT）"
+sidebarTitle: "Azure"
+description: "AzureSTTService 基于 Azure Cognitive Services Speech SDK 运行连续实时语音识别（STT），支持自定义端点与广泛的语言支持。"
+---
+
+## 概述
+
+`AzureSTTService` 使用 Azure 的 Cognitive Services Speech SDK 提供实时语音识别，支持连续识别、广泛的语言支持以及可配置的音频处理，面向企业应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Azure STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.azure.stt.html"
+  >
+    Azure Speech 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-azure.py"
+  >
+    Azure 服务集成的完整示例
+  </Card>
+  <Card
+    title="Azure Speech 文档"
+    icon="book"
+    href="https://docs.microsoft.com/en-us/azure/cognitive-services/speech-service/speech-to-text"
+  >
+    Azure Speech Service 官方文档与功能说明
+  </Card>
+  <Card title="Azure 门户" icon="microphone" href="https://portal.azure.com/">
+    创建 Speech Services 资源并获取 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Azure Speech 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[azure]"
+```
+
+## 前置条件
+
+### Azure 账号设置
+
+使用 Azure STT 服务之前，需要：
+
+1. **Azure 账号**：在 [Azure 门户](https://portal.azure.com/) 注册
+2. **Speech Services 资源**：在 Azure 中创建 Speech Services 资源
+3. **API 凭证**：从资源获取 API 密钥与区域
+
+### 必需的环境变量
+
+- `AZURE_SPEECH_API_KEY`：你的 Azure Speech API 密钥
+- `AZURE_SPEECH_REGION`：你的 Azure Speech 区域（使用 `private_endpoint` 时可不填）
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  Azure Cognitive Services 订阅密钥。
+</ParamField>
+
+<ParamField path="region" type="str" default="None">
+  Speech 服务所在的 Azure 区域（如 `"eastus"`、`"westus2"`）。提供
+  `private_endpoint` 时可不填。
+</ParamField>
+
+<ParamField path="language" type="Language" default="Language.EN_US" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="private_endpoint" type="str" default="None">
+  防火墙后 STT 使用的专用端点，使其可在私有网络中使用。提供后 `region`
+  变为可选（两者同时指定时专用端点优先）。设置细节参见 [Azure Speech
+  专用链接文档](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-private-link?tabs=portal)。
+</ParamField>
+
+<ParamField path="endpoint_id" type="str" default="None">
+  自定义模型端点 ID。用于部署在 Azure 中的自定义语音模型。
+</ParamField>
+
+<ParamField path="settings" type="AzureSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="AZURE_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `AzureSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新；更改 `language`、`profanity`、`segmentation_silence_timeout_ms` 或 `post_processing_option` 会重启识别。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                              | 类型                             | 默认值           | 说明                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------------- | -------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                           | `str`                            | `None`           | 本服务不发送该参数；仅作为指标与追踪中的模型名上报。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                                                                      |
+| `language`                        | `Language \| str`                | `Language.EN_US` | 语音识别语言。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                                                                                                            |
+| `profanity`                       | `"raw" \| "masked" \| "removed"` | `None`           | Azure 如何处理转写中的脏话。`"raw"` 按识别原样返回文本、不做遮蔽，`"masked"` 把脏话替换为 `****`（Azure 默认），`"removed"` 直接丢弃脏话词。默认 `None` 保持 Azure SDK 默认（`"masked"`）。在 Azure 的脏话过滤器把普通词也过度遮蔽的非英语部署上，可使用 `"raw"`。                                                                                   |
+| `segmentation_silence_timeout_ms` | `int`                            | `None`           | 一个短语内部允许的静音时长（毫秒），超过后 Azure 会结束本次识别并发出转写。Azure 接受 100–5000，默认 500。值越小越早结束，代价是把含停顿的短语切开；值越大则把缓慢或迟疑的语音保持在同一条转写中。配置细节参见[短语分段](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-recognize-speech#change-how-silence-is-handled)。 |
+| `post_processing_option`          | `"TrueText" \| "PostRefinement"` | `None`           | Azure 对结果应用的后处理；一次只有一种生效。`"TrueText"` 应用显示格式化。`"PostRefinement"` 用基于更广音频上下文构建的更准确结果替换每段的最终转写，中间结果不受影响；非常短的短语常常原样返回。`None` 保持 Azure 默认。参见[后处理](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/how-to-post-processing)。                    |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.azure.stt import AzureSTTService
+
+stt = AzureSTTService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region=os.getenv("AZURE_SPEECH_REGION"),
+)
+```
+
+### 使用自定义语言
+
+```python
+from pipecat.services.azure.stt import AzureSTTService
+from pipecat.transcriptions.language import Language
+
+stt = AzureSTTService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region="westus2",
+    settings=AzureSTTService.Settings(
+        language=Language.FR,
+    ),
+)
+```
+
+### 使用脏话过滤
+
+```python
+from pipecat.services.azure.stt import AzureSTTService
+
+# Disable profanity masking for non-English deployments
+stt = AzureSTTService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region="westus2",
+    settings=AzureSTTService.Settings(
+        profanity="raw",  # No masking
+    ),
+)
+```
+
+## 注意事项
+
+- **基于 SDK（非 WebSocket）**：与 Pipecat 的大多数其他 STT 服务不同，Azure STT 使用 Azure Cognitive Services Speech SDK 而不是裸 WebSocket 连接。识别回调运行在 SDK 管理的线程上，通过 `asyncio.run_coroutine_threadsafe` 桥接到 asyncio。
+- **连续识别**：服务使用 Azure 的 `start_continuous_recognition_async` 进行常开转写，自动同时提供中间（`recognizing`）与最终（`recognized`）结果。
+- **最终转写**：Azure 的 `RecognizedSpeech` 事件被标记为已定稿（`TranscriptionFrame(finalized=True)`）。这让下游的用户轮次停止策略（如 `SpeechTimeoutUserTurnStop`）可以走快速路径，而不必等待 VAD 事件——短话语上 VAD 事件可能不会到来。
+- **自定义端点**：用 `endpoint_id` 参数指向部署在你 Azure 订阅中的自定义语音模型，获得面向特定领域的准确率提升。
+- **区域与专用端点**：`region` 与 `private_endpoint` 必须提供其一。两者同时指定时 `private_endpoint` 优先，并记录一条警告。两者都缺省时抛出 `ValueError`。

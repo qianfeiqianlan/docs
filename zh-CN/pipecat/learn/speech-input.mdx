@@ -1,0 +1,264 @@
+---
+title: "语音输入与轮次检测"
+sidebarTitle: "语音输入"
+description: "了解 Pipecat 如何用 VAD、转写与轮次检测模型判断用户轮次的起止：SileroVADAnalyzer 参数调优、Smart Turn、UserTurnStrategies 的组合方式与打断处理。"
+---
+
+自然对话的关键在于准确检测用户何时开始、何时停止说话。这比单纯检测音频要微妙得多——短暂的停顿并不总意味着用户说完了。
+
+## 概述
+
+Pipecat 使用[用户轮次策略（user turn
+strategies）](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)来判断用户轮次何时开始和结束。这些策略可以采用不同的技术：
+
+**检测轮次开始：**
+
+- 语音活动检测（VAD）：检测到语音时触发
+- 基于转写（兜底）：收到转写结果但 VAD 未检测到语音时触发
+- 最少词数：等用户说出最少数量的词后才触发
+
+**检测轮次结束（默认：Smart Turn）：**
+
+- 轮次检测模型（默认）：用 AI 判断用户是否已把意思表达完整
+- 语音超时：在转写结果之后等待静音，以判断用户是否说完
+- 轮次完整性：由 LLM 或分类器判断用户说的话是否为完整的意思
+
+也可以针对特定用例实现自定义策略。通过[组合这些技术](#组合策略)，你可以打造响应迅速又自然的对话：既不在用户话说一半时打断，也不在用户说完后久等。
+
+## 语音活动检测（VAD）
+
+### VAD 的作用
+
+VAD 负责检测用户何时开始和停止说话。Pipecat 内置 [Silero
+VAD](https://github.com/snakers4/silero-vad)，这是一个在本地 CPU 上运行、开销极小的开源模型。如果应用需要支持更高的采样率，还可以选用
+[Krisp VIVA VAD](/zh-CN/api-reference/server/services/vad/krisp-viva-vad-analyzer)。
+
+**Silero VAD 的性能特点：**
+
+- 处理 30+ms 的音频块耗时不到 1ms
+- 仅需单个 CPU 线程
+- 系统资源占用极小
+
+### VAD 配置
+
+VAD 通过 `LLMContextAggregatorPair` 中的 `VADParams` 配置：
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+vad_analyzer = SileroVADAnalyzer(
+    params=VADParams(
+        confidence=0.7,      # Minimum confidence for voice detection
+        start_secs=0.2,      # Time to wait before confirming speech start
+        stop_secs=0.2,       # Time to wait before confirming speech stop
+        min_volume=0.6,      # Minimum volume threshold
+    )
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=vad_analyzer),
+)
+```
+
+VAD 配置在用户聚合器上，因为它的语音开始/停止信号会输入给决定轮次起止的
+[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。在绝大多数情况下，默认值就能工作得很好。只有当你的音频环境确实需要时才调整这些参数。
+
+### 关键参数
+
+**`start_secs`（默认 0.2）**
+
+- 用户需要说话多久，VAD 才确认语音已开始
+- 值越小反应越快，但可能被短暂的声音误触发
+- 值越大越不敏感，但可能漏掉“好”“不”“嗯”这类短促的回应
+
+**`stop_secs`（默认 0.2）**
+
+- 需要检测到多长的静音，才确认语音已停止
+- 对轮次切换行为至关重要
+- 较小的值（0.2s）让 STT 服务更早定稿，提升转写速度
+- **重要**：内置的 STT P99 延迟值是在 `stop_secs=0.2` 下测得的。如果你修改这个
+  值，请用你的设置重新运行
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)，并通过
+  `ttfs_p99_latency` 把测得的延迟传给你的 STT 服务
+
+**`confidence` 与 `min_volume`**
+
+- 通常默认值就很好用
+- 只有对你的具体音频条件做了充分测试之后才调整
+
+<Warning>
+  调整 confidence 和 min_volume 需要仔细的性能剖析，以确保在不同音频环境和
+  用例下都有最优表现。
+</Warning>
+
+<Tip>
+  `confidence` 和 `min_volume` 只是提高“算作语音”的门槛——对付嘈杂音频是种
+  粗暴的手段。如果你的机器人会对背景人声做出反应，或者 STT 把噪声转写成了
+  文字，更好的做法通常是在音频进入 VAD 和 STT 之前，用输入音频过滤器在上游
+  降噪—— [Krisp VIVA](/zh-CN/pipecat/features/krisp-viva)、
+  [ai-coustic](/zh-CN/api-reference/server/services/audio-filters/aic-filter) 或
+  [RNNoise](/zh-CN/api-reference/server/services/audio-filters/rnnoise-filter)。
+</Tip>
+
+## 用户轮次检测
+
+VAD 只能区分语音与静音，无法理解语言上下文。停顿不代表用户说完了。用户轮次策略会解读 VAD 信号和转写结果，判断真正的轮次边界。
+
+### 工作原理
+
+1. **轮次开始**：当开始策略判定用户开始说话（VAD 检测到语音，或收到转写结果）时，用户聚合器发出 `UserStartedSpeakingFrame`，并可选择触发打断
+2. **轮次结束**：当停止策略判定用户说完了，用户聚合器发出 `UserStoppedSpeakingFrame`，并把用户消息写入 LLM 上下文
+
+<Note>
+  VAD 也会发出自己的帧（`VADUserStartedSpeakingFrame`、
+  `VADUserStoppedSpeakingFrame`），表示原始的语音/静音检测结果。它们是轮次
+  策略的输入，而不是最终的轮次判定。
+</Note>
+
+### 检测轮次结束
+
+轮次结束检测判断用户何时说完并期待回应：
+
+**Smart Turn 模型（默认）**：用 AI 模型分析音频，判断用户是否已把意思表达完整。这是默认的轮次停止策略。
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+
+stop_strategy = TurnAnalyzerUserTurnStopStrategy(
+    turn_analyzer=LocalSmartTurnAnalyzerV3()
+)
+```
+
+**语音超时**：在 VAD 检测到静音且收到转写结果后，等待一段可配置的超时。可作为 Smart Turn 的更简单替代。
+
+```python
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+
+stop_strategy = SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.6)
+```
+
+**轮次完整性**：Smart Turn 和语音超时评判的是用户说话的方式。若还要评判用户说了什么，可以添加一个检查轮次是否为完整意思的停止策略。
+[`FilterIncompleteUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns) 由对话 LLM 给每个轮次标记完整或不完整；
+[`ClassifierUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#classifieruserturnstrategies)
+则改为询问[分类器](/zh-CN/pipecat/learn/classifiers)，适合不太遵循标记指令的 LLM。两者都把检查加在 Smart Turn 之后，因此像“我想去日本，因为我喜欢”这样的话会保持轮次打开，直到用户说完或超时。
+
+### 组合策略
+
+`UserTurnStrategies` 接收一个开始策略列表和一个停止策略列表，默认情况下两个列表的判定规则不同：
+
+- **开始**：第一个做出判定的策略开启轮次。正因如此，`TranscriptionUserTurnStartStrategy` 才能充当兜底，接住 VAD 漏掉的轮次。
+- **结束**：所有策略都判定之后轮次才会结束。Smart Turn 与轮次完整性检查并存时，只有两者都认为用户说完了，轮次才结束。如果用户先开了口，已做出的判定会被清空。
+
+想改变其中任一规则，可以传入
+[`UserTurnStrategiesParams`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#userturnstrategiesparams)
+作为 `user_turn_strategies_params`。下面这个配置让任一停止策略先判定即结束轮次：
+
+```python
+from pipecat.turns.user_turn_strategies import (
+    StrategyMode,
+    UserTurnStrategies,
+    UserTurnStrategiesParams,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[
+                TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3()),
+                SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=1.5),
+            ],
+        ),
+        user_turn_strategies_params=UserTurnStrategiesParams(stop_mode=StrategyMode.FIRST),
+    ),
+)
+```
+
+自带轮次检测的 STT 服务（如
+[Deepgram Flux](/zh-CN/api-reference/server/services/stt/deepgram)）会推荐自己的策略。你传入的 `user_turn_strategies` 会替换它们。若想把你的策略追加到服务的策略之后，请在 `UserTurnStrategiesParams` 上设置 `stop_merge_mode=MergeMode.EXTEND`（或 `start_merge_mode`）。例如，带 `stop_merge_mode=MergeMode.EXTEND` 的 `FilterIncompleteUserTurnStrategies` 会在服务自身轮次检测的基础上检查轮次完整性。
+
+<CardGroup cols={2}>
+<Card
+  title="用户轮次策略"
+  icon="arrows-turn-to-dots"
+  href="/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies"
+>
+  开始与停止策略的完整参考
+</Card>
+
+<Card
+  title="Smart Turn 概览"
+  icon="brain"
+  href="/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview"
+>
+  Smart Turn 模型的实现指南
+</Card>
+</CardGroup>
+
+### 打断
+
+当用户轮次开始且打断已启用（默认行为，通过开始策略上的 `enable_interruptions` 参数）时，机器人立即停止说话，进行中的工作被取消，管道为新的用户输入做好准备。
+
+为了自然的对话体验，请保持打断启用。关于取消机制的原理、LLM 上下文中最终会留下什么，以及如何调优、禁用或自行触发打断，参见[打断](/zh-CN/pipecat/fundamentals/interruptions)。
+
+## 最佳实践
+
+### 推荐配置
+
+**对大多数语音 AI 用例，默认配置就很好用：**
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+transport = YourTransport(
+    params=TransportParams(),
+)
+
+# Default configuration: Smart Turn detection + VAD with stop_secs=0.2
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+
+worker = PipelineWorker(pipeline)
+```
+
+默认配置使用 `TurnAnalyzerUserTurnStopStrategy` 配合 `LocalSmartTurnAnalyzerV3` 做轮次检测，使用 `SileroVADAnalyzer`（`stop_secs=0.2`）做语音活动检测。
+
+### 性能考量
+
+- **使用本地 VAD**：比远程 VAD 服务快 150-200ms
+- **针对用例调优**：用真实音频条件测试
+- **监控 CPU 占用**：VAD 开销很小，但在生产环境中仍需监控
+- **考虑轮次检测**：提升对话质量，但增加复杂度
+
+## 要点回顾
+
+- **VAD 检测语音活动**，而轮次检测理解对话上下文
+- **配置影响用户体验**——针对你的具体用例调优参数
+- **系统帧协调行为**——支持打断与自然的轮次切换
+- **本地处理更快**——Silero VAD 提供低延迟语音检测
+- **轮次检测提升质量**——但需要仔细的 VAD 配置
+
+## 下一步
+
+了解了语音输入的检测与处理之后，接下来看看这些音频如何通过语音识别转换成文本。
+
+<Card
+  title="语音转文本（STT）"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/speech-to-text"
+>
+  了解如何在语音 AI 管道中配置语音识别
+</Card>

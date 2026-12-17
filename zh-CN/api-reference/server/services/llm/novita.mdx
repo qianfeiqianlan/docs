@@ -1,0 +1,137 @@
+---
+title: "Novita AI 大语言模型（LLM）"
+sidebarTitle: "Novita AI"
+description: "NovitaLLMService 经由 OpenAI 兼容流式接口把 Pipecat 接入 Novita AI 的语言模型（LLM）目录。"
+---
+
+## 概述
+
+`NovitaLLMService` 经由 OpenAI 兼容接口提供 Novita AI 语言模型的访问。它继承自
+`OpenAILLMService`，支持流式响应、函数调用与上下文管理，价格有竞争力，开源模型
+选择丰富。
+
+<CardGroup cols={2}>
+  <Card
+    title="Novita LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.novita.llm.html"
+  >
+    Novita AI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-novita.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="Novita AI 文档" icon="book" href="https://novita.ai/docs">
+    Novita AI API 官方文档与功能说明
+  </Card>
+  <Card title="Novita AI 平台" icon="microphone" href="https://novita.ai">
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Novita AI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[novita]"
+```
+
+## 前置条件
+
+### Novita AI 账号设置
+
+使用 Novita AI LLM 服务之前，需要：
+
+1. **Novita AI 账号**：在 [Novita AI](https://novita.ai) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：从丰富的开源模型中选择
+
+### 必需的环境变量
+
+- `NOVITA_API_KEY`：用于身份验证的 Novita AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Novita AI API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.novita.ai/openai">
+  Novita AI API 端点的 base URL。
+</ParamField>
+
+<ParamField path="settings" type="NovitaLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+构造函数还接受 `default_headers`、`service_tier`、`retry_on_timeout` 和
+`retry_timeout_secs`，见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai) 的说明。
+
+### Settings
+
+通过 `NovitaLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+默认模型为 `"deepseek/deepseek-v4.1-flash"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.novita.llm import NovitaLLMService
+
+llm = NovitaLLMService(
+    api_key=os.getenv("NOVITA_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+llm = NovitaLLMService(
+    api_key=os.getenv("NOVITA_API_KEY"),
+    settings=NovitaLLMService.Settings(
+        model="deepseek/deepseek-v4.1-flash",
+        temperature=0.7,
+        max_tokens=500,
+    ),
+)
+```
+
+### 使用函数调用
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.services.llm_service import FunctionCallParams
+
+# A direct function: schema is auto-derived from the signature and docstring
+async def get_weather(params: FunctionCallParams, location: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+    """
+    await params.result_callback({"temperature": "75", "conditions": "sunny"})
+
+llm = NovitaLLMService(
+    api_key=os.getenv("NOVITA_API_KEY"),
+)
+
+context = LLMContext(tools=[get_weather])
+```
+
+## 注意事项
+
+- Novita AI 提供 OpenAI 兼容 API，因此所有 OpenAI 特性与模式都可用于本服务
+- 本服务支持流式响应、函数调用等 OpenAI 兼容特性
+- 模型选择取决于你的 Novita AI 账号权限与定价档位

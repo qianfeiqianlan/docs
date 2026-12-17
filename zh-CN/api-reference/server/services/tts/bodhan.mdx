@@ -1,0 +1,157 @@
+---
+title: "Bodhan 语音合成（TTS）"
+sidebarTitle: "Bodhan"
+description: "BodhanHttpTTSService 语音合成（TTS）：用 Bodhan 的 indic-speak 音色与风格合成英语及 22 种印度语言。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Shridhar7-8"
+  maintainerUrl="https://github.com/Shridhar7-8"
+  repo="https://github.com/Shridhar7-8/pipecat-bodhan-tts"
+/>
+
+## 概述
+
+`BodhanHttpTTSService` 使用 [Bodhan AI](https://bodhan.ai) 的 `indic-speak`
+模型生成语音，支持具名音色与演绎风格。每个句子合成为一段完整的 24 kHz
+音频并作为音频帧推送。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Shridhar7-8/pipecat-bodhan-tts"
+  >
+    Bodhan TTS 集成的源代码、示例、音色与风格列表以及 issue
+  </Card>
+  <Card
+    title="演示"
+    icon="play"
+    href="https://drive.google.com/file/d/1gspJWj3AhvBOT8QFH1EOinFysHz9ZjDa/view"
+  >
+    一个运行在 Bodhan STT 与 TTS 上的智能体进行印地语对话
+  </Card>
+  <Card
+    title="Bodhan API 文档"
+    icon="book"
+    href="https://console.bodhan.ai/api-docs/"
+  >
+    Bodhan 关于语音端点、其语言与音色的文档
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://console.bodhan.ai/dashboard/">
+    创建并管理你的 Bodhan API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-bodhan-tts
+```
+
+## 前置条件
+
+1. **Bodhan 账号**：在 [Bodhan 控制台](https://console.bodhan.ai) 注册
+2. **API 密钥**：创建一个有 `indic-speak`
+   访问权限的密钥。Bodhan 密钥按模型划分权限，仅有 `indic-transcribe`
+   权限的密钥无法合成。
+
+### 必需的环境变量
+
+- `BODHAN_TTS_API_KEY`：你的 `indic-speak` Bodhan API 密钥
+
+## 配置
+
+```python
+from pipecat_bodhan_tts import BodhanHttpTTSService
+```
+
+<ParamField path="api_key" type="str" required>
+  有 `indic-speak` 访问权限的 Bodhan API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的 HTTP 请求会话。未提供时服务会自建并用完即关。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.bodhan.ai/v1">
+  Bodhan API 的 base URL。
+</ParamField>
+
+<ParamField path="request_timeout_secs" type="float" default="30.0">
+  每次合成请求的超时时间（秒）。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率（Hz）。未提供时使用管道采样率。Bodhan 的 24 kHz
+  音频会重采样到该采样率。
+</ParamField>
+
+<ParamField path="settings" type="BodhanHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+| 参数       | 类型              | 默认值          | 说明                                                                                                              |
+| ---------- | ----------------- | --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `model`    | `str`             | `"indic-speak"` | Bodhan 语音模型。                                                                                                 |
+| `voice`    | `str`             | `"Kavya"`       | Bodhan 音色名称。每个音色都能说所有支持的语言。                                                                   |
+| `language` | `Language \| str` | `Language.HI`   | 朗读语言。地区变体会解析为基础语言（`Language.TA_IN` → `"ta"`）。Bodhan 不支持该语言时，构造时抛出 `ValueError`。 |
+| `style`    | `str \| None`     | `None`          | 演绎风格，如 `"Customer Care"` 或 `"news"`。`None` 以中性风格朗读。                                               |
+
+运行时更新为不支持的语言会被记录，并保持当前语言。未知音色或风格会记录警告，Bodhan 会以
+`500` 拒绝请求，错误信息中会注明原因。
+
+## Usage
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_bodhan_tts import BodhanHttpTTSService
+
+tts = BodhanHttpTTSService(
+    api_key=os.getenv("BODHAN_TTS_API_KEY"),
+    settings=BodhanHttpTTSService.Settings(
+        voice="Kavya",
+        language=Language.HI,
+        style="Customer Care",
+    ),
+)
+```
+
+完整的语音智能体参见[源代码仓库](https://github.com/Shridhar7-8/pipecat-bodhan-tts)。
+
+### 切换音色与语言
+
+音色、语言与风格可以在对话中途更改：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=BodhanHttpTTSService.Settings(voice="Anitha", language=Language.TA)
+    )
+)
+```
+
+## 注意事项
+
+- **无流式**：Bodhan
+  会先整段生成音频再发送，速度大致实时，因此两秒的句子要等约两秒才有首段音频。保持
+  Pipecat 默认的句子聚合，让机器人在第一句之后就开始说话。
+- **速率限制**：每个句子是一次请求，而 Bodhan
+  有每分钟请求数限制。长回复可能耗尽配额，因此让 LLM 给出简短回复。
+- **错误**：请求失败会推送携带 HTTP 状态码 `BodhanAPIError` 的
+  `ErrorFrame`。`401` 或 `403`
+  会把服务标记为不可用，`429` 按速率限制上报。服务不会重试。
+
+## 兼容性
+
+已在 Pipecat v1.18.0 上测试。最新测试版本与变更日志请查看[源代码仓库](https://github.com/Shridhar7-8/pipecat-bodhan-tts)。

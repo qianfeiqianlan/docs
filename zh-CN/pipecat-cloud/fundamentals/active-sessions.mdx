@@ -1,0 +1,404 @@
+---
+title: "启动 Pipecat Cloud 会话"
+sidebarTitle: "启动会话"
+description: "按需启动 Pipecat Cloud 智能体会话：通过 REST API、Python 库或 CLI 调用 /start、传递会话数据，并处理容量错误（PCC-AGENT-AT-CAPACITY）与会话时长限制。"
+---
+
+部署成功后，你就可以启动按需会话，开始与你的智能体交互。
+
+活动会话是你的智能体代码的一个运行实例，负责与你或你的最终用户建立连接。
+会话按请求创建，并根据你的部署配置向上或向下扩缩（参见[扩缩容](./scaling)）。
+
+<Info>
+  你必须拥有有效的计费账号才能启动会话。用量按每个会话的时长计费，详情请参阅
+  [定价](https://www.daily.co/pricing/pipecat-cloud)。
+</Info>
+
+可以通过 REST API 和 Python 库以编程方式启动活动会话，也可以直接通过 CLI 启动。
+
+## 运行智能体
+
+启动智能体的请求需要传入[公开 API 密钥](./accounts-and-organizations)。密钥用于确保只有获得授权的用户或应用才能启动会话，并且可以随时轮换或撤销。
+
+### 开发模式
+
+典型的应用会在响应用户请求时启动会话（通过网页 UI、移动应用、来电或其他客户端）。Pipecat Cloud 负责你的会话基础设施和扩缩容，让你专注于构建应用逻辑。
+
+开发者应当：
+
+1. 提供一个安全的端点来接收请求，确保你的 API 密钥不被泄露
+
+2. 启动会话时向智能体传递所需的数据（例如管道配置、传输会话数据等）
+
+3. 处理启动过程中可能出现的任何错误
+
+### 使用 REST
+
+Pipecat Cloud REST API 提供了一个端点，可以通过 HTTP 启动与你的智能体的会话：
+
+<CodeGroup>
+```bash cURL
+curl --location --request POST 'https://api.pipecat.daily.co/v1/public/{agent_name}/start' \
+  --header 'Authorization: Bearer PUBLIC_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data-raw '{
+    "createDailyRoom": true,
+    "body": {"custom": "data"}
+  }'
+```
+
+```python Python
+endpoint = "https://api.pipecat.daily.co/v1/public/{service}/start"
+agent_name = "my-first-agent"
+api_key = "pk_..."
+
+async with aiohttp.ClientSession() as session:
+    response = await session.post(
+        f"{endpoint.format(service=agent_name)}",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "createDailyRoom": True,  # Creates a Daily room
+            "body": {"custom": "data"}  # Data to pass to your agent
+        }
+    )
+```
+
+</CodeGroup>
+
+<Tip>
+  `createDailyRoom: true` 会让 Pipecat Cloud 创建一个 Daily 房间并交给
+  机器人。要在你**已经创建**的 Daily 房间中启动机器人，请改为在 `body`
+  中传入房间 URL 和令牌——参见[加入已有的 Daily
+  房间](/zh-CN/pipecat-cloud/guides/daily-webrtc)。
+</Tip>
+
+### 使用 Python
+
+Pipecat Cloud Python 库（`uv add pipecatcloud`）提供了辅助方法来启动与你的智能体的会话：
+
+```python
+import asyncio
+
+from pipecatcloud.exception import AgentStartError
+from pipecatcloud.session import Session, SessionParams
+
+
+async def main():
+    try:
+        # Create session object
+        session = Session(
+            agent_name="my-first-agent",
+            api_key=API_KEY,  # Replace with your actual API key
+            params=SessionParams(
+                use_daily=True,  # Optional: Creates a Daily room
+                daily_room_properties={"start_video_off": False},
+                data={"key": "value"},
+            ),
+        )
+
+        # Start the session
+        response = await session.start()
+
+        # Get Daily room URL
+        daily_url = f"{response['dailyRoom']}?t={response['dailyToken']}"
+        print(f"Join Daily room: {daily_url}")
+
+    except AgentStartError as e:
+        print(f"Error starting agent: {e}")
+    except Exception as e:
+        print(f"Unexpected error: {e}")
+
+
+# Run the async function
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+### 使用 CLI
+
+通过命令行界面启动智能体：
+
+```shell
+pipecat cloud project start my-first-agent --api-key pk_...
+```
+
+你可以选择并设置一个默认 API 密钥，供智能体启动命令使用：
+
+```shell
+pipecat cloud organizations keys use
+```
+
+该命令会列出组织的密钥并提示你选择一个，因此需要交互式终端。更多信息参见 [CLI 参考](/zh-CN/api-reference/cli/cloud/project#start)。
+
+## 传递数据
+
+大多数智能体都需要一些初始数据，例如管道配置、传输会话凭据等。
+
+对于敏感数据，我们建议使用[密钥](./secrets)来安全地存储和访问数据。
+
+你可以通过启动请求传入一个数据块（请注意，数据必须可 JSON 序列化）：
+
+```bash
+pipecat cloud project start my-first-agent --data '{"room": "my-room"}'
+
+# or from a file
+pipecat cloud project start my-first-agent --data "$(cat data.json)"
+```
+
+传给会话的数据可以在你的智能体代码中通过 `bot()` 方法访问，该方法接收会话参数：
+
+<Tabs>
+  <Tab title="标准会话">
+
+    ```python
+    # bot.py
+    from pipecat.runner.types import RunnerArguments
+
+    async def bot(args: RunnerArguments):
+        # Access the session ID
+        logger.info(f"Session started with ID: {args.session_id}")
+
+        # Access the custom data passed to the session
+        logger.info(f"Session data: {args.body}")
+
+        # ...
+    ```
+
+  </Tab>
+  <Tab title="Daily 语音会话">
+
+    ```python
+    # bot.py for voice agent
+    from loguru import logger
+    from pipecat.runner.types import DailyRunnerArguments
+
+    async def bot(args: DailyRunnerArguments):
+        """Main bot entry point compatible with the FastAPI route handler.
+
+        Args:
+            room_url: The Daily room URL
+            token: The Daily room token
+            body: The configuration object from the request body
+        """
+        logger.info(f"Bot process initialized {args.room_url} {args.token}")
+        logger.info(f"Custom data: {args.body}")
+        logger.info(f"Session ID: {args.session_id}")
+
+        try:
+            await main(args.room_url, args.token)
+            logger.info("Bot process completed")
+        except Exception as e:
+            logger.exception(f"Error in bot process: {str(e)}")
+            raise
+    ```
+
+  </Tab>
+  <Tab title="WebSocket 会话">
+
+    ```python
+    # bot.py for WebSocket agent
+    from loguru import logger
+    from pipecat.runner.types import WebSocketRunnerArguments
+
+    async def bot(args: WebSocketRunnerArguments):
+        """Main bot entry point for WebSocket connections.
+
+        Args:
+            ws: The WebSocket connection
+        """
+        logger.info("WebSocket bot process initialized")
+        logger.info(f"Custom data: {args.body}")
+        logger.info(f"Session ID: {args.session_id}")
+
+        try:
+            await main(args.websocket)
+            logger.info("WebSocket bot process completed")
+        except Exception as e:
+            logger.exception(f"Error in WebSocket bot process: {str(e)}")
+            raise
+    ```
+
+  </Tab>
+</Tabs>
+
+对于更高级的数据需求，你的应用应在发起会话请求之前运行自己的数据获取逻辑。
+
+如果你需要智能体自行获取数据，请注意任何可能拖慢启动过程的阻塞请求。
+
+### 大小限制
+
+请求体的最大大小取决于传输方式：
+
+- `transport: "daily"`、`"webrtc"` 或 `"moq"` — **1 MB 的 JSON**
+- `transport: "websocket"` — **4 KB 的 JSON**
+
+超过对应传输限制的请求会在任何机器人启动之前被拒绝，返回 `413 Payload Too Large`。
+
+<Note>
+  对于 `transport: "websocket"`，较小的 4 KB 上限源自 WebSocket 升级握手的
+  URL 长度限制——请求体以 base64 编码的 `?body=` 查询参数传输，由你的客户端
+  进行 URL 编码并附加到返回的 `wsUrl` 上。4 KB 按 JSON 本身计量，在任何编码
+  之前。客户端侧的构造方式参见[向机器人传递
+  参数](/zh-CN/pipecat-cloud/guides/generic-websocket)。
+
+让 `/start` 替你编码请求体，还要求服务以 `websocket_auth = "token"` 部署
+（参见 [WebSocket 身份验证](/zh-CN/pipecat-cloud/guides/websocket-authentication)）。
+带 `body` 且 `websocket_auth = "none"` 的 `/start` 调用会被拒绝，
+返回 `400 Bad Request`。
+
+</Note>
+
+## 智能体容量
+
+部署对可并发启动的会话数量设有上限。
+这有助于开发者实施成本控制与负载管理，并且可以按部署调整。
+
+每个智能体实例一次只运行一个会话（每个实例一个机器人，无论你选择哪种[算力规格](./scaling)）。这意味着你的总并发数等于实例池的容量：要同时运行更多会话，请提高池大小，而不是提高单实例负载。
+
+关于实例池如何增长，参见[扩缩容](./scaling)；关于热容量与预留容量的规模规划，参见[容量规划](../guides/capacity-planning)。
+
+<Warning>
+  如果不设置 `max-agents`，一个部署最多可同时运行 **10 个活动会话**。
+  `max-agents` 和 `min-agents` 最高可设为 50，自托管区域除外（无上限）。
+  如果需要更大容量，请填写[并发提升申请
+  表](https://docs.google.com/forms/d/e/1FAIpQLSffPYOsJQ_FWun5wh7dHCLbbaSrEjiRCPnfdBe_KefdGWaDqQ/viewform)。
+  你也可以通过 help@daily.co 或 [Discord](https://discord.gg/dailyco) 联系我们。
+</Warning>
+
+开发者需要负责在启动会话时处理容量错误。当你的实例池达到容量上限时，启动请求会以 `429` 状态和错误码 [`PCC-AGENT-AT-CAPACITY`](./error-codes) 失败。通用 WebSocket 端点上的会话则以代码 `1011` 关闭（参见[通用 WebSocket](../guides/generic-websocket)）。
+
+下面是一个处理容量错误的简单示例：
+
+<CodeGroup>
+
+```bash REST
+curl --location --request POST 'https://api.pipecat.daily.co/v1/public/{agent_name}/start' \
+--header 'Authorization: Bearer PUBLIC_API_KEY' \
+--header 'Content-Type: application/json' \
+--data-raw '{}'
+
+>> {
+>>	"error": "Service maximum instances reached",
+>>	"code": "PCC-AGENT-AT-CAPACITY"
+>> }
+```
+
+```python Python
+from pipecatcloud import Session, SessionParams
+from pipecatcloud.exception import AgentStartError
+
+try:
+    session = Session(
+        agent_name="my-first-agent",
+        api_key="pk_...",
+        params=SessionParams(
+            use_daily=False,
+            data={}
+        )
+    )
+except AgentStartError as e:
+    # This will catch capacity errors and other start failures
+    print(f"Error starting agent: {e}")
+except Exception as e:
+    print(f"Unexpected error: {e}")
+```
+
+</CodeGroup>
+
+返回消息为 `Rate limit exceeded. Please try again later.` 的 `429` 是另一种错误。它表示你在短时间内向 Pipecat Cloud API 发送了过多请求，而不是你的实例池已满。稍等片刻再重试即可。
+
+## 日志与监控
+
+会话的可观测性信息可以通过[控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co) 或 CLI 访问。
+
+### 活动会话
+
+通过 CLI 查看活动会话：
+
+```shell
+pipecat cloud project sessions [my-first-agent]
+```
+
+该命令会列出智能体最近的会话（包括已结束的会话）及其会话 ID。使用 `--end-state active` 可以只显示活动会话。
+
+### 会话日志
+
+使用以下命令查看单个会话的日志：
+
+```shell
+pipecat cloud project logs [my-first-agent] --session-id [session-id]
+```
+
+更多信息参见[日志与可观测性](./logging)。
+
+## 停止会话
+
+你可以发出终止请求来停止活动会话。这会立即停止实例，请注意可能打断正在进行的用户交互。
+
+```shell
+pipecat cloud project stop my-first-agent --session-id [session-id]
+```
+
+删除智能体部署会阻止新会话启动，但不会停止任何活动会话。你必须逐个停止每个会话。
+
+## 会话时长限制
+
+每个服务都有最大会话时长。当会话达到该限制时，会话会被停止：你的 `bot()` 函数会被取消。
+
+这是平台层面的保护机制，而不是一个礼貌的信号。如果你的机器人通过 `WorkerRunner` 运行管道，Runner 会吸收这次取消并为你逐层收尾管道，因此每个处理器的 `cleanup()` 仍会执行。否则，你的 `bot()` 只会在当前 await 的位置收到一个 `CancelledError`，清理工作完全取决于你自己。无论哪种情况，机器人都没有机会在会话结束前说任何话——如果你希望它道别，请在机器人代码中实现自己的计时器，并让它稍早一点触发。
+
+<Note>
+  在机器人进程内强制执行该限制需要**基础镜像 0.1.27 或更高版本**。在更旧的
+  基础镜像上，该限制只会关闭平台发给机器人的自身请求。会话由 HTTP
+  请求启动的机器人 会自行连接媒体传输（例如 Daily
+  房间），因此关闭该请求不会给它任何信号，
+  会话会超过限制继续运行。如果你的智能体依赖这一点，请在升级前调高
+  `maxSessionDuration`。
+</Note>
+
+默认情况下，会话时长上限为 **7200 秒（2 小时）**。你可以按服务在 **60 秒** 到 **14400 秒（4 小时）** 之间进行配置：
+
+- **调高**上限：适用于经常长时间运行的智能体（例如合理运行 3 小时以上的面试、辅导或客服通话）。
+- **调低**上限，作为成本安全网——例如，如果你的应用的通话本应只有 60 秒，把会话上限设为 120 秒可以保护你免受智能体代码缺陷导致的失控会话。
+
+<Tabs>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud deploy my-agent your-docker-repository/my-agent:0.1 --credentials my-pull-secret --max-session-duration 300
+    ```
+
+    详情参见 [`--max-session-duration`](/zh-CN/api-reference/cli/cloud/deploy#param-max-session-duration)。
+
+  </Tab>
+  <Tab title="REST API">
+    ```bash
+    curl -X POST 'https://api.pipecat.daily.co/v1/agents/my-agent' \
+      -H 'Authorization: Bearer PRIVATE_API_KEY' \
+      -H 'Content-Type: application/json' \
+      -d '{"maxSessionDuration": 300}'
+    ```
+
+    完整 schema 参见[智能体更新端点](/api-reference/pipecat-cloud/rest-reference/endpoint/agent-update)。
+
+  </Tab>
+  <Tab title="控制台">
+    在[控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co) 中你服务的设置页面上，设置 **Max session duration** 字段。
+  </Tab>
+</Tabs>
+
+<Note>
+  修改最大会话时长会触发服务的一次新部署，替换所有正在运行的
+  Pod。在先前配置下运行的既有会话将按其原始上限继续。
+</Note>
+
+## 用量
+
+每个会话按时长计费，参见[定价](https://www.daily.co/pricing/pipecat-cloud)。
+
+会话的确切时长按以下时间计算：
+
+- 实例化智能体所花的时间
+- 运行智能体所花的时间
+- 拆除智能体所花的时间
+
+你可以在[控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co) 上监控你的用量。

@@ -1,0 +1,278 @@
+---
+title: "富表达对话参考"
+sidebarTitle: "Overview"
+"og:title": "富表达对话参考"
+description: "富表达对话参考：PipelineParams 与 ExpressionPolicy 配置、通用名称、感知类型，以及相关的帧与事件。"
+---
+
+## 概述
+
+开启富表达对话后，LLM 会把表达标签写进回复，TTS 服务将其演绎出来；感知生产者（如 [`PipecatToneReader`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonereader)）则告诉 LLM 用户是怎么说的。标签与感知结果遵循 [Real-time Context Standard](/zh-CN/api-reference/standards/real-time-context-standard)，由其定义语法。
+
+完整流程参见[富表达对话](/zh-CN/pipecat/features/expressive-conversation)。
+
+<Warning>
+  富表达对话目前处于 alpha 阶段。其标签、类型与默认值可能在版本之间变化。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="富表达 TTS 服务"
+    icon="waveform-lines"
+    href="/zh-CN/api-reference/server/expressive/tts-services"
+  >
+    能演绎标签的 TTS 服务与模型，以及各自演绎什么
+  </Card>
+  <Card
+    title="Pipecat Tone"
+    icon="face-smile"
+    href="/zh-CN/api-reference/server/expressive/pipecat-tone"
+  >
+    听出用户怎么说的话语读取器，以及替 LLM 写标签的标注器
+  </Card>
+  <Card
+    title="Pipecat Voice Reader"
+    icon="waveform-lines"
+    href="/zh-CN/api-reference/server/expressive/pipecat-voice"
+  >
+    听辨每轮用户语音的读取器
+  </Card>
+  <Card
+    title="Behavioral Signals"
+    icon="waveform-lines"
+    href="/zh-CN/api-reference/server/expressive/behavioral-signals"
+  >
+    社区维护的感知生产者，通过 Behavioral Signals API 添加情绪与行为感知
+  </Card>
+</CardGroup>
+
+```python
+from pipecat.expressive.expression import (
+    CORE_DELIVERY,
+    CORE_SOUNDS,
+    ExpressionDelivery,
+    ExpressionSound,
+)
+from pipecat.expressive.perception import (
+    PerceptionCapabilities,
+    PerceptionSignal,
+    PerceptionTerm,
+    format_perception,
+    merge_perception,
+)
+from pipecat.expressive.policy import ExpressionGuidance, ExpressionPolicy
+```
+
+## 配置
+
+### PipelineParams
+
+<ParamField path="enable_expressive_conversation" type="bool" default="False">
+  智能体是否参与富表达对话。开启后，LLM 会学到 TTS
+  服务能演绎的标签以及如何读取用户的感知，TTS 服务会把标签演绎出来而不是读出来。
+</ParamField>
+
+<ParamField
+  path="expression_policy"
+  type="ExpressionPolicy | None"
+  default="None"
+>
+  向 LLM 提供哪些标签，以及何时使用。为 `None` 时提供 TTS
+  服务能演绎的[核心名称](#核心名称)，不带任何指引。`enable_expressive_conversation`
+  不为 `True` 时该参数不生效，并给出警告。
+</ParamField>
+
+### ExpressionPolicy
+
+<ParamField path="guidance" type="list[ExpressionGuidance | str]" default="[]">
+  关于何时表达、表达多少的指引行：可用[预设](#expressionguidance)或你自己的行，按顺序拼接，后面的行可以细化前面的行。只要
+  LLM 有标签要写、或有感知结果要处理，你自己的行就会送达
+  LLM。预设行交给写标签的一方：LLM，或在其位置上的
+  [`PipecatToneTagger`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonetagger)。
+</ParamField>
+
+<ParamField
+  path="delivery"
+  type="list[ExpressionDelivery | str] | None"
+  default="None"
+>
+  要提供的表达方式，按其通用名称给出。为 `None`
+  时提供核心表达方式。不是通用名称的名称（如口音）按原样提供。TTS
+  服务无法演绎的名称会被剔除，并给出警告。
+</ParamField>
+
+<ParamField
+  path="sounds"
+  type="list[ExpressionSound | str] | None"
+  default="None"
+>
+  要提供的声音，与 `delivery` 提供表达方式的方式相同。为 `None`
+  时提供核心声音，且仅在 `ExpressionGuidance.BREATHE` 下额外提供 `breath`。
+</ParamField>
+
+### ExpressionGuidance
+
+`ExpressionPolicy.guidance` 的预设。每条都是关于表达方式一个方面的短段落，设计为可与其他预设及你自己的行组合。预设讲的是写标签，因此未学标签的 LLM 不会收到它。
+
+| 预设               | 指引                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `MATCH_STYLE`      | 匹配用户的情绪与能量：好消息时兴奋，坏消息时同情，用户有趣时发笑。面对敌意保持冷静。                     |
+| `SLOW_FOR_DETAILS` | 用户可能需要记下的内容（如验证码或电话号码）放慢、用一段慢速说出。适用于能演绎 `slow` 的 TTS 服务。      |
+| `BREATHE`          | 在长句或难句前偶尔加入一次可闻的呼吸声，每条回复至多一次。适用于能演绎呼吸声的 TTS 服务。提供 `breath`。 |
+
+## 通用名称
+
+`ExpressionDelivery` 与 `ExpressionSound` 为富表达 TTS 服务演绎的每种表达方式和声音命名，各服务一致。TTS 服务会把通用名称翻译成自己的名称，例如 `warm` 对应 ElevenLabs 的 `warmly`，而转写、帧与 RTVI 消息始终保留通用名称。成员都是字符串：`ExpressionDelivery.WARM` 是 `"warm"`，`ExpressionSound.CLEAR_THROAT` 是 `"clear throat"`。完整名称清单见 [Real-time Context Standard](/zh-CN/api-reference/standards/real-time-context-standard#universal-names)。
+
+### 核心名称
+
+策略未指定任何名称时向 LLM 提供的核心名称，也是 `PipecatToneTagger` 写入的名称：
+
+| 常量            | 名称                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `CORE_DELIVERY` | `calm`, `sympathetic`, `apologetic`, `warm`, `excited`, `surprised`, `sad`, `grateful`, `curious`, `confident`, `slow`, `fast` |
+| `CORE_SOUNDS`   | `laugh`, `chuckle`, `sigh`, `breath`                                                                                           |
+
+仅在 `ExpressionGuidance.BREATHE` 下才提供 breath。
+
+## 感知
+
+感知生产者读取用户每一轮的说话方式，并把它设为转写的 `perception`。一个生产者接在另一个之后时，会把读取结果附加到转写已携带的感知上。LLM 在用户消息开头读到它，由 `format_perception()` 格式化。
+
+### PerceptionReader
+
+一种感知生产者，向分类器询问用户是怎么说的，并把答案附加到转写的 `perception` 上——每个问题对应一个信号，排在 STT 服务已读取的信号之后。放在 STT 服务与用户聚合器之间。每个分类器的读取结果一旦得出，也会通过 `PerceptionFrame` 广播。读取器同时向它的各个 `sources` 询问同一轮次，各来源的信号按 sources 顺序合入该轮唯一一份读取结果。转写与读取器都报告的信号，按 `merge_perception()` 的规则保留各标签中置信度更高的一方。读取器会在 `PerceptionMetadataFrame` 中一并声明在它之前已声明的信号与它自己的信号，因此最新一次声明涵盖了转写可能携带的全部信号。每个来源都读完该转写、或等待超时后，转写才会继续传递。某个来源迟到或其分类器失败时，只缺它自己的信号；没有任何来源读取的转写则原样通过、不被读取。无法完成初始化的分类器会作为错误上报，读取器随之不可用。
+
+文本分类器读取每条最终转写，并连同机器人上一条回复一起。能听音频的分类器（由其 `supports_audio` 声明），如 [`HumeAudioClassifier`](/zh-CN/api-reference/server/classifiers/hume-audio) 或 [`PipecatVoiceClassifier`](/zh-CN/api-reference/server/expressive/pipecat-voice#pipecatvoiceclassifier)，会在用户每次停下时听其语音：取最近一段，若短于分类器的 `preferred_audio_secs`，再向前补上机器人上次开口之后、用户更早所说内容的结尾。静音之前、或机器人停止说话之前的语音绝不会与后面的语音拼接；用户被静音期间听到的音频不会保留。分类器一次只听一个片段，它忙碌期间到来的片段只保留最新的。这些语音的转写会被扣住，直到语音读完，再连同读取结果一起推送，且只有最后一条会被 finalize。STT 的 `ttfs_p99_latency` 会被最长的来源 `timeout` 抬高，让用户轮次等它们读完。[`PipecatToneReader`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonereader) 就是一个 `PerceptionReader`。
+
+```python
+from pipecat.expressive.processors.perception_reader import (
+    PerceptionQuestion,
+    PerceptionReader,
+    PerceptionSource,
+)
+from pipecat.expressive.processors.tone_reader import PipecatToneSource
+
+hume = PerceptionSource(
+    classifier=HumeAudioClassifier(api_key=os.getenv("HUME_API_KEY")),
+    questions={
+        "hesitation": PerceptionQuestion(
+            question=YesNoQuestion(instructions="Does the speaker sound unsure?"),
+            description="The chance the user sounded unsure, from 0 to 1.",
+        ),
+    },
+)
+reader = PerceptionReader(sources=[PipecatToneSource(), hume])
+```
+
+<ParamField path="sources" type="Sequence[PerceptionSource]" required>
+  要询问的分类器列表，各带自己的问题与超时。没有来源、两个来源报告同名信号、或两个来源使用同一分类器时，抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="replace_perception" type="bool" default="False">
+  读取器的结果是否替换转写已携带的感知（如 STT
+  服务的），而不是附加其上。读取器没有读的转写保留其原有的感知。
+</ParamField>
+
+`ChoiceQuestion` 以标签形式报告，`YesNoQuestion` 以其概率报告，`ScoreQuestion` 以其在量表上的位置报告。
+
+### PerceptionSource
+
+`PerceptionReader` 询问的一个分类器，以及要问它的问题。一个信号名只属于一个来源，一个分类器连同它的全部问题只放进一个来源。问题要到初始化后才知道的分类器（如 Pipecat Tone 的）需用子类：[`PipecatToneSource`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonesource)。
+
+<ParamField path="classifier" type="BaseClassifier" required>
+  回答每轮问题的一方。
+</ParamField>
+
+<ParamField path="questions" type="Mapping[str, PerceptionQuestion]" required>
+  问题表，以各自报告的信号名为键。名称含空格或 `=`、`,`、`[`、`]`、`(`、`)`
+  之一时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="timeout" type="float | None" default="None">
+  转写等待分类器答案的秒数。文本分类器默认
+  `0.5`，从转写到达时算起；能听音频的分类器默认 `2`，从用户停止说话时算起。
+</ParamField>
+
+### PerceptionQuestion
+
+`PerceptionSource` 报告的一个信号。
+
+| 字段          | 类型                 | 说明                                                                 |
+| ------------- | -------------------- | -------------------------------------------------------------------- |
+| `question`    | `ClassifierQuestion` | 向分类器提出的问题。                                                 |
+| `description` | `str`                | 一行简短说明，告诉 LLM 如何解读该信号，例如其取值范围。默认为 `""`。 |
+| `max_labels`  | `int`                | 选择型信号最多报告的标签数，按可能性从高到低。至少为 1。默认为 `2`。 |
+
+### PerceptionSignal
+
+读取结果中的一个信号，以标签或数值之一的形式读取。
+
+| 字段     | 类型                      | 说明                                                                             |
+| -------- | ------------------------- | -------------------------------------------------------------------------------- |
+| `name`   | `str`                     | 读取的内容，如 `"emotion"`。                                                     |
+| `labels` | `list[tuple[str, float]]` | 可能性最高的标签，按可能性从高到低，各带 0 到 1 的置信度。以数值读取的信号为空。 |
+| `value`  | `float \| None`           | 以数值读取的信号的量值，如概率或每秒词数。以标签读取的信号为 `None`。            |
+
+### PerceptionTerm
+
+感知生产者声明的一个信号，在启动时声明。
+
+| 字段          | 类型        | 说明                                                    |
+| ------------- | ----------- | ------------------------------------------------------- |
+| `name`        | `str`       | 信号名，同 `PerceptionSignal.name`。                    |
+| `description` | `str`       | 一行简短说明如何解读，例如单位或取值范围。默认为 `""`。 |
+| `labels`      | `list[str]` | 它能报告的标签，用于以标签读取的信号。数值型为空。      |
+
+### PerceptionCapabilities
+
+| 字段      | 类型                   | 说明                       |
+| --------- | ---------------------- | -------------------------- |
+| `signals` | `list[PerceptionTerm]` | 该生产者能报告的每个信号。 |
+
+`merge(other)` 返回两者的信号，自己在前。两者都报告的信号保留双方能报告的全部标签，并取第一条非空 description。
+
+### format_perception
+
+```python
+format_perception(signals: list[PerceptionSignal]) -> str
+```
+
+返回 LLM 所见的感知结果形式：`([emotion angry=0.81, neutral=0.12],[sarcasm value=0.04])`。
+
+### merge_perception
+
+```python
+merge_perception(
+    merged: list[PerceptionSignal] | None, reading: list[PerceptionSignal]
+) -> list[PerceptionSignal]
+```
+
+把一份读取结果合并进同一轮次到目前为止的读取结果，每个信号保留更高的一方。以数值读取的信号保留最高值。以标签读取的信号保留两份读取结果中的全部标签，各取最高置信度，按可能性从高到低。只有一份有的信号原样保留，信号保持首次读取时的顺序。首次读取前传入 `merged=None`。
+
+用户聚合器用它合并用户轮次的全部最终读取结果，轮次较早的读取结果因此也能到达 LLM。
+
+## 帧
+
+| 帧                                                                           | 字段         | 内容                                                                                                                                                                               |
+| ---------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TTSMetadataFrame`                                                           | `expression` | TTS 服务能演绎的内容，即一个 [`ExpressionCapabilities`](/zh-CN/api-reference/server/expressive/tts-services#expressioncapabilities)，或为 `None`。启动时以及设置变更改变它时广播。 |
+| `PerceptionMetadataFrame`                                                    | `perception` | 感知生产者的 `PerceptionCapabilities`，启动时广播。                                                                                                                                |
+| `PerceptionFrame`                                                            | `perception` | `list[PerceptionSignal]`：对用户说话方式的一次读取，感知生产者一得出就广播，早于转写携带它。是一个 `SystemFrame`。                                                                 |
+| `ExpressionMetadataFrame`                                                    |              | 在 LLM 之后写标签的处理器（如 `PipecatToneTagger`）启动时广播，因此不教 LLM 任何标签。                                                                                             |
+| `TranscriptionFrame`, `InterimTranscriptionFrame`, `EagerTranscriptionFrame` | `perception` | `list[PerceptionSignal] \| None`：感知生产者读过时，用户说这些话的方式。                                                                                                           |
+| `TTSTextFrame`                                                               | `delivery`   | `list[str] \| None`：刚说出的词所用的表达方式，按通用名称给出，如 `["warm", "emphasis"]`。声音基线时为空。                                                                         |
+| `LLMContextAssistantTurnFrame`                                               | `text`       | 仅回复的文字本身，不含标签。                                                                                                                                                       |
+
+## 事件
+
+用户聚合器的 [`on_user_turn_stopped`](/zh-CN/api-reference/server/utilities/turn-management/turn-events) 消息携带 `perception`，即用 `merge_perception()` 合并的该轮最终读取结果；没有感知生产者时为 `None`。
+
+## 注意事项
+
+- **上下文保留标签**：回复按 LLM 写出的原样存入上下文，LLM 因此能看到自己用过的标签。使用 `PipecatToneTagger` 时，上下文里保留的回复是平实的。
+- **标签永远不会进入文字**：转写、`LLMContextAssistantTurnFrame` 与 RTVI `bot-output` 文本只携带文字本身。
+- **TTS 服务无法演绎的标签**：不会进入语音，但保留在上下文中。
+- **未写完的标签**：在回复结尾被截断或被打断的标签会被移除。
+- **LLM 之后的 TTS 服务**：LLM 学到的是念出其回复的那个 TTS 服务的标签。设置变更（如新模型或新音色）改变其演绎能力时，LLM 会学到新标签。

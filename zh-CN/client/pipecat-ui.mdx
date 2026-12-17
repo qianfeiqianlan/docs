@@ -1,0 +1,81 @@
+---
+title: "Pipecat UI 组件库"
+description: "Pipecat UI 是用于构建语音 AI 界面的 React 组件 shadcn registry：组件以源码形式安装进项目，可直接编辑，并用自己的主题调整样式。"
+---
+
+[Pipecat UI](https://ui.pipecat.ai/) 是一个 shadcn registry，收录了用于搭配 Pipecat 构建语音 AI 界面的 React 组件。组件以源码形式安装到你的项目中，因此可以直接编辑，并用你自己的主题定制样式。
+
+<Note>
+  Pipecat UI 取代了 Voice UI Kit。新项目请使用 shadcn registry；此前的
+  `@pipecat-ai/voice-ui-kit` npm 包使用的是另一套 API。
+</Note>
+
+## 特性
+
+- 麦克风、摄像头、屏幕共享与连接控制
+- 实时转写与音频可视化组件
+- 基于 Pipecat React SDK 的连接型组件（connected components），提供由 props 驱动的 `*View` 变体
+- 可直接定制的源码文件
+
+## 快速开始
+
+需要 Node.js 22+、React 19、Tailwind CSS 4，以及一个使用 `base-nova` 风格的 shadcn/ui 项目。设置细节参见 [Pipecat UI 文档](https://ui.pipecat.ai/)。
+
+添加 Pipecat registry：
+
+<CodeGroup>
+```bash npm
+npx shadcn@latest registry add @pipecat
+```
+
+```bash pnpm
+pnpm dlx shadcn@latest registry add @pipecat
+```
+
+```bash Yarn (modern)
+yarn dlx shadcn@latest registry add @pipecat
+```
+
+```bash Bun
+bunx --bun shadcn@latest registry add @pipecat
+```
+
+</CodeGroup>
+
+然后添加组件：
+
+<CodeGroup>
+```bash npm
+npx shadcn@latest add @pipecat/user-audio-control @pipecat/conversation
+```
+
+```bash pnpm
+pnpm dlx shadcn@latest add @pipecat/user-audio-control @pipecat/conversation
+```
+
+```bash Yarn (modern)
+yarn dlx shadcn@latest add @pipecat/user-audio-control @pipecat/conversation
+```
+
+```bash Bun
+bunx --bun shadcn@latest add @pipecat/user-audio-control @pipecat/conversation
+```
+
+</CodeGroup>
+
+连接型组件需要 [`PipecatClientProvider`](/zh-CN/api-reference/client/react/components)。请单独安装你所选的传输（Transport）。
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    title="GitHub 仓库"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-ui"
+  >
+    源代码、文档与示例。
+  </Card>
+  <Card title="文档" icon="book" href="https://ui.pipecat.ai/">
+    设置、组件预览与示例。
+  </Card>
+</CardGroup>

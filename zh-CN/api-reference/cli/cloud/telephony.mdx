@@ -1,0 +1,293 @@
+---
+title: "pipecat cloud telephony（电话号码管理）"
+sidebarTitle: "telephony"
+description: "pipecat cloud telephony numbers 列出、搜索、购买和释放电话号码，并把每个号码绑定到接听其来电的智能体，需要 pipecatcloud 1.8.0 及以上版本。"
+---
+
+`telephony numbers` 命令组管理你组织的电话号码：列出号码、把每个号码绑定到接听其来电的智能体，以及搜索、购买和释放号码。它们要求 `pipecatcloud` 1.8.0 或更高版本。接收来电的完整流程见 [Pipecat Cloud 上的 Daily PSTN 呼入](/zh-CN/pipecat-cloud/guides/telephony/daily-dial-in)。
+
+号码通过**呼入配置**到达智能体：呼入配置把每一通来电转发到智能体的呼入 Webhook。没有呼入配置的号码仍留在组织中，但其来电不会到达任何智能体。
+
+电话号码采用 E.164 格式：加号、国家码和号码，不含空格，如 `+15551234567`。任何其他形式的号码都会以退出码 2 结束。被拒绝的请求以退出码 1 结束并给出一个错误码，见[故障排除](/zh-CN/pipecat-cloud/fundamentals/error-codes)。没有计费凭据的组织执行任何命令都会得到 [`PCC-1004`](/zh-CN/pipecat-cloud/fundamentals/error-codes#pcc-1004)。
+
+## numbers list
+
+列出组织的电话号码，以及每个号码的来电会到达哪里。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要列出号码的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+表格列出每个号码的 ID、绑定情况，以及其呼入配置的名称前缀。**Binding** 列的取值是以下之一：
+
+| 绑定                            | 含义                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `none`                          | 该号码没有呼入配置。                                                                                   |
+| `agent: <name>`                 | 每通来电都会与该智能体开启一个会话。                                                                   |
+| `agent: <name> (agent missing)` | 配置指向的智能体已不在组织中。删除智能体不会解除其号码的绑定，因此请把号码绑定到其他智能体或将其解绑。 |
+| `webhook: <url>`                | 来电发往一个自定义 Webhook URL，例如你自己的 Webhook 服务器。                                          |
+| `PIN dial-in`                   | 该号码已设置 PIN 呼入：来电者输入 PIN 即可加入房间。                                                   |
+
+使用 `--output json` 时，命令输出 `{"phoneNumbers": [...], "total": N}`。每个条目包含号码的 `id`、`number`、`createdAt`、可选的 `name`，以及 `dialin`——号码没有呼入配置时为 `null`。`dialin.binding.kind` 为 `agent`、`webhook` 或 `pin`。`agent` 绑定还带有 `agent` 与 `agentExists`，`webhook` 绑定则带有 `url`。
+
+## numbers bind
+
+把电话号码绑定到一个智能体，使该号码的每通来电都与该智能体开启一个会话。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers bind [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="number" type="string" required>
+  要绑定的电话号码，E.164 格式，如 `+15551234567`。该号码必须是组织已购买的。
+</ParamField>
+
+<ParamField path="agent" type="string" required>
+  接听来电的智能体名称。该智能体必须存在于组织中。每个环境都是一个独立的智能体，因此绑定环境时要使用其智能体名称，例如
+  `my-bot` 的 `pr-7` 环境对应 `my-bot-pr-7`。`telephony numbers` 命令不接受
+  `--env`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--name-prefix" type="string">
+  号码呼入配置的友好名称，1 到 255
+  个字符。新建绑定时默认为格式化后的号码，例如北美号码显示为 `+1
+  415-555-0123`。重新绑定时，未设置此选项则保留当前名称。
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  不经确认直接绑定，包括替换自定义 Webhook URL 时。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  拥有该号码和该智能体的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud telephony numbers bind +15551234567 my-agent
+```
+
+### 已有呼入配置
+
+`bind` 的行为取决于该号码的来电当前到达哪里：
+
+| 号码来电的去向       | `bind` 的行为                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 无去处：没有呼入配置 | 为该智能体创建呼入配置。                                                                                                                                                                                                             |
+| 同一个智能体         | 不做任何更改，除非 `--name-prefix` 设置了新名称。                                                                                                                                                                                    |
+| 组织中的另一个智能体 | 把号码重新绑定到该智能体，无需任何选项。                                                                                                                                                                                             |
+| 自定义 Webhook URL   | 先显示将要替换的内容并询问。`--force` 跳过询问。使用 `--output json` 或在没有终端的环境下，命令会拒绝并报 [`TELEPHONY-CUSTOM-WEBHOOK`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-custom-webhook)，除非传入 `--force`。 |
+| PIN 呼入             | 即使传入 `--force` 也会拒绝并报 [`TELEPHONY-PIN-DIALIN`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-pin-dialin)。先用 `numbers unbind <number>` 移除配置（会先询问，`--force` 可跳过），再执行绑定。                    |
+
+Webhook URL 只有与 Pipecat Cloud 分配给该组织中智能体的呼入 Webhook 完全一致——即 `https://api.pipecat.daily.co/v1/public/webhooks/<organization>/<agent>/dialin`，且不带查询字符串——才算不上自定义。其他主机上含相同路径的 URL 同样算自定义。重新绑定会改变来电去向，设置了 `--name-prefix` 时还会改变名称前缀。呼入配置的其他设置（如等待音乐）保持不变。
+
+使用 `--output json` 时，命令按与 [`numbers list`](#numbers-list) 相同的结构输出号码 `phoneNumber`，并用 `result` 输出发生的变化：`created`、`updated` 或 `unchanged`。
+
+## numbers unbind
+
+移除电话号码的呼入配置，使其来电不再到达智能体。号码仍保留在组织中。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers unbind [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="number" type="string" required>
+  要解绑的电话号码，E.164 格式，如 `+15551234567`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  不经确认直接解绑，包括移除自定义 Webhook URL 或 PIN 呼入配置时。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  拥有该号码的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud telephony numbers unbind +15551234567
+```
+
+绑定到智能体的号码会不经询问直接解绑，包括绑定到已不在组织中的智能体的号码。移除[自定义 Webhook URL](#已有呼入配置)或 PIN 呼入配置之前，命令会先显示将要移除的内容并询问，`--force` 跳过询问。使用 `--output json` 或在没有终端的环境下，命令会拒绝并报 [`TELEPHONY-CUSTOM-WEBHOOK`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-custom-webhook) 或 [`TELEPHONY-PIN-DIALIN`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-pin-dialin)，除非传入 `--force`。没有呼入配置的号码会失败并报 [`TELEPHONY-NO-BINDING`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-no-binding)。
+
+使用 `--output json` 时，命令按与 [`numbers list`](#numbers-list) 相同的结构输出号码 `phoneNumber`。
+
+## numbers search
+
+搜索可购买的电话号码。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers search [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--area-code" type="string">
+  三位区号，如 `415`。不能与 `--region` 同用。
+</ParamField>
+
+<ParamField path="--region" type="string">
+  两位字母的州或省代码，如 `CA`，大小写均可。不能与 `--area-code` 同用。
+</ParamField>
+
+<ParamField path="--city" type="string">
+  城市，如 `San Francisco`，最多 100 个字符。必须与 `--region`
+  同用，且不能与数字模式同用。
+</ParamField>
+
+<ParamField path="--contains" type="string">
+  数字模式：号码中包含的 3 到 7 位数字。
+</ParamField>
+
+<ParamField path="--starts-with" type="string">
+  数字模式：号码开头的 3 到 7 位数字。
+</ParamField>
+
+<ParamField path="--ends-with" type="string">
+  数字模式：号码结尾的 3 到 7 位数字。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要为其搜索号码的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+不带任何选项时，命令列出一批可购买号码的样本。这些选项须遵守以下规则，违反规则的搜索会失败，并给出指明所违反规则的消息。
+
+- `--area-code` 与 `--region` 不能组合使用。
+- 最多使用一个数字模式：`--contains`、`--starts-with` 或 `--ends-with`。它可以单独使用，也可以与 `--area-code` 或 `--region` 搭配。
+- `--city` 用于收窄不带数字模式的 `--region` 搜索。
+
+```shell
+pipecat cloud telephony numbers search --area-code 415 --ends-with 1234
+pipecat cloud telephony numbers search --region CA --city "San Francisco"
+```
+
+结果中列出每个号码及其所属地区。使用 `--output json` 时，命令输出 `{"availablePhoneNumbers": [{"number": ..., "region": ...}]}`，其中 `region` 可为 `null`。
+
+## numbers buy
+
+为组织购买一个电话号码。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers buy [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="number" type="string" required>
+  要购买的电话号码，E.164 格式，即 [`numbers search`](#numbers-search)
+  列出的形式。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  不经确认直接购买。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  为其购买号码的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud telephony numbers buy +14155551234
+```
+
+电话号码按月向组织计费，且号码购买后的 14 天内不能释放。命令会先要求确认，`--force` 跳过询问。使用 `--output json` 或在没有终端的环境下，命令无法询问，因此除非传入 `--force`，否则以退出码 2 结束。
+
+购买不会重复购买同一个号码。组织已拥有该号码时，命令会如实说明、不执行购买，并以退出码 0 结束。购买受速率限制（见[速率限制](#速率限制)）。
+
+- 号码已被他人抢先购买时，失败并报 [`TELEPHONY-NUMBER-UNAVAILABLE`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-number-unavailable)。
+- [`TELEPHONY-PURCHASE-UNCONFIRMED`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-purchase-unconfirmed)，或 Pipecat Cloud 无响应，意味着购买可能已经完成。请用 [`numbers list`](#numbers-list) 核实。再次购买同一个号码是安全的。
+- 被暂停的组织会得到 [`PCC-1007`](/zh-CN/pipecat-cloud/fundamentals/error-codes#pcc-1007)。
+
+使用 `--output json` 时，命令输出号码的 `id` 和 `number`，组织已拥有该号码时还会输出 `"alreadyOwned": true`。
+
+## numbers release
+
+释放组织的一个电话号码，并移除其呼入配置，无论属于哪种类型：智能体绑定、自定义 Webhook URL 还是 PIN 呼入。拨打该号码的来电不再到达你的智能体，而且你可能无法再买回该号码。
+
+**用法：**
+
+```shell
+pipecat cloud telephony numbers release [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="number" type="string" required>
+  要释放的电话号码，E.164 格式，如 `+15551234567`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  不经确认直接释放。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  拥有该号码的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+命令会先要求确认，`--force` 跳过询问。使用 `--output json` 或在没有终端的环境下，命令无法询问，因此除非传入 `--force`，否则以退出码 2 结束。
+
+号码购买满 14 天后才能释放。在此之前，命令会失败并报 [`TELEPHONY-RELEASE-TOO-SOON`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-release-too-soon)，消息中会给出可释放该号码的日期。释放请求得不到 Pipecat Cloud 响应时，释放可能已经完成，因此重试前请先用 [`numbers list`](#numbers-list) 核实。
+
+释放完成后，命令会说明它移除了哪种绑定。极少数情况下呼入配置未能移除，此时号码仍会被释放，命令会警告配置仍然存在，并说明如何使用你组织的 Daily API 密钥通过 Daily 的 API 删除它。
+
+使用 `--output json` 时，命令输出被释放号码的 `id` 和 `number`，以及 `dialin`——释放前的呼入配置，结构与 [`numbers list`](#numbers-list) 中相同（原本没有则为 `null`）。该配置未能移除时 `dialInConfigRemains` 为 `true`，此时 `message` 会说明如何删除它。
+
+## 速率限制
+
+每个组织的 `telephony numbers` 命令受以下限制：
+
+| 命令                                | 每个组织的限制                     |
+| ----------------------------------- | ---------------------------------- |
+| `bind`、`unbind`、`release`、`list` | 每 30 秒 20 次呼入配置请求（共享） |
+| `search`                            | 每 30 秒 40 次搜索                 |
+| `buy`                               | 每小时 20 次购买                   |
+
+对有呼入配置的号码执行绑定、解绑或释放会占用 2 次呼入配置请求，因此合计约每 30 秒 10 次。批量变更的速度不要快于每 3 秒一个号码；若要给 `numbers list` 留出余量，约每 4 秒一个。释放没有呼入配置的号码占用 1 次。`numbers list` 每查 100 个呼入配置占用 1 次，因此组织越大，它占用的配额越多。拨打你号码的来电，以及从控制台或你自己的脚本使用组织 Daily API 密钥发出的 Daily API 请求，也计入 Daily 自身的限制，因此可能更早触发拒绝。
+
+超过限制的请求会失败并报 [`TELEPHONY-RATE-LIMITED`](/zh-CN/pipecat-cloud/fundamentals/error-codes#telephony-rate-limited)，命令会说明需等待的秒数。使用 `--output json` 时，错误对象以 `retryAfter`（秒）携带该等待时长。CLI 不会自行重试，请等待 `retryAfter` 秒后再试。
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    title="Daily PSTN 呼入"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/daily-dial-in"
+  >
+    在已绑定的号码上接收来电，并用 REST API 绑定号码
+  </Card>
+  <Card
+    title="故障排除"
+    icon="triangle-exclamation"
+    href="/zh-CN/pipecat-cloud/fundamentals/error-codes"
+  >
+    每个 `TELEPHONY-` 错误码的含义与处理办法
+  </Card>
+</CardGroup>

@@ -1,0 +1,163 @@
+---
+title: "观察器模式"
+description: "Pipecat 的观察器模式：在不修改帧的前提下监视帧流经管道的过程，实现 BaseObserver 并编写你自己的观察器。"
+---
+
+Pipecat 中的观察器模式支持以非侵入方式监视流经管道的帧。观察器可以在不影响管道核心功能的情况下观察帧流量。
+
+## 基础观察器
+
+所有观察器都必须继承 `BaseObserver`，并可实现以下方法：
+
+- `on_push_frame(data: FramePushed)`：一个帧从一个处理器推送到另一个处理器时调用
+- `on_process_frame(data: FrameProcessed)`：一个帧正被某个处理器处理时调用
+- `on_pipeline_started()`：在 `StartFrame` 被管道中的所有处理器处理完后调用
+- `on_processor_setup(data: ProcessorSetUp)`：每个处理器完成设置后调用一次
+- `on_startup_warmup(data: StartupWarmup)`：*自 1.12.0 起弃用，2.0.0 移除。*永远不会被调用。
+
+`ProcessorSetUp` 携带 `processor`，以及框定其 `setup()` 起止的 `started_at_ns` / `finished_at_ns`。服务在设置阶段建立连接，因此这里正是可以度量这笔开销的地方。各处理器并发地进行设置，所以这些事件按完成顺序而非管道顺序到达；时间值来自 `time.monotonic_ns()`，因为此时管道时钟尚未运行。
+
+### 帧推送行为
+
+每个把它传递下去的处理器都会再次推送一个帧。默认情况下，观察器会收到每一次推送。只需处理某个帧一次的观察器（例如上报该帧所代表的那个时刻的观察器）应设置 `observe_every_push=False`，这样它只会在帧的首次推送时收到通知。
+
+`FramePushed` 事件包含一个 `first_push` 字段，用于标识这是否是该帧第一次被推送，让观察器能够区分首次推送和后续转发。
+
+```python
+from pipecat.observers.base_observer import BaseObserver, FramePushed, FrameProcessed
+
+class CustomObserver(BaseObserver):
+    def __init__(self):
+        # observe_every_push=True by default
+        super().__init__()
+
+    async def on_push_frame(self, data: FramePushed):
+        # data.first_push tells you if this is the first push
+        # Your frame observation logic here
+        pass
+
+    async def on_process_frame(self, data: FrameProcessed):
+        # Your frame processing observation logic here
+        pass
+
+    async def on_pipeline_started(self):
+        # Called when the pipeline has fully started
+        pass
+```
+
+**示例：每个帧只处理一次的观察器**
+
+```python
+class EventObserver(BaseObserver):
+    def __init__(self):
+        # Only observe the first push of each frame
+        super().__init__(observe_every_push=False)
+
+    async def on_push_frame(self, data: FramePushed):
+        # This is called once per frame, on its first push
+        if isinstance(data.frame, BotStartedSpeakingFrame):
+            logger.info("Bot started speaking")
+```
+
+## 生命周期与清理
+
+管道在启动时对每个观察器调用 `setup()`，在停止时调用 `cleanup()`。如果你的观察器会产生后台工作，请使用 `self.create_task()`，让任务由管道的任务管理器跟踪，并重写 `cleanup()` 来取消它。务必调用 `super().cleanup()`，它会等待所有进行中的事件处理器执行完毕。
+
+```python
+class CustomObserver(BaseObserver):
+    def __init__(self):
+        super().__init__()
+        self._task = None
+
+    async def on_pipeline_started(self):
+        # Use create_task (not asyncio.create_task) so the task is tracked.
+        self._task = self.create_task(self._run())
+
+    async def _run(self):
+        # Your long-running background logic here.
+        pass
+
+    async def cleanup(self):
+        if self._task:
+            await self.cancel_task(self._task)
+        await super().cleanup()
+```
+
+<Note>
+  如果你为观察器定义了自定义 `__init__`，必须调用
+  `super().__init__()`。省略它会让观察器处于部分初始化状态，并在运行时抛出诸如
+  `'CustomObserver' object has no attribute '_name'` 的错误。
+</Note>
+
+## 可用观察器
+
+Pipecat 提供了多个内置观察器：
+
+- **LLMLogObserver**：记录 LLM 活动与响应
+- **TranscriptionLogObserver**：记录语音转文本的转写事件
+- **RTVIObserver**：把内部帧转换为 RTVI 协议消息，用于服务器到客户端的消息传递
+- **[AICTytoObserver](/zh-CN/api-reference/server/utilities/observers/aic-tyto-observer)**：用 ai-coustics Tyto 模型为用户音频质量评分
+- **[BotSpeechObserver](/zh-CN/api-reference/server/utilities/observers/bot-speech-observer)**：上报机器人将要朗读的文本，以及其语音结束或被打断的时机
+- **[ServiceMetricsObserver](/zh-CN/api-reference/server/utilities/observers/service-metrics-observer)**：以结构化记录上报服务延迟与用量指标
+- **[StartupTimingObserver](/zh-CN/api-reference/server/utilities/observers/startup-timing-observer)**：度量处理器启动耗时与传输就绪情况
+- **[UserBotLatencyObserver](/zh-CN/api-reference/server/utilities/observers/user-bot-latency-observer)**：度量用户到机器人的响应延迟
+- **[TurnTrackingObserver](/zh-CN/api-reference/server/utilities/observers/turn-tracking-observer)**：跟踪对话轮次与事件
+
+## 使用多个观察器
+
+你可以给管道 worker 挂载多个观察器。每个观察器都会收到所有帧的通知：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    observers=[LLMLogObserver(), TranscriptionLogObserver(), CustomObserver()],
+)
+```
+
+## 示例：调试观察器
+
+下面是一个记录打断和机器人说话事件的示例观察器：
+
+```python
+from pipecat.observers.base_observer import BaseObserver, FramePushed, FrameProcessed
+from pipecat.frames.frames import (
+    InterruptionFrame,
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection
+from loguru import logger
+
+class DebugObserver(BaseObserver):
+    """Observer to log interruptions and bot speaking events to the console.
+
+    Logs all frame instances of:
+    - InterruptionFrame
+    - BotStartedSpeakingFrame
+    - BotStoppedSpeakingFrame
+
+    This allows you to see the frame flow from processor to processor through the pipeline for these frames.
+    Log format: [EVENT TYPE]: [source processor] → [destination processor] at [timestamp]s
+    """
+
+    async def on_push_frame(self, data: FramePushed):
+        time_sec = data.timestamp / 1_000_000_000
+        arrow = "→" if data.direction == FrameDirection.DOWNSTREAM else "←"
+
+        if isinstance(data.frame, InterruptionFrame):
+            logger.info(f"⚡ INTERRUPTION START: {data.source} {arrow} {data.destination} at {time_sec:.2f}s")
+        elif isinstance(data.frame, BotStartedSpeakingFrame):
+            logger.info(f"🤖 BOT START SPEAKING: {data.source} {arrow} {data.destination} at {time_sec:.2f}s")
+        elif isinstance(data.frame, BotStoppedSpeakingFrame):
+            logger.info(f"🤖 BOT STOP SPEAKING: {data.source} {arrow} {data.destination} at {time_sec:.2f}s")
+```
+
+## 常见用例
+
+观察器特别适合用于：
+
+- 调试帧流转
+- 记录特定事件的日志
+- 监视管道行为
+- 收集指标
+- 把内部帧转换为对外消息

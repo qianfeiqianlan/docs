@@ -1,0 +1,220 @@
+---
+title: "Azure OpenAI 大语言模型（LLM）"
+sidebarTitle: "Azure"
+description: "AzureLLMService 经由继承自 OpenAILLMService 的 OpenAI 兼容接口访问 Azure OpenAI 大语言模型（LLM）。"
+---
+
+## 概述
+
+`AzureLLMService` 通过 OpenAI 兼容接口提供 Azure OpenAI 大语言模型（LLM）的
+访问。它继承自 `OpenAILLMService`，以企业级安全与合规能力支持流式响应、函数
+调用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Azure LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.azure.llm.html"
+  >
+    Azure OpenAI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-azure.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Azure OpenAI 文档"
+    icon="book"
+    href="https://learn.microsoft.com/en-us/azure/ai-services/openai/"
+  >
+    Azure OpenAI 官方文档与设置说明
+  </Card>
+  <Card title="Azure 门户" icon="microphone" href="https://portal.azure.com/">
+    创建 OpenAI 资源并获取凭据
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Azure OpenAI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[azure]"
+```
+
+## 前置条件
+
+### Azure OpenAI 设置
+
+使用 Azure OpenAI LLM 服务之前，需要：
+
+1. **Azure 账号**：在 [Azure 门户](https://portal.azure.com/) 注册
+2. **OpenAI 资源**：在你的订阅中创建 Azure OpenAI 资源
+3. **模型部署**：部署所选模型（GPT-4、GPT-4o 等）
+4. **凭据**：获取端点与部署名称，外加二者之一：
+   - 用于密钥身份验证的 API 密钥，或
+   - 用于令牌身份验证的 Microsoft Entra ID 凭据
+
+### 环境变量
+
+- `AZURE_CHATGPT_ENDPOINT`：你的 Azure OpenAI 端点 URL
+- `AZURE_CHATGPT_MODEL`：你的模型部署名称
+- `AZURE_CHATGPT_API_KEY`：你的 Azure OpenAI API 密钥（不使用 `token_provider` 时必需）
+
+## 配置
+
+<ParamField path="endpoint" type="str" required>
+  Azure OpenAI 端点 URL。以 `/openai/v1` 结尾时选用 v1 API surface（推荐），
+  此时 `api_version` 不适用。例如：
+  `"https://my-resource.openai.azure.com/openai/v1"`。
+</ParamField>
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于密钥身份验证的 Azure OpenAI API 密钥。未提供 `token_provider` 时必需。
+  两者都未提供时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="token_provider"
+  type="AzureTokenProvider | None"
+  default="None"
+>
+  提供 Microsoft Entra ID bearer token 的异步可调用对象，给出时替代 `api_key`
+  使用。用 `azure.identity.aio.get_bearer_token_provider()` 与
+  `https://ai.azure.com/.default` scope 构建一个。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="api_version" type="str | None" default="None" deprecated>
+  _自 1.8.0 起弃用，2.0.0 移除。_改用以 `/openai/v1` 结尾的 `endpoint`。应用于
+  v1 API surface 之外端点的 Azure API 版本。默认为 `2025-04-01-preview`。
+</ParamField>
+
+<ParamField path="settings" type="AzureLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+由于 `AzureLLMService` 继承自 `OpenAILLMService`，它还接受以下参数（其
+`base_url`、`organization`、`project` 与 `default_headers` 参数会被接受但不产生效果）：
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="retry_timeout_secs" type="float" default="5.0">
+  请求超时时间（秒）。启用 `retry_on_timeout` 时用于判断何时重试。
+</ParamField>
+
+<ParamField path="retry_on_timeout" type="bool" default="False">
+  请求超时后是否重试一次。重试尝试没有超时限制。
+</ParamField>
+
+### Settings
+
+通过 `AzureLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+`AzureLLMService` 使用与 `OpenAILLMService` 相同的设置。完整参数参考参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.services.azure.llm import AzureLLMService
+
+llm = AzureLLMService(
+    api_key=os.getenv("AZURE_CHATGPT_API_KEY"),
+    endpoint="https://my-resource.openai.azure.com/openai/v1",
+    settings=AzureLLMService.Settings(
+        model=os.getenv("AZURE_CHATGPT_MODEL"),
+    ),
+)
+```
+
+### 使用 Microsoft Entra ID 身份验证
+
+这需要 `azure-identity` 包（`uv add azure-identity`），`pipecat-ai[azure]` 不会安装它：
+
+```python
+from azure.identity.aio import DefaultAzureCredential, get_bearer_token_provider
+from pipecat.services.azure.llm import AzureLLMService
+
+llm = AzureLLMService(
+    token_provider=get_bearer_token_provider(
+        DefaultAzureCredential(), "https://ai.azure.com/.default"
+    ),
+    endpoint="https://my-resource.openai.azure.com/openai/v1",
+    settings=AzureLLMService.Settings(
+        model="my-deployment",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.azure.llm import AzureLLMService
+
+llm = AzureLLMService(
+    api_key=os.getenv("AZURE_CHATGPT_API_KEY"),
+    endpoint="https://my-resource.openai.azure.com/openai/v1",
+    settings=AzureLLMService.Settings(
+        model=os.getenv("AZURE_CHATGPT_MODEL"),
+        temperature=0.7,
+        max_completion_tokens=1000,
+        frequency_penalty=0.5,
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `LLMUpdateSettingsFrame` 修改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.openai.base_llm import OpenAILLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAILLMSettings(
+            temperature=0.3,
+            max_completion_tokens=500,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **部署名称与模型名称**：`model` 参数应填你的 Azure 部署名称，而不是底层模型名称（例如填 `"my-gpt4-deployment"` 而不是 `"gpt-4"`）。
+- **v1 API surface**：以 `/openai/v1` 结尾的端点使用 Azure 的 v1 API，无需日期式 `api_version` 即可获得新功能，这是推荐用法。不带该后缀的端点走日期式 API 版本 `2025-04-01-preview`（Azure 发布的最后一个版本）。
+- **完全 OpenAI 兼容**：由于 `AzureLLMService` 继承自 `OpenAILLMService`，它支持全部相同特性，包括函数调用、视觉输入与流式响应。
+
+## Event Handlers
+
+`AzureLLMService` 支持与 `OpenAILLMService` 相同的事件处理器，继承自 [LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用                 |
+| `on_function_calls_started`   | 收到函数调用且即将开始执行时调用       |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用 |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

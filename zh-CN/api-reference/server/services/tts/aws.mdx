@@ -1,0 +1,170 @@
+---
+title: "AWS Polly 语音合成（TTS）"
+sidebarTitle: "AWS Polly"
+description: "AWSPollyTTSService 语音合成（TTS）：通过 Amazon Polly 的 standard、neural 与 generative 引擎合成，支持灵活的音色配置。"
+---
+
+## 概述
+
+`AWSPollyTTSService` 通过 Amazon Polly
+提供高质量语音合成，支持 standard、neural 与 generative
+三种引擎。该服务提供广泛的语言支持、SSML 特性与音色自定义选项，包括音高、语速与音量的韵律控制。
+
+<CardGroup cols={2}>
+  <Card
+    title="AWS Polly API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.aws.tts.html"
+  >
+    AWS Polly 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-aws.py"
+  >
+    使用 generative 引擎的完整示例
+  </Card>
+  <Card
+    title="AWS Polly 文档"
+    icon="book"
+    href="https://docs.aws.amazon.com/polly/"
+  >
+    AWS Polly 官方文档与功能说明
+  </Card>
+  <Card
+    title="音色试听"
+    icon="microphone"
+    href="https://docs.aws.amazon.com/polly/latest/dg/voicelist.html"
+  >
+    浏览可用的音色与语言
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 AWS Polly 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[aws]"
+```
+
+## 前置条件
+
+### AWS 账号设置
+
+使用 AWS Polly TTS 服务前，需要：
+
+1. **AWS 账号**：在 [AWS 控制台](https://aws.amazon.com/) 注册
+2. **IAM 用户**：创建一个具有 Polly 权限的 IAM 用户
+3. **访问密钥**：生成访问密钥 ID 与私有访问密钥
+4. **音色选择**：从[音色列表](https://docs.aws.amazon.com/polly/latest/dg/voicelist.html)中选择可用音色
+
+### 必需的环境变量
+
+- `AWS_ACCESS_KEY_ID`：你的 AWS 访问密钥 ID
+- `AWS_SECRET_ACCESS_KEY`：你的 AWS 私有访问密钥
+- `AWS_SESSION_TOKEN`：会话令牌（使用临时凭据时需要）
+- `AWS_REGION`：AWS 区域（默认 "us-east-1"）
+
+## 配置
+
+### AWSPollyTTSService
+
+<ParamField path="api_key" type="str" default="None">
+  AWS 私有访问密钥。为 `None` 时回退到环境变量与 botocore
+  默认凭据链（实例配置文件、IRSA、ECS 任务角色、SSO
+  等）。链中的临时凭据会在过期前自动续期。
+</ParamField>
+
+<ParamField path="aws_access_key_id" type="str" default="None">
+  AWS 访问密钥 ID。回退行为与 `api_key` 相同。
+</ParamField>
+
+<ParamField path="aws_session_token" type="str" default="None">
+  临时凭据使用的 AWS 会话令牌。
+</ParamField>
+
+<ParamField path="region" type="str" default="None">
+  Polly 服务的 AWS 区域。未通过环境变量设置时默认 `us-east-1`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AWSPollyTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。采样率为 8000 时 AWS
+  Polly 以 8kHz 合成，否则以 16kHz 合成，音频会重采样到目标采样率。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AWSPollyTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="AWSPollyTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `AWSPollyTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型              | 默认值     | 说明                                                                                                                                                   |
+| --------------- | ----------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`         | `str`             | `None`     | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                                                        |
+| `voice`         | `str`             | `"Joanna"` | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                |
+| `language`      | `Language \| str` | `"en-US"`  | 合成语言。_（继承自基础 TTS 设置。）_                                                                                                                  |
+| `engine`        | `str`             | `None`     | 引擎类型（如 "neural"、"standard"）。                                                                                                                  |
+| `pitch`         | `str`             | `None`     | SSML 的音高调整。                                                                                                                                      |
+| `rate`          | `str`             | `None`     | SSML 的语速。                                                                                                                                          |
+| `volume`        | `str`             | `None`     | SSML 的音量。                                                                                                                                          |
+| `lexicon_names` | `List[str]`       | `None`     | 用于发音的词典（lexicon）名称列表。如果效果不理想，可尝试通过 `text_transforms` 参数使用 `replace_text` 规则，Pipecat 会在文本到达服务商之前应用它们。 |
+
+## Usage
+
+### 基本设置
+
+```python
+from pipecat.services.aws.tts import AWSPollyTTSService
+
+tts = AWSPollyTTSService(
+    settings=AWSPollyTTSService.Settings(
+        voice="Joanna",
+    ),
+)
+```
+
+### 自定义音色
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+
+tts = AWSPollyTTSService(
+    api_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    region="us-east-1",
+    settings=AWSPollyTTSService.Settings(
+        voice="Matthew",
+        engine="neural",
+        language=Language.EN_US,
+        rate="110%",
+        volume="loud",
+    ),
+)
+```
+
+## 注意事项
+
+- **引擎选择**：AWS Polly 支持 `"standard"`、`"neural"` 与 `"generative"`
+  三种引擎。并非所有音色都支持所有引擎。兼容性请查看 [AWS 音色列表](https://docs.aws.amazon.com/polly/latest/dg/voicelist.html)。
+- **音高控制**：只有 `engine` 设为 `"standard"`
+  时服务才会发送 `pitch`。使用其他引擎或未设置 `engine` 时，`pitch` 会被丢弃。
+- **音频重采样**：Polly 在管道以 8kHz 运行时以 8kHz 合成 PCM，否则以 16kHz
+  合成。服务会自动重采样以匹配管道的采样率。

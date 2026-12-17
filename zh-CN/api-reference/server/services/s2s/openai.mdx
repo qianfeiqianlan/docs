@@ -1,0 +1,438 @@
+---
+title: "OpenAI Realtime 语音到语音（LLM）"
+description: "OpenAIRealtimeLLMService 通过 OpenAI Realtime API 提供语音到语音对话，替代独立的 STT、LLM 与 TTS 服务。"
+---
+
+## 概述
+
+`OpenAIRealtimeLLMService` 使用 OpenAI 的 Realtime API 提供实时多模态对话能力。它支持语音到语音交互，集成 LLM 处理与函数调用，并具备高级对话管理与极低延迟响应。
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenAI Realtime API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openai.realtime.llm.html"
+  >
+    OpenAI Realtime 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-openai.py"
+  >
+    完整的 OpenAI Realtime 对话示例
+  </Card>
+  <Card
+    title="OpenAI 官方文档"
+    icon="book"
+    href="https://platform.openai.com/docs/guides/realtime"
+  >
+    OpenAI Realtime API 官方文档
+  </Card>
+  <Card
+    title="OpenAI 平台"
+    icon="external-link"
+    href="https://platform.openai.com/"
+  >
+    访问 Realtime 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 OpenAI Realtime 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+### OpenAI 账号设置
+
+使用 OpenAI Realtime 服务之前，需要：
+
+1. **OpenAI 账号**：在 [OpenAI 平台](https://platform.openai.com/) 注册
+2. **API 密钥**：在账号控制台面板生成 OpenAI API 密钥
+3. **模型访问权限**：确保可以使用 OpenAI Realtime 模型
+4. **用量限制**：配置合适的用量限制与计费
+
+### 必需的环境变量
+
+- `OPENAI_API_KEY`：用于身份验证的 OpenAI API 密钥
+
+### 主要特性
+
+- **实时语音到语音**：直接处理音频，延迟极低
+- **高级轮次检测**：多种语音活动检测选项，包括语义检测
+- **函数调用**：无缝支持外部函数与 API
+- **语音选项**：多种语音人格与说话风格
+- **对话管理**：智能的上下文处理与对话流程控制
+
+## 配置
+
+### OpenAIRealtimeLLMService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 OpenAI API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="gpt-realtime-2.1" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.openai.com/v1/realtime"
+>
+  Realtime API 的 WebSocket base URL。自定义或代理部署时可覆盖。
+</ParamField>
+
+<ParamField
+  path="session_properties"
+  type="SessionProperties"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeLLMService.Settings(session_properties=...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="OpenAIRealtimeLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。适用于需要控制音频处理何时开始的场景。
+</ParamField>
+
+<ParamField path="start_video_paused" type="bool" default="False">
+  是否以暂停视频输入的状态启动。
+</ParamField>
+
+<ParamField
+  path="video_frame_detail"
+  type='Literal["auto", "low", "high"]'
+  default="auto"
+>
+  视频处理的细节级别。可为 `"auto"`、`"low"` 或 `"high"`。`"auto"`
+  由模型决定，`"low"` 更快且消耗更少 Token，`"high"` 提供更多细节。
+</ParamField>
+
+<ParamField path="user_audio_preroll_secs" type="float | None" default="None">
+  手动轮次检测模式（`turn_detection=False`，轮次由本地驱动）下，打断清空输入音频缓冲后回放近期音频的时长，避免丢失语音开头。默认
+  `None`：按上游 VAD 的 `start_secs` 加 0.3 秒自动取值，无 VAD 时回落到 `0.5`
+  秒。自动取值假设 VAD 驱动轮次开始（默认的 `VADUserTurnStartStrategy`）；使用非
+  VAD 的轮次开始策略时应显式设置。启用服务端轮次检测时无效果。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  传递给父类 LLMService 的其他参数。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `OpenAIRealtimeLLMService.Settings(...)` 传入的运行时可配置设置。`system_instruction` 与 `session_properties` 可以在对话中途用 `LLMUpdateSettingsFrame` 更新；`model` 在会话期内固定。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值                | 说明                                                                                             |
+| -------------------- | ------------------- | --------------------- | ------------------------------------------------------------------------------------------------ |
+| `model`              | `str`               | `"gpt-realtime-2.1"`  | 模型标识符。_（继承自基础设置。）_                                                               |
+| `system_instruction` | `str`               | `None`                | 系统指令/提示词。_（继承自基础设置。）_                                                          |
+| `session_properties` | `SessionProperties` | `SessionProperties()` | 会话级配置（模态、音频、工具等）。更新时会整体替换已存储的 `SessionProperties`，而不是合并进去。 |
+
+<Note>值为 `None` 的项会被省略，让服务使用自己的默认值。</Note>
+
+继承自 `LLMSettings` 的 `temperature`、`max_tokens`、`top_p`、`top_k`、`frequency_penalty`、`presence_penalty` 与 `seed` 字段不会被本服务发送，因此不起作用。限制响应长度请用 `session_properties.max_output_tokens`。
+
+### SessionProperties
+
+| 参数                | 类型                                                                          | 默认值 | 说明                                                                             |
+| ------------------- | ----------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------- |
+| `output_modalities` | `List[Literal["text", "audio"]]`                                              | `None` | 模型可以用来响应的模态。API 只支持单模态响应：`["text"]` 或 `["audio"]` 二选一。 |
+| `instructions`      | `str`                                                                         | `None` | 助手的系统指令。                                                                 |
+| `audio`             | `AudioConfiguration`                                                          | `None` | 输入与输出音频的配置（格式、转写、轮次检测、语音、语速）。                       |
+| `tools`             | `ToolsSchema \| list[FunctionSchema \| DirectFunction] \| list[dict] \| None` | `None` | 助手可用的函数工具。LLM 上下文上设置的工具优先。                                 |
+| `tool_choice`       | `Literal["auto", "none", "required"]`                                         | `None` | 工具使用策略。                                                                   |
+| `max_output_tokens` | `int \| Literal["inf"]`                                                       | `None` | 响应的最大 Token 数，`"inf"` 表示不限。                                          |
+| `tracing`           | `Literal["auto"] \| Dict`                                                     | `None` | 追踪配置选项。                                                                   |
+| `prompt`            | `dict`                                                                        | `None` | 对提示词模板及其变量的引用。                                                     |
+| `include`           | `list[str]`                                                                   | `None` | 要包含在服务器输出中的额外字段。                                                 |
+| `reasoning`         | `Reasoning`                                                                   | `None` | 推理配置。仅推理模型（如 `gpt-realtime-2.1`）支持。                              |
+| `truncation`        | `Literal["auto", "disabled"] \| TruncationRetentionRatio`                     | `None` | 对话超出模型输入 Token 上限后服务器的处理方式。参见 [Truncation](#truncation)。  |
+
+### AudioConfiguration
+
+`SessionProperties` 中的 `audio` 字段接受 `AudioConfiguration`，含 `input` 与 `output` 子配置：
+
+**AudioInput**（`audio.input`）：
+
+| 参数              | 类型                                             | 默认值 | 说明                                                                                               |
+| ----------------- | ------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------- |
+| `format`          | `AudioFormat`                                    | `None` | 输入音频格式（`PCMAudioFormat`、`PCMUAudioFormat` 或 `PCMAAudioFormat`）。                         |
+| `transcription`   | `InputAudioTranscription`                        | `None` | 转写设置。参见 [InputAudioTranscription](#inputaudiotranscription)。                               |
+| `noise_reduction` | `InputAudioNoiseReduction`                       | `None` | 降噪：`type`（`"near_field"` 或 `"far_field"`）与可选的 `strength`（0.0 到 1.0，值越大抑制越强）。 |
+| `turn_detection`  | `TurnDetection \| SemanticTurnDetection \| bool` | `None` | 轮次检测配置，或 `False` 禁用服务端轮次检测。                                                      |
+
+**AudioOutput**（`audio.output`）：
+
+| 参数     | 类型          | 默认值 | 说明                                                        |
+| -------- | ------------- | ------ | ----------------------------------------------------------- |
+| `format` | `AudioFormat` | `None` | 输出音频格式。                                              |
+| `voice`  | `str`         | `None` | 模型回答使用的语音（如 `"alloy"`、`"echo"`、`"shimmer"`）。 |
+| `speed`  | `float`       | `None` | 模型口头响应的语速。                                        |
+
+### InputAudioTranscription
+
+| 参数        | 类型                                                   | 默认值                   | 说明                                                                                     |
+| ----------- | ------------------------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------- |
+| `model`     | `str`                                                  | `"gpt-realtime-whisper"` | 转写模型（如 `"gpt-realtime-whisper"`、`"gpt-transcribe"`、`"gpt-live-transcribe"`）。   |
+| `language`  | `str`                                                  | `None`                   | 转写的语言代码。                                                                         |
+| `prompt`    | `str`                                                  | `None`                   | 转写提示文本。`"gpt-realtime-whisper"` 不支持。                                          |
+| `delay`     | `Literal["minimal", "low", "medium", "high", "xhigh"]` | `None`                   | 模型等待多久再输出转写文本。值越大延迟越高、准确率越高。`"gpt-realtime-whisper"` 支持。  |
+| `keywords`  | `list[str]`                                            | `None`                   | 引导转写的词语或短语。`"gpt-transcribe"` 与 `"gpt-live-transcribe"` 支持。               |
+| `languages` | `list[str]`                                            | `None`                   | 输入音频可能的语言，ISO-639-1 代码。`"gpt-transcribe"` 与 `"gpt-live-transcribe"` 支持。 |
+
+### Truncation
+
+`SessionProperties` 中的 `truncation` 字段控制长会话超出模型输入 Token 上限后服务器的处理方式：
+
+- `"auto"`（服务器默认）丢弃最旧的消息，只丢每次响应所需的数量。
+- `TruncationRetentionRatio` 一次丢弃更多消息，让截断更少发生，从而让更多输入留在提示词缓存中，降低长会话的成本。
+- `"disabled"` 不截断而是返回错误，适用于自行管理对话大小的应用。
+
+**TruncationRetentionRatio**：
+
+| 参数              | 类型                         | 默认值              | 说明                                                                             |
+| ----------------- | ---------------------------- | ------------------- | -------------------------------------------------------------------------------- |
+| `type`            | `Literal["retention_ratio"]` | `"retention_ratio"` | 截断策略。                                                                       |
+| `retention_ratio` | `float`                      | Required            | 截断后保留的 Token 上限比例（0.0-1.0）。`1.0` 只丢弃必要部分，与 `"auto"` 相同。 |
+| `token_limits`    | `TruncationTokenLimits`      | `None`              | 自定义 Token 上限。默认使用模型自身的上限。                                      |
+
+**TruncationTokenLimits**：
+
+| 参数                | 类型  | 默认值 | 说明                                                                                                           |
+| ------------------- | ----- | ------ | -------------------------------------------------------------------------------------------------------------- |
+| `post_instructions` | `int` | `None` | 指令（含工具定义）之后的对话在一次响应中最多可用的输入 Token 数。不能超过模型上下文窗口减去最大输出 Token 数。 |
+
+### TurnDetection
+
+通过 `TurnDetection` 配置服务端 VAD：
+
+| 参数                  | 类型                    | 默认值         | 说明                                                                                               |
+| --------------------- | ----------------------- | -------------- | -------------------------------------------------------------------------------------------------- |
+| `type`                | `Literal["server_vad"]` | `"server_vad"` | 检测类型。                                                                                         |
+| `threshold`           | `float`                 | `0.5`          | 语音活动检测阈值（0.0-1.0）。                                                                      |
+| `prefix_padding_ms`   | `int`                   | `300`          | 语音开始前保留的缓冲时长（毫秒）。                                                                 |
+| `silence_duration_ms` | `int`                   | `500`          | 判定语音结束的静音时长（毫秒）。                                                                   |
+| `idle_timeout_ms`     | `int`                   | `None`         | 用户可以静默多久，超过后服务器会主动询问（毫秒），从上一条响应音频结束起计。不设置则从不主动询问。 |
+
+也可以用 `SemanticTurnDetection` 进行基于语义的检测：
+
+| 参数                 | 类型                                       | 默认值           | 说明                               |
+| -------------------- | ------------------------------------------ | ---------------- | ---------------------------------- |
+| `type`               | `Literal["semantic_vad"]`                  | `"semantic_vad"` | 检测类型。                         |
+| `eagerness`          | `Literal["low", "medium", "high", "auto"]` | `None`           | 轮次检测的急切程度。               |
+| `create_response`    | `bool`                                     | `None`           | 检测到轮次时是否自动创建响应。     |
+| `interrupt_response` | `bool`                                     | `None`           | 检测到轮次时是否打断进行中的响应。 |
+
+### Reasoning
+
+支持推理的 Realtime 模型（如 `gpt-realtime-2.1`）的推理配置：
+
+| 参数     | 类型                                                   | 默认值 | 说明                                                       |
+| -------- | ------------------------------------------------------ | ------ | ---------------------------------------------------------- |
+| `effort` | `Literal["minimal", "low", "medium", "high", "xhigh"]` | `None` | 模型应投入多少推理力度。省略时由服务器选择该模型的默认值。 |
+
+<Note>
+  与非推理模型（如
+  `gpt-realtime-1.5`）一起使用时，推理配置会被自动过滤以避免会话错误。发生过滤时会记录警告。
+</Note>
+
+## Usage
+
+### 基础配置
+
+```python
+import os
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeLLMService.Settings(model="gpt-realtime-2.1"),
+)
+```
+
+### 使用会话配置
+
+```python
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.services.openai.realtime.events import (
+    SessionProperties,
+    AudioConfiguration,
+    AudioInput,
+    AudioOutput,
+    InputAudioTranscription,
+    SemanticTurnDetection,
+    Reasoning,
+)
+
+session_properties = SessionProperties(
+    audio=AudioConfiguration(
+        input=AudioInput(
+            transcription=InputAudioTranscription(model="gpt-realtime-whisper"),
+            turn_detection=SemanticTurnDetection(eagerness="medium"),
+        ),
+        output=AudioOutput(
+            voice="alloy",
+            speed=1.0,
+        ),
+    ),
+    max_output_tokens=4096,
+)
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeLLMService.Settings(
+        model="gpt-realtime-2.1",
+        session_properties=session_properties,
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 禁用轮次检测（手动控制）
+
+```python
+session_properties = SessionProperties(
+    audio=AudioConfiguration(
+        input=AudioInput(
+            turn_detection=False,
+        ),
+    ),
+)
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeLLMService.Settings(
+        model="gpt-realtime-2.1",
+        session_properties=session_properties,
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 配置 Reasoning（gpt-realtime-2.1）
+
+```python
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.services.openai.realtime.events import SessionProperties, Reasoning
+
+session_properties = SessionProperties(
+    reasoning=Reasoning(effort="high"),
+)
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeLLMService.Settings(
+        model="gpt-realtime-2.1",
+        session_properties=session_properties,
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 运行时更新 Settings
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+from pipecat.services.openai.realtime.events import Reasoning
+
+# Copy the full session config and change one field
+session_properties = session_properties.model_copy(update={"max_output_tokens": 2048})
+
+# Update system instruction and max tokens
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAIRealtimeLLMService.Settings(
+            system_instruction="Now speak in Spanish.",
+            session_properties=session_properties,
+        )
+    )
+)
+
+# Update reasoning effort (gpt-realtime-2.1 only)
+session_properties = session_properties.model_copy(
+    update={"reasoning": Reasoning(effort="xhigh")}
+)
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAIRealtimeLLMService.Settings(
+            session_properties=session_properties,
+        )
+    )
+)
+```
+
+## Methods
+
+### set_audio_input_paused()
+
+```python
+def set_audio_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送输入音频。
+
+### set_video_input_paused()
+
+```python
+def set_video_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送视频帧。
+
+### retrieve_conversation_item()
+
+```python
+async def retrieve_conversation_item(item_id: str) -> ConversationItem
+```
+
+返回服务器侧保存的对话条目副本，例如上报给 `on_conversation_item_created` 的条目。没有条目具有该 ID 时抛出带 API 消息的 `Exception`。
+
+## 注意事项
+
+- **模型是连接级的**：`model` 参数在连接时通过 WebSocket URL 设置，会话期间无法更改。
+- **输出模态为单模态**：API 只支持 `["text"]` 或 `["audio"]` 输出，不能同时两者。
+- **轮次检测选项**：传统 VAD 用 `TurnDetection`，基于 AI 的轮次检测用 `SemanticTurnDetection`，或设 `False` 禁用服务端检测并手动管理轮次。
+- **手动轮次检测预滚**：禁用服务端轮次检测（`turn_detection=False`）时，服务维护一个滚动音频缓冲，打断后回放以保留语音开头。缓冲时长用 `user_audio_preroll_secs` 配置，或由上游 VAD 的 `start_secs` 自动取值。
+- **音频采样率**：输出音频帧始终标记为 24 kHz 单声道 PCM，因此保持 `audio.output.format` 不设置或使用 `PCMAudioFormat()`。输入音频发送前会重采样到 24 kHz，因此任何 `audio_in_sample_rate` 都可以。
+- **G.711 格式**：服务不转换音频直接透传，而管道音频帧是 16 位 PCM，因此请使用 `PCMAudioFormat` 而非 `PCMUAudioFormat` 或 `PCMAAudioFormat`；电话场景由传输的序列化器完成与 G.711 的相互转换。
+- **视频支持**：视频帧可以作为多模态输入发给模型，最多每秒一帧，中间的帧会被丢弃。细节级别用 `video_frame_detail` 控制，暂停/恢复用 `set_video_input_paused()`。
+- **转写帧**：配置了输入音频转写时，用户语音转写帧始终会推送给上游。
+- **追加消息**：用 `LLMMessagesAppendFrame` 追加的消息带着自己的角色进入会话：`user` 与 `assistant` 消息保持原角色，其他角色一律作为 system 消息发送。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中的初始系统消息。两者都设置时会记录警告。
+- **推理支持**：`reasoning` 配置仅受支持推理的模型（如 `gpt-realtime-2.1`）支持。与不支持的模型一起使用时，推理配置会被自动过滤以避免会话错误，并记录警告。
+
+## Event Handlers
+
+| 事件                           | 说明                                                              |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `on_conversation_item_created` | 会话中创建新对话条目时调用                                        |
+| `on_conversation_item_updated` | 对话条目被更新或完成时调用。用户音频转写完成时 `item` 为 `None`。 |
+
+```python
+@llm.event_handler("on_conversation_item_created")
+async def on_item_created(service, item_id, item):
+    print(f"New conversation item: {item_id}")
+
+@llm.event_handler("on_conversation_item_updated")
+async def on_item_updated(service, item_id, item):
+    print(f"Conversation item updated: {item_id}")
+```

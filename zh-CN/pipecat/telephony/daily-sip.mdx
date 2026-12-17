@@ -1,0 +1,252 @@
+---
+title: "Daily SIP 电话语音"
+description: "以 Daily 作为 SIP 供应商实现呼入与呼出，适配 Twilio、Telnyx、Plivo 等任意支持 SIP 的运营商，并介绍 DTMF 收发与静态出口 IP 白名单。"
+---
+
+本指南介绍 **`provider="daily"`** SIP 模式：由 Daily 把自己的 SIP 通话腿直接连到你的电话运营商（Twilio、Telnyx、Five9、Genseys、Cisco 等）。这种 `provider="daily"` 的 SIP 模式带给你：
+
+- **静态出口 IP**，可以在运营商侧加入白名单，实现更严格的 ACL。
+- **一份 SIP 配置**跨运营商通用——更换供应商时，机器人代码无需改动。
+
+<Info>
+  参考实现放在 Twilio SIP 示例里，因为 Twilio 是最常见的运营商，但同样的机器人
+  代码适用于任何支持 SIP 的供应商——需要改变的只有运营商侧的 webhook / SIP URI。
+</Info>
+
+<CardGroup cols={2}>
+  <Card
+    title="SIP 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-in"
+  >
+    通过 `provider="daily"` SIP 把运营商的来电路由进 Daily 房间
+  </Card>
+
+  <Card
+    title="SIP 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-out"
+  >
+    由 Daily 发起外呼，并经运营商路由出去
+  </Card>
+</CardGroup>
+
+## 准备工作
+
+- 一个 Daily API 密钥。
+- 一个支持 SIP 的运营商账号（Twilio、Telnyx、Plivo、Exotel 等），并已开通至少一个号码。
+
+<Info>
+  **SIP URI 呼出不需要呼出审批。** Daily 的审批取决于目的地，而不是供应商： 以
+  `+` 开头的目的地（电话号码）需要你的域名获得呼出审批，`sip:` URI 则不需要。
+  两种情况下，房间都需要 `enable_dialout=True`。
+</Info>
+
+## 环境搭建
+
+```shell .env
+DAILY_API_KEY=...
+DAILY_API_URL=https://api.daily.co/v1
+OPENAI_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 创建带 `provider="daily"` 的 Daily 房间
+
+与运营商默认 SIP 流程的关键区别，是房间 SIP 配置上的一个字段：
+
+```python server_utils.py
+sip_config = await configure(
+    session,
+    sip_caller_phone=call_data.from_phone,
+    sip_provider="daily",   # <-- routes SIP through Daily's own infrastructure
+    enable_dialout=True,
+    room_geo="us-east-1",   # <-- optional, this anchors the Daily Room to a location
+)
+```
+
+它会返回一个交给你的运营商用于呼叫转发的 `sip_endpoint`，以及（针对呼出）一个配置好、可接受带 `{"provider": "daily", ...}` 的 `start_dialout` 的房间。Daily 的 SIP 地址格式为：`sip:$roomName.$index@$domainName.sip-us.daily.co`。
+
+## 呼入
+
+呼入让主叫方拨打一个运营商持有的电话号码来找到你的机器人。运营商通过 SIP 把音频转发给 Daily。
+
+### 流程
+
+1. 运营商收到来电，请求你的 webhook 服务器。
+2. 你的服务器创建一个带 `sip_provider="daily"` 的 Daily 房间，并拉起机器人。
+3. 你的服务器向运营商返回等待音乐，让主叫方在机器人启动期间不至于听到静默。
+4. 机器人触发 `on_dialin_ready`，携带一个 Daily SIP 端点 URI。
+5. 机器人调用运营商的 API 更新这通进行中的通话，把音频转发到该 SIP 端点。
+6. 主叫方与机器人接通；媒体由 Daily 经 WebRTC 承载。
+
+### 机器人配置
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def run_bot(room_url: str, token: str, call_sid: str, sip_endpoint: str):
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Voice Bot",
+        DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=False,
+        ),
+    )
+
+    call_already_forwarded = False
+
+    @transport.event_handler("on_dialin_ready")
+    async def on_dialin_ready(transport, cdata):
+        nonlocal call_already_forwarded
+        if call_already_forwarded:
+            return
+        # Forward the carrier's in-progress call to Daily's SIP endpoint.
+        # This example uses Twilio; swap for your carrier's call-update API.
+        twilio_client.calls(call_sid).update(
+            twiml=f"<Response><Dial><Sip>{sip_endpoint}</Sip></Dial></Response>"
+        )
+        call_already_forwarded = True
+```
+
+<Card
+  title="完整的呼入服务器与机器人"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-in"
+>
+  包含搭建说明的完整 FastAPI 服务器、机器人与 README
+</Card>
+
+## 呼出
+
+呼出由 Daily 发起一通外呼，并经运营商路由出去。
+
+### 流程
+
+1. 你的应用触发一次呼出（API 调用、智能体决策或定时任务）。
+2. 服务器创建一个带 `sip_provider="daily"` 与 `enable_dialout=True` 的 Daily 房间。
+3. 机器人加入 Daily 房间并搭建 WebRTC 传输。
+4. 机器人调用 `transport.start_dialout(...)`，带 `provider="daily"` 和一个指向运营商的 SIP URI。
+5. 运营商向目的地号码发起 PSTN 通话。
+6. 对方接听；媒体经 Daily 的 WebRTC 传输流向机器人。
+
+### 机器人配置
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def run_bot(room_url: str, token: str, target_number: str, sip_uri: str):
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Voice Bot",
+        DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=False,
+        ),
+    )
+
+    @transport.event_handler("on_joined")
+    async def on_joined(transport, data):
+        await transport.start_dialout(
+            {
+                "sipUri": sip_uri,
+                "displayName": "Pipecat Bot",
+                "provider": "daily",
+            }
+        )
+
+    @transport.event_handler("on_dialout_connected")
+    async def on_dialout_connected(transport, data):
+        logger.info(f"Dial-out connected: {data}")
+
+    @transport.event_handler("on_dialout_stopped")
+    async def on_dialout_stopped(transport, data):
+        logger.info(f"Dial-out stopped: {data}")
+        await worker.cancel()
+
+    @transport.event_handler("on_dialout_warning")
+    async def on_dialout_warning(transport, data):
+        logger.warning(f"Dial-out warning: {data}")
+```
+
+<Card
+  title="完整的呼出服务器与机器人"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-out"
+>
+  包含搭建说明的完整 FastAPI 服务器、机器人与 README
+</Card>
+
+## DTMF
+
+使用 `provider="daily"` 时，Daily 会把来自所连运营商通话腿的 DTMF 按键音透出，并允许你通过同一会话把按键音发回去。
+
+### 接收 DTMF
+
+在传输上注册 `on_dtmf_event`。每按一次键触发一次事件，载荷中包含呼入通话腿的 `sessionId` 与按下的 `tone`：
+
+```python bot.py
+@transport.event_handler("on_dtmf_event")
+async def on_dtmf_event(transport, data):
+    logger.info(f"DTMF event: {data}")
+    # data = {"sessionId": "...", "tone": "1", ...}
+```
+
+在内部，Pipecat 还会把每个入局按键作为一个 `InputDTMFFrame` 推入管道，让 `DTMFAggregator` 这类处理器能够收集按键序列并作为上下文喂给 LLM；如果你想让机器人把 DTMF 与语音一并“听到”，就走这条路径。
+
+### 发送 DTMF
+
+要把 DTMF 按键音发回给主叫方，请推送一个 [`DailyOutputDTMFFrame`](/zh-CN/api-reference/server/services/transport/daily)，它经由 Daily 原生的 DTMF 通道发送。使用入局事件中的会话 id（或在 `on_dialout_connected` 中捕获的呼出会话 id）作为目标。发送 DTMF 按键音的默认 `method` 是 `auto`，在 SIP offer/answer 协商时确定。如果你已经知道对端支持哪种方式，就选择对应的选项：带内 RTP 包（RFC2833/4733）用 `telephone-event`，SIP INFO 消息用 `sip-info`。
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyOutputDTMFFrame
+
+@transport.event_handler("on_dialout_answered")
+async def on_dialout_answered(transport, data):
+    logger.info(f"Dial-out answered: {data}")
+    # Wait briefly for the IVR prompt before sending the PIN
+    await asyncio.sleep(1)
+
+    await worker.queue_frame(
+        DailyOutputDTMFFrame.from_string(
+            "1234#",  # full sequence in one frame
+            session_id=data["sessionId"],  # the dialed-out participant
+            digit_duration_ms=100,
+            # method="sip-info" | "telephone-event" | "auto"
+        )
+    )
+```
+
+按键音会在机器人此前排队的音频之后发出；`DailyOutputDTMFUrgentFrame` 接受相同的字段并立即发送。通用的 `OutputDTMFFrame` 与 `OutputDTMFUrgentFrame` 同样走 Daily 的 DTMF 通道，发往呼出会话，否则发往呼入会话：
+
+```python
+from pipecat.audio.dtmf.types import KeypadEntry
+from pipecat.frames.frames import OutputDTMFFrame, OutputDTMFUrgentFrame
+
+# Single key
+await worker.queue_frame(OutputDTMFUrgentFrame(button=KeypadEntry.ONE))
+
+# Multi-key dial string
+await worker.queue_frame(OutputDTMFFrame.from_string("1234#"))
+```
+
+## 最佳实践
+
+### 防止重复转发
+
+当一个房间定义了多个 sip 端点时（例如用于监听类操作：静默监听、强插），`on_dialin_ready` 可能触发多次。这种情况下，你需要记录哪个 sip 端点分配给了哪通来电。Daily 的 SIP 地址格式为：`sip:$roomName.$index@$domainName.sip-us.daily.co`。
+
+### 将 Daily 的静态 IP 加入白名单
+
+选择 `provider="daily"` 的一个主要理由是：Daily 公布了静态 IP，你可以在运营商侧将其加入白名单，从而收紧 SIP ACL。请从 Daily 的[网络指南](https://docs.daily.co/guides/privacy-and-security/corporate-firewalls-nats-allowed-ip-list)获取[最新列表](https://ip-info.daily.co/ips/ip-info.json)，并据此配置你的 SIP 中继 / IP 访问控制列表。SIP 信令与媒体流量使用不同的静态 IP 地址。
+
+## 后续步骤
+
+- 参阅 [Daily + Twilio SIP](./twilio-daily-sip) 查看运营商专属的完整走法（Twilio webhook、TwiML、呼叫转发）。
+- 参阅 [Daily PSTN](./daily-pstn)，完全绕开运营商，由 Daily 直接开通号码。
+- 更简单的运营商托管电话语音（非 SIP）请参阅 [Twilio WebSockets](./twilio-websockets)、[Telnyx WebSockets](./telnyx-websockets)、[Plivo WebSockets](./plivo-websockets) 或 [Exotel WebSockets](./exotel-websockets)。

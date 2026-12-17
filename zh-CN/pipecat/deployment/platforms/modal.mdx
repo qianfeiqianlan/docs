@@ -1,0 +1,129 @@
+---
+title: "Modal 部署 Pipecat 机器人"
+sidebarTitle: "Modal"
+description: "将 Pipecat 语音智能体部署到 Modal：CLI 安装、部署自托管 vLLM 服务、FastAPI 应用与管道的部署步骤，以及日志查看与冷启动优化技巧。"
+---
+
+[Modal](https://www.modal.com) 非常适合部署 Pipecat：它能高效地处理容器编排、扩缩容和冷启动。对于需要可靠性能的生产级 Pipecat 机器人，它是一个不错的选择。
+
+本指南带你走一遍 Pipecat 仓库中附带的 Modal 示例。架构上它介于[每会话一虚拟机](../patterns/vm-per-session)与[托管智能体运行时](../patterns/managed-runtime)两种模式之间：一个 Modal 函数扮演每会话虚拟机的角色，但容器生命周期和镜像分发由 Modal 替你打理。
+
+<Card
+  title="Modal 示例"
+  icon="github"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/modal-example"
+>
+  在我们的 GitHub 仓库中查看完整的 Modal 部署示例
+</Card>
+
+<Frame>![Modal 与 Pipecat 示例的部署架构图](/images/modal.jpg)</Frame>
+
+## 安装 Modal CLI
+
+<Card
+  title="设置 Modal"
+  icon="rocket"
+  href="https://modal.com/docs/guide#getting-started"
+>
+  按照 Modal 官方说明创建账号并设置 CLI
+</Card>
+
+## 部署自托管 LLM
+
+1. 部署 Modal 的 OpenAI 兼容 LLM 服务：
+
+   ```bash
+   git clone https://github.com/modal-labs/modal-examples
+   cd modal-examples
+   modal deploy 06_gpu_and_ml/llm-serving/vllm_inference.py
+   ```
+
+<Info>
+  更多细节请参阅 Modal 关于[使用 vLLM 部署 OpenAI 兼容 LLM
+  服务](https://modal.com/docs/examples/vllm_inference)的指南与示例。
+</Info>
+
+2. 记下上一步生成的端点 URL，它长这样：
+   ```
+   https://{your-workspace}--example-vllm-openai-compatible-serve.modal.run
+   ```
+   下一节的 `bot_vllm.py` 文件会用到它。
+
+<Note>
+  Modal 默认的 LLM 示例使用 Llama-3.1，闲置 15 分钟后会关闭。冷启动需要
+  5-10 分钟。为了预热服务，我们建议先访问你部署的 LLM 的 `/docs` 端点
+  （`https://<Modal workspace>--example-vllm-openai-compatible-serve.modal.run/docs`），
+  等它完全加载后再连接客户端。
+</Note>
+
+## 把 FastAPI 应用与 Pipecat 管道部署到 Modal
+
+1. 设置环境变量：
+
+```bash
+cd server
+cp .env.example .env
+# Modify .env to provide your service API Keys
+```
+
+<Info>
+  你也可以把 Modal 应用配置为使用
+  [secrets](https://modal.com/docs/guide/secrets)。
+</Info>
+
+2. 更新 `server/src/bot_vllm.py` 中的 `modal_url`，指向你从上一步自托管 LLM 部署得到的 URL。
+
+3. 在 `server` 目录内，先在本地测试应用：
+
+```bash
+modal serve app.py
+```
+
+4. 部署到生产环境：
+
+```bash
+modal deploy app.py
+```
+
+5. 记下这次部署生成的端点 URL。它长这样：
+
+```bash
+https://{your-workspace}--pipecat-modal-fastapi-app.modal.run
+```
+
+客户端 `app.js` 的配置会用到这个 URL，具体见其 README。
+
+## 在 Modal 上启动机器人
+
+### 方式一：直接点击链接
+
+只需点击 serve 或 deploy 步骤完成后显示的 URL，即可启动一个智能体，并跳转到一个 Daily 房间与启动的机器人对话。这会使用 OpenAI 管道。
+
+### 方式二：通过 RTVI 客户端连接
+
+按照 [client 目录的 README](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/modal-example/client/javascript) 中的说明，构建并运行一个连接到你 Modal 端点的自定义客户端。附带的客户端带有一个下拉框，用来选择要运行哪个机器人管道。
+
+## 查看 LLM、服务器与 Pipecat 日志
+
+在你的 [Modal 控制台](https://modal.com/apps)中，Live Apps 下应该列出两个 App：
+
+1. `example-vllm-openai-compatible`：这个 App 包含运行你的自托管 LLM 所用的容器和日志。其中只列出一个 App Function：`serve`。点击这个函数即可查看 LLM 日志。
+2. `pipecat-modal`：这个 App 包含运行你的 `connect` 端点和 Pipecat 管道所用的容器和日志。它会列出两个 App Function：
+   1. `fastapi_app`：这个函数运行着客户端交互并触发新管道启动的端点（`/`、`/connect`、`/status`）。点击这个函数可查看每个端点被请求的日志。
+   2. `bot_runner`：这个函数负责启动并运行机器人管道。点击这个函数可以看到所有管道运行记录，并访问每次运行的日志。
+
+## Modal 与 Pipecat 使用技巧
+
+- 在大多数其他 Pipecat 示例中，我们从 `/connect` 端点用 `Popen` 启动管道进程。在本例中，我们改用 Modal 函数。这样既可以用单独定义的 Modal 镜像来运行管道，也能让每条管道运行在隔离的容器中。
+- 对于 FastAPI 和大多数常见 Pipecat 管道容器，默认的 `debian_slim` 纯 CPU 配置就够用了。自托管服务才需要 GPU 容器。
+- 为了减少管道的冷启动、降低用户侧延迟，可以在启动管道的 Modal 函数上设置 `min_containers=1`，确保始终至少有一个热实例可用。
+
+## 下一步
+
+<Card
+  title="探索 Modal 的 LLM 示例"
+  icon="layer-group"
+  href="https://modal.com/docs/examples/vllm_inference"
+>
+  要继续运行自托管 LLM 并降低延迟，请查看 Modal 的全部 LLM 示例
+</Card>

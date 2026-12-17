@@ -1,0 +1,181 @@
+---
+title: "Saidwire 语音识别（STT）"
+sidebarTitle: "Saidwire"
+description: "SaidwireSTTService 通过 Saidwire 的 WebSocket API 进行实时英语语音识别（STT），支持中间结果，VAD 停止即发送 Finalize。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="SaidwireLLC"
+  maintainerUrl="https://github.com/SaidwireLLC"
+  repo="https://github.com/SaidwireLLC/pipecat-saidwire"
+/>
+
+## 概述
+
+`SaidwireSTTService` 通过 [Saidwire](https://saidwire.com)
+提供实时英语语音识别（STT）。它扩展自 Pipecat 的 `WebsocketSTTService`，因此连接管理、重连、保活与指标都遵循与内置服务相同的模式。中间结果以 `InterimTranscriptionFrame`
+推送，最终结果以 `TranscriptionFrame` 推送。
+
+`VADUserStoppedSpeakingFrame` 到达时，服务发送 `Finalize`，Saidwire
+会立即返回迄今听到的全部内容的最终转写。该最终结果带 `finalized=True`
+推送，因此轮次切换不必等待服务端停顿。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/SaidwireLLC/pipecat-saidwire"
+  >
+    源代码、README、变更日志与 issue
+  </Card>
+  <Card
+    title="示例"
+    icon="play"
+    href="https://github.com/SaidwireLLC/pipecat-saidwire/blob/main/examples/bot.py"
+  >
+    通过 Saidwire 听懂用户语音的语音智能体
+  </Card>
+  <Card
+    title="Saidwire API 文档"
+    icon="book"
+    href="https://saidwire.com/docs/api"
+  >
+    流式协议、参数、限制与错误码
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-saidwire/"
+  >
+    PyPI 上的 `pipecat-saidwire` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-saidwire
+```
+
+## 前置条件
+
+### Saidwire 账号设置
+
+使用 Saidwire STT 服务之前，需要：
+
+1. **Saidwire 账号**：在 [saidwire.com/dev](https://saidwire.com/dev) 注册
+2. **API 密钥**：在控制台面板创建密钥
+
+### 必需的环境变量
+
+- `SAIDWIRE_API_KEY`：你的 Saidwire API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Saidwire API 密钥。默认取 `SAIDWIRE_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.saidwire.com/v1/listen"
+>
+  流式端点。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  入站音频采样率（Hz，8000 到 48000）。为 `None` 时使用管道的输入采样率。
+</ParamField>
+
+<ParamField path="vad_force_finalize" type="bool" default="True">
+  `VADUserStoppedSpeakingFrame` 到达时发送 `Finalize`，让最终转写立即返回。
+</ParamField>
+
+<ParamField path="warmup_timeout" type="float" default="300.0">
+  服务答复 "starting up" 或 "busy"（HTTP 503 或
+  429）时持续重试的时长（秒），超过后报告永久错误。
+</ParamField>
+
+<ParamField path="settings" type="SaidwireSTTService.Settings" default="None">
+  运行时可更新的设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="0.30">
+  从语音结束到最终转写的 P99 延迟（秒），供轮次策略使用。可用
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)
+  测量你自己的部署，并传入实测结果。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `SaidwireSTTService.Settings(...)`
+传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新；更改会在用户轮次之间重连流。
+
+| 参数               | 类型                  | 默认值                     | 说明                                                                    |
+| ------------------ | --------------------- | -------------------------- | ----------------------------------------------------------------------- |
+| `model`            | `str`                 | `"saidwire-en-2026-10-30"` | 模型 id。                                                               |
+| `language`         | `str`                 | `"en"`                     | `"en"`、`"en-US"`、`"en-GB"` 等（仅英语）。                             |
+| `endpointing`      | `int \| bool \| None` | `None`                     | 服务器上结束一段话语的停顿（毫秒）。`False` 表示轮次交由你的 VAD 决定。 |
+| `interim_results`  | `bool`                | `True`                     | 用户说话期间的中间转写。                                                |
+| `punctuate`        | `bool`                | `True`                     | 标点与大写。                                                            |
+| `early_words`      | `bool`                | `False`                    | 每个词一经确认立即触发 `on_early_word`。                                |
+| `vad_events`       | `bool`                | `False`                    | 服务器听到语音开始时触发 `on_speech_started`。                          |
+| `utterance_end_ms` | `int \| None`         | `None`                     | 静音达到该时长后触发 `on_utterance_end`。                               |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_saidwire import SaidwireSTTService
+
+stt = SaidwireSTTService(api_key=os.getenv("SAIDWIRE_API_KEY"))
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+### 使用提前词
+
+```python
+from pipecat_saidwire import SaidwireSTTService
+
+stt = SaidwireSTTService(
+    settings=SaidwireSTTService.Settings(early_words=True),
+)
+
+
+@stt.event_handler("on_early_word")
+async def on_early_word(stt, word):
+    # {"word": "cancel", "punctuated_word": "cancel.", "start": 6.84, "end": 7.29, ...}
+    ...
+```
+
+## 注意事项
+
+- **音频格式**：服务以管道输入采样率发送 16 位单声道 PCM。
+- **空闲连接**：没有音频流动时（例如用户静音期间），服务发送 `KeepAlive` 消息而不是静音音频。
+- **错误**：密钥无效或被吊销、额度用尽时，只报告一次永久错误，不进入重试循环。
+- **语言**：仅英语。
+
+## 兼容性
+
+已在 Pipecat 1.15.0 与 Python 3.12 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/SaidwireLLC/pipecat-saidwire)。

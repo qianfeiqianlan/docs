@@ -1,0 +1,131 @@
+---
+title: "Qwen 大语言模型（LLM）"
+sidebarTitle: "Qwen"
+description: "QwenLLMService 经由 OpenAI 兼容接口运行阿里云 Qwen 模型（LLM），支持流式聊天补全。"
+---
+
+## 概述
+
+`QwenLLMService` 经由 OpenAI 兼容接口提供阿里云 Qwen 语言模型的访问。它继承自
+`OpenAILLMService`，支持流式响应、函数调用与上下文管理，中文处理能力尤为突出。
+
+<CardGroup cols={2}>
+  <Card
+    title="Qwen LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.qwen.llm.html"
+  >
+    Qwen 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-qwen.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Qwen 文档"
+    icon="book"
+    href="https://www.alibabacloud.com/help/en/model-studio/use-qwen-by-calling-api"
+  >
+    Qwen API 官方文档与功能说明
+  </Card>
+  <Card
+    title="阿里云控制台"
+    icon="microphone"
+    href="https://www.alibabacloud.com/"
+  >
+    访问 Qwen 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Qwen 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[qwen]"
+```
+
+## 前置条件
+
+### Qwen 账号设置
+
+使用 Qwen LLM 服务之前，需要：
+
+1. **阿里云账号**：在 [阿里云](https://www.alibabacloud.com/) 注册
+2. **API 密钥**：在 Model Studio 控制面板生成 API 密钥
+3. **模型选择**：从支持多语言的 Qwen 模型中选择
+
+### 必需的环境变量
+
+- `QWEN_API_KEY`：用于身份验证的 Qwen API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Qwen (DashScope) API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+>
+  Qwen API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=QwenLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="QwenLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `QwenLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设
+置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。未指定模型时默认
+`model="qwen-plus"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.qwen.llm import QwenLLMService
+
+llm = QwenLLMService(
+    api_key=os.getenv("QWEN_API_KEY"),
+    settings=QwenLLMService.Settings(model="qwen-plus"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.qwen.llm import QwenLLMService
+
+llm = QwenLLMService(
+    api_key=os.getenv("QWEN_API_KEY"),
+    settings=QwenLLMService.Settings(
+        model="qwen-plus",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- Qwen 模型在中文处理与多语言任务上尤其出色。
+- Qwen 完整支持继承自 `OpenAILLMService` 的 OpenAI 兼容参数集。
+- API 端点默认使用 DashScope 国际站 URL。中国大陆用户可将 `base_url` 覆盖为国
+  内端点。

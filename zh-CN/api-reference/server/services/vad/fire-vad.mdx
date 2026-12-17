@@ -1,0 +1,202 @@
+---
+title: "FireRed 语音活动检测（VAD）"
+sidebarTitle: "FireRed"
+description: "FireVadAnalyzer 使用 FireRedVAD 模型为 Pipecat 提供流式语音活动检测（VAD），支持 100 多种语言。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="rahulsolanki001"
+  maintainerUrl="https://github.com/rahulsolanki001"
+  repo="https://github.com/rahulsolanki001/pipecat-fire-vad"
+/>
+
+## 概述
+
+`FireVadAnalyzer` 是一个 Pipecat VAD 分析器，底层是
+[FireRedVAD](https://github.com/FireRedTeam/FireRedVAD)——一个支持 100 多种
+语言的流式语音活动检测模型。它每次处理一个 10 ms 的音频帧，把语音概率上报给
+Pipecat 的 VAD 层，让 Pipecat 检测用户何时开始与停止说话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/rahulsolanki001/pipecat-fire-vad"
+  >
+    FireRedVAD 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-firered-vad/"
+  >
+    PyPI 上的 `pipecat-firered-vad` 包
+  </Card>
+  <Card
+    title="FireRedVAD 模型"
+    icon="book"
+    href="https://github.com/FireRedTeam/FireRedVAD"
+  >
+    上游 FireRedVAD 模型与基准测试
+  </Card>
+  <Card
+    title="模型权重"
+    icon="cube"
+    href="https://huggingface.co/FireRedTeam/FireRedVAD"
+  >
+    从 Hugging Face 下载 FireRedVAD 模型权重
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-firered-vad
+```
+
+## 前置条件
+
+该集成不需要 API 密钥，但依赖未发布到 PyPI 的上游 FireRedVAD 包，以及本地下载
+的模型权重。
+
+### 1. 安装 FireRedVAD
+
+`fireredvad` 不在 PyPI 上。从 GitHub 克隆并安装：
+
+```bash
+git clone https://github.com/FireRedTeam/FireRedVAD.git
+cd FireRedVAD
+pip install -r requirements.txt
+export PYTHONPATH=$PWD:$PYTHONPATH
+```
+
+### 2. 下载模型权重
+
+```bash
+pip install -U "huggingface_hub[cli]"
+huggingface-cli download FireRedTeam/FireRedVAD \
+    --local-dir ./pretrained_models/FireRedVAD
+```
+
+### 3. 音频要求
+
+FireRedVAD 只接受 **16 kHz、16 位单声道 PCM** 音频（在构造时强制）。使用
+`DailyTransport` 等传输时，设置 `sample_rate=16000`。
+
+### 环境变量
+
+该集成不直接读取环境变量。示例为了方便使用了以下变量：
+
+- `FIREREDVAD_MODEL_DIR`：已下载的 `Stream-VAD` 模型目录路径，传给分析器的
+  `model_dir` 参数。
+- `FIREREDVAD_USE_GPU`：设为 `1` 启用 GPU 推理（默认：`0`）。
+
+## 配置
+
+`FireVadAnalyzer` 的构造函数参数（全部仅限关键字参数）：
+
+<ParamField path="model_dir" type="str" required>
+  已下载的 `Stream-VAD` 模型目录路径，如
+  `"pretrained_models/FireRedVAD/Stream-VAD"`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。提供时必须为 `16000`（强制）。
+</ParamField>
+
+<ParamField path="params" type="VADParams" default="None">
+  Pipecat 层面的 VAD 参数，控制轮次检测的平滑（`confidence`、`start_secs`、
+  `stop_secs`）。
+</ParamField>
+
+<ParamField path="mode" type="int" default="None">
+  可选的 `VadMode` 灵敏度预设（0–3）。设置后会一并覆盖下面的各个阈值/帧
+  参数。参见 [VAD 模式](#vad-模式)。
+</ParamField>
+
+<ParamField path="use_gpu" type="bool" default="False">
+  在 GPU 上运行 DFSMN 推理（需要 CUDA）。
+</ParamField>
+
+<ParamField path="smooth_window_size" type="int" default="5">
+  模型内部滑动窗口平滑器的帧数。值越大抖动越小，但起始延迟略增。
+</ParamField>
+
+<ParamField path="speech_threshold" type="float" default="0.4">
+  模型级门限。平滑后概率高于该值的帧视为语音。范围 0.0–1.0。
+</ParamField>
+
+<ParamField path="pad_start_frame" type="int" default="5">
+  语音起始处额外前补的帧数，避免削掉词的开头。
+</ParamField>
+
+<ParamField path="min_speech_frame" type="int" default="8">
+  确认一个语音段所需的最少连续语音帧数。防止单帧误报。
+</ParamField>
+
+<ParamField path="max_speech_frame" type="int" default="2000">
+  单个语音段在强制切分前的最大帧数。
+</ParamField>
+
+<ParamField path="min_silence_frame" type="int" default="20">
+  关闭一个语音段所需的静音帧数。值越大，机器人判断轮次结束前的等待越久。
+</ParamField>
+
+### VAD 模式
+
+`VadMode` 提供预调好的灵敏度预设。给 `mode` 传入一个预设会成组调整
+`speech_threshold`、`min_speech_frame` 与 `min_silence_frame`。
+
+| 预设                      | 值  | 说明                                   |
+| ------------------------- | --- | -------------------------------------- |
+| `VadMode.VERY_PERMISSIVE` | `0` | 捕捉轻声/远距离语音。可能增加误报。    |
+| `VadMode.PERMISSIVE`      | `1` | 均衡——多数场景的良好起点。             |
+| `VadMode.AGGRESSIVE`      | `2` | 抑制背景噪声效果好。可能削掉安静语音。 |
+| `VadMode.VERY_AGGRESSIVE` | `3` | 最大噪声排除。最适合嘈杂环境。         |
+
+## Usage
+
+通过 `vad_analyzer` 把分析器传给 `LLMUserAggregatorParams`，用法与
+`SileroVADAnalyzer` 相同：
+
+```python
+import os
+
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat_firered_vad import FireVadAnalyzer, VadMode
+
+vad = FireVadAnalyzer(
+    model_dir=os.environ["FIREREDVAD_MODEL_DIR"],
+    sample_rate=16000,
+    params=VADParams(
+        confidence=0.7,
+        start_secs=0.2,
+        stop_secs=0.3,
+    ),
+    mode=VadMode.PERMISSIVE,
+    use_gpu=os.getenv("FIREREDVAD_USE_GPU", "0") == "1",
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=vad),
+)
+```
+
+<Note>
+  在会话之间调用 `vad.reset()`（例如在 `on_participant_left` 中），避免上一个
+  说话人的音频上下文串到下一个。
+</Note>
+
+## 兼容性
+
+需要 `pipecat-ai >= 0.0.90`。最新测试过的版本与变更日志见
+[源代码仓库](https://github.com/rahulsolanki001/pipecat-fire-vad)。

@@ -1,0 +1,399 @@
+---
+title: "从 GitHub 部署"
+description: "把 Pipecat Cloud GitHub App 连接到代码仓库，从分支部署智能体：推送即部署、手动部署、提交跟踪与 watch paths 配置。"
+---
+
+把 GitHub 仓库连接到智能体，Pipecat Cloud 会替你完成构建和部署。只要向已连接分支推送代码，智能体就会更新——无需构建 Docker 镜像、无需镜像仓库、也无需维护 CI 工作流。
+
+{/* prettier-ignore */}
+<Info>
+  下文的所有操作都可以在 [Pipecat Cloud 控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co) 或 CLI 中完成——每一节都会同时给出两种方式。部署底层使用[云构建](/zh-CN/pipecat-cloud/guides/cloud-builds)，因此你的项目需要一个 `Dockerfile`。
+</Info>
+
+<Note>
+  不确定这是否是合适的方式？[部署概览](/zh-CN/pipecat-cloud/fundamentals/deploy)对比了
+  GitHub 集成、CLI 云构建、GitHub Actions 与自带容器镜像仓库这几种方式。
+</Note>
+
+## 前提条件
+
+- 一个拥有活跃组织的 [Pipecat Cloud 账号](/zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations)
+- 一个包含你的智能体的 GitHub 仓库，且仓库根目录（或你指定的路径）下有 `Dockerfile`
+- 有权限在仓库所属账号或组织上安装 GitHub App；如果没有，则需要该组织中能够批准你安装请求的所有者
+
+## 连接你的 GitHub 账号
+
+GitHub App 在每个 Pipecat Cloud 组织中只需安装一次，该组织中的所有智能体共用这一安装。
+
+<Tabs>
+  <Tab title="控制台">
+    <Steps>
+      <Step title="打开 GitHub 设置">
+        前往 **Settings → GitHub**。
+      </Step>
+      <Step title="安装应用">
+        点击 **Connect GitHub**。会打开一个新标签页，进入 GitHub
+        的安装界面，在那里选择要安装到的账号或组织，以及授权哪些仓库——全部仓库，或手动挑选的列表。
+      </Step>
+      <Step title="授权 Pipecat Cloud">
+        GitHub 会把你带回控制台，控制台再跳转到 GitHub，
+        要求你授权 Pipecat Cloud 应用。这让 Pipecat Cloud
+        能确认你就是执行安装的那位 GitHub 用户。每次连接时 GitHub
+        都会要求授权：Pipecat Cloud 只使用一次授权，随后立即撤销。
+      </Step>
+      <Step title="返回控制台">
+        标签页会显示 **GitHub connected**，设置页面随后感知到连接，并显示已连接的账号。
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud github connect
+    ```
+
+    它会打开同样的 GitHub 安装界面，然后等待组织完成连接——不需要向终端粘贴任何内容。安装完成后，GitHub
+    会把你带回 Pipecat Cloud 控制台授权应用并完成流程。如果控制台要求登录，请以与 CLI
+    相同的 Pipecat Cloud 用户登录。命令随后会报告已连接的账号。
+
+    随时可以检查连接状态：
+
+    ```shell
+    pipecat cloud github status
+    ```
+
+  </Tab>
+</Tabs>
+
+<Tip>
+  只授权你实际用于部署的仓库是更安全的默认做法。之后可以在 **Manage on GitHub**
+  中调整授权范围，无需重新连接。
+</Tip>
+
+### 关联已有安装
+
+有些安装并不是从 Pipecat Cloud 发起的：
+
+- **由所有者批准的安装请求。** 如果你是 GitHub 组织成员但没有安装应用的权限，GitHub 会提供
+  **Request** 而不是 **Install**，并请某位所有者批准。所有者批准时，Pipecat Cloud
+  并不会自动关联该安装。
+- **直接从 GitHub 侧安装。** 直接在 GitHub 上安装应用（而不是通过 **Connect
+  GitHub**）同样不会建立关联。
+- **曾断开连接的安装。** 断开连接后，应用仍保留在 GitHub 上。
+
+可以在 Pipecat Cloud 中把这些安装关联到你的组织：
+
+<Tabs>
+  <Tab title="控制台">
+    <Steps>
+      <Step title="发起关联">
+        前往 **Settings → GitHub**，点击 **Link existing installation**。
+      </Step>
+      <Step title="授权 Pipecat Cloud">
+        与连接时一样，GitHub 会要求你授权 Pipecat Cloud 应用。
+      </Step>
+      <Step title="确认安装">
+        控制台会列出你可以关联的安装。在目标安装上点击 **Link**。即使只有一个，也会要求你确认。
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud github connect --existing
+    ```
+
+    它会先打开 GitHub 的授权界面，再进入控制台，由你确认要关联的安装。命令会一直等待，直到组织完成连接。
+
+  </Tab>
+</Tabs>
+
+以下用户可以关联一个安装：
+
+- 执行安装或发起安装请求的 GitHub 用户，且其仍是该安装所在 GitHub 组织的成员
+- 该安装所在 GitHub 组织或个人账号的所有者
+
+有两类安装只能由所有者关联：
+
+- **没有记录安装者的安装**，最常见的是在 Pipecat Cloud 开始记录这一信息之前连接的安装。只有 GitHub 组织的所有者可以关联它。
+- **曾经关联到其他 Pipecat Cloud 组织的安装。** 只有该 GitHub 组织或个人账号的所有者才能在这里关联它。
+
+此外，你还需要在 GitHub 上能访问该安装覆盖的至少一个仓库。如果你的 GitHub 组织启用了单点登录（SSO），请先在 GitHub 上登录该组织。如果能够执行关联的人不在你的 Pipecat Cloud 组织中，请先邀请对方加入。
+
+<Note>
+  GitHub 应用会请求对你 GitHub 组织成员的只读访问权限，以便 Pipecat Cloud
+  判断谁有权关联安装。在该应用提出这一请求之前完成的安装，需要 GitHub
+  组织的所有者在 GitHub 的组织设置 **GitHub Apps**
+  中批准更新后的权限后才能关联。**Link existing installation**
+  会列出正在等待批准的安装。
+</Note>
+
+## 从仓库部署新智能体
+
+<Tabs>
+  <Tab title="控制台">
+    创建智能体时，选择 **GitHub** 作为来源。如果你的组织尚未连接 GitHub，表单会就地提供 **Connect
+    GitHub** 和 **Link existing installation** 选项。
+
+    <Steps>
+      <Step title="选择仓库">
+        选择该安装可见的任意仓库。支持私有仓库。
+      </Step>
+      <Step title="选择分支">
+        默认预选仓库的默认分支。也可以搜索选择其他分支。
+      </Step>
+      <Step title="设置 Dockerfile 路径（可选）">
+        默认为仓库根目录下的 `Dockerfile`。如果你的 Dockerfile
+        位于其他位置，请设置诸如 `docker/Dockerfile` 的路径。
+      </Step>
+    </Steps>
+
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud deploy my-agent --repo my-org/my-bot --branch main
+    ```
+
+    不传镜像参数：指定 `--repo` 会完全跳过镜像的构建和推送。如果 `Dockerfile`
+    不在仓库根目录，添加 `--dockerfile-path`；需要从子目录构建时，添加 `--subdirectory`。
+
+    同样的配置也可以写在 `pcc-deploy.toml` 中（命令行标志优先于文件取值）：
+
+    ```toml
+    agent_name = "my-agent"
+
+    [git]
+    repo = "my-org/my-bot"
+    branch = "main"
+    ```
+
+    不确定应用能看到哪些仓库？
+
+    ```shell
+    pipecat cloud github repos
+    pipecat cloud github branches my-org/my-bot
+    ```
+
+  </Tab>
+</Tabs>
+
+创建智能体会构建该分支当前的提交并部署它。`--repo` 只在创建时生效——要重新指向已存在的智能体，请使用下文的 `project link`。
+
+## 连接已有智能体
+
+已经在运行 Docker 镜像的智能体可以随时迁移到 GitHub 部署方式。
+
+<Tabs>
+  <Tab title="控制台">
+    进入智能体的 **Settings → GitHub** 标签页，选择仓库、分支和 Dockerfile 路径。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project link my-agent --repo my-org/my-bot --branch main
+    ```
+
+    重新运行该命令可以把智能体重新指向其他仓库或分支。省略的选项会保留已存储的取值，因此只改分支不会重置之前设置的 Dockerfile 路径。
+
+  </Tab>
+</Tabs>
+
+<Note>
+  关联仓库不会触发任何部署。智能体会继续服务当前镜像，直到下一次向已连接分支推送，或你手动部署为止。这样你可以先连接仓库，再选择部署时机。
+</Note>
+
+## 推送即部署
+
+**推送即部署**默认开启。启用后，每次向已连接分支推送都会构建该提交并发布上线。
+
+对其他分支的推送会被忽略——只有你连接的分支会触发部署。
+
+如果你想自己掌控部署时机，例如正在稳定某个分支时，可以关闭它。
+
+<Tabs>
+  <Tab title="控制台">
+    在智能体的 **Settings → GitHub** 标签页中切换该开关。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project link my-agent --repo my-org/my-bot --branch main --no-auto-deploy
+    ```
+
+    传入 `--auto-deploy` 可以重新开启。
+
+  </Tab>
+</Tabs>
+
+## 监视路径
+
+默认情况下，向已连接分支的每次推送都会触发部署。设置**监视路径（watch paths）**后，只有当推送改动了你指定的内容时才会部署——在 monorepo
+中大多数提交都与你的智能体无关时，这正是你需要的。
+
+监视路径是相对于仓库根目录的 glob 模式，类似 GitHub Actions 的 `paths`。与 `.gitignore`
+一样，匹配某个文件夹的模式也会匹配其中的所有内容，因此 `bot` 和 `bot/**` 都会监视整个目录。
+
+以 `!` 开头的模式表示排除，文件匹配的最后一个模式生效。因此“除文档之外的一切”就是先写 `**`，再写
+`!docs/**`。只包含排除项的列表会被拒绝，而不会悄悄地永不部署。
+
+无论你列了什么，`Dockerfile` 和 `.dockerignore`
+始终被视为被监视：镜像构建方式的变更永远是重新构建的理由。
+
+<Tabs>
+  <Tab title="控制台">
+    在项目的 **Settings → GitHub** 标签页中编辑 **Watch paths**。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project watch-paths set my-agent 'bot/**' 'shared/**'
+    ```
+
+    `pipecat cloud project watch-paths clear my-agent` 会清空监视路径，恢复每次变更都部署的行为；`show`
+    则会打印当前列表。
+
+  </Tab>
+</Tabs>
+
+### 编写模式
+
+| 规则     | 说明                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------- |
+| 通配符   | `**` 作为完整的路径层级使用，每个模式最多出现两次，两个斜杠之间最多一个 `*`。不允许使用 `?` 和 `{}`。 |
+| 其余内容 | 按字面匹配，因此 `app/[slug]` 和 `app/(group)` 会按原样匹配。                                         |
+| 文件夹   | 写 `bot` 或 `bot/**`，而不是 `bot/`。不允许结尾斜杠。                                                 |
+| 路径     | 相对于仓库根目录，使用 `/` 分隔符，不能有前导的 `/`、`..` 或 `.` 段。                                 |
+| 限制     | 最多 20 个模式，每个最多 200 个字符。                                                                 |
+
+API 拒绝某个模式时会指出具体是哪一个，因此拼写错误能直接定位到对应条目。
+
+未改动任何被监视内容的推送，会在提交上产生一条结论为 `skipped` 的 `Pipecat Cloud Deploy`
+检查，GitHub 会将其视为必需检查通过。当多个智能体构建同一分支时，每个检查都会带上各自的智能体名称，例如
+`Pipecat Cloud Deploy (my-agent)`。检查摘要会写明它对比的是哪个提交：即智能体正在运行或即将运行的提交，而不是上一个提交。
+
+监视路径是**项目**级设置。项目本身、它的[环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)和 [PR
+预览](/zh-CN/pipecat-cloud/guides/pr-previews)都沿用同一份列表，因为它们构建的是同一套仓库布局。在环境上设置监视路径会被拒绝，并提示到项目上设置。监视路径还决定 pull request 是否能获得预览。
+
+## 手动部署
+
+手动部署会构建已连接分支当前的 `HEAD`。无论推送即部署是否开启都可以使用；当它关闭时，手动部署就是发布变更的方式。
+
+<Tabs>
+  <Tab title="控制台">
+    使用智能体 GitHub 设置中的 **Deploy** 按钮。部署是排队执行的：构建被接受后按钮立即恢复可用，进度会显示在智能体的部署历史和[构建](/zh-CN/pipecat-cloud/guides/cloud-builds)页面上。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project deploy my-agent --github
+    ```
+
+    部署进入队列后命令立即返回，并打印将要构建的分支和提交。如果想等待其完成：
+
+    ```shell
+    pipecat cloud project deploy my-agent --github --wait
+    ```
+
+    <Warning>
+      `--wait` 返回退出码 0 只表示部署被观察到且未失败——并不代表它已完成。仍在构建中的部署，或被更新的推送取代的部署，同样以 0
+      退出。在把它作为管道的关卡之前，请先阅读 [`--wait`
+      的报告内容](/zh-CN/api-reference/cli/cloud/project)。
+    </Warning>
+
+  </Tab>
+</Tabs>
+
+## 查看运行中的版本
+
+从 GitHub 部署的智能体会在智能体概览页和智能体列表中显示其来源及正在运行的确切提交，并链接回 GitHub 上对应的提交。
+
+正在运行的提交与已连接的分支确实可能不一致：刚关联仓库时、把智能体重新指向其他仓库或分支后，或者推送即部署关闭且存在未发布的提交时。控制台和 CLI
+都会明确指出这种情况，而不是让你自己去比对——控制台会提供一键部署，`project status`
+则会写明运行中提交实际来自的仓库和分支。
+
+通过 CLI 查看：
+
+```shell
+pipecat cloud project status my-agent
+```
+
+它会报告已关联的仓库和分支、Dockerfile 路径、推送是否自动部署、正在运行的提交，以及最近一次部署尝试及其失败原因。`pipecat cloud project list`
+会为从仓库构建的智能体增加一列 GitHub 信息。
+
+## 更改或移除连接
+
+<AccordionGroup>
+  <Accordion title="切换分支或仓库">
+    在智能体的 **Settings → GitHub** 标签页中修改仓库、分支或 Dockerfile
+    路径并保存，或者用新值重新运行 `pipecat cloud project
+    link`。在下一次部署之前，正在运行的部署不受影响。
+  </Accordion>
+  <Accordion title="解除单个智能体的关联">
+    点击 **Unlink**，或运行 `pipecat cloud project unlink
+    my-agent`，即可移除该智能体与仓库的连接。推送不再触发它的部署，当前部署继续运行。
+  </Accordion>
+  <Accordion title="断开组织连接">
+    在 **Settings → GitHub** 中点击 **Disconnect**，或运行 `pipecat cloud github
+    disconnect`，会停止 Pipecat Cloud
+    使用该安装，并移除组织内的所有仓库关联。已连接的智能体停止自动部署，并继续运行它们最后一次部署的内容。这不会在
+    GitHub 上卸载应用——如果想彻底撤销访问权限，请从 GitHub
+    侧卸载。之后要重新连接同一安装，请[关联已有安装](#关联已有安装)。
+  </Accordion>
+</AccordionGroup>
+
+## 运行多个分支
+
+项目可以拥有[环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)：即以某个名称关联到项目的智能体，每个环境都有自己的仓库连接，因而也各有自己的分支。把项目连接到
+`main`，把 `staging` 环境连接到 `staging`，同一个仓库就能同时发布两者。之后提升（promote）环境时，会把你在环境中测试过的代码部署到项目上。
+
+开启 [PR 预览](/zh-CN/pipecat-cloud/guides/pr-previews)后，指向项目分支的每个 pull request
+也会获得自己的环境，并在 pull request 关闭时删除。
+
+## 注意事项
+
+- **每个仓库、分支和 Dockerfile 路径组合对应一个智能体。** 这一组合只能连接到一个智能体，因此包含两个 Dockerfile 的 monorepo
+  可以从同一分支部署两个智能体。PR 预览不受此限制：它们跟踪 pull request 的源分支（head branch）。
+- **每个智能体只连接一个分支。** 要运行同一仓库的多个分支，请为项目添加[环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)，并把每个环境连接到各自的分支。
+- **必须有 `Dockerfile`。** 构建流程与[云构建](/zh-CN/pipecat-cloud/guides/cloud-builds)完全一致。运行 `pipecat init`
+  可以生成一个自带 Dockerfile 的项目。
+- **密钥在 Pipecat Cloud 中配置**，而不是在你的仓库里。参见[密钥](/zh-CN/pipecat-cloud/fundamentals/secrets)。
+- **安装被暂停会停止部署。** 如果应用在 GitHub 上被暂停，控制台和 `pipecat cloud github status`
+  都会给出标记；从 GitHub 侧恢复应用即可继续部署。
+
+## 故障排查
+
+<AccordionGroup>
+  <Accordion title="所有者已批准我的请求，但没有建立连接">
+    批准请求只会在 GitHub 上安装应用，并不会建立关联。发起请求的人（在其仍是该 GitHub
+    组织成员期间）或所有者，可以通过 **Link existing installation** 或 `pipecat cloud github connect --existing`
+    完成关联。参见[关联已有安装](#关联已有安装)。
+  </Accordion>
+  <Accordion title="关联被拒绝">
+    控制台会说明原因和解决方法。最常见的原因：
+
+    - **需要由其他人来关联。** 只有执行安装或发起请求的 GitHub 用户（且其仍是该 GitHub
+      组织的成员），或 GitHub 账号的所有者，才能关联它。
+    - **请 GitHub 组织所有者操作。** Pipecat Cloud 没有安装者的记录，因此只有 GitHub 组织的所有者可以关联它。
+    - **请所有者来关联。** 它之前曾关联到其他 Pipecat Cloud 组织，因此只有该 GitHub
+      组织或个人账号的所有者才能在这里关联它。
+    - **没有可关联的安装。** GitHub 没有显示任何安装。请检查应用是否仍安装在该 GitHub
+      账号上、你是否以正确的账号登录 GitHub、你是否能访问其覆盖的至少一个仓库，以及如果组织启用了单点登录你是否已登录。
+    - **批准更新后的权限。** 需要 GitHub 组织的所有者在 GitHub 的组织设置 **GitHub Apps**
+      中批准应用对成员的只读访问权限。批准后重新开始。
+    - **已关联到其他组织。** 它已关联到另一个 Pipecat Cloud 组织。等那边断开连接后，GitHub 账号的所有者就可以在这里关联它。
+
+    如果需要由其他人来关联，请先（在其不在时）邀请对方加入你的 Pipecat Cloud 组织，再请对方使用 **Link existing
+    installation**。如果那个人就是你自己，且你的 GitHub 组织启用了单点登录，请先在 GitHub 上登录该组织，然后重新开始。
+
+  </Accordion>
+  <Accordion title="仓库选择器中缺少某个仓库">
+    该安装只能看到你授权给它的仓库。打开 **Settings →
+    GitHub → Manage on GitHub**，把该仓库加入安装的访问列表。`pipecat cloud github repos`
+    会准确列出应用当前能看到的所有仓库。
+  </Accordion>
+  <Accordion title="推送没有触发部署">
+    检查这次推送是否推到了已连接分支、是否改动了项目的[监视路径](#监视路径)中的内容、智能体上 **Deploy on push**
+    是否已启用，以及安装是否在 GitHub 上被暂停。因监视路径而被跳过的推送，会在提交的 `Pipecat Cloud Deploy`
+    检查中注明。
+    `pipecat cloud project status my-agent` 会显示已连接分支和自动部署设置；`pipecat cloud github status`
+    会标记被暂停的安装。
+  </Accordion>
+  <Accordion title="构建失败">
+    构建日志位于智能体的部署历史中。最常见的原因是 `Dockerfile` 路径与仓库不匹配，以及本地构建成功但在干净检出（clean
+    checkout）上失败——请确认构建所需的一切都已提交到仓库。
+  </Accordion>
+</AccordionGroup>

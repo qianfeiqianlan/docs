@@ -1,0 +1,197 @@
+---
+title: "Vobiz 帧序列化器"
+sidebarTitle: "Vobiz"
+description: "VobizFrameSerializer 通过双向音频流把 Pipecat 接入 Vobiz 上的电话通话，支持最高 24 kHz 的 μ-law 与 L16 音频。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Vobiz"
+  maintainerUrl="https://www.vobiz.ai"
+  repo="https://github.com/Piyush-sahoo/Pipecat-Vobiz"
+/>
+
+## 概述
+
+`VobizFrameSerializer` 通过 `FastAPIWebsocketTransport` 与 `<Stream>` XML 元素打开的 WebSocket，把 Pipecat 管道接入 [Vobiz](https://www.vobiz.ai) 上的电话通话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Piyush-sahoo/Pipecat-Vobiz"
+  >
+    源代码、完整示例机器人与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-vobiz/"
+  >
+    PyPI 上的 `pipecat-vobiz` 包
+  </Card>
+  <Card
+    title="Vobiz Pipecat 指南"
+    icon="book"
+    href="https://www.vobiz.ai/docs/integrations/pipecat"
+  >
+    设置号码、应用与通话
+  </Card>
+  <Card
+    title="音频格式"
+    icon="waveform"
+    href="https://www.vobiz.ai/docs/xml/stream/audio-formats"
+  >
+    Vobiz 在每个方向支持的格式
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-vobiz
+```
+
+如果用 `pip` 管理依赖，也可以 `pip install pipecat-vobiz`。
+
+```python
+from pipecat_vobiz import VobizFrameSerializer, parse_vobiz_start
+```
+
+## 前置条件
+
+1. **一个 [Vobiz 账号](https://console.vobiz.ai)**：带电话号码。
+2. **服务器的公网 HTTPS URL**：让 Vobiz 能请求你的 Answer URL 并打开 WebSocket。
+
+### 必需的环境变量
+
+- `VOBIZ_AUTH_ID`：你的 Vobiz Auth ID，用于自动挂断。
+- `VOBIZ_AUTH_TOKEN`：你的 Vobiz Auth Token，用于自动挂断。
+
+### Answer URL
+
+你的 Answer URL 返回打开双向流的 XML：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">wss://your-domain.com/ws</Stream>
+</Response>
+```
+
+## 配置
+
+<ParamField path="stream_id" type="str" required>
+  Vobiz `start` 事件中的 `streamId`。
+</ParamField>
+
+<ParamField path="call_id" type="str | None" default="None">
+  `start` 事件中的 `callId`。`auto_hang_up` 开启时需要。
+</ParamField>
+
+<ParamField path="auth_id" type="str | None" default="None">
+  Vobiz Auth ID。`auto_hang_up` 开启时需要。
+</ParamField>
+
+<ParamField path="auth_token" type="str | None" default="None">
+  Vobiz Auth Token。`auto_hang_up` 开启时需要。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="VobizFrameSerializer.InputParams | None"
+  default="None"
+>
+  可选设置：`encoding` 与 `vobiz_sample_rate`（入站）、`output_encoding` 与
+  `output_sample_rate`（出站）、`sample_rate` 与 `auto_hang_up`。
+</ParamField>
+
+入站与出站格式独立设置。未标记为 Yes 的格式会抛出 `ValueError`：
+
+| 方向 | μ-law 8 kHz | L16 8 kHz | L16 16 kHz | L16 24 kHz |
+| ---- | ----------- | --------- | ---------- | ---------- |
+| 入站 | Yes         | Yes       | Yes        | No         |
+| 出站 | Yes         | Yes       | Yes        | Yes        |
+
+<Note>
+  该序列化器不使用 Pipecat 的 Settings dataclass 模式。权威、最新的参数列表参见
+  [源代码仓库](https://github.com/Piyush-sahoo/Pipecat-Vobiz)。
+</Note>
+
+## Usage
+
+### 接入通话
+
+读取 `start` 事件，然后把序列化器传给 `FastAPIWebsocketTransport`：
+
+```python
+import os
+
+from fastapi import WebSocket
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat_vobiz import VobizFrameSerializer, parse_vobiz_start
+
+
+async def run_bot(websocket: WebSocket):
+    await websocket.accept()
+    start = await parse_vobiz_start(websocket)
+
+    serializer = VobizFrameSerializer(
+        stream_id=start["stream_id"],
+        call_id=start["call_id"],
+        auth_id=os.getenv("VOBIZ_AUTH_ID"),
+        auth_token=os.getenv("VOBIZ_AUTH_TOKEN"),
+        params=VobizFrameSerializer.InputParams(
+            encoding=start["encoding"],
+            vobiz_sample_rate=start["sample_rate"],
+        ),
+    )
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket,
+        params=FastAPIWebsocketParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            serializer=serializer,
+        ),
+    )
+```
+
+### 运行管道
+
+在管道中运行传输，采样率取自 `start` 事件：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        # ... VAD, STT, LLM, TTS, etc.
+        transport.output(),
+    ]
+)
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=start["sample_rate"],
+        audio_out_sample_rate=start["sample_rate"],
+    ),
+)
+```
+
+<Tip>
+  `auto_hang_up` 会在 `EndFrame` 或 `CancelFrame` 时结束整通通话。如果你的 XML
+  在 `<Stream>` 之后还有元素（例如用于转接的 `<Dial>`），请设置
+  `auto_hang_up=False`，让它能继续执行。
+</Tip>
+
+## 兼容性
+
+已在 Pipecat v1.15.0 上通过真实电话通话测试，覆盖上述每种格式，使用 Gemini STT、LLM 与 TTS 以及 Gemini Live，包括打断与自动挂断。不支持 DTMF：通话中按下的按键不会到达流。最新测试版本与变更日志见[源代码仓库](https://github.com/Piyush-sahoo/Pipecat-Vobiz)。

@@ -1,0 +1,58 @@
+---
+title: "评估对话观察器"
+description: "EvalConversationObserver 以评估仿真保存对话所用的文件格式记录机器人对话，让真实通话也能用 pipecat eval judge 评判。"
+---
+
+`EvalConversationObserver` 用与 `pipecat eval` 仿真运行相同的 `<stem>.conversation.json` 格式记录机器人的对话。这样，你可以用 `pipecat eval judge`，对照某个仿真的 `success` 判据和指标来评判一通不是由评估 harness 驱动的通话，例如生产通话。
+
+## 记录哪些内容
+
+每一方的轮次就是上下文聚合器写入 LLM 上下文的内容：
+
+- **用户轮次**：机器人听到的内容。客户端通过 RTVI 的 `send-text` 发送的文本也会记录为用户轮次。
+- **机器人轮次**：机器人所说的内容，在用户打断处截断。
+- **函数调用**：机器人发起的每次调用，按发生位置记录在对话中。已取消的调用会被移除。
+
+每个轮次在写入时即被记录，因此之后再对上下文做摘要也不会丢失它。上下文中的其他消息（例如 Pipecat Flows 造成的工具变更）不会记录。
+
+观察器记录的是经过它所挂载的 worker 的内容。在拥有多个 worker 的机器人里，请把它挂到持有对话上下文的 worker 上；其他 worker 中发起的调用不会被记录。
+
+## 事件
+
+观察器发出一个事件：
+
+- **`on_conversation_ended`**：在管道结束后发出
+  - 参数：`observer`（EvalConversationObserver）、`message`（EvalConversationEndedMessage）
+
+## Usage
+
+```python
+import json
+from pathlib import Path
+
+from pipecat.evals.conversation_observer import EvalConversationObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+observer = EvalConversationObserver()
+
+@observer.event_handler("on_conversation_ended")
+async def on_conversation_ended(observer, message):
+    Path("call.conversation.json").write_text(json.dumps(message.conversation, indent=2))
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[observer],
+)
+```
+
+然后对照仿真场景评判保存下来的文件：
+
+```bash
+pipecat eval judge scenarios/<name>.yaml -s <scenario> call.conversation.json
+```
+
+## EvalConversationEndedMessage
+
+<ParamField path="conversation" type="list[dict]" required>
+  对话的消息，采用对话文件的格式。
+</ParamField>

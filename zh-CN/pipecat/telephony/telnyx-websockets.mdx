@@ -1,0 +1,394 @@
+---
+title: "Telnyx WebSocket 集成"
+sidebarTitle: "Telnyx WebSocket"
+description: "使用 Telnyx Media Streaming 经 WebSocket 为 Pipecat 机器人实现呼入与呼出：TeXML 应用配置、内置通话信息与 TelnyxFrameSerializer 自动挂断。"
+---
+
+## 准备工作
+
+- 一个已激活、带 API 凭据的 [Telnyx](https://telnyx.com) 账号
+- 一个或多个已开通的 Telnyx 电话号码
+- 一个可公网访问的服务器或隧道服务，例如 [ngrok](https://ngrok.com/)（仅呼出需要）
+- STT、TTS 与 LLM 服务的 API 密钥
+
+<CardGroup cols={2}>
+  <Card
+    title="Telnyx 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot/inbound"
+  >
+    经 WebSocket 使用 Telnyx Media Streaming 的完整呼入实现
+  </Card>
+
+  <Card
+    title="Telnyx 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot/outbound"
+  >
+    使用 Telnyx Media Streaming 与 WebSocket 传输的外呼实现
+  </Card>
+</CardGroup>
+
+## 电话号码设置
+
+呼入与呼出功能都需要 Telnyx 电话号码：
+
+- 前往 [telnyx.com](https://telnyx.com) 购买电话号码
+- 确保你的号码支持 Voice（语音）能力
+- 为呼入号码配置 TeXML 应用（下文介绍）
+
+## 环境搭建
+
+为 Telnyx 与 AI 服务配置环境变量：
+
+```shell .env
+TELNYX_API_KEY=...
+OPENAI_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 呼入
+
+呼入让用户拨打你的 Telnyx 号码，并经 WebSocket Media Streaming 接入你的 Pipecat 机器人。与 Twilio 不同，Telnyx 会在 WebSocket 消息中自动提供主叫方信息（主叫/被叫号码），因此基础的呼入功能无需自定义服务器。
+
+### 工作原理
+
+以下是有人拨打你的 Telnyx 号码时的事件序列：
+
+1. **Telnyx 收到呼入通话**，目标是你的电话号码
+2. **Telnyx 执行你的 TeXML 应用**，建立起一条 WebSocket 连接
+3. **Telnyx 向你的服务器打开 WebSocket**，携带实时音频与通话元数据
+4. **你的机器人使用 Pipecat 管道处理音频**
+5. **机器人以音频回应**，经 WebSocket 发回 Telnyx
+6. **Telnyx 实时向主叫方播放音频**
+
+### 配置你的 TeXML 应用
+
+Telnyx 使用 TeXML（Telnyx Extensible Markup Language）控制通话流程。对于呼入，你需要创建一个直接与你的机器人建立 WebSocket 连接的 TeXML 应用：
+
+```xml TeXML for dial-in
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="wss://your-server.com/ws" bidirectionalMode="rtp"></Stream>
+  </Connect>
+</Response>
+```
+
+`bidirectionalMode="rtp"` 参数启用双向的实时音频流。
+
+### 用主叫方信息个性化你的机器人
+
+Telnyx 会在 WebSocket 消息中自动包含主叫方信息（主叫/被叫号码）。你可以利用主叫方的电话号码来：
+
+- 在数据库中查询客户信息
+- 根据主叫方身份个性化问候语与回复
+- 把通话路由到不同的机器人行为（例如 VIP 处理、售后与销售区分）
+- 基于主叫方实现自定义业务逻辑
+
+示例机器人演示了如何从 Telnyx 的 WebSocket 消息中提取主叫方信息，并用它来个性化对话。
+
+### 为呼入配置你的 Pipecat 机器人
+
+你的机器人接收 WebSocket 连接，并自动从 Telnyx 的 WebSocket 消息中获得通话信息。关键组件如下：
+
+**WebSocket 解析**：Pipecat 内置的解析器从 Telnyx 的 WebSocket 消息中提取通话数据：
+
+```python bot.py
+from pipecat.runner.utils import parse_telephony_websocket
+
+async def run_bot(websocket: WebSocket):
+    # Parse Telnyx WebSocket data
+    transport_type, call_data = await parse_telephony_websocket(websocket)
+
+    # Extract call information (automatically provided by Telnyx)
+    # Data format: {
+    #     "stream_id": str,
+    #     "call_id": str,  # Telnyx's call_control_id
+    #     "outbound_encoding": str,
+    #     "from": str,
+    #     "to": str,
+    # }
+    stream_id = call_data["stream_id"]
+    call_control_id = call_data["call_id"]
+    outbound_encoding = call_data["outbound_encoding"]
+    from_number = call_data["from"]  # Caller's number
+    to_number = call_data["to"]      # Your Telnyx number
+```
+
+**传输创建**：使用 Telnyx 序列化器配置 WebSocket 传输：
+
+```python bot.py
+# Create Telnyx serializer with call details
+serializer = TelnyxFrameSerializer(
+    stream_id=stream_id,
+    call_control_id=call_control_id,
+    outbound_encoding=outbound_encoding,
+    inbound_encoding="PCMU",
+    api_key=os.getenv("TELNYX_API_KEY"),
+)
+
+# Configure WebSocket transport
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+
+# Your bot pipeline setup here...
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/telnyx-chatbot/inbound/bot.py"
+>
+  查看包含 WebSocket 解析、传输配置与管道配置的完整 bot.py
+</Card>
+
+### 配置 Telnyx TeXML 应用
+
+把你的 Telnyx 电话号码配置为使用你的 TeXML 应用：
+
+1. 前往 [Telnyx Portal](https://portal.telnyx.com)
+2. 依次进入 Voice → Programmable Voice → TeXML Applications
+3. 用你的 WebSocket URL 创建一个新的 TeXML Application
+4. 把该 TeXML Application 分配给你的电话号码
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot/inbound"
+>
+  查看包含分步搭建、TeXML 配置与测试的完整 README
+</Card>
+
+## 呼出
+
+呼出让你的机器人使用 Telnyx 的外呼能力、经 WebSocket Media Streaming 向电话号码发起通话。
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器使用 Call Control API 发起一通 Telnyx 通话**
+3. **Telnyx 建立通话**并打开 WebSocket 连接
+4. **你的机器人加入 WebSocket**并搭建管道
+5. **对方接听**，与你的机器人连通
+6. **机器人处理对话**，实时传输音频流
+
+### 为呼出配置你的服务器
+
+呼出服务器负责创建外呼并管理 WebSocket 连接。当你触发一次呼出通话时，你的服务器会：
+
+1. **接收呼出请求**，其中带有目标电话号码与参数
+2. **使用 Call Control API 创建 Telnyx 通话**，附带一个 webhook URL
+3. **接受来自 Telnyx 的 WebSocket** 连接
+4. **解析通话数据**，包括呼叫控制信息
+5. **带着通话信息运行 Pipecat 机器人**
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/telnyx-chatbot/outbound/server.py"
+>
+  查看包含外呼创建与 WebSocket 处理的完整 FastAPI 服务器代码
+</Card>
+
+### 向你的机器人传递自定义数据
+
+对于呼出通话，你常常需要传入自定义数据来个性化对话——例如用户信息、活动详情或来自你应用的上下文。呼出示例支持传入一个 `body` 对象，你的机器人可通过 `runner_args.body` 获取它。
+
+**携带自定义数据触发通话：**
+
+```bash
+curl -X POST https://your-server.com/start \
+  -H "Content-Type: application/json" \
+  -d '{
+    "phone_number": "+1234567890",
+    "body": {
+      "user": {
+        "id": "user123",
+        "firstName": "John",
+        "lastName": "Doe",
+        "accountType": "premium"
+      },
+      "campaign": "renewal_reminder",
+      "context": "subscription expiring in 3 days"
+    }
+  }'
+```
+
+**工作方式：**
+
+1. `/start` 端点接收带 `phone_number` 与可选 `body` 的请求
+2. `body` 经过 base64 编码，沿 TeXML URL 链路传递
+3. WebSocket 连接建立后，服务器解码 body，并经 `runner_args.body` 传给你的机器人
+4. 你的机器人访问这些自定义数据来个性化对话
+
+**在机器人中访问自定义数据：**
+
+```python bot.py
+async def bot(runner_args: RunnerArguments):
+    body_data = runner_args.body or {}
+    first_name = body_data.get("user", {}).get("firstName", "there")
+    # Use first_name to personalize greetings, prompts, etc.
+```
+
+这种做法在本地开发与 Pipecat Cloud 生产部署中的行为保持一致。
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人的配置与呼入类似，Telnyx 会自动提供通话信息。
+
+**通话信息**：Telnyx 在 WebSocket 消息中提供通话详情：
+
+```python bot.py
+# Parse WebSocket data (same as dial-in)
+transport_type, call_data = await parse_telephony_websocket(websocket)
+
+# Extract call information
+stream_id = call_data["stream_id"]
+call_control_id = call_data["call_id"]
+from_number = call_data["from"]  # Your Telnyx number
+to_number = call_data["to"]      # Target number you're calling
+
+# Customize bot behavior for outbound calls
+greeting = f"Hi! This is an automated call from {from_number}. How are you today?"
+```
+
+**呼出的自定义参数**：你可以在 TeXML 中向 WebSocket URL 添加查询参数，把自定义数据传给你的机器人：
+
+```python server.py
+# When creating the TeXML for outbound calls, include custom parameters
+texml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="wss://your-server.com/ws?campaign_id=summer_sale&user_id={user_id}&priority=high" bidirectionalMode="rtp"></Stream>
+  </Connect>
+</Response>"""
+```
+
+这些参数可以在你的服务器代码中访问，用于依据具体通话上下文定制机器人的行为。
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/telnyx-chatbot/outbound/bot.py"
+>
+  查看包含外呼处理与通话信息使用的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次外呼
+3. **接听你的手机**：机器人会拨打指定的号码
+4. **与机器人对话**：和你的 AI 智能体交谈
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot/outbound"
+>
+  查看包含分步搭建、API 用法与外呼配置的完整 README
+</Card>
+
+## 关键特性
+
+### 音频格式与采样率
+
+Telnyx Media Streaming 使用 8kHz 单声道音频、16 位 PCM 编码。请相应地配置你的管道：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=8000,
+        audio_out_sample_rate=8000,
+    ),
+)
+```
+
+### 自动挂断通话
+
+`TelnyxFrameSerializer` 会在你的管道结束时结束通话。该功能默认开启（`auto_hang_up=True`），且需要 `call_control_id` 和一个 Telnyx API 密钥——缺少任何一项，序列化器都会在构造时抛出 `ValueError`：
+
+```python
+serializer = TelnyxFrameSerializer(
+    stream_id=stream_id,
+    call_control_id=call_control_id,
+    outbound_encoding=outbound_encoding,
+    inbound_encoding="PCMU",
+    api_key=os.getenv("TELNYX_API_KEY"),
+)
+```
+
+收到 `EndFrame` 或 `CancelFrame` 时，序列化器会调用 Telnyx 的挂断操作来结束该通话腿，立即挂断通话。
+
+如果通话需要比你的机器人存续得更久——例如你已把主叫方转接给人工坐席——请将其关闭：
+
+```python
+serializer = TelnyxFrameSerializer(
+    stream_id=stream_id,
+    call_control_id=call_control_id,
+    outbound_encoding=outbound_encoding,
+    inbound_encoding="PCMU",
+    params=TelnyxFrameSerializer.InputParams(auto_hang_up=False),
+)
+```
+
+<Warning>
+  设置 `auto_hang_up=False` 后，Pipecat 不再结束通话——改由你的 TeXML
+  文档决定。当 WebSocket 关闭时，`<Connect>` 完成，TeXML
+  会继续执行下一个动词。如果文档中的动词用尽了，Telnyx 会结束通话，
+  包括你已转接给人工坐席的通话腿。
+
+请确保你的 TeXML 在通话应当持续的整段时间内保持文档存活。关于 `action`
+属性与 TeXML 通话流控制，参见 Telnyx 的
+[`<Connect>` 文档](https://developers.telnyx.com/docs/voice/programmable-voice/texml-verbs/connect)。
+
+</Warning>
+
+完整参数列表参见 [`TelnyxFrameSerializer` 参考](/zh-CN/api-reference/server/services/serializers/telnyx)。
+
+### 内置通话信息
+
+与其他供应商不同，Telnyx 会在 WebSocket 消息中自动包含主叫方信息（主叫/被叫号码），基础的呼入场景因此无需自定义 webhook 服务器。
+
+## 部署
+
+### Pipecat Cloud 部署
+
+若要部署到生产环境而无需自行管理基础设施，请使用 Pipecat Cloud：
+
+<Card
+  title="Pipecat Cloud 上的 Telnyx WebSocket"
+  icon="cloud"
+  href="/zh-CN/pipecat-cloud/guides/telephony/telnyx-websocket"
+>
+  部署 Telnyx WebSocket 机器人，自动扩缩容、基础设施托管
+</Card>
+
+### 自托管生产部署
+
+若要完全自托管的生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发的 WebSocket 连接
+- 已正确配置 Telnyx API 凭据
+- 具备完善的错误处理与日志
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot)获取完整实现
+- 了解 [Daily + Twilio SIP 集成](./twilio-daily-sip)，应对高级电话语音场景
+- 查看 [Daily PSTN 集成](./daily-pstn)，由 Daily 直接开通电话号码

@@ -1,0 +1,206 @@
+---
+title: "Voice Formatter"
+"og:title": "Voice Formatter - TTS 语音格式转换"
+description: "VoiceFormatter 参考：在 TTS 合成前把货币、日期、缩写与电话号码改写为口语形式，通过 text_transforms 挂载，可整体使用或单独注册各转换。"
+---
+
+## 概述
+
+TTS 服务按字面读文本，这对任何写给人看、而不是说给人听的文本都是错的。不处理的话，服务会读出：
+
+| 书面形式    | 未经格式化时的朗读                             |
+| ----------- | ---------------------------------------------- |
+| `$42.50`    | "dollar sign four two point five zero"         |
+| `API`       | 作为一个词朗读，而不是 "A P I"                 |
+| `3/15/2025` | "three slash fifteen slash twenty twenty-five" |
+
+`VoiceFormatter` 在合成之前改写这些内容，读出来就是 "forty-two dollars and fifty cents"、"A P I" 和 "March 15th, twenty twenty-five"。
+
+它把 `pipecat.utils.text.transforms` 中的各个转换打包在一个对象背后，并按精心设计的顺序应用：先做结构性清理，再做语言展开，最后应用你自己的替换。
+
+<Card
+  title="示例实现"
+  icon="play"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-voice-formatter.py"
+>
+  应用了语音格式化的可运行机器人
+</Card>
+
+## Usage
+
+通过 `text_transforms` 把它挂到任何 TTS 服务上。`"*"` 聚合类型会让它作用于每一帧文本，无论文本是如何聚合的：
+
+```python
+import os
+
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.utils.text.transforms import VoiceFormatter
+
+voice_formatter = VoiceFormatter()
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    text_transforms=[("*", voice_formatter)],
+)
+```
+
+无需额外安装：数字展开转换依赖的 `num2words` 本身就是基础依赖。
+
+## 配置
+
+<ParamField path="strip_markdown" type="bool" default="True">
+  剥离 Markdown
+  格式符号——粗体、斜体、标题、行内代码。行内代码中的文本按原样保留， 因此
+  `__init__`、`*args` 与 `[label](url)` 的符号原样不动。反斜杠转义的字符
+  （`\_`、`\#`、`\[`）按纯文本保留，但去掉反斜杠。
+</ParamField>
+
+<ParamField path="strip_urls" type="bool" default="True">
+  把 Markdown 链接或图片还原为它的标签文字或替代文字，这样 URL 就不会被朗读。
+  仅在 `strip_markdown=True` 时使用。
+</ParamField>
+
+<ParamField path="expand_phone_numbers" type="bool" default="True">
+  把电话号码的数字用空格隔开，让它们被逐个读出。
+</ParamField>
+
+<ParamField path="normalize_acronyms" type="bool" default="True">
+  把大写缩写用空格隔开，如 `"API"` 变成 `"A P I"`。
+</ParamField>
+
+<ParamField path="expand_currency" type="bool" default="True">
+  展开货币金额，如 `"$42.50"` 变成 `"forty two dollars and fifty
+  cents"`。金额后面跟数量词（`thousand`、`million`、`billion` 或
+  `trillion`）或其缩写（`k`、`m`/`mn`、`b`/`bn`、`t`/`tn`）时，会作为一个数字读出，
+  因此 `"$2.5 billion"` 与 `"$2.5bn"` 变成 `"two point five billion
+  dollars"`。印度数量词（`lakh`、`lac`、`crore`、`cr`）同理，且总是以单数朗读，
+  如 `"₹1.5 crore"` 变成 `"one point five crore rupees"`，`"₹2 lakh crore"` 变成
+  `"two lakh crore rupees"`。小数部分的末尾零会被去掉，因此 `"$2.50 million"` 与
+  `"$2.5 million"` 读法相同。只有不足一美分小数的金额（如
+  `"$0.0085"`）按小数读： `"zero point zero zero eight five
+  dollars"`。紧贴金额的负号读作 "minus"， 因此 `"-$5"` 变成 `"minus five
+  dollars"`。采用印度 lakh/crore 分组的金额按一个数字读， 如 `"₹1,00,000"` 变成
+  `"one hundred thousand rupees"`。两个金额之间区间的连字符读作 "to"，因此
+  `"$10-$20"` 变成 `"ten dollars to twenty dollars"`。连字符不带空格时，
+  货币符号可以只写一次，`"$10-20"` 读法相同；最后一个金额的数量词会作用于两者，
+  因此 `"$20-30 million"` 变成 `"twenty million dollars to thirty million
+  dollars"`。单个金额前带空格的连字符（如 `"Latte - $4.50"`）按原样保留。
+</ParamField>
+
+<ParamField path="expand_percentages" type="bool" default="True">
+  展开百分比，如 `"50%"` 变成 `"fifty percent"`。开头的负号读作 "minus"， 因此
+  `"-5%"` 变成 `"minus five percent"`；区间的连字符读作 "to"， 因此 `"5-10%"`
+  变成 `"5 to ten percent"`。
+</ParamField>
+
+<ParamField path="percentage_trailing_zeros" type="bool" default="False">
+  读出百分比的每一位小数数字，包括末尾零，因此 `"1.10%"` 读作 `"one point one
+  zero percent"` 而不是 `"one point one percent"`。仅在
+  `expand_percentages=True` 时使用。
+</ParamField>
+
+<ParamField path="expand_units" type="bool" default="True">
+  展开单位缩写，如 `"5km"` 变成 `"5
+  kilometers"`。复数缩写（`kgs`、`kms`、`hrs`、`mins`、`secs`）
+  与时间单位（`sec`、`min`、`hr`）也会展开，因此 `"30 sec"` 变成 `"30
+  seconds"`。 全大写形式 `HR`、`HRS`、`MIN`、`MINS`、`SEC` 与 `SECS`
+  按原样保留，因为它们通常是缩写词， 如 `"the Q3 HR report"`。单字母单位
+  `m`、`g` 与单位 `in` 只在小写时匹配， 因此 `"5m"` 变成 `"5 meters"`，而 `"5M"`
+  与 `"5G"` 按原样保留。升匹配 `l` 或 `L`。 温度也会展开，因此 `"25°C"` 变成
+  `"25 degrees Celsius"`，`"90°"` 变成 `"90 degrees"`。刻度字母可以小写，因此
+  `"72°f"` 变成 `"72 degrees Fahrenheit"`。 度符号后跟其他字母或数字时（如
+  `"40°N"` 或 `"40°30′"`）按原样保留。单位后跟斜杠与时间单位
+  （`h`、`hr`、`s`、`sec`、`min`）时按速率读，因此 `"100 km/h"` 变成 `"100
+  kilometers per hour"`，`"9.8 m/s"` 变成 `"9.8 meters per second"`。
+  斜杠两侧允许有空格，因此 `"100 km / h"` 读法相同。区间的连字符读作 "to"， 因此
+  `"5-10km"` 变成 `"5 to 10 kilometers"`，`"20-25°C"` 变成 `"20 to 25 degrees
+  Celsius"`。数量前面的负号读作 "minus"，因此 `"-5°C"` 变成 `"minus 5 degrees
+  Celsius"`。`"+/-0.5°C"` 这类公差按原样保留。
+</ParamField>
+
+<ParamField path="email_to_speech" type="bool" default="True">
+  把电子邮件地址改写为口语形式。
+</ParamField>
+
+<ParamField path="normalize_dates" type="bool" default="True">
+  把日期表达展开为口语形式。
+</ParamField>
+
+<ParamField path="expand_numbers" type="bool" default="False">
+  把裸数字展开为单词。默认关闭，因为很多数字按数字读反而更清楚——房间号、年份、版本号。
+  紧贴数字的负号读作 "minus"，因此 `"-5"` 变成 `"minus five"`。 印度 lakh/crore
+  分组的数字按一个数字读，因此 `"1,00,000"` 变成 `"one hundred
+  thousand"`。范围、电话号码、日期以及 `"COVID-19"`
+  之类的词中的连字符按原样保留； 点分序列如版本号（`"1.2.3"`）与 IP
+  地址、钟表时间和比率（`"9:05"`、`"3:1"`）也是如此。
+</ParamField>
+
+<ParamField path="number_digit_cutoff" type="int | None" default="None">
+  超过该值的数字逐位读出，而不是按数量读；带数字分组写法的（`"5,000"` 或
+  `"1,00,000"`）除外，它们总是按单词读。仅在 `expand_numbers=True` 时生效。
+  `None` 表示所有数字都展开为单词。
+</ParamField>
+
+<ParamField
+  path="custom_replacements"
+  type="list[tuple[str, str]] | None"
+  default="None"
+>
+  `(regex_pattern, replacement)` 对，在所有其他转换之后应用。
+</ParamField>
+
+### 按需关闭各选项
+
+每个选项相互独立，因此可以把整包收窄到某个机器人真正需要的部分：
+
+```python
+# Expand numbers into words, but leave acronyms alone
+voice_formatter = VoiceFormatter(
+    expand_numbers=True,
+    number_digit_cutoff=2025,   # "42" becomes words, "2026" is read digit by digit
+    normalize_acronyms=False,   # this bot's acronyms are said as words
+    custom_replacements=[(r"\bDr\.", "Doctor")],
+)
+```
+
+`number_digit_cutoff` 是最值得了解的选项：`expand_numbers=True` 且不设上限时，
+一个账号号码会被当作一个庞大的数量来读。设置上限后，小数字保持单词读法，更长的数字切换为逐位读出。
+
+## Using transforms individually
+
+`VoiceFormatter` 只是为了方便。每个转换也都是一个异步可调用对象，可以单独注册：
+
+```python
+from pipecat.utils.text.transforms import expand_currency, strip_markdown
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    text_transforms=[("*", strip_markdown), ("*", expand_currency)],
+)
+```
+
+`strip_markdown` 会把 Markdown 链接或图片还原为它的标签文字或替代文字。要保持链接语法原样，改为注册一个 `StripMarkdown` 实例，它接受 `strip_urls`：
+
+```python
+from pipecat.utils.text.transforms import StripMarkdown
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    text_transforms=[("*", StripMarkdown(strip_urls=False))],
+)
+```
+
+可单独使用的有：`strip_markdown`、`normalize_acronyms`、`expand_currency`、`expand_phone_numbers`、`expand_units`、`email_to_speech` 与 `normalize_dates`。`expand_numbers`、`expand_percentages` 与 `replace_text` 需要配置，调用它们即可获得转换：`expand_numbers(digit_cutoff=2025)`、`expand_percentages(read_trailing_zeros=True)` 与 `replace_text([(r"\bDr\.", "Doctor")])`。把 `expand_percentages` 本身作为转换传入的方式已弃用；请改为调用 `expand_percentages()`。
+
+转换可以是任何带此签名的异步可调用对象，因此你自己的转换也可以按同样的方式注册：
+
+```python
+async def transform(text: str, text_type: str) -> str: ...
+```
+
+## 注意事项
+
+- **顺序很重要。** 整包先做结构性清理，再做语言展开，最后应用
+  `custom_replacements`。单独注册转换时，顺序由你掌控——按你期望的顺序列出即可。
+- **转换在合成之前运行，而不是在上下文之前。** 整包改写的是要求 TTS 服务朗读的内容；
+  对话上下文保留 LLM 的原文。

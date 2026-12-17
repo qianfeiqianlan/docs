@@ -1,0 +1,667 @@
+---
+title: "函数调用"
+description: "在语音 AI 管道中启用 LLM 函数调用：用直接函数与 FunctionSchema 定义工具，通过 @tool_options 配置异步调用、超时与取消，并在对话中途管理工具与结果。"
+---
+
+**函数调用**（function calling，也称工具调用）允许 LLM 在对话期间向外部服务和 API 请求信息。这将语音 AI 机器人的能力扩展到训练数据之外，让它可以获取实时信息并执行操作。
+
+## 管道集成
+
+函数调用可以在你现有的管道结构中无缝工作。需要时，LLM 服务会自动处理函数调用：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),     # Collects user transcriptions
+    llm,                          # Processes context, calls functions when needed
+    tts,
+    transport.output(),
+    context_aggregator.assistant(), # Collects function results and responses
+])
+```
+
+**函数调用流程：**
+
+1. 用户提出一个需要外部数据的问题
+2. LLM 识别出这一需求，调用相应的函数
+3. 你的函数处理器执行并返回结果
+4. LLM 把结果纳入自己的回复
+5. 回复照常流向 TTS 和用户
+
+**上下文集成：** 函数调用及其结果由上下文聚合器自动存入对话上下文，从而维护完整的对话历史。
+
+## 理解函数调用
+
+函数调用让你的机器人能够获取实时数据，并执行训练数据之外的操作。
+
+例如，你可以赋予机器人这样的能力：
+
+- 查询当前天气
+- 查询股价
+- 查询数据库
+- 控制智能家居设备
+- 预约安排
+
+它的工作方式如下：
+
+1. 你定义 LLM 可以使用的函数，并把它们提供给管道中使用的 LLM 服务
+2. 需要时，LLM 请求一次函数调用
+3. 你的应用执行对应的函数
+4. 结果被送回 LLM
+5. LLM 在回复中使用这一信息
+
+## 实现步骤
+
+### 1. 定义工具
+
+一个工具需要两样东西：一个处理器（handler）——LLM 调用该工具时运行的代码；以及一个向 LLM 描述该工具的 schema（它的名称、用途和参数），让模型知道它的存在以及如何调用。
+
+定义工具的首选方式是**直接函数**（direct function）：一个 async 函数，*同时*充当处理器和 schema。Pipecat 会从函数的签名和 docstring 自动推导工具的元数据——名称、描述、参数属性（含各自的描述）以及哪些参数是必需的。
+
+第一个参数始终是 `params`（一个 `FunctionCallParams`），工具自身的参数紧随其后。用 Google 风格的 docstring 为每个参数写文档。
+
+```python
+from pipecat.services.llm_service import FunctionCallParams
+
+async def get_current_weather(params: FunctionCallParams, location: str, format: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+        format: The temperature unit to use. Must be either "celsius" or "fahrenheit". Infer this from the user's location.
+    """
+    weather_data = {"conditions": "sunny", "temperature": "75"}
+    await params.result_callback(weather_data)
+```
+
+<Note>
+  直接函数的 schema 生成器尚不支持把 `Literal` 类型映射为 JSON-schema 的
+  `enum`。类枚举约束请改用 docstring 文字表达（例如 _'Must be either "celsius"
+  or "fahrenheit"'_），如上例所示。如果需要在 schema 中使用严格的
+  `enum`，请改用[冗长的
+  `FunctionSchema`](#进阶-使用-functionschema-定义工具)模式。
+</Note>
+
+### 2. 将工具加入上下文
+
+在 `LLMContext(tools=[...])` 中列出你的直接函数：
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+
+context = LLMContext(tools=[get_current_weather, get_restaurant_recommendation])
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+```
+
+机器人的个性（例如 "You are a helpful assistant"）通过 LLM 服务 Settings 中的 [`system_instruction`](/zh-CN/pipecat/learn/context-management) 设置，而不是作为上下文消息。工具会经适配器自动转换为你的 LLM 服务商所需的格式。
+
+### 3. 创建管道
+
+把你的 LLM 服务加入管道：
+
+```python
+# Create the pipeline
+pipeline = Pipeline([
+    transport.input(),     # Input from the transport
+    stt,                   # STT processing
+    user_aggregator,       # User context aggregation
+    llm,                   # LLM processing
+    tts,                   # TTS processing
+    transport.output(),    # Output to the transport
+    assistant_aggregator,  # Assistant context aggregation
+])
+```
+
+## 使用 `@tool_options` 的工具级选项
+
+默认情况下，直接函数会在用户打断时被取消，并使用 LLM 服务的全局超时。要覆盖其中任何一项，请用 `@tool_options` 装饰该函数。这个装饰器只附加调用选项——schema 仍是自动推导的——因此被装饰的函数可以继续放在模块级。
+
+```python
+import asyncio
+
+from pipecat.adapters.llm.schemas.direct_function import tool_options
+from pipecat.services.llm_service import FunctionCallParams
+
+@tool_options(cancel_on_interruption=False, timeout_secs=30)
+async def get_current_weather(params: FunctionCallParams, location: str, format: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+        format: The temperature unit to use. Must be either "celsius" or "fahrenheit". Infer this from the user's location.
+    """
+    # Simulate a long-running API call.
+    await asyncio.sleep(20)
+    await params.result_callback({"conditions": "nice", "temperature": "75"})
+```
+
+**选项：**
+
+- **`cancel_on_interruption`**（默认 `True`）：为 `True` 时，用户打断会取消该调用。为 `False` 时，调用被视为**异步**：它运行期间不阻塞对话，快速返回的结果会像同步调用一样就地收尾——见下文。
+- **`timeout_secs`**（默认 `None`）：按工具设置的超时秒数，为本函数覆盖全局的 `function_call_timeout_secs`。慢操作（例如数据库查询）可用更长的超时，快速查询则可用更短的。超过截止时间的调用会被取消：处理器会收到 `asyncio.CancelledError` 以便清理，该调用以取消状态收尾，同时会运行推理，让机器人说明任务没有完成。截止时间覆盖的是处理器执行的整体，因此报告中间结果既不会清除它也不会重启它——只有最终结果才会让调用收尾并清除超时。处理器派生到独立 task 中运行的工作不会随之被取消。
+- **`cancellable_by_llm`**（默认 `False`）：允许模型在调用运行期间将其停止。仅在 `cancel_on_interruption=False` 时有意义——见下文。
+
+<Note>
+  `@tool_options` 也可以为
+  [`FunctionSchema`](#进阶-使用-functionschema-定义工具)工具的处理器设置调用选项，而不只限于直接函数。
+</Note>
+
+<Note>
+  在 [`LLMWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+  上，请改用 `@tool`
+  标记工具方法。它应用同样的选项，_并且_把该方法标记为自动收集的 Worker
+  自带工具之一。
+</Note>
+
+### 同步与异步调用
+
+使用 `cancel_on_interruption=True`（默认值）时，调用是**同步**的：LLM 等结果返回后才生成下一条回复。这保证 LLM 在回应前掌握完整信息。
+
+使用 `cancel_on_interruption=False` 时，调用是**异步**的：函数运行期间不阻塞对话。如果结果在对话推进之前到达（即在新的用户消息、Developer 消息或调用自身的中间更新之前），它会作为一条普通的工具结果就地收尾，与同步调用无从区分。助手消息——模型生成的文本，或调用运行期间用 `TTSSpeakFrame` 说出的填充语——不会导致推迟。如果结果在对话已经推进之后才到达，它会作为 Developer 消息注入回上下文，并在那一刻触发一次新的 LLM 推理。这样就能实现真正非阻塞的调用：对话继续进行，函数在后台运行。异步调用还可以在最终结果之前发送[中间更新](#异步函数的中间结果)。
+
+#### 异步函数调用的取消
+
+异步函数（`cancel_on_interruption=False`）还可以设为可被模型取消，适用于用户在长时间查询完成之前改主意的情形：
+
+```python
+@tool_options(cancel_on_interruption=False, cancellable_by_llm=True, timeout_secs=120)
+async def write_report(params: FunctionCallParams, topic: str):
+    ...
+```
+
+对于每个可取消的工具，Pipecat 都会随附配套的系统指令，发布一个对应的 `cancel_<name>` 工具——这里是 `cancel_write_report`。不带参数调用它即可停止正在运行的调用；只有当同一工具的多个调用同时在跑时，才需要 `tool_call_id` 来区分要停哪一个。
+
+任何工具处理器也都能通过 LLM 服务操作在跑的调用：`llm.running_function_calls()` 返回正在运行的调用（每个都带函数名、`tool_call_id`、参数和注册项），`await llm.cancel_function_call(tool_call_id)` 则取消其中一个。
+
+`cancellable_by_llm` 只有在与 `cancel_on_interruption=False` 组合时才起作用。同步调用会阻塞 LLM，因此不存在模型能请求取消的时机；而且工作必须比模型往返取消工具的耗时更长，才值得停止。
+
+<Warning>
+  按工具设置 `cancellable_by_llm` 会取代 LLM 服务的
+  `enable_async_tool_cancellation`
+  标志——后者把每个异步工具都当作可取消。该标志已废弃，并将在 2.0.0
+  中移除。一项工作是否运行得足够久、值得停止，以及能否信任模型判断其结果已不再被需要，都是按工具而定的——一个动辄取消的模型会把用户正在等待的结果丢弃且只字不提。
+</Warning>
+
+## 并行与多次工具调用
+
+当 LLM 在单个轮次中调用多个工具时，`LLMService` 的两个构造选项决定这些调用如何运行、LLM 何时响应：
+
+```python
+llm = OpenAILLMService(
+    api_key="your-api-key",
+    run_in_parallel=True,       # default
+    group_parallel_tools=True,  # default
+)
+```
+
+<ParamField path="run_in_parallel" type="bool" default="True">
+  同一轮次中的多个工具调用是并行运行还是依次运行。
+</ParamField>
+
+<ParamField path="group_parallel_tools" type="bool" default="True">
+  为 `True` 时，同一次 LLM
+  响应中的所有工具调用会被归为一组，确保在每个调用都完成之后 LLM
+  只被触发**一次**，无论这些调用是并行运行还是依次运行。为 `False`
+  时，每个函数调用结果在到达时独立触发 LLM。
+</ParamField>
+
+<Note>
+  如果多个工具在同一轮次触发导致出现**重复或雷同的回复**（机器人每个工具各答一次，而不是总共答一次），请检查
+  `group_parallel_tools` 是否为 `True`。禁用它之后，每个结果都会重新触发
+  LLM，模型因此会为批次里的每次工具调用各回复一次。
+</Note>
+
+## 对话中途更换工具
+
+要更改 LLM 在会话期间可以使用的工具集合，请推送一个 `LLMSetToolsFrame`。它的 `tools` 字段接受与 `LLMContext(tools=[...])` 相同的内容——直接函数和/或 `FunctionSchema` 对象的列表。你传入什么，就成为 LLM 的新工具集合。
+
+```python
+from pipecat.frames.frames import LLMSetToolsFrame
+from pipecat.processors.aggregators.llm_context import NOT_GIVEN
+
+# Make get_current_weather the only tool the LLM can call
+await worker.queue_frame(LLMSetToolsFrame(tools=[get_current_weather]))
+
+# Clear all tools
+await worker.queue_frame(LLMSetToolsFrame(tools=NOT_GIVEN))
+```
+
+## 跨服务切换的工具
+
+当你用 [`LLMSwitcher`](/zh-CN/api-reference/server/composite-services/llm-switcher) 在会话中途切换 LLM 服务商时，`LLMContext(tools=[...])` 中列出的工具对当前激活的任何服务商都可用。你只需为整个 switcher 定义一次。
+
+```python
+from pipecat.pipeline.llm_switcher import LLMSwitcher
+
+llm_switcher = LLMSwitcher(llms=[llm_openai, llm_google])
+
+# Tools in the context are available on whichever provider is active
+context = LLMContext(tools=[get_current_weather, get_restaurant_recommendation])
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+```
+
+## 进阶：使用 `FunctionSchema` 定义工具
+
+直接函数覆盖了大多数场景。当你需要对 schema 做显式控制——例如严格的 `enum` 约束（直接函数生成器尚不支持）——或者工具处理器的外形不像直接函数时，再改用冗长的 `FunctionSchema` 模式。
+
+`FunctionSchema` 手工写明工具的名称、描述和参数。把 LLM 调用该工具时要运行的处理器作为 schema 的 `handler` 传入，然后像直接函数一样把该 schema 列入 `LLMContext(tools=[...])`。
+
+```python
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.services.llm_service import FunctionCallParams
+
+async def fetch_weather_from_api(params: FunctionCallParams):
+    weather_data = {"conditions": "sunny", "temperature": "75"}
+    await params.result_callback(weather_data)
+
+weather_function = FunctionSchema(
+    name="get_current_weather",
+    description="Get the current weather in a location",
+    properties={
+        "location": {
+            "type": "string",
+            "description": "The city and state, e.g. San Francisco, CA",
+        },
+        "format": {
+            "type": "string",
+            # A strict enum — the kind of explicit control a direct function can't yet express.
+            "enum": ["celsius", "fahrenheit"],
+            "description": "The temperature unit to use.",
+        },
+    },
+    required=["location", "format"],
+    handler=fetch_weather_from_api,  # bundle the handler on the schema
+)
+
+# List the schema in the context, just like a direct function.
+context = LLMContext(tools=[weather_function])
+```
+
+要覆盖处理器的默认调用选项，请用 [`@tool_options`](#使用-@tool_options-的工具级选项)装饰它——与直接函数用的是同一个装饰器，[同步与异步](#同步与异步调用)语义也相同：
+
+```python
+from pipecat.adapters.llm.schemas.direct_function import tool_options
+
+@tool_options(cancel_on_interruption=False, timeout_secs=30)
+async def fetch_weather_from_api(params: FunctionCallParams):
+    ...
+```
+
+在本指南其余部分，这些 schema 的行为与直接函数完全一致——用 `LLMSetToolsFrame` 在对话中途更换它们，它们在 `LLMSwitcher` 的各服务商之间也能继续工作。
+
+### 手动注册处理器
+
+把处理器捆绑在 schema 上（见上文）是推荐做法。如果你更想把处理器分开管理，可以照常把不含 handler 的 `FunctionSchema` 列入上下文，然后按名称注册处理器：
+
+```python
+# weather_function here is the same schema, just defined without handler=.
+context = LLMContext(tools=[weather_function])
+llm.register_function("get_current_weather", fetch_weather_from_api)
+```
+
+如果处理器带有 [`@tool_options`](#使用-@tool_options-的工具级选项)，`register_function` 会像捆绑方式一样遵循它——也可以直接向 `register_function` 传入 `cancel_on_interruption` / `timeout_secs` / `cancellable_by_llm` 来覆盖。
+
+要移除工具，先用 [`LLMSetToolsFrame`](#对话中途更换工具)取消发布；之后再调用 `llm.unregister_function(...)`，因为对一个仍在发布的工具取消注册，会让 LLM 能调用到一个已经不存在的处理器。
+
+这种方式不常见——捆绑能让工具与其处理器待在一起——但当你需要直接管理注册时，这个选项是现成的。
+
+### 服务商专属自定义工具
+
+对于常规函数调用，请优先使用 `standard_tools` 搭配 `FunctionSchema` 或直接函数，以便 Pipecat 把它们转换为各服务商的原生格式。当某个服务商拥有不符合 Pipecat 标准函数 schema 的工具时，可以通过 `ToolsSchema.custom_tools` 添加这些服务商原生定义。这些自定义工具只传给匹配的适配器，并追加在转换后的标准工具之后。
+
+<CodeGroup>
+
+```python OpenAI-family adapter
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import AdapterType, ToolsSchema
+
+# Standard function converted by Pipecat
+weather_function = FunctionSchema(
+    name="get_current_weather",
+    description="Get the current weather",
+    properties={"location": {"type": "string"}},
+    required=["location"],
+)
+
+# Provider-native tool appended only for OpenAI-family adapters.
+# This object must match the target OpenAI API you are using.
+provider_tool = {"type": "tool_search"}
+
+tools = ToolsSchema(
+    standard_tools=[weather_function],
+    custom_tools={AdapterType.OPENAI: [provider_tool]},
+)
+```
+
+```python Gemini
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import AdapterType, ToolsSchema
+
+# Standard function converted by Pipecat
+weather_function = FunctionSchema(
+    name="get_current_weather",
+    description="Get the current weather",
+    properties={"location": {"type": "string"}},
+    required=["location"],
+)
+
+# Provider-native tool appended only for Gemini adapters.
+# This object must match the Gemini API you are using.
+gemini_search_tool = {"google_search": {}}
+
+tools = ToolsSchema(
+    standard_tools=[weather_function],
+    custom_tools={AdapterType.GEMINI: [gemini_search_tool]},
+)
+```
+
+</CodeGroup>
+
+<Note>
+  原始的服务商原生工具列表并不是 `LLMContext`
+  的常规路径。一些较底层的适配器代码仍为旧有或直接面向特定服务商的路径保留非
+  `ToolsSchema` 的工具，但 `LLMContext(tools=...)` 会按 `ToolsSchema`
+  校验工具。请把 `custom_tools`
+  当作面向特定服务商的逃生通道，同时继续留在通用上下文流程中。
+</Note>
+
+<Tip>
+  对于常规可调用函数，请使用直接函数或
+  `FunctionSchema`，而不是服务商原生的函数定义。目前 `custom_tools` 支持 OpenAI
+  系适配器和 Gemini。Anthropic 的标准函数应当用 `FunctionSchema` 表示。
+</Tip>
+
+## 函数处理器细节
+
+### FunctionCallParams
+
+每个函数处理器都会收到一个 `FunctionCallParams` 对象，包含执行所需的全部信息：
+
+```python
+@dataclass
+class FunctionCallParams:
+    function_name: str                          # Name of the called function
+    tool_call_id: str                           # Unique identifier for this call
+    arguments: Mapping[str, Any]                # Arguments from the LLM
+    llm: LLMService                             # Reference to the LLM service
+    pipeline_worker: PipelineWorker             # The worker running this pipeline
+    context: LLMContext                         # Current conversation context
+    result_callback: FunctionCallResultCallback # Return results here
+    app_resources: Any                          # Application-defined resources shared across tool calls
+    worker_runner: WorkerRunner | None          # Reach a peer worker by name
+```
+
+`worker_runner` 可以按名称找到同一 runner 上的另一个 worker，应用无需再把对象穿过 `app_resources` 传递：
+
+```python
+async def research(params: FunctionCallParams, query: str):
+    ui_jobs = params.worker_runner.get_worker("ui-jobs")
+```
+
+来自运行中管道的任何调用都会设置该字段；只有手动构造 params 时它才是 `None`。
+
+**使用这些参数：**
+
+```python
+async def example_function_handler(params: FunctionCallParams):
+    # Access function details
+    print(f"Called function: {params.function_name}")
+    print(f"Call ID: {params.tool_call_id}")
+
+    # Extract arguments
+    location = params.arguments["location"]
+
+    # Access LLM context for conversation history
+    messages = params.context.messages
+
+    # Access shared resources (database, API clients, etc.)
+    if params.app_resources:
+        db = params.app_resources.database
+        user_id = params.app_resources.current_user_id
+
+    # Use LLM service for additional operations
+    await params.llm.push_frame(TTSSpeakFrame("Looking up weather data..."))
+
+    # Return results
+    await params.result_callback({"conditions": "nice", "temperature": "75"})
+```
+
+完整细节参见 [API 参考](https://reference-server.pipecat.ai/en/latest/api/pipecat.services.llm_service.html#pipecat.services.llm_service.FunctionCallParams)。
+
+<Note>
+  `params.tool_resources` 是 `params.app_resources` 的废弃别名。新代码请使用
+  `app_resources`。
+</Note>
+
+### 处理器结构
+
+你的函数处理器应当：
+
+1. 接收必要的参数，来源可以是：
+   - 来自 `params.arguments`
+   - 直接来自函数参数（如果使用[直接函数](#1-定义工具)）
+2. 处理数据或调用外部服务
+3. 通过 `params.result_callback(result)` 返回结果
+
+<CodeGroup>
+
+```python Non-Direct Function
+async def fetch_weather_from_api(params: FunctionCallParams):
+    try:
+        # Extract arguments
+        location = params.arguments.get("location")
+        format_type = params.arguments.get("format", "celsius")
+
+        # Call external API
+        api_result = await weather_api.get_weather(location, format_type)
+
+        # Return formatted result
+        await params.result_callback({
+            "location": location,
+            "temperature": api_result["temp"],
+            "conditions": api_result["conditions"],
+            "unit": format_type
+        })
+    except Exception as e:
+        # Handle errors
+        await params.result_callback({
+            "error": f"Failed to get weather: {str(e)}"
+        })
+```
+
+```python Direct Function
+async def get_current_weather(params: FunctionCallParams, location: str, format: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+        format: The temperature unit to use. Must be either "celsius" or "fahrenheit".
+    """
+    try:
+        # Call external API
+        api_result = await weather_api.get_weather(location, format)
+
+        # Return formatted result
+        await params.result_callback({
+            "location": location,
+            "temperature": api_result["temp"],
+            "conditions": api_result["conditions"],
+            "unit": format
+        })
+    except Exception as e:
+        # Handle errors
+        await params.result_callback({
+            "error": f"Failed to get weather: {str(e)}"
+        })
+```
+
+</CodeGroup>
+
+### 使用 app_resources 共享资源
+
+当函数处理器需要访问数据库连接、API 客户端或应用状态等共享资源时，可以在创建 `PipelineWorker` 时通过 `app_resources` 传入。此后每个函数处理器都能通过 `params.app_resources` 访问这些资源。
+
+```python
+from dataclasses import dataclass
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.services.llm_service import FunctionCallParams
+
+# Define your application resources
+@dataclass
+class AppResources:
+    database: DatabaseConnection
+    api_client: WeatherAPIClient
+    user_id: str
+
+# Create your resources
+resources = AppResources(
+    database=db_connection,
+    api_client=weather_client,
+    user_id="user-123"
+)
+
+# Pass resources to the pipeline worker
+worker = PipelineWorker(
+    pipeline,
+    app_resources=resources
+)
+
+# Access resources in function handlers
+async def query_user_preferences(params: FunctionCallParams):
+    # Access shared resources
+    db = params.app_resources.database
+    user_id = params.app_resources.user_id
+
+    # Query database with shared connection
+    prefs = await db.query("SELECT * FROM preferences WHERE user_id = ?", user_id)
+
+    await params.result_callback(prefs)
+```
+
+**要点：**
+
+- 资源是**按引用传递**的——调用方保留其句柄，并可在任务结束后读取其中的变更
+- 框架**从不复制或清空** `app_resources` 对象
+- 管道中的所有函数处理器共享同一个 `app_resources` 实例
+- 适用于数据库连接、API 客户端、缓存或任何共享状态
+
+<Note>
+  `PipelineWorker(tool_resources=...)` 与 `FunctionCallParams.tool_resources`
+  是为兼容而保留的废弃别名。请优先使用 `PipelineWorker(app_resources=...)` 与
+  `params.app_resources`。
+</Note>
+
+## 进阶：控制函数调用行为
+
+从函数处理器返回结果时，可以通过传给结果回调的 `FunctionCallResultProperties` 对象，控制 LLM 如何处理这些结果。
+
+### 属性
+
+`FunctionCallResultProperties` 提供对 LLM 执行的细粒度控制：
+
+```python
+@dataclass
+class FunctionCallResultProperties:
+    run_llm: bool | None = None                 # Whether to run LLM after this result
+    on_context_updated: Callable | None = None  # Callback when context is updated
+    is_final: bool = True                       # Whether this is the final result
+```
+
+**属性选项：**
+
+- **`run_llm=True`**：在函数调用之后运行 LLM（默认行为）
+- **`run_llm=False`**：不在函数调用之后运行 LLM（适合链式调用）
+- **`on_context_updated`**：在函数结果加入上下文之后执行的异步回调
+- **`is_final=False`**：把该结果当作异步函数调用的中间结果。仅用于异步函数（`cancel_on_interruption=False`）
+
+除 `None` 之外的任何结果都会运行 LLM，并按返回值原样记录进上下文，包括 `""`、`{}`、`[]`、`0`、`False` 等假值。要让一次调用在不回复的情况下完成，请返回 `None` 或传 `run_llm=False`。
+
+<Tip>
+  当函数调用接连不断时，可以跳过 LLM
+  执行（`run_llm=False`）。如果跳过了一次补全，你必须随后从上下文聚合器手动触发一次。
+</Tip>
+
+完整细节参见 [API 参考](https://reference-server.pipecat.ai/en/latest/api/pipecat.frames.frames.html#pipecat.frames.frames.FunctionCallResultProperties)。
+
+### 使用示例
+
+```python
+from pipecat.frames.frames import FunctionCallResultProperties
+from pipecat.services.llm_service import FunctionCallParams
+
+async def fetch_weather_from_api(params: FunctionCallParams):
+    # Fetch weather data
+    weather_data = {"conditions": "sunny", "temperature": "75"}
+
+    # Don't run LLM after this function call
+    properties = FunctionCallResultProperties(run_llm=False)
+
+    await params.result_callback(weather_data, properties=properties)
+
+async def query_database(params: FunctionCallParams):
+    # Query database
+    results = await db.query(params.arguments["query"])
+
+    async def on_update():
+        await notify_system("Database query complete")
+
+    # Run LLM after function call and notify when context is updated
+    properties = FunctionCallResultProperties(
+        run_llm=True,
+        on_context_updated=on_update
+    )
+
+    await params.result_callback(results, properties=properties)
+```
+
+### 异步函数的中间结果
+
+异步函数调用可以在最终结果之前发送进度更新。用 `@tool_options(cancel_on_interruption=False)` 把函数声明为异步，然后为每次中间更新调用 `params.result_callback(..., properties=FunctionCallResultProperties(is_final=False))`，最后以一次普通的 `params.result_callback(...)` 收尾。
+
+```python
+from pipecat.adapters.llm.schemas.direct_function import tool_options
+from pipecat.frames.frames import FunctionCallResultProperties
+from pipecat.services.llm_service import FunctionCallParams
+
+@tool_options(cancel_on_interruption=False)
+async def track_delivery(params: FunctionCallParams):
+    """Track a delivery, reporting each status update until it arrives."""
+    await params.result_callback(
+        {"status": "picked_up"},
+        properties=FunctionCallResultProperties(is_final=False),
+    )
+
+    await params.result_callback(
+        {"status": "nearby"},
+        properties=FunctionCallResultProperties(is_final=False),
+    )
+
+    await params.result_callback({"status": "delivered"})
+```
+
+中间结果会作为异步工具的 Developer 消息注入 LLM 上下文。它们不会关闭函数调用；在最终结果发出之前，调用始终保持进行中。如果函数设置了 `timeout_secs` 截止时间，中间结果不会清除或重启它——只有最终结果才会清除超时。
+
+## 核心要点
+
+- **函数调用把 LLM 能力扩展到训练数据之外**，可获取实时信息
+- **上下文集成是自动的**——函数调用与结果都存入对话历史
+- **直接函数是首选方式**——一个 async 函数同时充当 schema 和处理器；把它列入 `LLMContext(tools=[...])` 或通过 `LLMSetToolsFrame` 添加即可使用。需要显式控制 schema 时，使用捆绑了 `handler` 的 `FunctionSchema`
+- **异步函数调用需要显式开启**——设置 `cancel_on_interruption=False` 以获得延迟结果与中间更新，再加 `cancellable_by_llm=True` 让模型可以停止调用
+- **管道集成是无缝的**——函数在你现有的语音 AI 架构中即可工作
+- **支持高级控制**——细调 LLM 执行并监控函数调用生命周期
+
+## 下一步
+
+理解了函数调用之后，接下来看看如何配置文本转语音（TTS）服务，把 LLM 的回复（包括函数调用结果）转换成自然的语音。
+
+<Card
+  title="文本转语音（TTS）"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/text-to-speech"
+>
+  了解如何在语音 AI 管道中配置语音合成
+</Card>

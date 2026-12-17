@@ -1,0 +1,349 @@
+---
+title: "传输（Transport）"
+sidebarTitle: "传输"
+description: "了解 Pipecat 传输（Transport）如何连接用户与机器人：TransportParams 配置、transport.input()/output() 的管道接入方式、WebRTC 与 WebSocket 的取舍以及电话集成。"
+---
+
+**传输**（Transport）是用户与 Pipecat 机器人之间的通信层。它负责收发音频、视频和数据，是支撑实时交互的媒体接口。
+
+## 可用的传输类型
+
+Pipecat 支持多种传输类型，适配不同的用例和部署场景：
+
+<CardGroup cols={2}>
+  <Card
+    title="Beyond Presence"
+    icon="camera"
+    href="/zh-CN/api-reference/server/services/transport/beyond-presence"
+  >
+    基于 Daily WebRTC 基础设施的 Beyond Presence 实时视频数字人
+  </Card>
+  <Card
+    title="Daily"
+    icon="microphone"
+    href="/zh-CN/api-reference/server/services/transport/daily"
+  >
+    基于 Daily 基础设施的 WebRTC 传输，适用于视频通话与会议
+  </Card>
+  <Card
+    title="FastAPI WebSocket"
+    icon="plug"
+    href="/zh-CN/api-reference/server/services/transport/fastapi-websocket"
+  >
+    面向电话服务商和自定义 WebSocket 连接的 WebSocket 传输
+  </Card>
+  <Card
+    title="HeyGen"
+    icon="camera"
+    href="/zh-CN/api-reference/server/services/transport/heygen"
+  >
+    面向 HeyGen LiveAvatar 视频生成与流媒体的专用传输
+  </Card>
+  <Card
+    title="LemonSlice"
+    icon="camera"
+    href="/zh-CN/api-reference/server/services/transport/lemonslice"
+  >
+    让你的机器人加入带有 LemonSlice 数字人的房间，叠加在 Daily 传输之上
+  </Card>
+  <Card
+    title="LiveKit"
+    icon="microphone"
+    href="/zh-CN/api-reference/server/services/transport/livekit"
+  >
+    使用 LiveKit 实时通信平台的 WebRTC 传输
+  </Card>
+  <Card
+    title="SmallWebRTC"
+    icon="link"
+    href="/zh-CN/api-reference/server/services/transport/small-webrtc"
+  >
+    无需云基础设施的点对点（P2P）WebRTC 直连
+  </Card>
+  <Card
+    title="Tavus"
+    icon="camera"
+    href="/zh-CN/api-reference/server/services/transport/tavus"
+  >
+    面向 Tavus 视频生成与流媒体的专用传输
+  </Card>
+  <Card
+    title="Vonage Video Connector"
+    icon="microphone"
+    href="/zh-CN/api-reference/server/services/transport/vonage"
+  >
+    通过 Vonage Video API 实现实时 WebRTC 音视频
+  </Card>
+  <Card
+    title="WebSocket"
+    icon="globe"
+    href="/zh-CN/api-reference/server/services/transport/websocket-server"
+  >
+    面向自定义实现的通用 WebSocket 传输
+  </Card>
+  <Card
+    title="Media over QUIC"
+    icon="bolt"
+    href="/zh-CN/api-reference/server/services/transport/moq"
+  >
+    通过 QUIC 承载音频与 RTVI，可自建 socket 或拨号到中继
+  </Card>
+  <Card
+    title="WhatsApp"
+    icon="whatsapp"
+    href="/zh-CN/api-reference/server/services/transport/whatsapp"
+  >
+    通过 WhatsApp Business API 与 SmallWebRTC 接听 WhatsApp 语音通话
+  </Card>
+</CardGroup>
+
+## 接入管道
+
+传输为管道提供两个关键组件：`input()` 和 `output()` 方法。这两个方法定义了传输与管道的交互方式：
+
+### 传输的输入与输出
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),              # Receives user audio/video
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),             # Sends bot audio/video
+    context_aggregator.assistant(), # Processes after output
+])
+```
+
+**关于传输位置的关键点：**
+
+- **`transport.input()`** 通常放在管道最前面，接收用户输入
+- **`transport.output()`** 不一定放在最后——你可能需要在它之后再放处理器
+- **输出后处理**可以实现如下同步动作：
+  - 达到词级精度的录音
+  - 与音频同步显示字幕
+  - 按输出精确计时地捕获上下文信息
+
+## 传输的模块化
+
+传输是管道中的模块化组件，让你可以根据场景灵活改变用户连接机器人的方式。这种模块化使你能够：
+
+- **轻松切换环境**：开发用 P2P WebRTC，生产用 Daily
+- **支持多种连接类型**：同一套机器人逻辑可跨传输使用
+- **按用例优化**：为具体需求选择最合适的传输
+
+## 传输配置
+
+所有传输都通过 `TransportParams` 配置，它提供跨传输类型的通用设置：
+
+```python
+from pipecat.transports.base_transport import TransportParams
+
+params = TransportParams(
+    # Audio settings
+    audio_in_enabled=True,
+    audio_out_enabled=True,
+
+    # Video settings
+    video_in_enabled=False,
+    video_out_enabled=False,
+
+    # Video stream configuration
+    video_out_width=1024,
+    video_out_height=576,
+    video_out_framerate=30,
+)
+```
+
+<Note>
+  每种传输可能有自己的专用参数类，在 TransportParams 基础上扩展出传输特有的
+  选项。详情请查阅各传输的文档。
+</Note>
+
+<Tip>
+  对于高级轮次检测（如 Smart Turn），请在上下文聚合器上配置
+  [用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)，
+  而不是使用传输的 turn_analyzer 参数。
+</Tip>
+
+<Card
+  title="TransportParams 参考"
+  icon="code"
+  href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.base_transport.html#pipecat.transports.base_transport.TransportParams"
+>
+  全部传输配置选项的完整参考
+</Card>
+
+## 电话集成
+
+电话服务（通话）使用带有专用序列化的 WebSocket 连接：
+
+### 支持的电话服务商
+
+<CardGroup cols={2}>
+  <Card
+    title="Twilio"
+    href="/zh-CN/api-reference/server/services/serializers/twilio"
+  >
+    通过 TwilioFrameSerializer 在 WebSocket 上传输 Media Streams
+  </Card>
+  <Card
+    title="Telnyx"
+    href="/zh-CN/api-reference/server/services/serializers/telnyx"
+  >
+    使用 TelnyxFrameSerializer 的实时媒体流
+  </Card>
+  <Card
+    title="Plivo"
+    href="/zh-CN/api-reference/server/services/serializers/plivo"
+  >
+    使用 PlivoFrameSerializer 的语音流 API
+  </Card>
+  <Card
+    title="Exotel"
+    href="/zh-CN/api-reference/server/services/serializers/exotel"
+  >
+    使用 ExotelFrameSerializer 的语音流集成
+  </Card>
+</CardGroup>
+
+### 电话传输的搭建
+
+电话接入需要 `FrameSerializer` 来处理服务商特有的消息格式：
+
+```python
+# Create provider-specific serializer
+serializer = TwilioFrameSerializer(
+    stream_sid=stream_sid,
+    call_sid=call_sid,
+    account_sid=os.getenv("TWILIO_ACCOUNT_SID", ""),
+    auth_token=os.getenv("TWILIO_AUTH_TOKEN", ""),
+)
+
+# Configure transport with serializer
+transport = FastAPIWebsocketTransport(
+    websocket=websocket_client,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,  # Provider-specific serialization
+    ),
+)
+```
+
+<Note>
+  使用 `parse_telephony_websocket()` 时，开发版 Runner 会自动检测并配置合适的
+  序列化器。
+</Note>
+
+## 按条件选择传输
+
+开发版 Runner 提供了一种根据环境按条件选择传输的模式：
+
+```python
+async def bot(runner_args: RunnerArguments):
+    """Main bot entry point compatible with Pipecat Cloud."""
+
+    transport = None
+
+    if isinstance(runner_args, DailyRunnerArguments):
+        from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+        transport = DailyTransport(
+            runner_args.room_url,
+            runner_args.token,
+            "Pipecat Bot",
+            params=DailyParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+            ),
+        )
+
+    elif isinstance(runner_args, SmallWebRTCRunnerArguments):
+        from pipecat.transports.base_transport import TransportParams
+        from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+        transport = SmallWebRTCTransport(
+            params=TransportParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+            ),
+            webrtc_connection=runner_args.webrtc_connection,
+        )
+    else:
+        logger.error(f"Unsupported runner arguments type: {type(runner_args)}")
+        return
+
+    if transport is None:
+        logger.error("Failed to create transport")
+        return
+
+    await run_bot(transport)
+```
+
+这种模式让你可以用同一套机器人代码，在不同环境中以不同的连接类型运行。
+
+## WebRTC 与 WebSocket 的权衡
+
+理解何时使用哪种连接类型，对构建高效的语音 AI 应用至关重要：
+
+### WebRTC（客户端应用推荐）
+
+**最适合：** 浏览器应用、移动应用、实时对话
+
+**优势：**
+
+- **低延迟**：为实时媒体优化，延迟极小
+- **内置韧性**：能应对丢包和网络波动
+- **高级音频处理**：回声消除、噪声抑制、自动增益控制
+- **质量监控**：详细的性能与媒体质量统计
+- **自动时间戳**：简化打断与播放逻辑
+- **健壮的重连**：内置连接管理
+
+**以下情况使用 WebRTC：**
+
+- 构建面向客户端的应用（Web、移动端）
+- 对话延迟至关重要
+- 用户所在网络可能不稳定
+- 需要内置的音频处理能力
+
+### WebSocket（适合服务器对服务器）
+
+**最适合：** 电话集成、服务器间通信、原型开发
+
+**实时媒体方面的局限：**
+
+- **基于 TCP**：存在队头阻塞问题
+- **对网络敏感**：对丢包和抖动的韧性较弱
+- **需要手动实现**：重连、时间戳都要自己写逻辑
+- **可观测性有限**：连接质量更难监控
+
+**以下情况使用 WebSocket：**
+
+- 集成电话服务商（Twilio、Telnyx 等）
+- 构建服务器间连接
+- 原型开发，或延迟不敏感
+- 在既有 WebSocket 基础设施内工作
+
+## 要点回顾
+
+- **传输是模块化的**——更换传输无需改动机器人逻辑
+- **按用例选择**——客户端用 WebRTC，电话用 WebSocket
+- **配置标准化**——TransportParams 适用于所有传输类型
+- **管道位置很重要**——考虑输出之后还要做什么处理
+- **开发版 Runner 助力**——提供多传输机器人的现成模式
+
+## 下一步
+
+了解了传输如何把用户连接到机器人之后，接下来学习如何配置语音识别，把用户音频转换成文本。
+
+<Card
+  title="语音输入与轮次检测"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/speech-input"
+>
+  了解如何在语音 AI 管道中配置语音识别
+</Card>

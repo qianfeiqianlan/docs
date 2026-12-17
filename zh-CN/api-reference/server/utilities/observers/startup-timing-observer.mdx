@@ -1,0 +1,148 @@
+---
+title: "启动计时观察器"
+sidebarTitle: "Startup Timing"
+description: "用 StartupTimingObserver 在管道初始化期间度量各处理器 setup 与 start 的启动耗时及传输就绪时间。"
+---
+
+`StartupTimingObserver` 度量每个处理器就绪的代价——它的 `setup()` 和 `start()` 合计——并跟踪传输连接的计时。这对诊断启动缓慢和定位初始化瓶颈（如 WebSocket 连接、API 身份验证、模型加载）很有用。
+
+## 主要特性
+
+- 度量每个处理器的就绪开销，从 `setup()` 到 `StartFrame` 传播完成
+- 上报管道总启动时间和各处理器的分项
+- 跟踪传输连接里程碑（机器人已连接、客户端已连接）
+- 发出带处理器计时数据的 `on_startup_timing_report`
+- 发出带传输连接计时的 `on_transport_timing_report`
+- 支持过滤，只度量特定的处理器类型
+- 默认排除管道内部处理器
+
+## Usage
+
+### 基本启动监控
+
+在管道中加入启动监控并处理事件：
+
+```python
+from pipecat.observers.startup_timing_observer import StartupTimingObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+observer = StartupTimingObserver()
+
+@observer.event_handler("on_startup_timing_report")
+async def on_startup_timing_report(observer, report):
+    print(f"Total startup: {report.total_duration_secs:.3f}s")
+    for timing in report.processor_timings:
+        print(f"  {timing.processor_name}: {timing.duration_secs:.3f}s")
+
+@observer.event_handler("on_transport_timing_report")
+async def on_transport_timing_report(observer, report):
+    if report.bot_connected_secs is not None:
+        print(f"Bot connected: {report.bot_connected_secs:.3f}s")
+    print(f"Client connected: {report.client_connected_secs:.3f}s")
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[observer],
+)
+```
+
+### 过滤处理器类型
+
+要只度量特定的处理器类型，传入 `processor_types` 元组：
+
+```python
+from pipecat.services.stt_service import STTService
+from pipecat.services.tts_service import TTSService
+
+observer = StartupTimingObserver(
+    processor_types=(STTService, TTSService)
+)
+```
+
+## 配置
+
+<ParamField
+  path="processor_types"
+  type="Tuple[Type[FrameProcessor], ...] | None"
+  default="None"
+>
+  可选的要度量的处理器类型元组。为 `None`
+  时度量所有非内部处理器。管道内部处理器（`PipelineSource`、
+  `Pipeline`）始终被排除。
+</ParamField>
+
+## Event Handlers
+
+### on_startup_timing_report
+
+在管道完全启动后调用一次，附带所有被度量处理器的计时数据。
+
+```python
+@observer.event_handler("on_startup_timing_report")
+async def on_startup_timing_report(observer, report):
+    # report is a StartupTimingReport
+    print(f"Total: {report.total_duration_secs:.3f}s")
+    for timing in report.processor_timings:
+        print(f"  {timing.processor_name}: {timing.duration_secs:.3f}s")
+```
+
+**报告字段（`StartupTimingReport`）：**
+
+| 字段                  | 类型                           | 说明                                                |
+| --------------------- | ------------------------------ | --------------------------------------------------- |
+| `start_time`          | `float`                        | 管道开始设置时的 Unix 时间戳                        |
+| `total_duration_secs` | `float`                        | 从管道开始设置到已启动的墙上时钟时间                |
+| `setup_phase_secs`    | `float`                        | 让所有处理器就绪所花的时间。设置并发运行            |
+| `start_phase_secs`    | `float`                        | `StartFrame` 走完管道所花的时间。它逐个到达各处理器 |
+| `processor_timings`   | `List[ProcessorStartupTiming]` | 各处理器的计时数据，按管道顺序排列                  |
+| `warmup`              | `StartupWarmupTiming \| None`  | *自 1.12.0 起弃用，2.0.0 移除。*恒为 `None`。       |
+
+**处理器计时字段（`ProcessorStartupTiming`）：**
+
+| 字段                  | 类型    | 说明                                                                     |
+| --------------------- | ------- | ------------------------------------------------------------------------ |
+| `processor_name`      | `str`   | 处理器名称                                                               |
+| `start_offset_secs`   | `float` | 从 `StartFrame` 到该处理器的 `start()` 开始之间的偏移                    |
+| `duration_secs`       | `float` | 该处理器就绪的代价：它的 `setup()` 和 `start()` 合计                     |
+| `setup_duration_secs` | `float` | `setup()` 所花的时间。各处理器并发设置，因此与其他每个处理器的时间都重叠 |
+| `start_duration_secs` | `float` | 该处理器花在 `StartFrame` 上的时间。帧逐个到达处理器，因此这些时间会累加 |
+
+**预热计时字段（`StartupWarmupTiming`）：**
+
+<Note>
+  _自 1.12.0 起弃用，2.0.0 移除。_`StartupWarmupTiming` 类和
+  `StartupTimingReport` 中的 `warmup` 字段已弃用，将在 2.0.0 中移除。
+  启动时不再预热延迟导入，因此 `warmup` 恒为 `None`， 这些字段也永远不会被填充。
+</Note>
+
+| 字段                     | 类型    | 说明                                       |
+| ------------------------ | ------- | ------------------------------------------ |
+| `duration_secs`          | `float` | *自 1.12.0 起弃用，2.0.0 移除。*不再使用。 |
+| `blocking_duration_secs` | `float` | *自 1.12.0 起弃用，2.0.0 移除。*不再使用。 |
+
+### on_transport_timing_report
+
+在第一个客户端连接时调用一次，附带从管道开始设置那一刻起度量的传输连接计时。
+
+```python
+@observer.event_handler("on_transport_timing_report")
+async def on_transport_timing_report(observer, report):
+    # report is a TransportTimingReport
+    if report.bot_connected_secs is not None:
+        print(f"Bot connected: {report.bot_connected_secs:.3f}s")
+    print(f"Client connected: {report.client_connected_secs:.3f}s")
+```
+
+**报告字段（`TransportTimingReport`）：**
+
+| 字段                    | 类型              | 说明                                                     |
+| ----------------------- | ----------------- | -------------------------------------------------------- |
+| `start_time`            | `float`           | 管道开始设置时的 Unix 时间戳                             |
+| `bot_connected_secs`    | `Optional[float]` | 从开始设置到 `BotConnectedFrame` 的秒数（仅限 SFU 传输） |
+| `client_connected_secs` | `Optional[float]` | 从开始设置到第一个 `ClientConnectedFrame` 的秒数         |
+
+<Note>
+  `bot_connected_secs` 仅为会在机器人加入房间时发出 `BotConnectedFrame` 的 SFU
+  传输（Daily、LiveKit、HeyGen、 Tavus）设置。非 SFU
+  传输（WebSocket、SmallWebRTC）中该字段为 `None`。
+</Note>

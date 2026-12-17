@@ -1,0 +1,156 @@
+---
+title: "Pipecat Cloud 个人访问令牌"
+sidebarTitle: "个人访问令牌"
+description: "使用非交互式个人访问令牌（PAT）为 CI/CD 管道、Docker 容器与自动化脚本完成 Pipecat Cloud 身份验证，含创建方法与 GitHub Actions、GitLab CI 示例。"
+---
+
+个人访问令牌（Personal Access Token，PAT）让你无需交互式浏览器登录即可完成 Pipecat Cloud 身份验证。它专为 CI/CD 管道、Docker 容器和自动化脚本等无头（headless）环境设计。
+
+## 何时使用 PAT
+
+| 场景                | 推荐的认证方式                             |
+| ------------------- | ------------------------------------------ |
+| 本地开发            | 通过 `pipecat cloud auth login` 进行 OAuth |
+| CI/CD 管道          | 通过 `PIPECAT_TOKEN` 环境变量使用 PAT      |
+| Docker / 远程服务器 | 通过 `PIPECAT_TOKEN` 或 `use-pat` 使用 PAT |
+| 共享的自动化脚本    | 通过 `PIPECAT_TOKEN` 环境变量使用 PAT      |
+
+<Note>
+  PAT 与 **API 密钥**不同。API 密钥用于会话启动以及 [REST
+  参考](/zh-CN/api-reference/pipecat-cloud/rest-reference/overview)中的其他路由。
+  PAT 则是向 **CLI** 和组织管理类 REST 路由证明*你*（或某个服务账号）的身份，
+  例如[绑定电话号码](/zh-CN/pipecat-cloud/guides/telephony/daily-dial-in)。
+</Note>
+
+## 创建 PAT
+
+在 [Pipecat Cloud 控制台](https://pipecat.daily.co/account/tokens)生成 PAT：
+
+<Steps>
+  <Step title="打开账户设置">
+    在控制台中进入 **Account Settings → [Personal Access
+    Tokens](https://pipecat.daily.co/account/tokens)**。
+  </Step>
+  <Step title="创建新令牌">
+    点击 **Create Token**，为它起一个描述性名称（例如
+    `github-actions-deploy`），然后复制令牌值。PAT 以 `pcc_pat_` 开头。
+  </Step>
+  <Step title="妥善保管令牌">
+    将令牌保存到你所用 CI/CD 平台的密钥库（例如 GitHub Actions secrets、GitLab
+    CI variables）。离开该页面后将无法再次查看令牌。
+  </Step>
+</Steps>
+
+## 使用 PAT
+
+### 环境变量（推荐）
+
+在运行任何 CLI 命令之前设置 `PIPECAT_TOKEN`。CLI 会使用该令牌完成认证，并自动解析你的默认组织。
+
+```shell
+export PIPECAT_TOKEN="pcc_pat_..."
+pipecat cloud auth whoami
+pipecat cloud project list
+```
+
+也可以为单条命令内联设置：
+
+```shell
+PIPECAT_TOKEN="pcc_pat_..." pipecat cloud deploy my-agent
+```
+
+如需指定某个组织，请同时设置 `PIPECAT_ORG`：
+
+```shell
+export PIPECAT_TOKEN="pcc_pat_..."
+export PIPECAT_ORG="my-team-org"
+pipecat cloud project list
+```
+
+### 在本地保存 PAT
+
+如果不想每次都设置环境变量，可以把 PAT 保存到本地配置文件中：
+
+```shell
+pipecat cloud auth use-pat
+```
+
+该命令会提示输入令牌，而不是把它作为参数传入，因此不会留在你的 shell 历史记录里。
+
+它会通过 API 校验令牌，并将其写入 `~/.config/pipecatcloud/pipecatcloud.toml`。之后的所有命令都会自动使用它，与执行 `auth login` 之后的效果相同。
+
+## CI/CD 示例
+
+### GitHub Actions
+
+将 PAT 添加为名为 `PIPECAT_TOKEN` 的仓库 secret，然后在工作流中引用：
+
+```yml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      PIPECAT_TOKEN: ${{ secrets.PIPECAT_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install CLI
+        run: uv tool install "pipecat-ai[cli]" --with pipecatcloud
+
+      - name: Deploy
+        run: pipecat cloud deploy my-agent --yes
+```
+
+<Tip>
+  专门用于部署时，[Deploy to Pipecat Cloud GitHub
+  Action](./ci-with-github-actions) 使用的是 API 密钥。当你需要在 CI 中运行任意
+  CLI 命令（例如管理 secrets、列出智能体或编写多步骤工作流脚本）时，PAT 更有用。
+  编写脚本时，参见[输出模式与退出码](/zh-CN/api-reference/cli/cloud/output)——
+  `--output json` 会在 stdout
+  输出可解析的结果，且每条命令都有跳过交互提示的标志。
+</Tip>
+
+### GitLab CI
+
+将 `PIPECAT_TOKEN` 添加为 CI/CD 变量（Settings → CI/CD → Variables，设置为 masked）：
+
+```yml
+deploy:
+  image: python:3.12
+  script:
+    - curl -LsSf https://astral.sh/uv/install.sh | sh
+    - source $HOME/.local/bin/env
+    - uv tool install "pipecat-ai[cli]" --with pipecatcloud
+    - pipecat cloud deploy my-agent --yes
+```
+
+GitLab 会自动把 CI/CD 变量暴露为环境变量，因此 CLI 无需额外配置即可读取 `PIPECAT_TOKEN`。
+
+## 安全注意事项
+
+- **像对待密码一样对待 PAT。** 任何拿到你令牌的人都能以你的身份操作。
+- **使用 CI 平台的密钥库。** 绝不要把令牌提交到版本控制。
+- **按用途划分令牌。** 为不同的管道创建独立的 PAT，以便可以单独吊销。
+- **定期轮换。** 在控制台删除旧令牌并生成新令牌。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="使用 GitHub Actions 进行 CI"
+    icon="github"
+    href="./ci-with-github-actions"
+  >
+    使用官方 GitHub Action 自动化部署。
+  </Card>
+  <Card
+    title="账户与组织"
+    icon="people-group"
+    href="../fundamentals/accounts-and-organizations"
+  >
+    了解组织、API 密钥与访问控制。
+  </Card>
+</CardGroup>

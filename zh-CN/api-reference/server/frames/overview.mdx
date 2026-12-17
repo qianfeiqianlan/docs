@@ -1,0 +1,403 @@
+---
+title: "Frames（帧）"
+description: "Pipecat 管道的帧参考：DataFrame、ControlFrame、SystemFrame 三大类别、处理行为、共有属性、mixin、帧方向与常用模式。"
+---
+
+## 概述
+
+帧是 Pipecat 中数据的基本单位。流经管道的每一条信息——音频、文本、图像、控制信号——都被包进一帧。帧处理器接收帧、对它们做出处理，并把新的或修改过的帧推送给下一个处理器。
+
+所有帧都继承自基类 `Frame`，且都是 Python
+[dataclass](https://docs.python.org/3/library/dataclasses.html)。
+
+## 帧类别
+
+Pipecat 有三种基类帧类型，处理行为各不相同：
+
+| 基类类型       | 处理                                      | 打断行为                 |
+| -------------- | ----------------------------------------- | ------------------------ |
+| `DataFrame`    | 排队，与非 SystemFrame 按序处理           | 用户打断时被取消         |
+| `ControlFrame` | 排队，与非 SystemFrame 按序处理           | 用户打断时被取消         |
+| `SystemFrame`  | 更高优先级，排队，与 SystemFrame 按序处理 | 用户打断时**不会**被取消 |
+
+### DataFrame
+
+Data frames 承载流经管道的主要内容：音频块、文本、图像和 LLM 消息。它们与其他 DataFrame 和 ControlFrame 一起排队、按序处理。如果用户打断（机器人应答时用户开始说话），任何挂起的 data frame 都会被丢弃，以便立即处理新输入。
+
+例如：`TextFrame`、`OutputAudioRawFrame`、`LLMMessagesAppendFrame`、`TTSSpeakFrame`
+
+### ControlFrame
+
+ControlFrames 传递处理边界和配置变化：响应开始/结束标记、设置更新和状态转换。它们与 DataFrame 一起排队、按序处理；与 DataFrame 一样，用户打断时任何挂起的 ControlFrame 都会被丢弃，除非其 `interruptible` 字段为 `False`。
+
+例如：`EndFrame`、`LLMFullResponseStartFrame`、`TTSStartedFrame`、`ServiceUpdateSettingsFrame`
+
+### SystemFrame
+
+SystemFrames 是必须始终送达的高优先级信号：打断、用户输入、错误通知和管道生命周期事件。它们与其他 SystemFrame 一起排队、按序处理。与 DataFrame 和 ControlFrame 不同，用户打断时它们永远不会被丢弃。
+
+例如：`StartFrame`、`CancelFrame`、`InterruptionFrame.`、`UserStartedSpeakingFrame`、`InputAudioRawFrame`
+
+## 帧属性
+
+每一帧都自动带有以下属性：
+
+<ParamField path="id" type="int">
+  帧实例的唯一标识符。
+</ParamField>
+
+<ParamField path="name" type="str">
+  由类名和实例计数组成的人类可读名称（例如 `TextFrame#3`）。调试时有用。
+</ParamField>
+
+<ParamField path="pts" type="int | None">
+  显示时间戳（纳秒）。用于音视频同步。
+</ParamField>
+
+<ParamField path="broadcast_sibling_id" type="int | None">
+  一帧双向广播时其配对帧的 ID。由 `broadcast_frame()` 和
+  `broadcast_frame_instance()` 自动设置。
+</ParamField>
+
+<ParamField path="metadata" type="Dict[str, Any]">
+  存放任意帧元数据的字典。
+</ParamField>
+
+<ParamField path="transport_source" type="str | None">
+  创建这一帧的传输源的名称。
+</ParamField>
+
+<ParamField path="transport_destination" type="str | None">
+  这一帧的传输目的地的名称。传输支持多条输出轨道时使用。
+</ParamField>
+
+<ParamField path="interruptible" type="bool" default="True">
+  打断是否可以把这一帧从处理器的队列中丢弃或取消其处理。默认 True。像 `EndFrame`
+  这样的帧类声明 `interruptible: bool = field(default=False, init=False)`
+  来让自身默认不可打断。在推送之前把它设置到某一帧上，则只对该帧生效。
+</ParamField>
+
+## 帧方向
+
+帧沿两个方向之一流过管道：
+
+```python
+from pipecat.processors.frame_processor import FrameDirection
+
+class FrameDirection(Enum):
+    DOWNSTREAM = 1  # Input → Output (default)
+    UPSTREAM = 2    # Output → Input
+```
+
+**Downstream（下游）** 是默认方向。在典型的语音 AI
+管道中，音频从传输输入进入、被转写、经过 LLM、转换为语音、到达传输输出。
+
+**Upstream（上游）** 让处理器把信息送回管道起点。最常见的例子：位于管道末端的助手上下文聚合器把上下文帧向上游推送，让它们流回 LLM。
+
+### 推送帧
+
+在帧处理器内，调用 `push_frame()` 把一帧发给下一个处理器：
+
+```python
+# Push downstream (default)
+await self.push_frame(frame, FrameDirection.DOWNSTREAM)
+
+# Push upstream
+await self.push_frame(frame, FrameDirection.UPSTREAM)
+```
+
+### 广播帧
+
+要同时向**两个**方向发送一帧，使用 `broadcast_frame()`：
+
+```python
+# Create and push instances upstream and downstream
+await self.broadcast_frame(UserStartedSpeakingFrame)
+```
+
+每个方向收到自己的帧实例，通过 `broadcast_sibling_id` 关联。
+
+要广播一个已存在的帧实例（当你不是该帧的原始创建者时），使用 `broadcast_frame_instance()`：
+
+```python
+# Broadcast an existing frame instance in both directions
+await self.broadcast_frame_instance(frame)
+```
+
+它会浅拷贝原始帧除 `id` 和 `name` 之外的所有字段、创建两个赋予新值的新实例。
+
+<Tip>尽可能用 `broadcast_frame()`，它更高效。</Tip>
+
+## Mixins
+
+Mixin 在不改变帧基类的前提下为帧添加横切行为或共享数据字段。
+
+### UninterruptibleFrame
+
+<Warning>
+  **已弃用。**改用带 `default=False` 的 `interruptible` 字段。
+  `UninterruptibleFrame` 将在 2.0.0 移除。
+</Warning>
+
+偶尔某个 `DataFrame` 或 `ControlFrame` 重要到不能在打断中丢弃。要保护一帧，在帧类中声明带
+`default=False` 的 `interruptible` 字段：
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class FunctionCallResultFrame(DataFrame):
+    """Must be delivered even if the user interrupts."""
+    interruptible: bool = field(default=False, init=False)
+    # ... other fields
+```
+
+也可以把该字段设置到单个帧上，覆盖类的默认值：
+
+```python
+frame = TextFrame(text="Important")
+frame.interruptible = False  # This specific frame survives interruption
+await self.push_frame(frame)
+```
+
+不可打断帧的例子：`EndFrame`、`StopFrame`、`FunctionCallResultFrame`、`FunctionCallInProgressFrame`
+
+### AudioRawFrame
+
+携带输入、输出音频帧共享的原始音频字段。
+
+<ParamField path="audio" type="bytes">
+  PCM 格式的原始音频字节。
+</ParamField>
+
+<ParamField path="sample_rate" type="int">
+  音频采样率（Hz）（例如 16000）。
+</ParamField>
+
+<ParamField path="num_channels" type="int">
+  音频声道数（例如单声道为 1）。
+</ParamField>
+
+<ParamField path="num_frames" type="int">
+  音频帧数。从音频数据自动计算。
+</ParamField>
+
+### ImageRawFrame
+
+携带输入、输出图像帧共享的原始图像字段。
+
+<ParamField path="image" type="bytes">
+  原始图像字节。
+</ParamField>
+
+<ParamField path="size" type="Tuple[int, int]">
+  图像尺寸（宽，高）。
+</ParamField>
+
+<ParamField path="format" type="str | None">
+  图像格式（例如 `"RGB"`、`"RGBA"`）。
+</ParamField>
+
+### FileRawFrame
+
+携带输入文件帧共享的文件字段。
+
+<ParamField path="file" type="str">
+  base64 数据 URL（`data:<mime>;base64,...`）或 URL 字符串，取决于 `type`。
+</ParamField>
+
+<ParamField path="type" type="Literal['bytes', 'url']">
+  `file` 是以数据 URL 形式存放文件字节（`"bytes"`）还是 URL（`"url"`）。
+</ParamField>
+
+<ParamField path="filename" type="str | None">
+  文件的可选名称。
+</ParamField>
+
+<ParamField path="format" type="str">
+  文件的 MIME 类型（例如 `"application/pdf"`）。
+</ParamField>
+
+## 创建自定义帧
+
+帧就是普通的 Python dataclass，因此可以继承三种基类之一、加上 `@dataclass`
+装饰器来定义自己的帧。按帧应如何被处理来选择基类：
+
+- `DataFrame` 用于文本、音频或自定义载荷等有序数据。会被用户打断取消。
+- `ControlFrame` 用于与数据一起按行冲刷的有序控制信号。
+- `SystemFrame` 用于跳过队列、不受打断影响的高优先级信号。
+
+```python
+from dataclasses import dataclass
+
+from pipecat.frames.frames import DataFrame
+
+
+@dataclass
+class AsteriskCommandFrame(DataFrame):
+    """A custom command sent downstream to a telephony transport."""
+
+    command: str
+```
+
+你的帧会像任何内置帧一样沿管道流动，方向由推送方向决定（参见[帧方向](#帧方向)）。如果这一帧必须在用户打断中幸存，声明带
+`default=False` 的 `interruptible`：
+
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class AsteriskCommandFrame(DataFrame):
+    """A custom command sent downstream to a telephony transport."""
+
+    interruptible: bool = field(default=False, init=False)
+    command: str
+```
+
+## 常用模式
+
+Pipecat 倾向于推送帧，而不是在处理器之间直接调用方法。让数据以帧的形式流经管道可以保证正确的处理顺序——这对实时场景至关重要。
+
+大多数帧由 Pipecat 的内置服务产出和消费。下面的模式覆盖你在应用代码中最可能亲自推送的帧。
+
+### 开始一段对话
+
+向上下文加入一条初始消息，然后推送 `LLMRunFrame` 启动处理：
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    context.add_message({"role": "user", "content": "Please introduce yourself."})
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+### 注入提示词
+
+`LLMMessagesAppendFrame` 向上下文追加消息、不替换已有内容。设置 `run_llm=True`
+可立即触发一次响应：
+
+```python
+message = {
+    "role": "user",
+    "content": "The user has been quiet. Ask if they're still there.",
+}
+await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+```
+
+### 不经 LLM 说话
+
+`TTSSpeakFrame` 把文本作为一段独立话语直接发给 TTS 服务，完全绕过 LLM：
+
+```python
+@llm.event_handler("on_function_calls_started")
+async def on_function_calls_started(service, function_calls):
+    await tts.queue_frame(TTSSpeakFrame("Let me check on that."))
+```
+
+### 结束对话
+
+向**下游**推送 `EndWorkerFrame` 来优雅关停管道。搭配一个 `TTSSpeakFrame`
+先说再见：
+
+```python
+await aggregator.push_frame(
+    TTSSpeakFrame("It seems like you're busy. Have a nice day!")
+)
+await aggregator.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+```
+
+下游是 `push_frame` 的默认方向，因此 `await aggregator.push_frame(EndWorkerFrame())`
+与之等价。向下游推送正是让告别语赶在管道结束前到达 TTS 服务和传输的方式——这一帧会排在那些工作之后，而不是插队到它们前面。
+
+<Tip>
+  `EndFrame` 与 `EndWorkerFrame`
+  的区别、[方向为何重要](/zh-CN/pipecat/learn/pipeline-termination)，以及如何在工具调用内部结束对话，参见[管道终止](/zh-CN/pipecat/learn/pipeline-termination)。
+</Tip>
+
+### 运行时修改服务设置
+
+推送设置帧，在对话进行中调整 LLM、TTS 或 STT 配置：
+
+```python
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(delta=OpenAILLMService.Settings(temperature=0.1))
+)
+```
+
+### 运行时更新工具
+
+对话进行期间添加或替换可用的函数调用工具：
+
+```python
+new_tools = ToolsSchema(
+    standard_tools=[weather_function, restaurant_function]
+)
+await worker.queue_frames([LLMSetToolsFrame(tools=new_tools)])
+```
+
+### 播放音效
+
+加载音频文件，在自定义处理器中直接推送 `OutputAudioRawFrame`：
+
+```python
+with wave.open("ding.wav") as f:
+    ding = OutputAudioRawFrame(f.readframes(-1), f.getframerate(), f.getnchannels())
+
+class SoundEffect(FrameProcessor):
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMFullResponseEndFrame):
+            await self.push_frame(ding)
+        await self.push_frame(frame, direction)
+```
+
+### 响应 LLM 响应边界
+
+`LLMFullResponseStartFrame` 和 `LLMFullResponseEndFrame`
+给每一次 LLM 响应加上括号。自定义处理器可以观察它们来触发副作用：
+
+```python
+class ResponseLogger(FrameProcessor):
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMFullResponseStartFrame):
+            logger.info("LLM response started")
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            logger.info("LLM response finished")
+        await self.push_frame(frame, direction)
+```
+
+## 帧类型参考
+
+下面的各页参考文档按功能组织，记录每一个帧类：
+
+<CardGroup cols={2}>
+  <Card
+    title="Data Frames"
+    icon="database"
+    href="/zh-CN/api-reference/server/frames/data-frames"
+  >
+    承载内容流经管道的音频、图像、文本、转写与传输消息帧。
+  </Card>
+  <Card
+    title="Control Frames"
+    icon="sliders"
+    href="/zh-CN/api-reference/server/frames/control-frames"
+  >
+    管道生命周期、LLM 响应边界、TTS 状态、服务设置与过滤器/混音器配置。
+  </Card>
+  <Card
+    title="System Frames"
+    icon="bolt"
+    href="/zh-CN/api-reference/server/frames/system-frames"
+  >
+    打断、用户/机器人说话状态、VAD 事件、错误、指标与原始输入帧。
+  </Card>
+  <Card
+    title="LLM Frames"
+    icon="brain"
+    href="/zh-CN/api-reference/server/frames/llm-frames"
+  >
+    LLM 上下文帧、函数调用辅助 dataclass，以及指向其他页面上 LLM 相关帧的链接。
+  </Card>
+</CardGroup>

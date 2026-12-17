@@ -1,0 +1,144 @@
+---
+title: "Murf AI 语音合成（TTS）"
+sidebarTitle: "Murf AI"
+description: "MurfTTSService 经 Murf AI 的 WebSocket API 流式输出实时语音合成（TTS），支持音色定制与风格选项。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="murf-ai"
+  maintainerUrl="https://github.com/murf-ai"
+  repo="https://github.com/murf-ai/pipecat-murf-tts"
+/>
+
+## 概述
+
+`MurfTTSService` 使用 [Murf AI](https://murf.ai/) 的 WebSocket 流式 API
+提供实时语音合成。支持音色定制选项，包括风格、语速、音高、变化与自定义发音词典。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/murf-ai/pipecat-murf-tts"
+  >
+    Murf AI 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-murf-tts/"
+  >
+    PyPI 上的 `pipecat-murf-tts` 包
+  </Card>
+  <Card title="Murf API" icon="book" href="https://murf.ai/api">
+    了解 Murf AI API 与可用音色
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://murf.ai/api/dashboard">
+    注册并从控制台获取 Murf API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-murf-tts
+```
+
+## 前置条件
+
+### Murf 账号设置
+
+使用 Murf TTS 服务前，需要：
+
+1. **Murf 账号**：在 [Murf AI](https://murf.ai/api/dashboard) 注册
+2. **API 密钥**：从控制台获取 API 密钥
+
+### 必需的环境变量
+
+- `MURF_API_KEY`：用于身份验证的 Murf API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Murf API 密钥。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://global.api.murf.ai/v1/speech/stream-input"
+>
+  Murf TTS API 的 WebSocket URL。
+</ParamField>
+
+<ParamField path="params" type="MurfTTSService.InputParams" default="None">
+  音色定制参数。参见下文 [输入参数](#输入参数)。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  合成前聚合传入文本的方式。
+</ParamField>
+
+### 输入参数
+
+通过 `MurfTTSService.InputParams(...)` 经 `params`
+构造参数传入的音色设置。
+
+| 参数                       | 类型   | 默认值             | 取值范围/选项                                                    | 说明                                               |
+| -------------------------- | ------ | ------------------ | ---------------------------------------------------------------- | -------------------------------------------------- |
+| `voice_id`                 | `str`  | `"Matthew"`        | 任何有效的 Murf 音色 ID                                          | 用于 TTS 合成的音色标识符。                        |
+| `style`                    | `str`  | `"Conversational"` | 音色专属的风格                                                   | 音色风格（如 `"Conversational"`、`"Narration"`）。 |
+| `rate`                     | `int`  | `0`                | `-50` 到 `50`                                                    | 语速调整。                                         |
+| `pitch`                    | `int`  | `0`                | `-50` 到 `50`                                                    | 音高调整。                                         |
+| `pronunciation_dictionary` | `dict` | `None`             | 自定义发音映射                                                   | 自定义单词发音的词典。                             |
+| `variation`                | `int`  | `1`                | `0` 到 `5`                                                       | 停顿、音高与语速的变化（仅 Gen2）。                |
+| `multi_native_locale`      | `str`  | `None`             | 语言代码（如 `"en-US"`）                                         | Gen2 模型音频的语言。                              |
+| `model`                    | `str`  | `"FALCON"`         | `"FALCON"`, `"GEN2"`                                             | 用于音频输出的模型。                               |
+| `sample_rate`              | `int`  | `44100`            | `8000`, `16000`, `24000`, `44100`, `48000`                       | 音频采样率（Hz）。                                 |
+| `channel_type`             | `str`  | `"MONO"`           | `"MONO"`, `"STEREO"`                                             | 音频声道配置。                                     |
+| `format`                   | `str`  | `"PCM"`            | `"MP3"`, `"WAV"`, `"FLAC"`, `"ALAW"`, `"ULAW"`, `"PCM"`, `"OGG"` | 音频输出格式。                                     |
+
+<Note>
+  可用参数与默认值由该集成定义。权威且最新的列表见[源代码仓库](https://github.com/murf-ai/pipecat-murf-tts)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_murf_tts import MurfTTSService
+
+tts = MurfTTSService(
+    api_key=os.getenv("MURF_API_KEY"),
+    params=MurfTTSService.InputParams(
+        voice_id="Matthew",
+        style="Conversational",
+        rate=0,
+        pitch=0,
+        sample_rate=44100,
+        format="PCM",
+    ),
+)
+
+# ... add tts to your pipeline:
+pipeline = Pipeline([
+    context_aggregator.user(),
+    llm,
+    tts,
+    context_aggregator.assistant(),
+])
+```
+
+## 兼容性
+
+已在 Pipecat v0.0.108 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/murf-ai/pipecat-murf-tts)。

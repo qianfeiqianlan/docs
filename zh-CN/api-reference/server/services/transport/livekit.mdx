@@ -1,0 +1,512 @@
+---
+title: "LiveKit 传输（Transport）"
+sidebarTitle: "LiveKit"
+description: "LiveKitTransport 基于 LiveKit 的开源 WebRTC 平台为 Pipecat 管道提供实时音视频通信，支持数据消息、参与者管理与房间事件。"
+---
+
+## 概述
+
+`LiveKitTransport` 使用 LiveKit 的开源 WebRTC 平台提供实时音视频通信能力。它支持双向音频流、视频输出、数据消息、参与者管理与房间事件处理，可选用自托管或云基础设施，适配对话式 AI 应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="LiveKitTransport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.livekit.transport.html"
+  >
+    Pipecat 的 LiveKit 集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-livekit.py"
+  >
+    完整的 LiveKit 语音智能体示例
+  </Card>
+  <Card
+    title="LiveKit 文档"
+    icon="book"
+    href="https://docs.livekit.io/reference/"
+  >
+    LiveKit 官方 API 文档与指南
+  </Card>
+  <Card
+    title="LiveKit Cloud"
+    icon="external-link"
+    href="https://cloud.livekit.io/login"
+  >
+    注册托管的 LiveKit 服务
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 LiveKitTransport，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[livekit]"
+```
+
+## 前置条件
+
+### LiveKit 设置
+
+使用 LiveKitTransport 之前，需要：
+
+1. **LiveKit 服务器**：自建，或使用 [LiveKit Cloud](https://cloud.livekit.io/)
+2. **API 凭据**：从 LiveKit 项目生成 API key 与 secret
+3. **房间管理**：用 LiveKit API 或 SDK 创建房间
+4. **访问令牌**：生成用于房间身份验证的 JWT 令牌
+
+### 必需的环境变量
+
+- `LIVEKIT_API_KEY`：用于身份验证的 LiveKit API key
+- `LIVEKIT_API_SECRET`：用于生成令牌的 LiveKit API secret
+- `LIVEKIT_URL`：你的 LiveKit 服务器 URL（wss://your-domain.livekit.cloud）
+
+### 关键特性
+
+- **开源**：自托管或云托管的 WebRTC 基础设施
+- **多参与者支持**：处理房间中的多个参与者
+- **数据通道**：与音频流并行的实时消息
+- **房间管理**：动态的参与者与房间生命周期管理
+- **部署灵活**：自托管或托管云两种选择
+
+## 配置
+
+### LiveKitTransport
+
+<ParamField path="url" type="str" required>
+  要连接的 LiveKit 服务器 URL（例如 `wss://your-domain.livekit.cloud`）。
+</ParamField>
+
+<ParamField path="token" type="str" required>
+  LiveKit 房间的身份验证令牌（JWT）。
+</ParamField>
+
+<ParamField path="room_name" type="str" required>
+  要加入的 LiveKit 房间名称。
+</ParamField>
+
+<ParamField path="params" type="LiveKitParams" default="LiveKitParams()">
+  传输配置参数。参见下文 [LiveKitParams](#livekitparams)。 继承
+  [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params)
+  的全部参数。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### LiveKitParams
+
+设置 `video_out_enabled` 后，视频输出会发布一条 `"pipecat-video"`
+摄像头轨道（与音频输出始终发布一条 `"pipecat-audio"`
+麦克风轨道的方式一致）。轨道尺寸由 `video_out_width`/`video_out_height`
+决定，每帧以各自的 `format` 发布，`format` 必须是 `"RGB"`、`"RGBA"`、`"BGRA"`
+或 `"ARGB"`；其他格式的帧会被丢弃并记录错误日志。`video_out_framerate`
+控制帧的绘制频率。按目的地路由视频（多条命名输出轨道，如 Daily 的
+`camera_out_enabled`/`register_video_destination` 所支持的）在 LiveKit
+上尚未实现。
+
+`video_out_codec` 选择发布的视频编解码器（`"VP8"`、`"H264"`、`"VP9"`、`"AV1"`
+或 `"H265"`）；未设置时由 LiveKit 自行挑选。
+
+<ParamField path="audio_in_user_tracks" type="bool" default="True">
+  把每个参与者的音频作为独立的 `UserAudioRawFrame` 流接收，并附带其身份标识。
+  所有这些流都经由同一个输入传输进入管道，因此只运行单个 STT 与 VAD
+  的管道应只接收其中之一。设为 `False` 时，参与者的音频会混音为单一的实时
+  `InputAudioRawFrame` 流。
+</ParamField>
+
+<ParamField path="audio_out_queue_size_ms" type="int" default="1000">
+  输出音频源的缓冲大小（毫秒）。LiveKit 默认为 1000 ms。
+</ParamField>
+
+<ParamField path="video_out_max_bitrate" type="int | None" default="None">
+  已发布视频轨道的最大码率（bit/s）。设置后，`video_out_framerate`
+  也会作为该轨道的最大帧率发送。未设置时，LiveKit 根据轨道分辨率选择编码。
+</ParamField>
+
+<ParamField path="room_options" type="rtc.RoomOptions | None" default="None">
+  传输连接房间时使用的选项。其 `rtc_config` 设置 ICE 传输类型与 ICE
+  服务器（例如只用 TURN 中继），`ice_servers` 则替换 LiveKit
+  服务器自带的。未设置时，传输以 `rtc.RoomOptions(auto_subscribe=True)`
+  连接。设为 `auto_subscribe=False` 时，机器人只有在 `unmute_participant()`
+  之后才能听到参与者。
+</ParamField>
+
+### 视频输入
+
+启用 `video_in_enabled` 后，参与者的摄像头（`"camera"`）与屏幕共享（`"screenVideo"`）会分别接收，每个 `UserImageRawFrame` 都在 `transport_source` 中携带其来源。未设置 `video_in_sources` 时，每条视频轨道的每一帧都会继续传递；设置后，只有列出的来源会传递，且各自按自己的帧率处理（参见 [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params)）。
+
+`UserImageRequestFrame` 会由所请求来源的下一帧来应答，因此 `fetch_user_image` 这类图像请求工具在 LiveKit 上可用。以下几种请求会以错误结果结束：请求参与者未在发送的来源；请求未列入 `video_in_sources`（如已设置）且未用 `capture_participant_video()` 采集的来源；以及在参与者停止发送该来源或离开时仍在等待的请求。未设置 `video_in_enabled=True` 时收不到任何帧，请求会一直等待，直到参与者停止发送该来源或离开。
+
+`capture_participant_video(participant_id, framerate=30, video_source="camera", *, on_request_only=False)` 是一个按指定帧率采集来源的协程，优先级高于 `video_in_sources`。`framerate` 为 `None` 时传递每一帧；`on_request_only=True` 时仅在应答图像请求时传递帧。用 `transport.get_client_id(client)` 获取 `participant_id`。`framerate=0` 自 1.13.0 起弃用；改用 `on_request_only=True`。
+
+## Usage
+
+LiveKitTransport 把你的 Pipecat 机器人接入 LiveKit 房间，通过音频与数据通道与参与者通信。传输会自动处理加入房间、参与者事件与媒体流。
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-livekit.py)，其中涵盖：
+
+- LiveKit 房间创建与令牌生成
+- 带参与者管理的传输配置
+- 与音频处理的管道集成
+- 用于房间生命周期管理的事件处理
+
+## 帧
+
+**发送给传输：**
+
+| 帧                                         | 字段                                | 效果                                                                                          |
+| ------------------------------------------ | ----------------------------------- | --------------------------------------------------------------------------------------------- |
+| `LiveKitOutputTransportMessageFrame`       | `message`、`participant_id`（可选） | 在此前排队的音频之后，把 `message` 发送到数据通道；带身份标识时发给该参与者，否则发给整个房间 |
+| `LiveKitOutputTransportMessageUrgentFrame` | `message`、`participant_id`（可选） | 以同样的方式立即发送 `message`                                                                |
+| `OutputDTMFFrame`                          | `button` 或 `buttons`               | 按 `buttons` 依次发送 SIP DTMF 音                                                             |
+
+如果 DTMF 音无法发送（传输未连接、数字无效，或 LiveKit 发布失败），剩余数字不再发送，传输会向上游推送 `ErrorFrame`。
+
+`dict` 消息以 JSON 发送。普通的 [`OutputTransportMessageFrame`](/zh-CN/api-reference/server/frames/data-frames#outputtransportmessageframe) 会发给整个房间。
+
+**由传输推送：**
+
+| 帧                                  | 字段                        | 含义                                                                                 |
+| ----------------------------------- | --------------------------- | ------------------------------------------------------------------------------------ |
+| `LiveKitInputTransportMessageFrame` | `message`、`participant_id` | 解析为 JSON 对象的数据通道消息，即 `on_app_message` 收到的那个。向上游和下游同时推送 |
+
+```python
+from pipecat.transports.livekit.transport import LiveKitOutputTransportMessageFrame
+
+await worker.queue_frame(
+    LiveKitOutputTransportMessageFrame(message={"type": "status"}, participant_id="user-1")
+)
+```
+
+## 方法
+
+管道启动后房间才存在。在此之前，这些方法会抛出 `Exception`。
+
+### get_participants()
+
+```python
+def get_participants() -> list[str]
+```
+
+返回房间中远程参与者的 LiveKit 身份标识。
+
+### get_participant_metadata()
+
+```python
+async def get_participant_metadata(participant_id: str) -> dict
+```
+
+以 `dict` 返回参与者的 `id`（身份标识）、`name` 与 `metadata`；房间中没有该身份标识的参与者时返回空 `dict`。
+
+### set_metadata()
+
+```python
+async def set_metadata(metadata: str)
+```
+
+设置机器人自身在房间中的参与者元数据。
+
+### mute_participant()
+
+```python
+async def mute_participant(participant_id: str)
+```
+
+让机器人停止接收某参与者的音频。该参与者对房间中的其他人不受影响。
+
+### unmute_participant()
+
+```python
+async def unmute_participant(participant_id: str)
+```
+
+在 `mute_participant()` 之后恢复机器人对参与者音频的接收。
+
+## Event Handlers
+
+LiveKitTransport 为房间生命周期、参与者管理与媒体轨道事件提供事件处理器。通过传输实例上的 `@event_handler` 装饰器注册处理器。
+
+### 事件总览
+
+| 事件                          | 说明                       |
+| ----------------------------- | -------------------------- |
+| `on_connected`                | 已连接到房间               |
+| `on_disconnected`             | 已从房间断开               |
+| `on_before_disconnect`        | 即将断开（同步）           |
+| `on_first_participant_joined` | 第一位参与者加入           |
+| `on_participant_connected`    | 某参与者已连接             |
+| `on_participant_disconnected` | 某参与者已断开             |
+| `on_participant_left`         | 某参与者已离开             |
+| `on_client_connected`         | 某参与者已连接（别名）     |
+| `on_client_disconnected`      | 某参与者已断开（别名）     |
+| `on_audio_track_subscribed`   | 已订阅音频轨道             |
+| `on_audio_track_unsubscribed` | 已取消订阅音频轨道         |
+| `on_video_track_subscribed`   | 已订阅视频轨道             |
+| `on_video_track_unsubscribed` | 已取消订阅视频轨道         |
+| `on_app_message`              | 收到 JSON 应用消息         |
+| `on_data_received`            | 收到数据消息               |
+| `on_active_speaker_changed`   | 房间中最响的说话者发生变化 |
+| `on_dtmf_event`               | 收到 SIP DTMF 音（电话）   |
+
+### 房间生命周期
+
+#### on_connected
+
+机器人成功连接到 LiveKit 房间时触发。
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport):
+    print("Connected to LiveKit room")
+```
+
+**参数：**
+
+| 参数        | 类型               | 说明     |
+| ----------- | ------------------ | -------- |
+| `transport` | `LiveKitTransport` | 传输实例 |
+
+#### on_disconnected
+
+机器人从房间断开时触发。
+
+```python
+@transport.event_handler("on_disconnected")
+async def on_disconnected(transport):
+    print("Disconnected from LiveKit room")
+```
+
+**参数：**
+
+| 参数        | 类型               | 说明     |
+| ----------- | ------------------ | -------- |
+| `transport` | `LiveKitTransport` | 传输实例 |
+
+#### on_before_disconnect
+
+机器人在从房间断开之前同步触发。用于必须在断开前完成的清理。
+
+```python
+@transport.event_handler("on_before_disconnect")
+async def on_before_disconnect(transport):
+    print("About to disconnect...")
+```
+
+**参数：**
+
+| 参数        | 类型               | 说明     |
+| ----------- | ------------------ | -------- |
+| `transport` | `LiveKitTransport` | 传输实例 |
+
+<Note>
+  这是一个**同步**事件——所有处理器完成后机器人才会断开。 处理器要保持轻快。
+</Note>
+
+### 参与者
+
+<Note>
+  LiveKitTransport 中的参与者 ID 是 LiveKit 身份标识（创建访问令牌时设置的
+  `identity` 字段），而不是会话 ID。`get_participants()`、
+  `get_participant_metadata()`、`mute_participant()` 与 `unmute_participant()`
+  等方法以及所有参与者相关的事件处理器都使用身份标识。
+</Note>
+
+#### on_first_participant_joined
+
+第一位参与者（机器人除外）加入房间时触发；机器人连接时参与者已在房间中也会触发。房间清空之后，下一位参与者加入时会再次触发。常用于开启对话。
+
+```python
+@transport.event_handler("on_first_participant_joined")
+async def on_first_participant_joined(transport, participant_id):
+    await worker.queue_frame(TTSSpeakFrame("Hello! How can I help you today?"))
+```
+
+**参数：**
+
+| 参数             | 类型               | 说明                      |
+| ---------------- | ------------------ | ------------------------- |
+| `transport`      | `LiveKitTransport` | 传输实例                  |
+| `participant_id` | `str`              | 参与者的 LiveKit 身份标识 |
+
+#### on_participant_connected
+
+参与者连接到房间时触发；机器人连接时已在房间中的每个参与者也会各触发一次。
+
+```python
+@transport.event_handler("on_participant_connected")
+async def on_participant_connected(transport, participant_id):
+    print(f"Participant connected: {participant_id}")
+```
+
+**参数：**
+
+| 参数             | 类型               | 说明                      |
+| ---------------- | ------------------ | ------------------------- |
+| `transport`      | `LiveKitTransport` | 传输实例                  |
+| `participant_id` | `str`              | 参与者的 LiveKit 身份标识 |
+
+#### on_participant_disconnected
+
+参与者从房间断开时触发。
+
+```python
+@transport.event_handler("on_participant_disconnected")
+async def on_participant_disconnected(transport, participant_id):
+    print(f"Participant disconnected: {participant_id}")
+```
+
+**参数：**
+
+| 参数             | 类型               | 说明                      |
+| ---------------- | ------------------ | ------------------------- |
+| `transport`      | `LiveKitTransport` | 传输实例                  |
+| `participant_id` | `str`              | 参与者的 LiveKit 身份标识 |
+
+<Note>
+  参与者断开时，`on_participant_disconnected` 与 `on_participant_left`
+  都会触发。为与其他传输兼容，`on_participant_left` 事件带有 `"disconnected"`
+  原因。
+</Note>
+
+#### on_participant_left
+
+参与者离开房间时触发。这是一个传输无关的事件，与 `on_participant_disconnected` 一同触发。
+
+```python
+@transport.event_handler("on_participant_left")
+async def on_participant_left(transport, participant_id, reason):
+    print(f"Participant left: {participant_id} ({reason})")
+```
+
+**参数：**
+
+| 参数             | 类型               | 说明                            |
+| ---------------- | ------------------ | ------------------------------- |
+| `transport`      | `LiveKitTransport` | 传输实例                        |
+| `participant_id` | `str`              | 参与者的 LiveKit 身份标识       |
+| `reason`         | `str`              | 离开原因（如 `"disconnected"`） |
+
+#### on_client_connected / on_client_disconnected
+
+传输无关的别名事件，分别与 `on_participant_connected`、`on_participant_disconnected` 一同触发，用于与其他传输兼容。处理器收到的参与者是一个 dict，LiveKit 身份标识在 `"id"` 键下。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    print(f"Client connected: {client['id']}")
+```
+
+### 媒体轨道
+
+参与者订阅或取消订阅音频或视频轨道时触发订阅事件。所有处理器都接收 `(transport, participant_id)`，其中 `participant_id` 是参与者的 LiveKit 身份标识。
+
+| 事件                          | 说明                         |
+| ----------------------------- | ---------------------------- |
+| `on_audio_track_subscribed`   | 已订阅某参与者的音频轨道     |
+| `on_audio_track_unsubscribed` | 已取消订阅某参与者的音频轨道 |
+| `on_video_track_subscribed`   | 已订阅某参与者的视频轨道     |
+| `on_video_track_unsubscribed` | 已取消订阅某参与者的视频轨道 |
+
+```python
+@transport.event_handler("on_audio_track_subscribed")
+async def on_audio_track_subscribed(transport, participant_id):
+    print(f"Audio track subscribed for: {participant_id}")
+```
+
+### 消息
+
+#### on_app_message
+
+数据通道消息解析为 JSON 对象时触发。对同一个包，`on_data_received` 也会携带原始字节触发。
+
+```python
+@transport.event_handler("on_app_message")
+async def on_app_message(transport, message, participant_id):
+    print(f"Message from {participant_id}: {message}")
+```
+
+**参数：**
+
+| 参数             | 类型                | 说明                                                    |
+| ---------------- | ------------------- | ------------------------------------------------------- |
+| `transport`      | `LiveKitTransport`  | 传输实例                                                |
+| `message`        | `dict`              | 解析后的 JSON 消息                                      |
+| `participant_id` | `str` &#124; `None` | 发送者的 LiveKit 身份标识；服务器 SDK 发送的包为 `None` |
+
+#### on_data_received
+
+通过 LiveKit 数据通道收到数据时触发。由服务器 SDK 发送的包，发送者为 `None`——LiveKit 不带归属信息地投递它们。
+
+```python
+@transport.event_handler("on_data_received")
+async def on_data_received(transport, data, participant_id):
+    if participant_id:
+        print(f"Data from {participant_id}: {data.decode()}")
+    else:
+        print(f"Data from server SDK: {data.decode()}")
+```
+
+**参数：**
+
+| 参数             | 类型                | 说明                                                    |
+| ---------------- | ------------------- | ------------------------------------------------------- |
+| `transport`      | `LiveKitTransport`  | 传输实例                                                |
+| `data`           | `bytes`             | 收到的原始数据                                          |
+| `participant_id` | `str` &#124; `None` | 发送者的 LiveKit 身份标识；服务器 SDK 发送的包为 `None` |
+
+### 活跃说话者
+
+#### on_active_speaker_changed
+
+房间中最响的说话者变化时触发。机器人说话时也可以是活跃说话者。
+
+```python
+@transport.event_handler("on_active_speaker_changed")
+async def on_active_speaker_changed(transport, participant):
+    print(f"Active speaker: {participant['id']}")
+```
+
+**参数：**
+
+| 参数          | 类型               | 说明                                   |
+| ------------- | ------------------ | -------------------------------------- |
+| `transport`   | `LiveKitTransport` | 传输实例                               |
+| `participant` | `dict`             | 包含 `id`，即说话者的 LiveKit 身份标识 |
+
+### 电话
+
+#### on_dtmf_event
+
+收到参与者发来的 SIP DTMF 音时触发（在 LiveKit 与 SIP/PSTN 通话一起使用时可用）。传输会自动向下游推送 `InputDTMFFrame`，因此 `DTMFAggregator` 可与 LiveKit 电话一起使用。
+
+```python
+@transport.event_handler("on_dtmf_event")
+async def on_dtmf_event(transport, data):
+    digit = data.get("digit")
+    print(f"DTMF digit received: {digit}")
+```
+
+**参数：**
+
+| 参数        | 类型               | 说明                                                                                                                              |
+| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `transport` | `LiveKitTransport` | 传输实例                                                                                                                          |
+| `data`      | `dict`             | DTMF 数据，键包括 `tone`/`digit`（str）、`code`（int）与 `participant_id`（str，LiveKit 身份标识；包中不带参与者信息时为 `None`） |
+
+<Note>
+  传输会自动推送 `InputDTMFFrame`，因此只有需要自定义 DTMF
+  逻辑时才用这个处理器。 用 `DTMFAggregator` 把数字收集成序列。
+</Note>
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件总览

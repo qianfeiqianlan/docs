@@ -1,0 +1,318 @@
+---
+title: "AIC 音频滤镜"
+sidebarTitle: "AIC"
+description: "AICFilter 用 ai-coustics SDK 增强用户语音、降低背景噪声，提升实时 Pipecat 音频中的语音清晰度。"
+---
+
+## 概述
+
+`AICFilter`
+是一个音频处理器，通过降低背景噪声、提升语音清晰度来增强用户语音。它继承自
+`BaseAudioFilter`，使用 ai-coustics 的语音增强技术实时处理音频帧。
+
+使用 AIC 需要许可证密钥（license key）。在
+[ai-coustics.com](https://docs.ai-coustics.com/tutorials/pipecat-quickstart) 开始使用。
+
+<Note>
+  本文档覆盖 **aic-sdk v3.x**。如果你使用的是 aic-sdk v2.x 或
+  v1.x，请参见下文的[迁移指南](#迁移指南)了解升级说明。
+</Note>
+
+## 安装
+
+AIC 滤镜需要额外依赖：
+
+```bash
+uv add "pipecat-ai[aic]"
+```
+
+## 构造函数参数
+
+<ParamField path="license_key" type="str" required>
+  用于身份验证的 ai-coustics 许可证密钥。在
+  [developers.ai-coustics.io](https://developers.ai-coustics.io) 获取你的密钥。
+</ParamField>
+
+<ParamField path="model_id" type="str | None" default="None">
+  要从 CDN 下载的模型标识。未提供 `model_path` 时必填。
+  可用模型见 [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)。
+  模型的更多详细信息参见[文档](https://docs.ai-coustics.com/guides/models)。
+
+示例：`"quail-vf-2.0-l-16khz"`、`"quail-vf-l-16khz"`、`"quail-s-16khz"`、`"quail-l-8khz"`
+
+</ParamField>
+
+<ParamField path="model_path" type="Path | None" default="None">
+  本地 `.aicmodel` 文件的路径。提供时忽略 `model_id`
+  且不进行下载。适用于离线部署或自定义模型。
+</ParamField>
+
+<ParamField path="model_download_dir" type="Path | None" default="None">
+  下载与缓存模型的目录。默认为用户主文件夹下的缓存目录。
+</ParamField>
+
+<ParamField path="enhancement_level" type="float | None" default="None">
+  总体增强强度，从 `0.0`（不增强）到 `1.0`（最大增强）。为 `None`
+  时使用模型默认行为。该参数控制模型施加的语音增强强度。
+</ParamField>
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  用于开关滤镜的专用控制帧。把该帧排入管道即可切换用作
+  `audio_in_filter` 的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Disable speech enhancement
+await worker.queue_frame(FilterEnableFrame(False))
+
+# Re-enable speech enhancement
+await worker.queue_frame(FilterEnableFrame(True))
+```
+
+</ParamField>
+
+## 方法
+
+```python
+aic_filter.set_pre_process_tap(tap)
+```
+
+设置一个接收增强前输入音频的 callable；`tap` 为
+`None` 时移除。滤镜以 `tap(block, sample_rate)`
+调用它，传入每个归一化到 `-1.0` 到 `1.0` 的 float32
+块，并把每个新块写入同一缓冲区，因此 tap 必须复制它要保留的数据。增强处理器初始化失败时，tap
+收不到音频。滤镜停止时不会移除 tap；设置它的调用方也必须移除它。给
+[`AICTytoObserver`](/zh-CN/api-reference/server/utilities/observers/aic-tyto-observer)
+传入该滤镜作为 `audio_filter` 时，它会使用这个 tap。
+
+## 用法示例
+
+### Quail VAD 2.0 基础用法
+
+推荐做法是用 `AICFilter` 做增强，用 `AICQuailVADAnalyzer`
+做语音活动检测：
+
+```python
+from pipecat.audio.filters.aic_filter import AICFilter
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+# Create the AIC filter for enhancement
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-2.0-l-16khz",
+)
+
+# Create standalone Quail VAD 2.0 analyzer
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+)
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_in_filter=aic_filter,
+    ),
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=aic_vad,
+    ),
+)
+```
+
+### 使用本地模型
+
+适用于离线部署，或你想自己管理模型文件时：
+
+```python
+from pathlib import Path
+
+from pipecat.audio.filters.aic_filter import AICFilter
+
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_path=Path("/path/to/your/model.aicmodel"),
+)
+```
+
+### 自定义缓存目录
+
+为模型下载指定自定义目录：
+
+```python
+from pathlib import Path
+
+from pipecat.audio.filters.aic_filter import AICFilter
+
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-s-16khz",
+    model_download_dir=Path("/opt/aic-models"),
+)
+```
+
+### 带增强级别控制
+
+控制模型施加的增强强度：
+
+```python
+from pipecat.audio.filters.aic_filter import AICFilter
+
+# Set enhancement level to 70% strength
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-l-16khz",
+    enhancement_level=0.7,
+)
+
+# Use default model behavior (no enhancement_level specified)
+aic_filter_default = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-l-16khz",
+)
+```
+
+### 配合其他传输
+
+AIC 滤镜可用于任何 Pipecat 传输：
+
+```python
+from pipecat.audio.filters.aic_filter import AICFilter
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.websocket.fastapi import FastAPIWebsocketTransport, FastAPIWebsocketParams
+
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-2.0-l-16khz",
+)
+
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_in_filter=aic_filter,
+    ),
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=aic_vad,
+    ),
+)
+```
+
+<Info>
+  完整可运行示例参见 [AIC 滤镜
+  示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-aicoustics.py)。
+</Info>
+
+## 模型
+
+可用模型的详细信息见[模型文档](https://docs.ai-coustics.com/guides/models)。
+
+## 音频处理流程
+
+```mermaid
+graph TD
+    A[AudioRawFrame] --> B[AICFilter]
+    B --> C[STT]
+    C --> D[AICQuailVADAnalyzer]
+```
+
+AIC 滤镜在音频到达 VAD 与 STT 阶段之前对其增强，从而改善嘈杂环境中的转写准确率。
+
+## 迁移指南
+
+### 从 v2 迁移到 v3
+
+<Note>
+  包含全部 API 变更的完整 aic-sdk 迁移指南，见官方 [Python 2.5 到 3.0 迁移
+  指南](https://docs.ai-coustics.com/guides/migrations/python-2-5-to-3-0)。
+</Note>
+
+#### 迁移步骤
+
+1. 把 Pipecat 更新到最新版本（自动包含 aic-sdk v3.4+）。
+2. **移除已弃用的 VAD 方法**：`create_vad_analyzer()` 与 `get_vad_context()`
+   已被移除。语音活动检测改用
+   [`AICQuailVADAnalyzer`](/zh-CN/api-reference/server/services/vad/aic-quail-vad-analyzer)。
+3. 如有需要，更新模型选择：旧默认模型 `quail-vad-2.0-xxs-16khz`
+   在 aic-sdk 3.0 上不再可用。当前模型见
+   [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)。
+
+#### 破坏性变更
+
+| v2 方法/特性            | v3 替代方案                                                                                              |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| `create_vad_analyzer()` | 改用 `AICQuailVADAnalyzer`（v3 中已移除）                                                                |
+| `get_vad_context()`     | VAD 改用 `AICQuailVADAnalyzer`（v3 中已移除）                                                            |
+| 旧 VAD 模型             | `quail-vad-2.0-xxs-16khz` 不再可用；改用 `vad-ms-2.1-xxs-16khz` 或 artifacts.ai-coustics.io 上的其他模型 |
+
+### 从 v1 迁移到 v2
+
+<Note>
+  包含全部 API 变更的完整 aic-sdk 迁移指南，见官方 [Python 1.3 到 2.0 迁移
+  指南](https://docs.ai-coustics.com/guides/migrations/python-1-3-to-2-0#quick-migration-checklist)。
+</Note>
+
+#### 迁移步骤
+
+1. 把 Pipecat 更新到最新版本（自动包含 aic-sdk v2.3.0+）。
+2. **更新环境变量**：把 `.env` 文件中的 `AIC_LICENSE_KEY` 改为
+   `AIC_SDK_LICENSE`。
+3. 移除已弃用的构造参数（`model_type`、`voice_gain`、`noise_gate_enable`）。
+4. 添加 `model_id` 参数并选择合适的模型（例如 `"quail-vf-2.0-l-16khz"`）。
+5. **VAD**：把 `aic_filter.create_vad_analyzer()`
+   替换为 `AICQuailVADAnalyzer`，精度更高，也不依赖增强滤镜。
+6. 更新所有运行时 VAD 调整，改用新的 VAD 上下文 API。
+
+#### 破坏性变更
+
+| v1 参数             | v2 替代方案                                          |
+| ------------------- | ---------------------------------------------------- |
+| `model_type`        | `model_id`（基于字符串的模型选择）                   |
+| `enhancement_level` | 现为可选（0.0-1.0 范围，在初始化以及开关滤镜时生效） |
+| `voice_gain`        | 已移除                                               |
+| `noise_gate_enable` | 已移除                                               |
+
+## 注意事项
+
+- 需要 ai-coustics 许可证密钥（在
+  [developers.ai-coustics.io](https://developers.ai-coustics.io) 获取）
+- **环境变量**：身份验证使用 `AIC_SDK_LICENSE`（不是
+  `AIC_LICENSE_KEY`）
+- **需要 aic-sdk 3.x**：`pipecat-ai[aic]` 包含 3.4+ 版本
+- 模型在首次使用时自动下载并缓存
+- 支持低延迟实时音频处理
+- 处理 PCM_16 音频格式（int16 采样）
+- 管道处理线程安全
+- 可通过 `FilterEnableFrame` 动态启用/禁用
+- **VAD**：语音活动检测使用
+  [`AICQuailVADAnalyzer`](/zh-CN/api-reference/server/services/vad/aic-quail-vad-analyzer)
+- 管道停止时，滤镜会关闭它的 ai-coustics 会话
+- 可用模型见
+  [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)

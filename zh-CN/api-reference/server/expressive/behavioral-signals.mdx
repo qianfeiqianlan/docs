@@ -1,0 +1,111 @@
+---
+title: "Behavioral Signals"
+sidebarTitle: "Behavioral Signals"
+"og:title": "Behavioral Signals - 情绪与行为感知"
+description: "接入 Behavioral Signals API 的感知生产者：为每轮用户语音添加情绪与行为感知，并告知 LLM 用户每轮是怎么说的。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Behavioral Signals"
+  maintainerUrl="https://github.com/BehavioralSignalTechnologies"
+  repo="https://github.com/BehavioralSignalTechnologies/pipecat-behavioralsignals"
+/>
+
+## 概述
+
+`BehavioralSignalsPerceptionService` 是[富表达对话](/zh-CN/api-reference/server/expressive/overview)的感知生产者。它把用户语音流式发送给 [Behavioral Signals](https://behavioralsignals.com/) API，在每轮用户转写的 `perception` 中附加逐话语的情绪表达、力度、积极度、犹豫度、投入度与语速估计，每个类别都带一个概率。LLM 会连同用户的话一起读到它。输出是对语音中所表达信号的概率估计，不代表对一个人真实感受、意图或信念的判定。
+
+它可以与读取文字的 [`PipecatToneReader`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonereader) 一起运行：本服务会把读取结果附加到转写已携带的感知之后。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/BehavioralSignalTechnologies/pipecat-behavioralsignals"
+  >
+    该 Behavioral Signals 集成的源代码、示例语音智能体与更新日志
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="box"
+    href="https://pypi.org/project/pipecat-behavioralsignals/"
+  >
+    PyPI 上的 `pipecat-behavioralsignals` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-behavioralsignals
+```
+
+要求 Python 3.12 或更高版本。
+
+## 前置条件
+
+- 一个 Behavioral Signals 账号，含来自 [Behavioral Signals 门户](https://portal.behavioralsignals.com/) 的客户端 ID（CID）与 API 密钥。
+- 将它们设为环境变量，或直接传给服务：
+
+```bash
+export BEHAVIORALSIGNALS_CID=...
+export BEHAVIORALSIGNALS_API_KEY=...
+```
+
+整个通话期间，服务会流式传输用户的全部输入音频，流式按分钟计费。Behavioral Signals 会保存流的结果，之后可以取回：请告知你的用户，并确认这符合你的隐私条款（参见 [Your users' audio](https://github.com/BehavioralSignalTechnologies/pipecat-behavioralsignals#your-users-audio)）。
+
+## 配置
+
+<ParamField path="cid" type="str | None" default="None">
+  你的 Behavioral Signals 客户端 ID。为 `None` 时使用 `BEHAVIORALSIGNALS_CID`
+  环境变量。
+</ParamField>
+
+<ParamField path="api_key" type="str | None" default="None">
+  你的 Behavioral Signals API 密钥。为 `None` 时使用 `BEHAVIORALSIGNALS_API_KEY`
+  环境变量。
+</ParamField>
+
+## Usage
+
+把服务紧放在 STT 服务之后，并开启富表达对话：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+from pipecat_behavioralsignals import BehavioralSignalsPerceptionService
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    BehavioralSignalsPerceptionService(),
+    user_aggregator,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+
+worker = PipelineWorker(pipeline, params=PipelineParams(enable_expressive_conversation=True))
+```
+
+服务读取的是 STT 服务传递下来的音频，因此保持 STT 服务默认的 `audio_passthrough=True`。它只读单声道音频，Pipecat 传输默认就是单声道；遇到更多声道的音频会报错并停止读取。
+
+此后每条用户消息都会以感知结果开头：
+
+```
+([voice_emotion angry=0.71, neutral=0.20, sad=0.06, happy=0.03],[positivity negative=0.72, neutral=0.20, positive=0.08],[strength strong=0.64, neutral=0.30, weak=0.06],[speaking_rate fast=0.50, normal=0.40, slow=0.10],[hesitation no=0.80, yes=0.20],[engagement engaged=0.55, neutral=0.35, withdrawn=0.10],[intensity value=0.61]) I already told you, I was charged twice.
+```
+
+感知结果覆盖该轮较近的一段语音，通常不含最后几个词；非常短的轮次可能没有感知结果。
+
+信号包括 `voice_emotion`、`strength`、`positivity`、`speaking_rate`、`hesitation`、`engagement` 与 `intensity`。各信号读取什么、感知结果如何与轮次匹配，参见[仓库](https://github.com/BehavioralSignalTechnologies/pipecat-behavioralsignals#what-the-llm-sees)。
+
+## 兼容性
+
+已在 Pipecat v1.17.0 上测试。每个发布版本支持一个 Pipecat 次版本；各版本要求的 Pipecat 版本见[更新日志](https://github.com/BehavioralSignalTechnologies/pipecat-behavioralsignals/blob/main/CHANGELOG.md)。

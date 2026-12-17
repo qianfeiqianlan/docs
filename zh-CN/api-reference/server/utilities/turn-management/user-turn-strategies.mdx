@@ -1,0 +1,1067 @@
+---
+title: "用户轮次策略"
+description: "配置 Pipecat 如何检测与管理用户轮次：轮次开始策略与轮次结束策略如何决定对话节奏，涵盖 VADUserTurnStartStrategy、ExternalUserTurnStrategies、EagerUserTurnStrategies 与 ClassifierUserTurnStrategies。"
+---
+
+## 概述
+
+用户轮次策略提供对会话中用户说话轮次检测方式的细粒度控制：它们决定用户轮次何时开始（用户开口说话），何时结束（用户说完、期待回应）。
+
+默认情况下，Pipecat 组合使用 VAD（语音活动检测）与 AI 轮次检测：
+
+- **开始**：VAD 检测到语音，或收到转写
+- **结束**：使用 `LocalSmartTurnAnalyzerV3` 的 AI 轮次检测
+
+你可以提供自己的策略来定制这一行为，实现更复杂的轮次检测，例如触发轮次前要求最少词数，或使用 AI 轮次检测模型。
+
+<Note>
+  在 Pipecat >=1.0.0 中，`turn_analyzer` 必须在
+  `TurnAnalyzerUserTurnStopStrategy` 中指定。详见[迁移指南](/zh-CN/pipecat/migration/migration-1.0)。
+</Note>
+
+## 工作原理
+
+1. **轮次开始检测**：当轮次开始策略判定用户开始说话时（默认情况下，第一个做出判定的策略即生效），用户聚合器会：
+
+   - 标记用户轮次开始
+   - 可选地发出 `UserStartedSpeakingFrame`
+   - 可选地发出打断帧（当策略的 `enable_interruptions` 为 `True` 时）
+
+2. **轮次进行中**：聚合器收集转写与音频帧。
+
+3. **轮次结束检测**：当轮次结束策略判定用户说完时（默认情况下，每一个都判定完毕才生效），轮次控制器会运行该轮次的推理，用户聚合器随后：
+
+   - 标记用户轮次结束
+   - 发出 `UserStoppedSpeakingFrame`
+   - 将聚合后的用户消息推入 LLM 上下文
+
+4. **超时处理**：如果用户没有说话，而一个轮次保持开启达到 `user_turn_stop_timeout` 秒（默认：5.0），且期间没有任何语音、转写或轮次活动，该轮次会自动结束——除非某个轮次结束策略已安排了自己的判定，此时超时会等待它。该超时可通过 `LLMUserAggregatorParams` 配置（见下文[配置](#配置)）。超时触发时会发出 [`on_user_turn_stop_timeout`](/zh-CN/api-reference/server/utilities/turn-management/turn-events#on_user_turn_stop_timeout) 事件。
+
+### 用户轮次何时结束
+
+**用户轮次结束策略**决定用户何时说完话、机器人何时应当回应。策略由你选择，其余时机都随之而来。**想调整机器人回应前等待多久，就调整轮次结束策略**——这正是为此而设的旋钮。
+
+无论用哪种策略，结束一个轮次都需要两个要素：
+
+1. **一份转写。**接受 `wait_for_transcript` 的轮次结束策略（默认开启）会等待 STT 服务转写出用户所说的话。这通常是延迟中最大、最多变的部分，主要取决于 STT 服务商的延迟。可参考 [STT benchmark](https://github.com/pipecat-ai/stt-benchmark) 比较各服务。
+2. **策略自身的轮次结束判据。**转写到达后，策略应用自己的逻辑判断轮次是否真的说完了。
+
+两者都满足，轮次才会结束。
+
+#### 选择策略
+
+| 策略                                 | 如何判定轮次完成                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `SpeechTimeoutUserTurnStopStrategy`  | VAD 报告用户停止说话后，经过固定的静音窗口（`user_speech_timeout`，默认 `0.6s`）。       |
+| `TurnAnalyzerUserTurnStopStrategy`   | 轮次检测（"smart turn"）模型根据音频与转写预测轮次结束。                                 |
+| `FilterIncompleteUserTurnStrategies` | 由 LLM 评估用户话语在语义上是否完整。                                                    |
+| `ClassifierUserTurnStrategies`       | 由[分类器](/zh-CN/api-reference/server/classifiers/overview)判断到此为止的轮次是否完整。 |
+| 自定义                               | 你自己实现的、遵循轮次结束策略接口的逻辑。                                               |
+
+这里也是调整响应灵敏度的地方。例如，调高或调低 `SpeechTimeoutUserTurnStopStrategy` 的 `user_speech_timeout`，就能增减用户在机器人回应前继续说下去的时间。
+
+#### 延迟来自哪里
+
+在任何策略开始工作之前，先要发生两件事：
+
+- **VAD 静音（`stop_secs`）：**音频安静下来后，VAD 会先等待一段固定的短暂间隔（默认 `0.2s`）才报告用户停止说话。这是底层的检测阈值——不要动它。想改变等待时间，请调整轮次结束策略，而不是 `stop_secs`。
+- **转写：**STT 返回转写文本。这部分延迟主要来自 STT 服务商；策略把服务商上报的 p99 延迟用作兜底计时器，并在最终转写一到达就立即短路它。
+
+随后运行策略自己的判据（静音窗口、轮次模型或 LLM 核查）来确定轮次结束。
+
+<Note>
+  这些延迟不会叠加。兜底计时器是一个绝对期限——用户语音结束时刻加上 STT
+  服务的 `ttfs_p99_latency`——因此 VAD 的 `stop_secs`
+  与轮次模型推理所花的时间都落在这个预算之内，而不是把它拉长。用户能感知到的是这个期限本身，或者更早到达的最终转写。例外是
+  `SpeechTimeoutUserTurnStopStrategy`
+  的静音窗口，它从 VAD 报告停止时开始计，所以用户停顿后的最短等待是
+  `stop_secs` 加 `user_speech_timeout`（默认共 0.8s）。
+
+如果 STT 服务返回转写很慢，无论用哪种策略，这个延迟都会出现在每个轮次里。请在轮次结束策略中调整响应灵敏度；如果转写是瓶颈，可以查看
+[STT benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+
+</Note>
+
+`user_turn_stop_timeout`（默认 `5.0s`，位于 `LLMUserAggregatorParams` 上）是一个兜底，不属于正常计时的一部分：如果某个轮次因故始终未能结束，它会强制结束该轮次，避免机器人一直干等。
+
+## 配置
+
+用户轮次策略在创建 `LLMContextAggregatorPair` 时通过 `LLMUserAggregatorParams` 配置：
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+context = LLMContext(messages)
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[...],  # List of start strategies
+            stop=[...],   # List of stop strategies
+        ),
+    ),
+)
+```
+
+### 其他参数
+
+除 `user_turn_strategies` 之外，`LLMUserAggregatorParams` 还接受这些与轮次相关的参数：
+
+<ParamField
+  path="user_turn_strategies_params"
+  type="UserTurnStrategiesParams"
+  default="UserTurnStrategiesParams()"
+>
+  策略如何组合与判定。参见
+  [`UserTurnStrategiesParams`](#userturnstrategiesparams)。`UserTurnProcessor`
+  与 `UserTurnController` 接受同一参数。
+</ParamField>
+
+<ParamField path="user_turn_stop_timeout" type="float" default="5.0">
+  兜底超时（秒）。如果用户没有说话而一个用户轮次保持开启达到该时长，且期间没有任何语音、转写或轮次活动，该轮次会自动结束，并发出
+  [`on_user_turn_stop_timeout`](/zh-CN/api-reference/server/utilities/turn-management/turn-events#on_user_turn_stop_timeout)
+  事件。
+</ParamField>
+
+<ParamField path="vad_analyzer" type="VADAnalyzer" default="None">
+  用于产生轮次检测所需 VAD
+  信号的语音活动检测分析器实例。未设置且用户轮次策略需要 VAD
+  时（默认策略即如此），聚合器默认运行一个 Silero VAD，因此无需传入
+  `SileroVADAnalyzer()`。当服务推荐的策略不需要 VAD（如实时 LLM
+  服务或自带轮次检测的 STT 服务）时，不会使用默认 VAD。你显式传入的
+  `vad_analyzer` 总是会运行。策略通过 `requires_vad` 属性声明自己是否需要
+  VAD。在 Pipecat 1.x 中，VAD 配置在聚合器上而不是传输上。这与
+  `VADUserTurnStartStrategy` 是两回事：分析器负责_产生_VAD
+  信号，轮次开始策略决定_拿它们做什么_。
+</ParamField>
+
+<ParamField path="empty_user_turn" type="EmptyUserTurnConfig | None" default="EmptyUserTurnConfig()">
+  如何应对没有转写就结束的用户轮次——一声咳嗽、背景噪音，或 STT
+  无法识别的语音。默认情况下，如果这类轮次打断了机器人，机器人会回应它；否则不作回答。设为
+  `None` 可让所有这类轮次都不作回答。
+
+该配置区分两种情况：
+
+- **打断（Interrupted）**：轮次在机器人思考、说话或执行函数调用时把它打断。如果不作回答，机器人会在回答中途陷入沉默，所以默认会运行一次
+  LLM，让机器人请用户重复，或从刚才停下的地方继续。
+- **空闲（Idle）**：机器人已经说完、正在等用户。对话并未卡住，回应可能只是噪音的声音会显得冒昧，所以默认不作回答。
+
+`EmptyUserTurnConfig` 有三个字段：
+
+- `interrupted_prompt`（`str | None`）：打断了机器人的空轮次所用的开发者消息。默认是一段请用户重复的提示词。设为
+  `None` 则被打断的空轮次不作回答。
+- `idle_prompt`（`str | None`）：机器人空闲时的空轮次所用的开发者消息。默认为
+  `None`，这类轮次不作回答。
+- `max_consecutive_recoveries`（`int`）：连续多少个空轮次会被回答（默认
+  `1`）。之后的空轮次不再回答，直到用户说了被转写出来的内容。
+
+用户被静音或有函数调用待完成时不运行恢复——函数调用的结果反正会触发 LLM。空轮次由
+`user_turn_stop_timeout` 结束，因此恢复会在用户停止说话后延迟这么久才发生。
+
+实时 LLM 服务会忽略该配置，它直接听用户的音频。
+
+</ParamField>
+
+```python
+from pipecat.turns.empty_user_turn import EmptyUserTurnConfig
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        # Customize empty turn recovery
+        empty_user_turn=EmptyUserTurnConfig(
+            idle_prompt=(
+                "The user may have said something, but it was not "
+                "recognized. Briefly ask them to repeat it."
+            ),
+        ),
+        # Or disable it entirely
+        # empty_user_turn=None,
+    ),
+)
+```
+
+## Start Strategies
+
+轮次开始策略决定用户轮次何时开始。可以提供多个策略。在默认的
+`start_mode=StrategyMode.FIRST` 下，第一个判定用户已开始的策略即触发用户轮次开始。参见 [`UserTurnStrategiesParams`](#userturnstrategiesparams)。
+
+### 基础参数
+
+所有轮次开始策略都继承这些参数：
+
+<ParamField path="enable_interruptions" type="bool" default="True">
+  为 True 时，用户轮次开始时用户聚合器会发出打断帧，允许用户打断机器人。
+</ParamField>
+
+<ParamField
+  path="enable_user_speaking_frames"
+  type="bool | None"
+  default="None"
+  deprecated
+>
+  _自 1.8.0 起弃用，2.0.0
+  移除。_轮次是否被宣告是逐轮次的决定：在策略判定轮次之处，把
+  `enable_user_speaking_frames` 传给 `report_user_turn_started()`。
+</ParamField>
+
+### VADUserTurnStartStrategy
+
+基于语音活动检测（VAD）触发用户轮次开始。这是响应最快的策略，VAD 一指示用户开始说话就检测到语音。
+
+```python
+from pipecat.turns.user_start import VADUserTurnStartStrategy
+
+strategy = VADUserTurnStartStrategy()
+```
+
+### TranscriptionUserTurnStartStrategy
+
+收到转写时触发用户轮次开始。作为基于 VAD 的检测失效（例如用户说话声音很小）但 STT
+服务仍能产出转写的场景下的兜底。
+
+<ParamField path="use_interim" type="bool" default="True">
+  是否在中间（部分）转写帧上触发，以更早检测。
+</ParamField>
+
+```python
+from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy
+
+strategy = TranscriptionUserTurnStartStrategy(use_interim=True)
+```
+
+### MinWordsUserTurnStartStrategy
+
+要求用户说出最少词数才触发轮次开始。可用于防止“好的”“嗯”这类简短话语触发回应。
+
+<ParamField path="min_words" type="int" required>
+  触发用户轮次开始所需的最少口说词数。
+</ParamField>
+
+<ParamField path="use_interim" type="bool" default="True">
+  是否考虑中间转写帧以更早检测。
+</ParamField>
+
+```python
+from pipecat.turns.user_start import MinWordsUserTurnStartStrategy
+
+# Require at least 3 words to start a turn
+strategy = MinWordsUserTurnStartStrategy(min_words=3)
+```
+
+<Note>
+  机器人没有说话时，该策略 1 个词就会触发。`min_words`
+  阈值只在机器人正在说话时生效，防止简短的附和打断机器人。机器人说话期间出现的更短转写会被丢弃，不会进入上下文。
+</Note>
+
+### WakePhraseUserTurnStartStrategy
+
+需要先检测到唤醒词才允许交互。在最终转写中听到唤醒词后即开始一个轮次，并在其后可配置的超时时间内，只要用户说话或有最终转写到达就开始轮次。唤醒词之前的语音会从聚合中丢弃。
+
+<ParamField path="phrases" type="List[str]" required>
+  要检测的唤醒词列表（如 `["hey pipecat", "ok
+  pipecat"]`）。去除标点后为空白的条目会被忽略。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  返回 IDLE
+  状态前的无活动超时（秒）。超时模式下，计时器在有活动时重置。单次激活模式下，作为唤醒词检测后的保活窗口。
+</ParamField>
+
+<ParamField path="single_activation" type="bool" default="False">
+  为 True 时，活动不会延长唤醒窗口：策略在唤醒词之后 `timeout` 秒即返回
+  IDLE，该窗口内开始的轮次无需再次说唤醒词。
+</ParamField>
+
+```python
+from pipecat.turns.user_start import WakePhraseUserTurnStartStrategy
+
+# Timeout mode: wake phrase unlocks interaction for 10 seconds
+strategy = WakePhraseUserTurnStartStrategy(
+    phrases=["hey pipecat", "ok pipecat"],
+    timeout=10.0,
+)
+
+# Single activation: wake phrase unlocks interaction for 10 seconds, not extended by activity
+strategy = WakePhraseUserTurnStartStrategy(
+    phrases=["hey pipecat"],
+    single_activation=True,
+)
+```
+
+**Event Handlers**
+
+该策略为唤醒词检测提供事件处理器：
+
+| 事件                      | 签名                                       | 说明                           |
+| ------------------------- | ------------------------------------------ | ------------------------------ |
+| `on_wake_phrase_detected` | `async def handler(strategy, phrase: str)` | 匹配到唤醒词时调用             |
+| `on_wake_phrase_timeout`  | `async def handler(strategy)`              | 超时到期、策略返回 IDLE 时调用 |
+
+```python
+@strategy.event_handler("on_wake_phrase_detected")
+async def on_wake_phrase_detected(strategy, phrase):
+    print(f"Wake phrase detected: {phrase}")
+
+@strategy.event_handler("on_wake_phrase_timeout")
+async def on_wake_phrase_timeout(strategy):
+    print("Wake phrase timeout, returning to IDLE")
+```
+
+<Note>
+  该策略会自行开始轮次，因此请把它作为唯一的轮次开始策略使用：
+  `start=[WakePhraseUserTurnStartStrategy(...)]`。在 `StrategyMode.FIRST`
+  列表中，它被唤醒后，排在它之后的轮次开始策略不再做判定。要与
+  `MinWordsUserTurnStartStrategy` 等其他策略组合，请使用
+  `start_mode=StrategyMode.ALL`。
+</Note>
+
+### KrispVivaIPUserTurnStartStrategy
+
+使用 Krisp 的打断预测（IP）模型区分用户真正的打断与附和语（如“嗯嗯”“是啊”）。VAD
+检测到用户语音时，该策略把音频帧送入 Krisp VIVA IP 模型，模型输出该语音是否为真正打断的概率。机器人说话期间，只有该概率超过配置的阈值才触发用户轮次。`krisp_audio`
+1.14.0 及更高版本中，策略会跟踪机器人是否在说话：机器人没说话时无内容可过滤，VAD
+一检测到语音用户轮次就开始。若机器人停下时用户已在说话且尚未做出判定，轮次在此时开始。更早的
+`krisp_audio` 版本对每次语音开始都用模型分类。
+
+该策略设计为与其他轮次开始策略配合使用（例如以 `TranscriptionUserTurnStartStrategy` 作为兜底）。
+
+<ParamField path="model_path" type="Optional[str]" default="None">
+  Krisp VIVA IP 模型文件路径（`.kef` 扩展名）。为 None 时使用
+  `KRISP_VIVA_IP_MODEL_PATH` 环境变量。两者都未设置或路径不以 `.kef` 结尾时抛出
+  `ValueError`，文件不存在时抛出 `FileNotFoundError`。
+</ParamField>
+
+<ParamField path="threshold" type="float" default="0.5">
+  IP 概率阈值（0.0 到 1.0）。模型输出超过该值时，该语音被判定为真正的打断。
+</ParamField>
+
+<ParamField path="frame_duration_ms" type="int" default="20">
+  IP 处理的帧时长（毫秒）。支持值：10、15、20、30、32。
+</ParamField>
+
+<ParamField path="api_key" type="str" default='""'>
+  Krisp SDK API 密钥。为空时回退到 `KRISP_VIVA_API_KEY` 环境变量。
+</ParamField>
+
+```python
+from pipecat.turns.user_start import (
+    KrispVivaIPUserTurnStartStrategy,
+    TranscriptionUserTurnStartStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+strategy = KrispVivaIPUserTurnStartStrategy(
+    model_path="/path/to/ip_model.kef",
+    threshold=0.5,
+)
+
+# Use with a fallback strategy
+strategies = UserTurnStrategies(
+    start=[
+        KrispVivaIPUserTurnStartStrategy(threshold=0.5),
+        TranscriptionUserTurnStartStrategy(),  # Fallback
+    ],
+)
+```
+
+<Note>
+  需要 Krisp Python SDK。没有它时 `KrispVivaIPUserTurnStartStrategy` 会导入为
+  `None`，构造它会抛出 `TypeError`。安装说明参见 [Krisp VIVA
+  指南](/zh-CN/pipecat/features/krisp-viva)。
+</Note>
+
+### ExternalUserTurnStartStrategy
+
+把轮次开始检测委托给管道中的另一个组件。它处理两种信号，区别在于发出方已经做了多少：
+
+- `ProposedUserStartedSpeakingFrame`：自带轮次检测的服务提出的轮次边界提案。由本策略做决定，自己发出
+  `UserStartedSpeakingFrame` 并广播打断。可继承它来调整提案何时、是否开启轮次。
+- `UserStartedSpeakingFrame`：轮次已在别处决定并宣告，通常由一个共享的
+  [`UserTurnProcessor`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#userturnprocessor)
+  把轮次分发给多个聚合器。本策略采纳该决定，不再发出任何内容，轮次因此不会被宣告两次。
+
+<ParamField path="enable_interruptions" type="bool" default="True">
+  提案开启轮次时是否广播打断。自带轮次检测的服务会把它们的 `should_interrupt`
+  设置传到这里。由 `UserStartedSpeakingFrame`
+  驱动轮次时被忽略，因为发出方已经广播过打断。
+</ParamField>
+
+```python
+from pipecat.turns.user_start import ExternalUserTurnStartStrategy
+
+strategy = ExternalUserTurnStartStrategy()
+```
+
+## 轮次结束策略
+
+轮次结束策略决定用户轮次何时结束、机器人何时应当回应。
+
+### 基础参数
+
+所有轮次结束策略都继承这些参数：
+
+<ParamField
+  path="enable_user_speaking_frames"
+  type="bool | None"
+  default="None"
+  deprecated
+>
+  _自 1.8.0 起弃用，2.0.0
+  移除。_轮次是否被宣告是逐轮次的决定：在策略判定轮次之处，把
+  `enable_user_speaking_frames` 传给 `report_user_turn_stopped()`。
+</ParamField>
+
+### SpeechTimeoutUserTurnStopStrategy
+
+在 VAD 检测到静音后，用两个独立的计时器发出用户轮次结束信号。只有两个计时器都走完、且至少收到一份转写时，才触发用户轮次结束：
+
+- **user_speech_timeout**：策略下限——用户停顿后允许继续说话的窗口。总是完整走完。
+- **stt_timeout**：STT 延迟的兜底——VAD 停止后 STT 服务返回最终转写的 P99
+  时间。STT 服务发出已定稿转写（`TranscriptionFrame.finalized=True`）时立即短路，因为定稿意味着 STT
+  没有更多要发送的内容。
+
+服务支持定稿时，VAD 停止后只要 `user_speech_timeout`
+一到轮次即结束，不必等两个计时器。各服务支持程度不一，且可能是有条件的——服务如何上报见
+[`TranscriptionFrame.finalized`](/zh-CN/api-reference/server/frames/data-frames#transcriptionframe)，是否支持见各服务自己的页面。
+
+<ParamField path="user_speech_timeout" type="float" default="0.6">
+  VAD
+  检测到静音后，等待多久（秒）才确定用户轮次结束。这是最短等待时间，总是完整走完。
+</ParamField>
+
+<ParamField path="wait_for_transcript" type="bool" default="True">
+  为 `True`（默认）时，VAD 静音后轮次结束信号会等待转写到达。为 `False`
+  时，计时要求一满足策略就发出轮次结束信号，不等待转写——当本地轮次检测驱动实时（语音到语音）服务时有用，此时等转写只是多余的延迟。
+  [`LLMContextAggregatorPair`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#realtime-speech-to-speech-services)
+  在实时模式下会自动把它置为 `False`。
+</ParamField>
+
+```python
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+
+strategy = SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.6)
+```
+
+<Note>
+  内置的 STT P99 延迟值以 `VADParams.stop_secs=0.2`（推荐的默认值）为前提。修改
+  `stop_secs` 后，策略会记录一条警告，建议你用自己的 VAD 设置重跑
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)，并把测得的 TTFS P99
+  延迟通过 `ttfs_p99_latency` 传给 STT 服务构造函数。当 `stop_secs >= STT p99 latency`
+  时策略也会警告——这会把 STT 等待超时压缩到 0s，可能导致轮次检测延迟。
+</Note>
+
+### TurnAnalyzerUserTurnStopStrategy
+
+使用 AI 轮次检测模型判断用户何时说完话。这提供更智能的轮次结束检测，能理解会话上下文。
+
+<ParamField path="turn_analyzer" type="BaseTurnAnalyzer" required>
+  用于轮次结束检测的轮次检测分析器实例。
+</ParamField>
+
+<ParamField path="wait_for_transcript" type="bool" default="True">
+  为 `True`（默认）时，分析器报告语音结束后，轮次结束信号会等待转写到达。为
+  `False`
+  时，分析器一触发策略就发出轮次结束信号，不等待转写——当本地轮次检测驱动实时（语音到语音）服务时有用。
+  [`LLMContextAggregatorPair`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#realtime-speech-to-speech-services)
+  在实时模式下会自动把它置为 `False`。
+</ParamField>
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+
+strategy = TurnAnalyzerUserTurnStopStrategy(
+    turn_analyzer=LocalSmartTurnAnalyzerV3()
+)
+```
+
+<Tip>
+  可用轮次分析器的更多信息参见 [Smart Turn
+  检测](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview)文档。
+</Tip>
+
+<Note>
+  内置的 STT P99 延迟值以 `VADParams.stop_secs=0.2`（推荐的默认值）为前提。修改
+  `stop_secs` 后，策略会记录一条警告，建议你用自己的 VAD 设置重跑
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)，并把测得的 TTFS P99
+  延迟通过 `ttfs_p99_latency` 传给 STT 服务构造函数。当 `stop_secs >= STT p99 latency`
+  时策略也会警告——这会把 STT 等待超时压缩到 0s，可能导致轮次检测延迟。
+</Note>
+
+### ExternalUserTurnStopStrategy
+
+把轮次结束检测委托给管道中的另一个组件。它是
+[`ExternalUserTurnStartStrategy`](#externaluserturnstartstrategy)
+在轮次结束一侧的对应物，处理同样的两种信号：
+
+- `ProposedUserStoppedSpeakingFrame`：服务提出轮次已结束的提案。由本策略做决定，自己发出
+  `UserStoppedSpeakingFrame`。它也可以让轮次在提案之后继续开启，`wait_for_transcript`
+  做的就是这件事。
+- `UserStoppedSpeakingFrame`：轮次结束已在别处决定并宣告，通常由一个共享的
+  [`UserTurnProcessor`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#userturnprocessor)
+  完成。本策略采纳该决定，不再发出任何内容。
+
+想进一步调整时机，可以继承它并重写 `report_user_turn_stopped()`——两条路径一旦判定轮次结束都会走到这里。
+
+<ParamField path="timeout" type="float" default="0.5">
+  一个短暂的延迟（秒），用于处理连续到达或稍有延迟的转写。停止信号之后到达的已定稿转写会让轮次立即结束，不再等待。
+</ParamField>
+
+<ParamField path="wait_for_transcript" type="bool" default="True">
+  为 `True`（默认）时，外部停止信号之后轮次结束信号会等待转写到达。为 `False`
+  时，该信号一到策略就发出轮次结束信号，与转写无关——当本地轮次检测驱动实时（语音到语音）服务时有用。
+  [`LLMContextAggregatorPair`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#realtime-speech-to-speech-services)
+  在实时模式下会自动把它置为 `False`。
+</ParamField>
+
+```python
+from pipecat.turns.user_stop import ExternalUserTurnStopStrategy
+
+strategy = ExternalUserTurnStopStrategy()
+```
+
+### EagerUserTurnStopStrategy
+
+在轮次仍开启时就开始回答急切轮次结束。一些 STT
+服务会在提交轮次结束之前先预测它，若用户其实话说到一半则撤回预测。该策略基于这一预测（一个
+`EagerTranscriptionFrame`）开始生成回应，使预测与提交的轮次结束之间的间隙用来生成而不是等待。
+
+预测可能在三种情况下出错，每种都会撤回响应：
+
+- 用户继续说话，服务以 `UserTurnResponseCancelFrame` 撤回急切轮次结束。
+- 按 `match_policy` 判定，提交的转写与急切转写不一致。
+- `speculation_timeout` 内轮次始终未提交。
+
+投机产生的任何内容都不会到达用户或上下文。响应由 LLM
+服务持有，直到轮次被确认；写入上下文的用户消息始终是提交的转写，绝不是急切转写。用户聚合器还会以
+`speculation=True` 把急切轮次广播为
+[`LLMContextUserTurnFrame`](/zh-CN/api-reference/server/frames/data-frames#llmcontextuserturnframe)，让 LLM
+之后的处理器提前看到它。
+
+它是 [`ExternalUserTurnStopStrategy`](#externaluserturnstopstrategy)
+的子类，因此接受相同的基础参数。请通过
+[`EagerUserTurnStrategies`](#eageruserturnstrategies)
+安装而不是直接使用：这里轮次检测归服务所有，它会取代检测链，而不是与之并行。
+
+<ParamField path="match_policy" type="EagerMatchPolicy | None" default="None">
+  判定提交的转写与急切转写是否足够接近、从而保留投机响应。`None` 使用
+  `NormalizedMatch()`，它会忽略服务提交转写时通常添加的大小写与标点。传
+  `ExactMatch` 则要求两者完全一致。
+</ParamField>
+
+<ParamField path="speculation_timeout" type="float" default="5.0">
+  一个预测可以悬而未决的秒数，超过即被撤回。否则，投机中途停止发送轮次信号的服务会让响应一直被持有、机器人在会话剩余时间里保持沉默。
+</ParamField>
+
+```python
+from pipecat.turns.user_stop import EagerUserTurnStopStrategy, ExactMatch
+
+strategy = EagerUserTurnStopStrategy(match_policy=ExactMatch())
+```
+
+### ExternalUserTurnCompletionStopStrategy
+
+<Warning>
+  _自 1.15.0 起弃用，2.0.0 移除。_改用
+  [`ExternalUserTurnStopStrategy`](#externaluserturnstopstrategy)，并在用户说完后推送一个
+  `ProposedUserStoppedSpeakingFrame`。LLM 的轮次完成标记请使用
+  [`LLMTurnCompletionUserTurnStopStrategy`](#llmturncompletionuserturnstopstrategy)。
+</Warning>
+
+只要 `UserTurnInferenceCompletedFrame` 到达就确定用户轮次结束，无论它由哪个组件产生。
+
+### LLMTurnCompletionUserTurnStopStrategy
+
+只有 LLM 标记轮次完成时才判定用户说完。在 `StartFrame`
+上它为 LLM 启用轮次完成标记，此后每条响应都以 `●`（完整）、`◐`（用户马上会继续）或 `○`（用户还需要时间）开头。这就是
+[`FilterIncompleteUserTurnStrategies`](#filterincompleteuserturnstrategies) 追加的策略。
+
+该策略等待轮次的推理而不是监听用户，因此需要其他轮次结束策略来判定用户已停止。它们判定之后，推理就会运行，本策略依据响应的
+`●`、一次工具调用或无标记的响应判定用户说完。`◐` 与 `○`
+让轮次保持开启。如果用户随后在 `incomplete_short_timeout` 或
+`incomplete_long_timeout` 内保持安静，策略会判定用户说完并请 LLM
+重新唤起他们。轮次的结束超时会等待这一判定。
+
+<ParamField path="config" type="UserTurnCompletionConfig" default="None">
+  应用到 LLM 的配置（轮次完成指令、不完整轮次超时与重新唤起提示）。默认为
+  `UserTurnCompletionConfig()`。
+</ParamField>
+
+```python
+from pipecat.turns.user_stop import LLMTurnCompletionUserTurnStopStrategy
+
+strategy = LLMTurnCompletionUserTurnStopStrategy()
+```
+
+<Tip>
+  完整的 LLM
+  把关轮次完成功能参见[过滤不完整用户轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)。
+</Tip>
+
+### ClassifierUserTurnStopStrategy
+
+每当用户停顿且有新词被转写出来，就询问[分类器](/zh-CN/api-reference/server/classifiers/overview)用户的轮次是否完整。停顿期间的话一到（STT
+定稿了转写，或用户停止后已过 STT 的 p99 延迟）它就发问。分类器能看到用户至此所说的话，给定
+`context` 时还能看到助手的最后一条消息。它回答以下之一：
+
+- `complete`：策略报告用户已说完。
+- `short`：用户话说一半停住。除非用户继续，策略在 `short_timeout` 秒后报告。
+- `long`：用户在争取时间，或只是应答了问题。除非用户继续，策略在 `long_timeout` 秒后报告。
+
+分类器抛出错误或耗时超过 `classification_timeout`
+时，策略立即报告。没有转写出任何词的停顿不分类。
+
+与轮次分析器一起放在 `StrategyMode.ALL` 列表（默认）中时，两者都判定完毕轮次即结束。作为唯一的轮次结束策略时，分类器一判定完整轮次即结束。
+
+<ParamField path="classifier" type="BaseClassifier" required>
+  判定轮次是否完整的分类器。
+</ParamField>
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  会话内容，让分类器在看到用户轮次的同时也看到助手的最后一条消息。
+</ParamField>
+
+<ParamField path="short_timeout" type="float" default="5.0">
+  `short` 判定之后等待报告用户说完的秒数。
+</ParamField>
+
+<ParamField path="long_timeout" type="float" default="10.0">
+  `long` 判定之后等待报告用户说完的秒数。
+</ParamField>
+
+<ParamField path="classification_timeout" type="float" default="1.0">
+  等待分类器的秒数，超时后不再等它、直接报告。
+</ParamField>
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.turns.user_stop import ClassifierUserTurnStopStrategy
+
+strategy = ClassifierUserTurnStopStrategy(
+    classifier=JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY")),
+    context=context,
+)
+```
+
+### deferred()
+
+<Warning>
+  _自 1.15.0 起弃用，2.0.0
+  移除。_无替代项。直接传入被包装的策略：轮次结束策略判定之后，轮次的推理就会运行，`LLMTurnCompletionUserTurnStopStrategy`
+  等策略据此判定。`DeferredUserTurnStopStrategy` 也以同样方式弃用。
+</Warning>
+
+### 自定义轮次结束策略
+
+轮次结束策略通过 `report_user_turn_stopped()` 报告用户已说完。轮次控制器汇总各策略的报告，并自行运行轮次的推理。策略调用
+`start_user_turn_speculation()` 只是为了在轮次结束前先作答，调用
+`cancel_user_turn_speculation()` 则是撤回该回答。两个属性告诉控制器如何对待一个策略：
+
+- `waits_for_inference`（默认 `False`）：当策略依据轮次的推理而非用户来判定时返回
+  `True`。控制器在其他轮次结束策略都判定后运行推理，本策略再据此判定。依据推理判定却不返回
+  `True` 的策略会被当作监听用户的策略：`StrategyMode.ALL`
+  下推理不会运行，直到 `user_turn_stop_timeout` 结束轮次；`StrategyMode.FIRST`
+  下轮次会结束而不等待推理。
+- `decision_scheduled`（默认 `False`）：当策略确定很快会自行判定时返回
+  `True`，例如自己的计时器正在计时。此时 `user_turn_stop_timeout`
+  会等待而不是结束轮次。
+
+`BaseUserTurnStartStrategy` 与 `BaseUserTurnStopStrategy`
+有一些已弃用、带有替代项的方法：
+
+| 弃用方法                                                             | 替代方法                         |
+| -------------------------------------------------------------------- | -------------------------------- |
+| `BaseUserTurnStartStrategy.trigger_user_turn_started()`              | `report_user_turn_started()`     |
+| `BaseUserTurnStopStrategy.trigger_user_turn_stopped()`               | `report_user_turn_stopped()`     |
+| `BaseUserTurnStopStrategy.trigger_user_turn_finalized()`             | `report_user_turn_stopped()`     |
+| `BaseUserTurnStopStrategy.trigger_user_turn_inference_triggered()`   | `start_user_turn_speculation()`  |
+| `BaseUserTurnStopStrategy.trigger_user_turn_speculation_cancelled()` | `cancel_user_turn_speculation()` |
+
+这些方法均自 1.15.0 起弃用、2.0.0 移除。在此之前，重写了
+`trigger_user_turn_started()` 或 `trigger_user_turn_stopped()`
+的子类仍会收到这些报告。`trigger_user_turn_inference_triggered()`
+会忽略非投机性质的调用。
+
+## 辅助函数
+
+Pipecat 提供辅助函数，用于组装扩展默认值的自定义策略列表。
+
+### default_user_turn_start_strategies()
+
+返回默认的用户轮次开始策略：
+`[VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy]`。
+
+构建扩展默认值的自定义策略列表时有用。
+
+```python
+from pipecat.turns.user_start import MinWordsUserTurnStartStrategy
+from pipecat.turns.user_turn_strategies import default_user_turn_start_strategies
+
+# Extend the defaults with another start strategy
+start_strategies = [
+    *default_user_turn_start_strategies(),
+    MinWordsUserTurnStartStrategy(min_words=3),
+]
+```
+
+### default_user_turn_stop_strategies()
+
+返回默认的用户轮次结束策略：
+`[TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3)]`。
+
+构建扩展或替换默认值的自定义策略列表时有用。
+
+```python
+from pipecat.turns.user_turn_strategies import default_user_turn_stop_strategies
+
+# Use the defaults
+stop_strategies = default_user_turn_stop_strategies()
+```
+
+## UserTurnStrategies
+
+用于配置用户轮次开始与结束策略的容器。
+
+<ParamField
+  path="start"
+  type="list[BaseUserTurnStartStrategy] | None"
+  default="None"
+>
+  用于检测用户何时开始说话的策略列表。`start_mode=StrategyMode.FIRST`
+  下，第一个做出判定的策略即触发用户轮次开始。`None` 或空列表使用
+  `[VADUserTurnStartStrategy(), TranscriptionUserTurnStartStrategy()]`。
+</ParamField>
+
+<ParamField
+  path="stop"
+  type="list[BaseUserTurnStopStrategy] | None"
+  default="None"
+>
+  用于检测用户何时停止说话并期待回应的策略列表。`stop_mode=StrategyMode.ALL`
+  下，每个策略都必须判定完毕轮次才会结束。`None` 或空列表使用 AI 轮次检测：
+  `[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())]`。
+</ParamField>
+
+## UserTurnStrategiesParams
+
+选择用户轮次策略如何组合与判定。把它作为 `user_turn_strategies_params` 传给
+`LLMUserAggregatorParams`、`UserTurnProcessor` 或 `UserTurnController`。
+
+```python
+from pipecat.turns.user_turn_strategies import (
+    MergeMode,
+    StrategyMode,
+    UserTurnStrategiesParams,
+)
+
+user_params = LLMUserAggregatorParams(
+    user_turn_strategies_params=UserTurnStrategiesParams(
+        stop_mode=StrategyMode.FIRST,
+    ),
+)
+```
+
+<ParamField path="start_mode" type="StrategyMode" default="StrategyMode.FIRST">
+  `FIRST` 在第一个判定用户已开始的轮次开始策略上开始轮次。`ALL`
+  等到每个轮次开始策略都判定才开始。`ALL`
+  列表中每个策略都是轮次需要满足的条件，因此
+  `TranscriptionUserTurnStartStrategy` 这类兜底策略应放在 `FIRST` 列表中。
+</ParamField>
+
+<ParamField path="stop_mode" type="StrategyMode" default="StrategyMode.ALL">
+  `ALL` 在每个轮次结束策略都判定用户说完后结束轮次。`FIRST`
+  在第一个判定者出现时即结束。例如 `ALL`
+  模式下，`TurnAnalyzerUserTurnStopStrategy` 与
+  `SpeechTimeoutUserTurnStopStrategy`
+  并用时，只有两者都说用户说完才结束轮次。等待轮次推理的轮次结束策略（如
+  `LLMTurnCompletionUserTurnStopStrategy`）在两种模式下都依据推理判定。用户再次开口会清空目前作出的判定。只有一个轮次结束策略的列表在两种模式下行为相同。
+</ParamField>
+
+<ParamField
+  path="start_merge_mode"
+  type="MergeMode"
+  default="MergeMode.REPLACE"
+>
+  机器人的轮次开始策略与服务推荐的策略如何组合。`REPLACE`
+  用机器人的策略替代服务的。`EXTEND`
+  把机器人的策略追加到服务的列表之后；没有服务推荐时则追加到默认值之后。
+</ParamField>
+
+<ParamField path="stop_merge_mode" type="MergeMode" default="MergeMode.REPLACE">
+  机器人的轮次结束策略与服务推荐的策略如何组合，取值与 `start_merge_mode` 相同。
+</ParamField>
+
+<Note>
+  `ProcessFrameResult` 自 1.15.0 起弃用、2.0.0 移除。改用
+  `StrategyMode`：策略不会从 `process_frame()`
+  返回任何内容，且每个策略都能看到每一帧。在 2.0.0 之前，`StrategyMode.FIRST`
+  列表仍尊重 `ProcessFrameResult.STOP`，并给出弃用警告。
+</Note>
+
+## ExternalUserTurnStrategies
+
+一个便捷类，用外部策略预配置 `UserTurnStrategies`
+的开始与结束检测。当外部处理器（如语音到语音服务）掌控轮次管理时使用。
+
+这些策略发出什么，取决于驱动轮次的是哪种帧：
+
+- **提案**（`ProposedUserStartedSpeakingFrame` /
+  `ProposedUserStoppedSpeakingFrame`，由自带轮次检测的 STT
+  服务发送）：决定权留给这些策略，它们会自己推送 `UserStartedSpeakingFrame` /
+  `UserStoppedSpeakingFrame` 并广播打断。
+- **真实轮次帧**（`UserStartedSpeakingFrame` / `UserStoppedSpeakingFrame`，由共享的
+  `UserTurnProcessor` 或第三方服务发送）：轮次已被宣告，这些策略不再发出任何内容，`enable_interruptions`
+  也不适用。
+
+```python
+from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=ExternalUserTurnStrategies(),
+    ),
+)
+```
+
+### 构造函数参数
+
+<ParamField path="enable_interruptions" type="bool" default="True">
+  提案开始轮次时是否广播打断。自带轮次检测的 STT 服务把 `should_interrupt`
+  设置传到这里，两者是同一个旋钮。设为 `False`
+  可避免用户开始说话时打断机器人。真实轮次帧驱动轮次时被忽略。
+</ParamField>
+
+<Note>
+  STT 服务充当轮次控制器时，可以视需要通过
+  `LLMUserAggregatorParams.vad_analyzer` 设置一个 VAD（如
+  `SileroVADAnalyzer`）。核心轮次管理功能并不需要 VAD，但它能启用有用的 STT
+  指标。不需要这些指标就省略它。
+</Note>
+
+<Warning>
+  手动传入 `user_turn_strategies` 会替换服务推荐的全部策略，而
+  `should_interrupt`
+  是推荐轮次开始策略的一部分。`start_merge_mode=MergeMode.EXTEND`
+  可以保留它。如果你在服务上设置了 `should_interrupt=False` **又**自己固定
+  `user_turn_strategies=ExternalUserTurnStrategies()`，打断会重新开启。要么去掉手动的
+  `user_turn_strategies`（服务自己会推荐正确的策略），要么传
+  `ExternalUserTurnStrategies(enable_interruptions=False)`。聚合器发现这种情况时，会记录一条同时指出这两种修法的警告。
+</Warning>
+
+## EagerUserTurnStrategies
+
+供在提交之前预测轮次结束的服务使用的策略。在轮次仍开启时就开始回答预测，使提交的轮次结束之前的间隙用来生成回应而不是等待。用户继续说话或提交的转写与急切转写不一致时，响应被丢弃。参见
+[`EagerUserTurnStopStrategy`](#eageruserturnstopstrategy)。
+
+响应由 LLM 服务持有，直到轮次被确认，因此管道中不需要额外的处理器。
+
+这里轮次检测归服务所有，因此它取代检测链而不是扩展检测链：与之并行的本地检测器会为同一个轮次触发第二次推理。
+
+```python
+from pipecat.turns.user_turn_strategies import EagerUserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=EagerUserTurnStrategies(),
+    ),
+)
+```
+
+### 构造函数参数
+
+<ParamField path="match_policy" type="EagerMatchPolicy | None" default="None">
+  判定提交的转写与急切转写是否足够接近、从而保留投机响应。`None` 使用
+  `NormalizedMatch()`，因为服务提交的转写通常带格式（大小写、标点），而急切转写保持原样。传
+  `ExactMatch` 则要求两者完全一致。
+</ParamField>
+
+<ParamField path="speculation_timeout" type="float" default="5.0">
+  一个预测可以悬而未决的秒数，超过即被撤回，轮次回退为回答提交的转写。防范投机中途停止发送轮次信号的服务——否则响应会一直被持有、机器人保持沉默。
+</ParamField>
+
+<ParamField path="enable_interruptions" type="bool" default="True">
+  提案开始轮次时是否广播打断。服务把 `should_interrupt`
+  设置传到这里，两者是同一个旋钮。
+</ParamField>
+
+## FilterIncompleteUserTurnStrategies
+
+一个便捷类，为 LLM 把关的轮次完成预配置 `UserTurnStrategies`。它保留你的轮次结束策略，并追加一个
+`LLMTurnCompletionUserTurnStopStrategy`。其他轮次结束策略判定用户已停止后，轮次的推理就会运行，只有 LLM
+确认轮次完整（`●`）时轮次才结束。两种 `stop_mode` 都适用。
+
+要把 LLM 把关和你传入的轮次结束策略追加到服务推荐的策略（如 STT
+服务自带的轮次检测）之后，请设置 `stop_merge_mode=MergeMode.EXTEND`：
+
+```python
+user_params = LLMUserAggregatorParams(
+    user_turn_strategies=FilterIncompleteUserTurnStrategies(),
+    user_turn_strategies_params=UserTurnStrategiesParams(
+        stop_merge_mode=MergeMode.EXTEND,
+    ),
+)
+```
+
+```python
+from pipecat.turns.user_turn_strategies import FilterIncompleteUserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=FilterIncompleteUserTurnStrategies(),
+    ),
+)
+```
+
+<ParamField path="config" type="UserTurnCompletionConfig" default="None">
+  可选的轮次完成配置（指令、不完整轮次超时与重新唤起提示），应用到 LLM
+  上。未提供时使用默认值。
+</ParamField>
+
+`start` 与 `stop` 策略默认取标准检测链；可分别覆盖以自定义触发推理的检测器。
+
+<Tip>
+  完整的功能文档、标记与超时行为参见[过滤不完整用户轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)。
+</Tip>
+
+## ClassifierUserTurnStrategies
+
+预配置 `UserTurnStrategies`，由分类器判定用户的轮次是否完整。适合不太遵循
+[`FilterIncompleteUserTurnStrategies`](#filterincompleteuserturnstrategies)
+轮次完成标记的 LLM：分类器做判定，LLM 只回答完整的轮次。它会在给定的轮次结束策略之后追加一个
+[`ClassifierUserTurnStopStrategy`](#classifieruserturnstopstrategy)（未给定时追加在默认策略之后），所有策略都判定完毕轮次即结束。只用分类器时，传
+`UserTurnStrategies(stop=[ClassifierUserTurnStopStrategy(...)])`。
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.turns.user_turn_strategies import ClassifierUserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=ClassifierUserTurnStrategies(
+            classifier=JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY")),
+            context=context,
+        ),
+    ),
+)
+```
+
+<ParamField path="classifier" type="BaseClassifier" required>
+  判定轮次是否完整的分类器。省略时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  会话内容，让分类器在看到用户轮次的同时也看到助手的最后一条消息。
+</ParamField>
+
+<ParamField path="short_timeout" type="float" default="5.0">
+  `short` 判定之后，分类器策略等待多少秒才判定用户说完。
+</ParamField>
+
+<ParamField path="long_timeout" type="float" default="10.0">
+  `long` 判定之后，分类器策略等待多少秒才判定用户说完。
+</ParamField>
+
+<ParamField path="classification_timeout" type="float" default="1.0">
+  等待分类器的秒数，超时后把判定留给其他轮次结束策略。
+</ParamField>
+
+`start` 与 `stop` 策略接受与 `UserTurnStrategies`
+上相同的取值。配合 `UserTurnStrategiesParams(stop_merge_mode=MergeMode.EXTEND)`，分类器策略与给定的轮次结束策略会改为加入服务推荐的策略。
+
+## 用法示例
+
+### 默认行为
+
+默认配置使用 VAD 做轮次开始检测，使用 AI 驱动的 Smart Turn 做轮次结束检测：
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.turns.user_start import (
+    TranscriptionUserTurnStartStrategy,
+    VADUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+# This is equivalent to the default behavior
+strategies = UserTurnStrategies(
+    start=[VADUserTurnStartStrategy(), TranscriptionUserTurnStartStrategy()],
+    stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())],
+)
+```
+
+### 打断所需最少词数
+
+要求用户至少说出 3 个词才能打断机器人：
+
+```python
+from pipecat.turns.user_start import MinWordsUserTurnStartStrategy
+from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[MinWordsUserTurnStartStrategy(min_words=3)],
+            stop=[SpeechTimeoutUserTurnStopStrategy()],
+        ),
+    ),
+)
+```
+
+### 唤醒词检测
+
+要求先说唤醒词才允许交互，轮次结束策略用默认值：
+
+```python
+from pipecat.turns.user_start import WakePhraseUserTurnStartStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[WakePhraseUserTurnStartStrategy(phrases=["hey pipecat"])],
+        ),
+    ),
+)
+```
+
+### 本地 Smart Turn 检测
+
+使用本地轮次检测模型而不是云服务：
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[
+                TurnAnalyzerUserTurnStopStrategy(
+                    turn_analyzer=LocalSmartTurnAnalyzerV3()
+                )
+            ]
+        ),
+    ),
+)
+```
+
+## 相关内容
+
+- [用户输入静音](/zh-CN/pipecat/fundamentals/user-input-muting) - 控制何时忽略用户输入
+- [Smart Turn 检测](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview) - AI 轮次检测

@@ -1,0 +1,208 @@
+---
+title: "Amazon Connect A2A 序列化器"
+sidebarTitle: "Amazon Connect"
+description: "ConnectA2ASerializer 通过 agent-to-agent（A2A）WebSocket 协议把 Pipecat 管道作为 Amazon Connect 的外部 AI 智能体运行，覆盖语音与聊天 contact。"
+---
+
+## 概述
+
+`ConnectA2ASerializer` 把 Pipecat 管道作为外部 AI 智能体运行，Amazon Connect 把 contact 交给它，双方使用安全 WebSocket 上的 Connect agent-to-agent（A2A）协议。它支持带音频流的语音 contact、聊天 contact，以及 Connect 自有 AI 智能体把请求委托给你的智能体。
+
+<CardGroup cols={2}>
+  <Card
+    title="Amazon Connect 序列化器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.serializers.amazon_connect.html"
+  >
+    Pipecat 的 Amazon Connect A2A 集成 API 方法
+  </Card>
+  <Card
+    title="Amazon Connect A2A 文档"
+    icon="book"
+    href="https://docs.aws.amazon.com/connect/latest/devguide/a2a-developer-guide.html"
+  >
+    Amazon Connect A2A 官方开发者指南
+  </Card>
+</CardGroup>
+
+## 安装
+
+`ConnectA2ASerializer` 不需要 Pipecat 核心库之外的任何额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Amazon Connect 设置
+
+使用 `ConnectA2ASerializer` 前，需要：
+
+1. **Amazon Connect 实例**：一个配置了外部 AI 智能体的实例。参见[连接外部智能体](https://docs.aws.amazon.com/connect/latest/adminguide/a2a-external-server.html)。
+2. **WebSocket 端点**：一个公网可达的安全 WebSocket 端点（例如 FastAPI），Connect 会向它发起连接。
+3. **API 密钥**：Connect 在 WebSocket 升级时发送的 bearer token。与你的密钥不匹配就拒绝升级，并在 accept 响应中回显 `A2A-Extensions` 头（`EXTENSION_URI` 常量）。
+
+## 配置
+
+```python
+from pipecat.serializers.amazon_connect import ConnectA2ASerializer
+```
+
+<ParamField path="params" type="InputParams" default="None">
+  追踪与音频的配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                    | 类型          | 默认值            | 说明                                                                                                                      |
+| ----------------------- | ------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `agent_name`            | `str`         | `"pipecat-agent"` | 追踪 span 中报告的智能体名称。                                                                                            |
+| `model`                 | `str \| None` | `None`            | 追踪 span 中报告的模型名称。为 `None` 时不报告模型。                                                                      |
+| `preferred_output_rate` | `int \| None` | `None`            | 反向提议给发送到 Connect 的音频的采样率（`8000`、`16000` 或 `24000` Hz）。为 `None` 时序列化器接受 Connect 提议的采样率。 |
+| `max_audio_chunk_bytes` | `int`         | `8000`            | 每个 WebSocket 帧的最大音频载荷。音频不分片，因此每个块必须装进一帧。必须是正的偶数字节数。                               |
+
+序列化器也接受 `FrameSerializer.InputParams` 的音频采样率字段，但它们由 `INIT_SESSION` 中协商的采样率设置，并与管道的采样率相互重采样。Connect 支持 8、16、24 kHz 线性 PCM，16 位单声道。
+
+### 属性
+
+在 `INIT_SESSION` 到达后读取：
+
+| 属性                     | 类型           | 说明                                                                                                       |
+| ------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `is_audio_session`       | `bool`         | Connect 协商了音频流（语音）时为 `True`，聊天为 `False`。                                                  |
+| `is_ready`               | `bool`         | Connect 是否报告客户通道已上线。                                                                           |
+| `interaction_mode`       | `str`          | 智能体与客户对话时为 `"HANDOFF"`；为 Connect 自有 AI 智能体工作时为 `"DELEGATE"`。                         |
+| `is_delegated`           | `bool`         | `"DELEGATE"` 模式下为 `True`。客户永远不会到达智能体：每个请求就是一条文本消息，回复是返回给编排器的结果。 |
+| `context_id`             | `str \| None`  | A2A 会话 ID。                                                                                              |
+| `instance_arn`           | `str \| None`  | Connect 实例的 ARN。                                                                                       |
+| `contact_arn`            | `str \| None`  | Connect contact 的 ARN。                                                                                   |
+| `contact_context`        | `dict \| None` | 客户地址、系统地址与通道（当 Connect 共享它们时）。                                                        |
+| `history`                | `list[dict]`   | `INIT_SESSION` 中发来的先前对话轮次，最早的在前，为 A2A 消息。                                             |
+| `supported_finish_types` | `list[str]`    | 编排器可以路由的 finish 类型。                                                                             |
+
+## Usage
+
+### 基本用法
+
+把第一个 WebSocket 帧（`INIT_SESSION`）喂给序列化器，发送它的回复，然后搭建语音或聊天管道：
+
+```python
+from pipecat.serializers.amazon_connect import ConnectA2ASerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+
+serializer = ConnectA2ASerializer(
+    params=ConnectA2ASerializer.InputParams(agent_name="support-agent")
+)
+frames = await serializer.deserialize(await websocket.receive_text())
+await websocket.send_text(serializer.take_raw_reply(frames))
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=serializer.is_audio_session,
+        audio_out_enabled=serializer.is_audio_session,
+        audio_out_auto_silence=False,
+        serializer=serializer,
+    ),
+)
+```
+
+序列化器跟随传输写入的帧产生每个响应，因此管道不需要额外的处理器。Connect 的追踪记录客户的话，来自用户聚合器广播的 `LLMContextUserTurnFrame`。
+
+### 开始对话
+
+在 Connect 发送 `CHANNEL_STATE: READY` 之前，序列化器会丢弃所有输出。从 `on_ready` 开始对话，例如致欢迎语：
+
+```python
+@serializer.event_handler("on_ready")
+async def on_ready(serializer):
+    await worker.queue_frames([TTSSpeakFrame("Hi, how can I help?")])
+```
+
+### 聊天消息
+
+聊天 contact 上，Connect 为客户的每条消息打开一个新连接，并在 `history` 中重发对话。客户消息以 `InputTransportMessageFrame` 到达，其 message 的 `type` 等于 `TEXT_INPUT_MESSAGE_TYPE`（`"connect_a2a_text"`），并带 `text` 与 `silence` 字段。在管道中或从 `on_text` 事件处理它。
+
+### 结束对话
+
+把 `finish_message()` 或 `error_message()` 构建的帧向下游推送到传输输出：
+
+```python
+from pipecat.serializers.amazon_connect import error_message, finish_message
+
+await worker.queue_frame(finish_message("ESCALATE", reason="Customer asked for a person"))
+await worker.queue_frame(error_message(code=424, reason="Order system unavailable"))
+```
+
+`finish_message(finish_type="COMPLETE", reason="")` 把对话交还给编排的 Connect AI 智能体。`finish_type` 必须是 `supported_finish_types` 之一（通常是 `COMPLETE` 或 `ESCALATE`），否则带警告丢弃；`"DELEGATE"` 模式下也会丢弃。`reason` 是编排器用来继续该 contact 的内容。
+
+`error_message(code=500, reason="", category="INTERNAL_ERROR")` 使当前任务失败。contact 回到 contact flow 的错误分支。`code` 是 HTTP 风格代码（`408` 超时、`424` 依赖失败、`400` 错误请求、`500` 内部错误），`category` 是 `DEPENDENCY_FAILURE`、`INTERNAL_ERROR`、`TIMEOUT` 或 `BAD_REQUEST`。
+
+这两种帧之后，序列化器在该会话上不再发送任何内容。
+
+## 帧
+
+**发送给序列化器：**
+
+| 帧                                                                 | 字段      | 效果                                                                          |
+| ------------------------------------------------------------------ | --------- | ----------------------------------------------------------------------------- |
+| `OutputAudioRawFrame`                                              | `audio`   | 语音：把音频发送给 Connect，并在第一帧时打开一个响应任务。                    |
+| `LLMTextFrame`                                                     | `text`    | 聊天：把文本作为文本 artifact 发送给 Connect。                                |
+| `TTSStoppedFrame`                                                  |           | 语音：关闭响应。                                                              |
+| `LLMFullResponseEndFrame`                                          |           | 聊天：关闭响应；有工具调用挂起时例外，此时 LLM 的后续回答属于同一响应。       |
+| `InterruptionFrame`                                                |           | 语音：让 Connect 清空其缓冲的音频，并关闭打开的响应。                         |
+| `OutputTransportMessageFrame`、`OutputTransportMessageUrgentFrame` | `message` | 来自 `finish_message()` 与 `error_message()` 的帧会结束对话。其他消息被丢弃。 |
+
+**由序列化器推送：**
+
+| 帧                           | 字段                   | 含义                                                |
+| ---------------------------- | ---------------------- | --------------------------------------------------- |
+| `InputAudioRawFrame`         | `audio`、`sample_rate` | 语音 contact 上的来电者音频。                       |
+| `InputDTMFFrame`             | `button`               | 按键输入的每个键一帧。                              |
+| `InputTransportMessageFrame` | `message`              | 聊天客户消息，`type` 为 `TEXT_INPUT_MESSAGE_TYPE`。 |
+
+## 方法
+
+### take_raw_reply()
+
+```python
+@staticmethod
+def take_raw_reply(frames: list[Frame]) -> str | None
+```
+
+返回 `deserialize()` 返回的帧中协议回复的 JSON 文本；没有则为 `None`。当应用自己喂入第一帧时（如[基本用法](#基本用法)），直接在 socket 上发送它。
+
+### set_trace_context()
+
+```python
+def set_trace_context(traceparent: str | None) -> None
+```
+
+设置 Connect 在 WebSocket 升级时发送的 W3C `traceparent` 头，让智能体的追踪 span 加入 Connect 的 trace。传 `None` 时在本地生成 trace ID。
+
+## 注意事项
+
+- **追踪**：每个响应是一个 A2A 任务，由一个 artifact、一个追踪 span 和一个终态组成。span 报告 `agent_name`、`model`、客户的话、智能体的回复，以及每个工具调用的子 span。
+- **语音传输设置**：在传输上设置 `audio_out_auto_silence=False`，否则它的静音填充会打开永不关闭的响应任务。Connect 要求累计音频以不低于实时的速度送达，因此要以快于传输实时节奏的速度发送音频，例如两倍实时。带词语时间戳的 TTS 服务按播放时刻写入词语，因此音频发送越快，响应末尾的词就越来不及写进其追踪记录。
+- **关闭 socket**：重启服务器时用代码 `1012` 关闭 socket，Connect 会把语音会话重连一次。绝不要在会话中途关闭 socket 来结束对话；改用 `finish_message()` 或 `error_message()`。
+- **重连**：重连会再次发送 `INIT_SESSION`，随后是新的 `CHANNEL_STATE: READY`。`"DELEGATE"` 模式下 Connect 不发送 `READY`，序列化器直接把会话视为就绪。
+
+## Event Handlers
+
+| 事件              | 说明                                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `on_init_session` | Connect 发送了 `INIT_SESSION`。接收序列化器与作为 dict 的载荷。                                                           |
+| `on_ready`        | 客户通道已上线，智能体可以开始说话。接收序列化器。                                                                        |
+| `on_text`         | 客户发送了聊天消息。接收序列化器、文本与 `silence`；`silence` 为 `True` 表示客户什么都没说，文本是 Connect 的空输入标记。 |
+| `on_interruption` | Connect 报告了打断或按键。接收序列化器与作为 dict 的打断数据。                                                            |
+| `on_error`        | Connect 发送了一个提示性错误。接收序列化器与错误数据。                                                                    |
+
+```python
+@serializer.event_handler("on_text")
+async def on_text(serializer, text, silence):
+    logger.info(f"Customer said {text!r} (silence={silence})")
+```

@@ -1,0 +1,213 @@
+---
+title: "Pipecat Flows 快速开始"
+sidebarTitle: "快速开始"
+description: "构建你的第一个 Pipecat Flows 对话流：以声明式 flow.yaml 描述 Hello World 两节点流程，配一个 handlers.py 直接函数，由 bot.py 加载配置并运行机器人。"
+---
+
+本指南带你过一遍 Hello World 示例——一个两节点的对话流：机器人询问用户最喜欢的颜色，记录答案，然后道别。
+
+这个对话流是**声明式**的：图结构写在 `flow.yaml` 中，它调用的唯一工具写在 `handlers.py` 中，`bot.py` 负责加载配置并把两者连接起来。
+
+<Card
+  title="Hello World 示例"
+  icon="rocket"
+  href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/hello_world"
+>
+  在 GitHub 上查看完整源代码
+</Card>
+
+## 前置条件
+
+安装 Pipecat 以及本示例用到的服务：
+
+```bash
+uv add "pipecat-ai[daily,google,cartesia,silero]"
+```
+
+你需要把 [Cartesia](https://cartesia.ai/)（STT + TTS）和 [Google](https://ai.google.dev/)（LLM）的 API 密钥设置为环境变量：
+
+```bash
+export CARTESIA_API_KEY=...
+export GOOGLE_API_KEY=...
+```
+
+## 对话流
+
+`flow.yaml` 就是整个图：两个节点、一个工具，以及它们之间的流转。
+
+```yaml flow.yaml
+initial_node: initial
+
+nodes:
+  initial:
+    role_message: >
+      You are an inquisitive child. Use very simple language. Ask simple
+      questions. You must ALWAYS use one of the available functions to progress
+      the conversation. Your responses will be converted to audio. Avoid
+      outputting special characters and emojis.
+    task_messages:
+      - role: developer
+        content: >-
+          Say 'Hello world' and ask what is the user's favorite color. Wait for
+          the user to answer; call record_favorite_color only with the color
+          they tell you.
+    functions:
+      - name: record_favorite_color
+        transition_to: end
+
+  end:
+    task_messages:
+      - role: developer
+        content: Thank the user for answering and end the conversation
+    post_actions:
+      - type: end_conversation
+```
+
+逐键解读：
+
+- `initial_node` 指定对话从哪个节点开始。
+- `nodes` 存放对话流的各节点，以名称为键。键本身就是节点的名称，所以 `initial` 和 `end` 正是 `transition_to` 所引用的名字。
+- `role_message` 设定机器人的角色。它作为 LLM 的系统指令发送，并在节点流转之间持续生效，直到另一个节点设置自己的角色。
+- `task_messages` 说明 LLM 在该节点应当做什么。
+- `functions` 列出该节点提供的工具。这里只有一个条目，名为 `record_favorite_color`，并声明它完成后对话流转到 `end` 节点。
+- `post_actions` 在 LLM 响应之后运行。`end_conversation` 会优雅地结束通话。
+
+注意这份配置*没有*包含什么：`record_favorite_color` 的描述和参数都不在配置里，它们来自 Python 代码。
+
+## 处理函数
+
+`handlers.py` 存放配置所引用的 Python 代码。
+
+```python handlers.py
+from pipecat.flows import TRANSITION_IN_YAML, FlowManager
+
+
+async def record_favorite_color(flow_manager: FlowManager, color: str):
+    """Record the color the user said is their favorite.
+
+    Here "record" means print to the console, but any logic could go here:
+    write to a database, make an API call, etc.
+
+    Args:
+        color: The user's favorite color.
+    """
+    print(f"Your favorite color is: {color}")
+    return color, TRANSITION_IN_YAML
+```
+
+`record_favorite_color` 是一个**直接函数**：它的第一个参数是 `flow_manager`，其余参数（这里是 `color`）成为工具的参数，Flows 会根据函数签名和 Google 风格的 docstring 推导出 LLM 看到的 schema。
+
+它返回一个 `(result, TRANSITION_IN_YAML)` 元组。结果会作为上下文提供给 LLM。`TRANSITION_IN_YAML` 表示处理函数不决定对话去向——由配置里的 `transition_to` 决定。把流转决定排除在 Python 之外，正是不改代码就能更改图结构的关键。
+
+## 机器人
+
+`bot.py` 是一个标准的 Pipecat 管道，再加上四行 Flows 接线：
+
+```python bot.py
+from pathlib import Path
+
+import handlers
+
+from pipecat.flows import Flow, FlowConfig, FlowManager
+
+FLOW_CONFIG_PATH = Path(__file__).with_name("flow.yaml")
+
+
+async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
+    stt = CartesiaSTTService(api_key=os.getenv("CARTESIA_API_KEY", ""))
+    tts = CartesiaTTSService(
+        api_key=os.getenv("CARTESIA_API_KEY", ""),
+        settings=CartesiaTTSService.Settings(
+            voice="32b3f3c5-7171-46aa-abe7-b598964aa793",
+        ),
+    )
+    llm = GoogleLLMService(api_key=os.getenv("GOOGLE_API_KEY", ""))
+
+    context = LLMContext()
+    context_aggregator = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(),
+            user_turn_strategies=FilterIncompleteUserTurnStrategies(),
+        ),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            context_aggregator.user(),
+            llm,
+            tts,
+            transport.output(),
+            context_aggregator.assistant(),
+        ]
+    )
+
+    worker = PipelineWorker(pipeline)
+
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+
+    # The flow is data: load it, then join it to the tool it names.
+    config = FlowConfig.from_file(FLOW_CONFIG_PATH)
+    flow = Flow(config, handlers=handlers)
+
+    flow_manager = FlowManager(
+        worker=worker,
+        llm=llm,
+        context_aggregator=context_aggregator,
+        transport=transport,
+        global_functions=flow.global_functions,
+    )
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        await flow_manager.initialize(flow.initial_node)
+
+    await runner.run()
+```
+
+这四行 Flows 代码分别是：
+
+- `FlowConfig.from_file` 读取并校验 YAML。
+- `Flow(config, handlers=handlers)` 把配置与它所引用的 Python 模块连接起来。这里的 `handlers` 是导入的模块；传入名称到可调用对象的映射，或模块列表，也可以。
+- `global_functions=flow.global_functions` 传入配置声明为全局可用的工具。这个对话流没有全局工具，列表为空，但现在就接好线，以后要加一个工具只需改配置。
+- `initialize(flow.initial_node)` 从配置指定的节点开始对话。
+
+<Tip>
+  配置在加载时即被校验，而构建 `Flow`
+  时会检查它对代码的每一处引用。把机器人启动一次，
+  就是对对话流的完整检查：节点名拼写错误或工具不存在都会立即失败，在任何来电之前就暴露。
+</Tip>
+
+## 用代码写出同一对话流
+
+同一个机器人的[程序化对话流](/zh-CN/pipecat/flows/introduction)写法在
+[`examples/flows/python/hello_world.py`](https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/hello_world.py)。
+把两者对照阅读，看看哪些内容在配置与 Python 之间移动。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="对话流配置"
+    icon="file-code"
+    href="/zh-CN/pipecat/flows/flow-configs"
+  >
+    完整的配置格式、加载与校验
+  </Card>
+  <Card title="函数" icon="code" href="/zh-CN/pipecat/flows/functions">
+    节点函数、边函数与分支表
+  </Card>
+  <Card title="示例" icon="rocket" href="/zh-CN/pipecat/flows/examples">
+    浏览更复杂的示例
+  </Card>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/pipecat-flows/overview"
+  >
+    完整的技术参考
+  </Card>
+</CardGroup>

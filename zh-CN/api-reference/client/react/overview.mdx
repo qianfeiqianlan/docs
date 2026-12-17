@@ -1,0 +1,112 @@
+---
+title: "React SDK 概述"
+sidebarTitle: "Overview"
+description: "Pipecat React SDK 用 React 组件与 hooks 封装 PipecatClient，用于构建语音与多模态 AI 应用。"
+---
+
+Pipecat React SDK 提供面向 React 的组件与 hooks，用于构建语音与多模态 AI
+应用。它把 JavaScript SDK 的核心功能封装为符合 React 习惯的接口，涵盖：
+
+- 用 React context 管理客户端状态
+- 内置会话状态与实时语音进度
+- 音频与视频渲染组件
+- 访问客户端功能的 hooks
+- 媒体设备管理
+- 通过 hooks 处理事件
+
+## 安装
+
+安装 SDK、核心客户端和一个传输实现（例如 WebRTC 用 Daily）：
+
+```bash
+npm install @pipecat-ai/client-js
+npm install @pipecat-ai/client-react
+npm install @pipecat-ai/daily-transport
+```
+
+## 示例
+
+下面是一个以 Daily 作为传输层的简单示例：
+
+```tsx
+import { PipecatClient } from "@pipecat-ai/client-js";
+import {
+  PipecatClientProvider,
+  PipecatClientAudio,
+  usePipecatClient,
+  usePipecatConversation,
+} from "@pipecat-ai/client-react";
+import type { BotOutputText } from "@pipecat-ai/client-react";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+// Create the client instance
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+});
+
+// Root component wraps the app with the provider
+function App() {
+  return (
+    <PipecatClientProvider client={client}>
+      <VoiceBot />
+      <PipecatClientAudio />
+    </PipecatClientProvider>
+  );
+}
+
+// Component using the client and conversation hooks
+function VoiceBot() {
+  const client = usePipecatClient();
+  const { messages } = usePipecatConversation();
+
+  const handleClick = async () => {
+    await client?.startBotAndConnect({
+      endpoint: `${process.env.PIPECAT_API_URL || "/api"}/connect`,
+    });
+  };
+
+  return (
+    <div>
+      <button onClick={handleClick}>Start Conversation</button>
+      <ul>
+        {messages.map((msg, i) => (
+          <li key={`${msg.createdAt}-${i}`}>
+            <strong>{msg.role}:</strong>{" "}
+            {msg.parts?.map((part, j) => {
+              if (typeof part.text === "string") {
+                return <span key={j}>{part.text}</span>;
+              }
+              const { spoken, unspoken } = part.text as BotOutputText;
+              return <span key={j}>{`${spoken}${unspoken}`}</span>;
+            })}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+```
+
+## 探索 SDK
+
+<CardGroup cols={2}>
+  <Card
+    title="组件"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/client/react/components"
+  >
+    开箱即用的音频、视频与可视化组件
+  </Card>
+  <Card
+    title="Hooks"
+    icon="code"
+    href="/zh-CN/api-reference/client/react/hooks"
+  >
+    访问客户端功能的 React hooks
+  </Card>
+</CardGroup>
+
+Pipecat React SDK 在 [JavaScript
+SDK](/zh-CN/api-reference/client/js/overview)
+之上提供符合 React 习惯的接口，同时保持与 RTVI 标准的兼容。

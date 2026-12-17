@@ -1,0 +1,259 @@
+---
+title: "Anthropic 大语言模型（LLM）"
+sidebarTitle: "Anthropic"
+description: "AnthropicLLMService 接入 Anthropic Claude 模型：流式响应、函数调用与提示词缓存，支持思考配置、运行时设置更新与自定义客户端。"
+---
+
+## 概述
+
+`AnthropicLLMService` 提供与 Anthropic Claude 模型的集成，支持流式响应、函数调用与提示词缓存，并针对 Anthropic 的消息格式与高级推理能力做了专门的上下文处理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Anthropic LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.anthropic.llm.html"
+  >
+    Pipecat 的 Anthropic Claude 集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-anthropic.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Anthropic 文档"
+    icon="book"
+    href="https://docs.anthropic.com/en/api/messages"
+  >
+    Anthropic 官方 API 文档与功能说明
+  </Card>
+  <Card
+    title="Anthropic 控制台"
+    icon="microphone"
+    href="https://console.anthropic.com/"
+  >
+    访问 Claude 模型与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Anthropic 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[anthropic]"
+```
+
+## 前置条件
+
+### Anthropic 账号设置
+
+使用 Anthropic LLM 服务之前，需要：
+
+1. **Anthropic 账号**：在 [Anthropic 控制台](https://console.anthropic.com/) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **模型选择**：从可用的 Claude 模型中选择（Claude Sonnet 4.5、Claude Opus 4.6 等）
+
+### 必需的环境变量
+
+- `ANTHROPIC_API_KEY`：用于认证的 Anthropic API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Anthropic API 密钥。即使使用自定义 `client`
+  （它不会用到该密钥）也必须提供，因此配合 `AsyncAnthropicBedrock` 或
+  `AsyncAnthropicVertex` 时请传入一个占位值。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AnthropicLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="AnthropicLLMService.Settings" default="None">
+  运行时可配置的模型设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AnthropicLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="client" type="AsyncAnthropic" default="None">
+  可选的自定义 Anthropic 客户端实例。适用于 `AsyncAnthropicBedrock` 或
+  `AsyncAnthropicVertex` 这类自定义客户端。使用 `AsyncAnthropicBedrock`
+  时，必须传入 `aws_region=` 或在环境中设置 `AWS_REGION`。
+</ParamField>
+
+<ParamField path="retry_timeout_secs" type="float" default="5.0">
+  请求超时时间（秒）。启用 `retry_on_timeout` 时用它判断何时重试。
+</ParamField>
+
+<ParamField path="retry_on_timeout" type="bool" default="False">
+  请求超时后是否再重试一次。重试尝试没有超时限制。
+</ParamField>
+
+### Settings
+
+通过 `AnthropicLLMService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置模型设置。可以在对话中途用 `LLMUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                            | 类型                                                 | 默认值                | 说明                                                                                                                                                                                                                                                                                                 |
+| ------------------------------- | ---------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                         | `str`                                                | `"claude-sonnet-4-6"` | Anthropic 模型标识。_（继承自基础设置。）_                                                                                                                                                                                                                                                           |
+| `system_instruction`            | `str`                                                | `None`                | 模型的系统指令/提示词。_（继承自基础设置。）_                                                                                                                                                                                                                                                        |
+| `max_tokens`                    | `int`                                                | `4096`                | 最大生成 token 数。                                                                                                                                                                                                                                                                                  |
+| `temperature`                   | `float`                                              | `NOT_GIVEN`           | 采样温度（0.0 到 1.0）。值越低越专注，越高越有创造性。                                                                                                                                                                                                                                               |
+| `top_k`                         | `int`                                                | `NOT_GIVEN`           | Top-k 采样参数。把候选 token 限制在概率最高的前 k 个。                                                                                                                                                                                                                                               |
+| `top_p`                         | `float`                                              | `NOT_GIVEN`           | Top-p（核）采样（0.0 到 1.0）。控制输出的多样性。                                                                                                                                                                                                                                                    |
+| `enable_prompt_caching`         | `bool`                                               | `False`               | 是否启用 Anthropic 的提示词缓存功能。可降低重复上下文的成本。                                                                                                                                                                                                                                        |
+| `system_prompt_cache_ttl`       | `Literal["5m", "1h"] \| None`                        | `None`                | 启用提示词缓存时，系统提示词缓存条目的生存时间：`"5m"`（Anthropic 默认）或 `"1h"`。1 小时条目可以把被多个对话共享的系统提示词跨对话间隔保持在缓存中，代价是每次缓存写入的价格为基础输入价格的 2 倍（而非 1.25 倍）。当工具与系统提示词合计低于模型的最小可缓存提示词长度时，Anthropic 什么都不缓存。 |
+| `thinking`                      | `AnthropicThinkingConfig`                            | `NOT_GIVEN`           | 思考配置。`thinking` 与 `effort` 都未设置时，Pipecat 会发送 Anthropic 为该模型文档记载的最低思考档位，并记录它发送了什么；Pipecat 未列出的模型按 Anthropic 默认值运行。参见下文 [AnthropicThinkingConfig](#anthropicthinkingconfig)。                                                                |
+| `effort`                        | `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"` | `None`                | 模型在响应（包括思考）上投入多少精力。以 `output_config.effort` 发送；`None` 使用模型默认值，除非 `thinking` 也未设置——此时 Pipecat 可能发送自己的设置（见 `thinking`）。调低它是 Anthropic 推荐的减少思考的方式，也是思考无法关闭的模型上唯一的办法。                                               |
+| `use_provider_thinking_default` | `bool`                                               | `False`               | 为 `True` 时，`thinking` 与 `effort` 都未设置的模型按 Anthropic 默认值运行，而不是 Pipecat 的最低档位。_（继承自基础设置。）_                                                                                                                                                                        |
+
+<Note>
+  `NOT_GIVEN` 值会从 API 请求中完全省略，让 Anthropic API 使用自己的默认值。
+</Note>
+
+### AnthropicThinkingConfig
+
+Anthropic 思考功能的配置，它让模型在响应前花更多时间推理。
+
+| 参数            | 类型                                                          | 默认值 | 说明                                                                                                                                                                                                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `type`          | `"adaptive"`, `"enabled"`, `"disabled"`, or `"between_tools"` |        | 思考模式。`"adaptive"` 让模型自行决定何时思考、思考多深；优先使用它。`"enabled"` 是旧式手动思考，大小由 `budget_tokens` 决定：Claude 4.7 及更高版本会拒绝它，Claude 4.5 及更早版本只接受它。`"disabled"` 在允许关闭思考的模型上关闭思考。`"between_tools"` 是 Claude Sonnet 5.5（它拒绝 `"disabled"`）在不做事前思考的情况下运行的方式；其他模型都不接受它。 |
+| `budget_tokens` | `int` (optional)                                              | `None` | 思考的最大 token 数。就当前模型而言，最小值为 1024。type 为 `"enabled"` 时必填，其他取值时不允许设置。                                                                                                                                                                                                                                                       |
+| `display`       | `"summarized"` or `"omitted"` (optional)                      | `None` | 思考文本如何返回：`"summarized"` 返回可读的思考文本（即 `LLMThoughtTextFrame` 携带的内容），`"omitted"` 返回文本为空的思考块。Claude 4.7 及更高版本默认 `"omitted"`，在这些模型上要设为 `"summarized"` 才能让帧继续携带文本。type 为 `"disabled"` 时不允许设置。                                                                                             |
+
+启用思考后，服务会在响应生成期间发出 `LLMThoughtStartFrame`、`LLMThoughtTextFrame` 与 `LLMThoughtEndFrame`。
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+from pipecat.services.anthropic.llm import AnthropicLLMService
+
+llm = AnthropicLLMService(
+    api_key=os.getenv("ANTHROPIC_API_KEY"),
+    settings=AnthropicLLMService.Settings(model="claude-sonnet-4-5-20250929"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.anthropic.llm import AnthropicLLMService
+
+llm = AnthropicLLMService(
+    api_key=os.getenv("ANTHROPIC_API_KEY"),
+    settings=AnthropicLLMService.Settings(
+        model="claude-sonnet-4-5-20250929",
+        enable_prompt_caching=True,
+        max_tokens=2048,
+        temperature=0.7,
+    ),
+)
+```
+
+### 使用思考
+
+```python
+from pipecat.services.anthropic.llm import AnthropicLLMService, AnthropicThinkingConfig
+
+# Adaptive thinking (preferred for Claude 4.7+)
+llm = AnthropicLLMService(
+    api_key=os.getenv("ANTHROPIC_API_KEY"),
+    settings=AnthropicLLMService.Settings(
+        model="claude-opus-4-7",
+        max_tokens=16384,
+        thinking=AnthropicThinkingConfig(
+            type="adaptive",
+            display="summarized",  # Get readable thinking text
+        ),
+    ),
+)
+
+# Legacy manual thinking (for Claude 4.5 and earlier)
+llm = AnthropicLLMService(
+    api_key=os.getenv("ANTHROPIC_API_KEY"),
+    settings=AnthropicLLMService.Settings(
+        model="claude-sonnet-4-5-20250929",
+        max_tokens=16384,
+        thinking=AnthropicThinkingConfig(
+            type="enabled",
+            budget_tokens=10000,
+        ),
+    ),
+)
+```
+
+### 在运行时更新设置
+
+可以用 `LLMUpdateSettingsFrame` 在对话中途更改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.anthropic.llm import AnthropicLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=AnthropicLLMSettings(
+            temperature=0.3,
+            max_tokens=1024,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **提示词缓存**：启用 `enable_prompt_caching`
+  后，缓存控制标记会自动加到系统提示词与最近的用户消息上，工具与系统指令因此只需缓存一次、跨对话复用。设置 `system_prompt_cache_ttl="1h"`
+  可让共享的系统提示词跨对话间隔保持在缓存中，缓存写入价格更高（默认是
+  `"5m"`）。系统提示词较大或历史较长时，缓存收益最大。
+- **思考**：启用思考能提升复杂任务的响应质量，但会增加延迟。使用
+  `type="adaptive"`（Claude 4.7+ 首选）让模型自行决定何时思考，或使用
+  `type="enabled"`（Claude 4.5 及更早的旧模式，需要 `budget_tokens`，最小
+  1024）。Claude 4.7+ 模型默认 `display="omitted"`，要在
+  `LLMThoughtTextFrame` 中接收可读的思考文本，请设置
+  `display="summarized"`。`thinking` 与 `effort`
+  都未设置时，Pipecat 会发送 Anthropic 为该模型文档记载的最低思考档位，以保持实时语音的低延迟：关闭思考（Sonnet 5.5 上为
+  `between_tools`），或在思考无法关闭的 Opus 5.5 与 Fable 模型上设
+  `effort="low"`。Pipecat 会以 INFO 级别记录该设置；对未列出的 Claude
+  模型则记录一条警告，这类模型按 Anthropic 默认值运行。
+- **提示词诱导的 `<thinking>` 标签**：如果你的系统提示词要求模型在行内标签里推理，而不是通过 `thinking`
+  参数启用思考，那这些推理只是普通文本，会被 TTS 读出来。优先使用 `thinking`
+  参数；刻意保留的行内标签参见[移除标签内容](/zh-CN/api-reference/server/utilities/text/pattern-pair-aggregator#removing-tagged-content)。
+- **自定义客户端**：可以通过 `client`
+  参数传入自定义 Anthropic 客户端实例（例如 `AsyncAnthropicBedrock` 或
+  `AsyncAnthropicVertex`），经由其他云服务商使用 Anthropic 模型。`AsyncAnthropicBedrock` 需要显式 `aws_region=` 参数或 `AWS_REGION` 环境变量。
+- **重试行为**：`retry_on_timeout=True` 时，第一次尝试使用 `retry_timeout_secs`
+  超时。如果超时，会进行第二次尝试，不设超时限制。
+- **系统指令优先级**：如果同时设置了 `system_instruction`（来自
+  `settings`）和上下文中的系统消息，`settings` 的值优先生效，并记录一条警告。
+
+## 事件处理器
+
+`AnthropicLLMService` 支持以下事件处理器，继承自
+[LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用                 |
+| `on_function_calls_started`   | 收到函数调用、即将开始执行时调用       |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用 |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

@@ -1,0 +1,169 @@
+---
+title: "Synap 记忆服务"
+sidebarTitle: "Synap"
+description: "synap-pipecat 集成为 Pipecat 语音智能体提供 Synap 支撑的持久跨会话记忆：SynapMemoryProcessor 注入相关记忆，SynapRecorder 回存对话轮次。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="maximem-ai"
+  maintainerUrl="https://github.com/maximem-ai"
+  repo="https://github.com/maximem-ai/maximem_synap_sdk"
+/>
+
+## 概述
+
+`synap-pipecat` 集成把 Maximem AI 的长期记忆层
+[Synap](https://www.maximem.ai/synap) 接入 Pipecat 语音管道。它提供两个
+`FrameProcessor` 类：`SynapMemoryProcessor` 在 LLM 回答之前把相关用户记忆
+注入共享的 `LLMContext`；`SynapRecorder` 把每个用户与助手轮次回存到 Synap，
+使记忆跨会话留存。另提供 `SynapShortTermProcessor` 用于注入短期对话上下文。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/maximem-ai/maximem_synap_sdk"
+  >
+    Synap SDK 及其 Pipecat 集成（位于
+    `packages/integrations/synap-pipecat`）的源代码、示例与 issue
+  </Card>
+  <Card title="文档" icon="book" href="https://www.maximem.ai/docs">
+    Maximem AI 的 Synap 文档
+  </Card>
+  <Card title="网站" icon="globe" href="https://www.maximem.ai/synap">
+    了解更多 Synap 相关信息并申请 API 密钥
+  </Card>
+  <Card title="控制台" icon="key" href="https://synap.maximem.ai">
+    管理你的 Synap 账号与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add maximem-synap-pipecat
+```
+
+需要 `pipecat-ai>=0.0.80` 与 `maximem-synap>=0.2.0`。
+
+## 前置条件
+
+### Synap 账号设置
+
+使用 Synap 集成之前，需要：
+
+1. **Synap 账号 / API 密钥**：在
+   [maximem.ai/synap](https://www.maximem.ai/synap) 获取
+2. 一个已配置的 `MaximemSynapSDK` 实例，用你的 API 密钥创建：
+   `MaximemSynapSDK(api_key="sk-...")`
+
+## 配置
+
+### `SynapMemoryProcessor`
+
+插入在用户上下文聚合器**之前**。在每个 `TranscriptionFrame` 上，从 Synap
+获取用户范围的上下文，并作为 system 消息追加到共享的 `LLMContext`。
+
+<ParamField path="sdk" type="MaximemSynapSDK" required>
+  已配置的 `MaximemSynapSDK` 实例。
+</ParamField>
+
+<ParamField path="user_id" type="str" required>
+  必填——Synap 记忆按用户划分。
+</ParamField>
+
+<ParamField path="customer_id" type="str" default='""'>
+  可选的客户/组织范围。空字符串表示不带客户。
+</ParamField>
+
+<ParamField path="context" type="LLMContext" default="None">
+  用户/助手聚合器共享的 `LLMContext`。为 `None` 时处理器不注入任何内容，
+  但仍照常传递帧。
+</ParamField>
+
+<ParamField path="mode" type="str" default='"accurate"'>
+  Synap 获取模式（`"accurate"` 或 `"fast"`）。
+</ParamField>
+
+<ParamField path="max_results" type="int" default="10">
+  每轮 `sdk.fetch` 结果的上限。
+</ParamField>
+
+<ParamField path="include_conversation_context" type="bool" default="False">
+  是否在语义记忆之外同时请求 Synap 的近期对话块。
+</ParamField>
+
+### `SynapRecorder`
+
+插入在助手上下文聚合器**之后**。缓冲最近的用户转写与流式助手回复，然后在
+`LLMFullResponseEndFrame` 上通过 `sdk.conversation.record_message` 记录这两
+个轮次。
+
+<ParamField path="sdk" type="MaximemSynapSDK" required>
+  已配置的 `MaximemSynapSDK` 实例。
+</ParamField>
+
+<ParamField path="user_id" type="str" required>
+  必填——Synap 对话按用户划分。
+</ParamField>
+
+<ParamField path="customer_id" type="str" default='""'>
+  可选的客户/组织范围。空字符串表示不带客户。
+</ParamField>
+
+<ParamField path="conversation_id" type="str" default="None">
+  本次通话的稳定 ID。缺省时在每个处理器生命周期内自动生成。
+</ParamField>
+
+<Note>
+  库中也导出了 `SynapShortTermProcessor` 用于注入短期对话上下文。完整配置见
+  [源代码仓库](https://github.com/maximem-ai/maximem_synap_sdk)。
+</Note>
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMUserAggregator,
+    LLMAssistantAggregator,
+)
+from maximem_synap import MaximemSynapSDK
+from synap_pipecat import SynapMemoryProcessor, SynapRecorder
+
+sdk = MaximemSynapSDK(api_key="sk-...")
+context = LLMContext(
+    messages=[{"role": "system", "content": "You are a helpful assistant."}]
+)
+
+user_agg = LLMUserAggregator(context=context)
+asst_agg = LLMAssistantAggregator(context=context)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    SynapMemoryProcessor(sdk, user_id="alice", customer_id="acme", context=context),
+    user_agg,
+    llm,
+    tts,
+    transport.output(),
+    asst_agg,
+    SynapRecorder(sdk, user_id="alice", customer_id="acme"),
+])
+```
+
+<Note>
+  读取会优雅降级——如果 Synap 获取失败，帧会在未注入上下文的情况下继续向
+  下游传递，Synap 的瞬时故障绝不会中断进行中的通话。写入失败表现为
+  `SynapIntegrationError`，以 `ErrorFrame` 的形式向上游推送。
+</Note>
+
+## 兼容性
+
+该集成需要 `pipecat-ai>=0.0.80`。最新测试版本与变更日志见
+[源代码仓库](https://github.com/maximem-ai/maximem_synap_sdk)。

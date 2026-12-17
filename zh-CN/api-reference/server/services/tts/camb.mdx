@@ -1,0 +1,145 @@
+---
+title: "Camb AI 语音合成（TTS）"
+sidebarTitle: "Camb AI"
+description: "CambTTSService 语音合成（TTS）：使用 Camb AI 的 MARS 模型族流式合成高质量语音，提供多种模型与音色选项。"
+---
+
+## 概述
+
+`CambTTSService` 使用 Camb AI 的 MARS 模型族进行高质量的文本转语音合成，支持流式输出。服务提供多种针对不同场景优化的模型选项：`mars-flash` 用于快速推理，`mars-pro` 用于高质量输出。
+
+<CardGroup cols={2}>
+  <Card
+    title="Camb AI TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.camb.tts.html"
+  >
+    Camb AI TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-camb.py"
+  >
+    带打断处理的完整示例
+  </Card>
+  <Card title="Camb AI 文档" icon="book" href="https://docs.camb.ai/">
+    Camb AI 官方 API 文档
+  </Card>
+  <Card title="Camb AI 平台" icon="microphone" href="https://studio.camb.ai/">
+    访问 Camb AI studio 平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Camb AI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[camb]"
+```
+
+## 前置条件
+
+### Camb AI 账号设置
+
+使用 Camb AI TTS 服务前，需要：
+
+1. **Camb AI 账号**：在 [Camb AI](https://studio.camb.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从平台选择音色 ID
+
+### 必需的环境变量
+
+- `CAMB_API_KEY`：用于身份验证的 Camb AI API 密钥
+
+## 配置
+
+### CambTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Camb.ai API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="int" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=CambTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=CambTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="60.0">
+  请求超时时间（秒）。60 秒是 Camb.ai 建议的最低值。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用模型各自的默认值（mars-flash 为
+  22050，mars-pro 为 48000）。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=CambTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="CambTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `CambTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                | 类型              | 默认值         | 说明                                                                                                                                             |
+| ------------------- | ----------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`             | `str`             | `"mars-flash"` | 模型标识符。*（继承。）*输出采样率在启动时从模型读取，因此在运行时于采样率不同的模型之间切换（如 `mars-pro` 与其他模型）会产生采样率错误的音频。 |
+| `voice`             | `int`             | `147320`       | 音色标识符。                                                                                                                                     |
+| `language`          | `Language \| str` | `"en-us"`      | 合成语言。_（继承。）_                                                                                                                           |
+| `user_instructions` | `str`             | `None`         | 引导语音合成风格的指令。仅在 `model` 为 `"mars-instruct"` 时发送。                                                                               |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.camb.tts import CambTTSService
+
+tts = CambTTSService(
+    api_key=os.getenv("CAMB_API_KEY"),
+    settings=CambTTSService.Settings(
+        model="mars-flash",
+        voice=12345,
+    ),
+)
+```
+
+### 自定义语言
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = CambTTSService(
+    api_key=os.getenv("CAMB_API_KEY"),
+    settings=CambTTSService.Settings(
+        model="mars-flash",
+        language=Language.FR,
+    ),
+)
+```
+
+## 注意事项
+
+<Tip>
+  为获得最佳质量，把 `PipelineParams` 中的 `audio_out_sample_rate`
+  设置为与模型采样率一致（`mars-flash` 为 22050，`mars-pro` 为 48000）。用法参见
+  [示例实现](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-camb.py)。
+</Tip>
+
+- **模型各自的采样率**：每个模型都有固定的输出采样率。设置不匹配的 `sample_rate` 会产生警告，并可能导致音频问题。
+- **文本长度限制**：每次请求的输入文本上限为 3000 字符。更长的文本会自动截断并发出警告。
+- **140+ 种语言**：Camb.ai 通过 BCP-47 代码支持大量语言。

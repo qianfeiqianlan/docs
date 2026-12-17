@@ -1,0 +1,130 @@
+---
+title: "Fireworks AI 大语言模型（LLM）"
+sidebarTitle: "Fireworks AI"
+description: "FireworksLLMService 经 OpenAI 兼容 API 访问 Fireworks AI 大语言模型（LLM），支持流式响应与函数调用。"
+---
+
+## 概述
+
+`FireworksLLMService` 通过 OpenAI 兼容接口提供 Fireworks AI 大语言模型（LLM）
+的访问。它继承自 `OpenAILLMService`，以优化过的推理基础设施支持流式响应、函数
+调用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Fireworks LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.fireworks.llm.html"
+  >
+    Fireworks AI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-fireworks.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Fireworks 文档"
+    icon="book"
+    href="https://docs.fireworks.ai/api-reference/post-chatcompletions"
+  >
+    Fireworks AI 官方 API 文档与功能说明
+  </Card>
+  <Card title="Fireworks 平台" icon="microphone" href="https://fireworks.ai/">
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Fireworks AI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[fireworks]"
+```
+
+## 前置条件
+
+### Fireworks AI 账号设置
+
+使用 Fireworks AI LLM 服务之前，需要：
+
+1. **Fireworks 账号**：在 [Fireworks AI](https://fireworks.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型选择**：从可用的开源与专有模型中选择
+
+### 必需的环境变量
+
+- `FIREWORKS_API_KEY`：用于身份验证的 Fireworks AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Fireworks AI API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=FireworksLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="FireworksLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://api.fireworks.ai/inference/v1"
+>
+  Fireworks API 端点的 base URL。
+</ParamField>
+
+### Settings
+
+通过 `FireworksLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+本服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+未指定模型时，服务默认
+`model="accounts/fireworks/models/nemotron-3-ultra-nvfp4"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.fireworks.llm import FireworksLLMService
+
+llm = FireworksLLMService(
+    api_key=os.getenv("FIREWORKS_API_KEY"),
+    settings=FireworksLLMService.Settings(
+        model="accounts/fireworks/models/nemotron-3-ultra-nvfp4"
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.fireworks.llm import FireworksLLMService
+
+llm = FireworksLLMService(
+    api_key=os.getenv("FIREWORKS_API_KEY"),
+    settings=FireworksLLMService.Settings(
+        model="accounts/fireworks/models/nemotron-3-ultra-nvfp4",
+        temperature=0.7,
+        top_p=0.9,
+        max_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- `seed` 与 `max_completion_tokens` 不会被本服务发送，因此无效。改用 `max_tokens`。
+- 模型标识符使用 `accounts/fireworks/models/` 前缀格式。

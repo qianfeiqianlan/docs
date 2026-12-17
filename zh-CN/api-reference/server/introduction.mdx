@@ -1,0 +1,51 @@
+---
+title: "Pipecat 服务端 API 概览"
+sidebarTitle: "Overview"
+description: "Pipecat Python 框架（服务端）的 API 参考：构建语音与多模态智能体所需的服务、工具类、管道组件与帧类型，以及服务器运行时。"
+---
+
+这是服务端 Pipecat Python 框架的 API 参考。它涵盖构建语音与多模态 AI
+智能体所用的服务、工具类、管道组件和帧类型。
+
+## 本参考包含什么
+
+- **服务（Services）**：STT、LLM、TTS、语音到语音、图像生成、视频、传输等集成。支持 100
+  多家服务商。
+- **工具类（Utilities）**：帧处理器、音频过滤器、观察器、轮次检测、上下文摘要、MCP
+  等辅助组件。
+- **管道（Pipeline）**：配置、asyncio 任务管理、空闲检测与并行管道。
+- **帧（Frames）**：流经管道的 data frame、control frame、system frame 和 LLM 帧。
+- **事件（Events）**：用于挂钩管道生命周期的帧处理器与服务事件。
+
+## 探索
+
+<CardGroup cols={2}>
+  <Card
+    title="Supported Services"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/server/services/supported-services"
+  >
+    浏览完整的 AI 服务集成列表及其安装命令
+  </Card>
+  <Card
+    title="Frames"
+    icon="layer-group"
+    href="/zh-CN/api-reference/server/frames/overview"
+  >
+    理解流经管道的 data、control、system 与 LLM 帧
+  </Card>
+  <Card
+    title="Events"
+    icon="bolt"
+    href="/zh-CN/api-reference/server/events/overview"
+  >
+    用帧处理器与服务事件挂钩管道生命周期
+  </Card>
+  <Card
+    title="Full Reference Docs"
+    icon="book"
+    href="https://reference-server.pipecat.ai/"
+  >
+    自动生成的 API 参考，含每一个类、方法与参数
+  </Card>
+</CardGroup>

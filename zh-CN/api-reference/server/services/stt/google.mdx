@@ -1,0 +1,429 @@
+---
+title: "Google 语音识别（STT）"
+sidebarTitle: "Google"
+description: "GeminiSTTService（Gemini Live API）与 GoogleSTTService（Cloud Speech-to-Text V2）流式语音识别（STT）：语言提示与 125+ 种语言。"
+---
+
+## 概述
+
+Google 提供两种 STT 服务实现：
+
+- `GeminiSTTService`：通过 Gemini Live API 使用 Gemini Live 转写模型（如
+  `gemini-transcribe-live-1`）进行流式转写，支持自动语言检测、语言提示与适应短语
+- `GoogleSTTService`：使用 Google Cloud 的 Speech-to-Text V2 API
+  进行实时语音识别，支持 125+ 种语言、多种模型、语音活动检测，以及自动标点和词级置信度等进阶特性
+
+两个服务的认证方式不同：`GeminiSTTService` 使用 Google AI（Gemini）API
+密钥，`GoogleSTTService` 使用 Google Cloud 服务账号凭据。
+
+<CardGroup cols={2}>
+  <Card
+    title="Gemini STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.gemini_live.stt.html"
+  >
+    Gemini STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="Google STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.stt.html"
+  >
+    Google Cloud STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="Gemini 语音示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-google-gemini.py"
+  >
+    使用 Gemini 服务的完整语音机器人示例
+  </Card>
+  <Card
+    title="Gemini 转写示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-google-gemini.py"
+  >
+    GeminiSTTService 的转写示例
+  </Card>
+  <Card
+    title="Google Cloud STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-google.py"
+  >
+    使用 Google Cloud 服务的完整示例
+  </Card>
+  <Card
+    title="Google AI 文档"
+    icon="book"
+    href="https://ai.google.dev/gemini-api/docs"
+  >
+    Google Gemini API 官方文档
+  </Card>
+  <Card
+    title="Google Cloud 文档"
+    icon="book"
+    href="https://cloud.google.com/speech-to-text/v2/docs"
+  >
+    Google Cloud Speech-to-Text 官方文档
+  </Card>
+  <Card
+    title="Google Cloud 控制台"
+    icon="microphone"
+    href="https://console.cloud.google.com/iam-admin/serviceaccounts"
+  >
+    创建服务账号并管理 API 访问
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用任一 Google STT 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+<Note>
+  `GeminiSTTService` 转写功能还需要 `google-genai >= 2.9.0`。如果安装的是旧版本，用
+  `uv add "google-genai>=2.9.0"` 升级。
+</Note>
+
+## 前置条件
+
+### Google AI 设置
+
+使用 `GeminiSTTService` 之前，需要：
+
+1. **Google AI 账号**：在 [Google AI Studio](https://aistudio.google.com/) 注册
+2. **API 密钥**：在 AI Studio 控制台生成 API 密钥
+3. **模型访问**：确保能访问 `gemini-transcribe-live-1` 模型
+
+必需的环境变量：
+
+- `GOOGLE_API_KEY`：你的 Google AI（Gemini）API 密钥
+
+### Google Cloud 设置
+
+使用 `GoogleSTTService` 之前，需要：
+
+1. **Google Cloud 账号**：在 [Google Cloud 控制台](https://console.cloud.google.com/)注册
+2. **项目设置**：创建项目并启用 Speech-to-Text API
+3. **服务账号**：创建具有 Speech-to-Text 权限的服务账号
+4. **身份验证**：通过服务账号密钥或 Application Default Credentials 配置凭据
+
+必需的环境变量：
+
+- `GOOGLE_APPLICATION_CREDENTIALS`：服务账号密钥文件路径（推荐）
+- 云端部署也可使用 Application Default Credentials
+
+## GeminiSTTService
+
+`GeminiSTTService` 通过 Gemini Live API 把原始 PCM 音频流式发送到 Gemini Live
+转写模型（如 `gemini-transcribe-live-1`），结果到达即交付中间与最终转写帧。
+
+模型自行检测话语边界；当管道的 VAD 信号语音结束时，服务会发送 audio-stream-end
+信号冲刷当前话语，让最终转写及时产出，而不是等模型自行判定话语结束。没有上游 VAD
+时，模型按自己的节奏 finalize。
+
+音频按管道的输入采样率发送；模型在 16 kHz 单声道 PCM 下表现最佳。
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Google AI（Gemini）API 密钥。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions | None" default="None">
+  传给 google-genai 客户端的可选 HTTP 选项。未设置时，API 版本默认 `v1beta`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。模型在 16 kHz 单声道 PCM
+  下表现最佳。
+</ParamField>
+
+<ParamField path="settings" type="GeminiSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。默认使用 `gemini-transcribe-live-1`
+  模型并自动检测语言。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="GEMINI_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  https://github.com/pipecat-ai/stt-benchmark
+</ParamField>
+
+### Settings
+
+通过 `GeminiSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+语言配置映射到 Live API 的 `AudioTranscriptionConfig`：设置 `language` 或
+`languages` 时，它们作为语言提示发送；否则模型自动检测语言。语言提示与自动检测互斥——两者都配置时，提示优先。
+
+| 参数                 | 类型              | 默认值                       | 说明                                                                                                                        |
+| -------------------- | ----------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `model`              | `str`             | `"gemini-transcribe-live-1"` | 要使用的 Gemini 转写模型。_（继承自基础 STT 设置。）_                                                                       |
+| `language`           | `Language \| str` | `None`                       | 单一语言提示。设置了 `languages` 时被忽略。_（继承自基础 STT 设置。）_                                                      |
+| `languages`          | `list[Language]`  | `[]`                         | 用作语言提示的 `Language` 枚举列表（如 `[Language.ES_ES]`）。                                                               |
+| `language_auto`      | `bool \| None`    | `None`                       | 启用自动语言检测。`None` 时在没有提示的情况下自动检测。设为 `False` 禁用。                                                  |
+| `adaptation_phrases` | `list[str]`       | `None`                       | 让识别向其偏置的短语，提升领域术语的识别准确率（如 `["Pipecat", "oatmilk"]`）。                                             |
+| `custom_vocabulary`  | `list[str]`       | `None`                       | 让识别向其偏置的短语，提升领域术语的识别准确率（如 `["oatmilk"]`）。最多 1000 条，约 100 条以内效果最佳。                   |
+| `mode`               | `str`             | `None`                       | 转写模式：`"VERBATIM"`（模型默认）或 `"SMART"`——后者去除不流利处，并做轻度语法清理与格式化。需要 `google-genai >= 2.20.0`。 |
+
+### Usage
+
+```python
+import os
+from pipecat.services.google.gemini_live.stt import GeminiSTTService
+
+stt = GeminiSTTService(
+    api_key=os.getenv("GOOGLE_API_KEY")
+)
+```
+
+#### 使用语言提示
+
+```python
+from pipecat.services.google.gemini_live.stt import GeminiSTTService
+from pipecat.transcriptions.language import Language
+
+stt = GeminiSTTService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiSTTService.Settings(
+        languages=[Language.EN_US, Language.ES_ES]
+    )
+)
+```
+
+#### 使用适应短语
+
+使用适应短语提升领域术语的识别准确率：
+
+```python
+stt = GeminiSTTService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiSTTService.Settings(
+        adaptation_phrases=["Pipecat", "oatmilk", "WebRTC"]
+    )
+)
+```
+
+### 注意事项
+
+- **需要 google-genai >= 2.9.0**：安装了旧版本会抛出 `ImportError`。用 `uv add "google-genai>=2.9.0"` 升级。
+- **VAD 集成**：当管道的 VAD 信号语音结束（通过 `VADUserStoppedSpeakingFrame`）时，服务会冲刷当前话语，及时拿到最终转写。没有 VAD
+  时，模型按自己的节奏 finalize。
+- **语言配置**：语言提示（`languages`）与自动检测（`language_auto`）互斥。两者都配置时，语言提示优先。
+- **音频要求**：模型在 16 kHz 单声道 PCM 音频下表现最佳。音频按管道的输入采样率发送。
+- **连接管理**：修改设置（model、languages、适应短语）需要重连。遇到瞬时错误时，服务会自动处理重连。
+- **身份验证**：使用 Google AI（Gemini）API 密钥，而非 Google Cloud
+  服务账号。这与 `GoogleSTTService` 的认证方式不同。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                              |
+| --------------------- | --------------------------------- |
+| `on_connected`        | 成功连接到 Gemini Live API 时调用 |
+| `on_disconnected`     | 从 Gemini Live API 断开时调用     |
+| `on_connection_error` | 发生致命连接错误时调用            |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Gemini Live API")
+
+@stt.event_handler("on_disconnected")
+async def on_disconnected(service):
+    print("Disconnected from Gemini Live API")
+```
+
+## GoogleSTTService
+
+<ParamField path="credentials" type="str | None" default="None">
+  包含 Google Cloud 服务账号凭据的 JSON 字符串。
+</ParamField>
+
+<ParamField path="credentials_path" type="str | None" default="None">
+  服务账号凭据 JSON 文件的路径。
+</ParamField>
+
+<ParamField path="location" type="str" default="global">
+  Google Cloud 位置（如 `"global"`、`"us-central1"`）。非 global
+  位置使用区域端点。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default='"LINEAR16"'>
+  输入音频的编码，名称取自 Google 的 `ExplicitDecodingConfig.AudioEncoding`（如
+  `"MULAW"`、`"ALAW"`）。音频帧必须已是该编码，因此电话音频可以不经 PCM
+  转换直接发给 Google。名称无法识别时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="GoogleSTTService.InputParams | None"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GoogleSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="GOOGLE_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+<Note>
+  必须提供 `credentials`（JSON
+  字符串）、`credentials_path`（文件路径）之一，或已配置 Application Default
+  Credentials。找不到凭据或凭据不含项目 ID 时抛出 `ValueError`。
+</Note>
+
+### Settings
+
+通过 `GoogleSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                                   | 类型                       | 默认值             | 说明                                                                                                                                                                                                           |
+| -------------------------------------- | -------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                                | `str`                      | `"latest_long"`    | 要使用的语音识别模型。_（继承自基础 STT 设置。）_                                                                                                                                                              |
+| `language`                             | `Language \| str`          | `None`             | 构造时被忽略：请使用 `languages`。运行时更新会用这一个语言替换 `languages`。_（继承自基础 STT 设置。）_                                                                                                        |
+| `languages`                            | `list[Language]`           | `[Language.EN_US]` | 识别语言。第一个语言为主语言。                                                                                                                                                                                 |
+| `language_codes`                       | `list[str] \| None`        | `None`             | *自 0.0.104 起弃用，2.0.0 移除。*改用 `languages`。                                                                                                                                                            |
+| `use_separate_recognition_per_channel` | `bool`                     | `False`            | 对每个音频通道分别识别。本服务不发送该字段，因此不生效。                                                                                                                                                       |
+| `enable_automatic_punctuation`         | `bool`                     | `True`             | 为转写添加标点。                                                                                                                                                                                               |
+| `enable_spoken_punctuation`            | `bool`                     | `False`            | 在转写中包含口述标点。                                                                                                                                                                                         |
+| `enable_spoken_emojis`                 | `bool`                     | `False`            | 在转写中包含口述表情符号。                                                                                                                                                                                     |
+| `profanity_filter`                     | `bool`                     | `False`            | 过滤转写中的脏话。                                                                                                                                                                                             |
+| `enable_word_time_offsets`             | `bool`                     | `False`            | 包含每个词的时间信息。                                                                                                                                                                                         |
+| `enable_word_confidence`               | `bool`                     | `False`            | 包含每个词的置信度分数。                                                                                                                                                                                       |
+| `enable_interim_results`               | `bool`                     | `True`             | 流式返回部分识别结果。                                                                                                                                                                                         |
+| `enable_voice_activity_events`         | `bool`                     | `False`            | 向 Google 请求语音活动事件。服务不呈现这些事件，因此没有可见效果。                                                                                                                                             |
+| `adaptation`                           | `dict \| SpeechAdaptation` | `None`             | 让识别偏向领域术语的短语集。每个 `phrase_sets` 条目要么是资源名，要么是内联短语集。细节参见 [Speech Adaptation](#speech-adaptation)。支持情况因模型/语言而异；`telephony` 模型不支持，会丢弃该配置并给出警告。 |
+| `denoiser_config`                      | `dict \| DenoiserConfig`   | `None`             | 背景噪声去除配置。以 dict 传入（如 `{"denoise_audio": True}`）或传 `DenoiserConfig` 消息。仅 Chirp 3 模型支持降噪；参见 [Google 的文档](https://cloud.google.com/speech-to-text/docs/models/chirp-3)。         |
+
+### Usage
+
+```python
+from pipecat.services.google.stt import GoogleSTTService
+
+stt = GoogleSTTService(
+    credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+)
+```
+
+#### 使用 JSON 字符串凭据
+
+```python
+import json
+from pipecat.services.google.stt import GoogleSTTService
+
+stt = GoogleSTTService(
+    credentials=json.dumps(credentials_dict),
+    location="us-central1",
+)
+```
+
+#### 使用自定义参数
+
+```python
+from pipecat.services.google.stt import GoogleSTTService
+from pipecat.transcriptions.language import Language
+
+stt = GoogleSTTService(
+    credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+    settings=GoogleSTTService.Settings(
+        languages=[Language.EN_US, Language.ES],
+        model="latest_long",
+        enable_automatic_punctuation=True,
+        enable_word_time_offsets=True,
+        enable_word_confidence=True,
+    ),
+)
+```
+
+#### Speech Adaptation
+
+使用内联短语集或引用预先创建的短语集，让识别偏向领域术语：
+
+```python
+from pipecat.services.google.stt import GoogleSTTService
+
+stt = GoogleSTTService(
+    credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+    settings=GoogleSTTService.Settings(
+        adaptation={
+            "phrase_sets": [
+                # Reference a pre-created phrase set
+                "projects/my-project/locations/global/phraseSets/catalog",
+                # Inline phrase set with boost values
+                {
+                    "phrases": [
+                        {"value": "pipecat", "boost": 15.0},
+                        {"value": "voice pipeline"},
+                    ]
+                },
+            ]
+        }
+    ),
+)
+```
+
+#### 在运行时更新设置
+
+Google Cloud STT 支持通过 `STTUpdateSettingsFrame` 动态更新设置：
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+from pipecat.transcriptions.language import Language
+
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=GoogleSTTService.Settings(
+            languages=[Language.FR],
+            model="latest_short",
+            enable_automatic_punctuation=False,
+        )
+    )
+)
+```
+
+### 注意事项
+
+- **流式时长限制**：Google Cloud STT 每条连接有 5 分钟的流式限制。服务每 4 分钟开启一条新流，因此会话可以超出该限制持续运行。
+- **多语言支持**：向 `languages` 传入 `Language` 值列表即可多语言识别。第一个语言为主语言。
+- **区域端点**：有数据驻留要求时，用 `location` 参数把请求路由到区域端点（如 `"us-central1"`、`"europe-west1"`）。默认的
+  `"global"` 端点适用于大多数场景。
+- **说话中途修改设置**：修改设置会重连识别流。如果用户正在说话，重连会等到其停止，因此进行中的话语仍会被转写。新流建立期间到达的音频会被缓冲并回放。
+- **无音频时中止流**：约 10 秒没有音频发送时（例如音频帧被阻塞），Google 会自动关闭流。服务通过自动重连恢复。
+- **凭据优先级**：服务按以下顺序查找凭据：`credentials`（JSON 字符串）、`credentials_path`（文件），然后是
+  Application Default Credentials。
+- **语音适应**：支持情况因模型和语言而异——参见 [Google 的语言支持文档](https://cloud.google.com/speech-to-text/v2/docs/speech-to-text-supported-languages)。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件              | 说明                                 |
+| ----------------- | ------------------------------------ |
+| `on_connected`    | 已连接到 Google Cloud Speech-to-Text |
+| `on_disconnected` | 已断开 Google Cloud Speech-to-Text   |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Google STT")
+```

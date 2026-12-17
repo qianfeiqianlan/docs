@@ -1,0 +1,319 @@
+---
+title: "总线消息"
+sidebarTitle: "Messages"
+description: "Pipecat 多智能体通信的总线消息类型：数据/系统两级优先级的发布/订阅原语，覆盖帧传输、生命周期、任务与 UI 消息。"
+---
+
+## 概述
+
+总线消息是多智能体框架的通信原语。它们分为两个优先级：
+
+- **数据消息**（`BusDataMessage`）：普通优先级，用于日常通信。
+- **系统消息**（`BusSystemMessage`）：高优先级，会在订阅者队列中插到普通消息之前（如取消、错误）。
+
+有些消息还实现了 `BusLocalMessage`，即只留在本地总线上，从不转发到远端总线。
+
+```python
+from pipecat.bus import (
+    BusActivateWorkerMessage,
+    BusDeactivateWorkerMessage,
+    BusEndMessage,
+    BusCancelMessage,
+    # ... etc
+)
+```
+
+## 基础类型
+
+| 类型               | 父类         | 说明                                   |
+| ------------------ | ------------ | -------------------------------------- |
+| `BusMessage`       | -            | 携带 `source` 与 `target` 元数据的基类 |
+| `BusLocalMessage`  | -            | Mixin：消息只留在本地总线上            |
+| `BusDataMessage`   | `BusMessage` | 普通优先级总线消息（FIFO）             |
+| `BusSystemMessage` | `BusMessage` | 高优先级总线消息                       |
+
+### 公共字段
+
+所有消息都从 `BusMessage` 继承以下字段：
+
+| 字段     | 类型          | 默认值 | 说明                            |
+| -------- | ------------- | ------ | ------------------------------- |
+| `source` | `str`         |        | 发送该消息的智能体或组件名称    |
+| `target` | `str \| None` | `None` | 目标接收者名称；广播时为 `None` |
+
+## 帧传输
+
+| 类型              | 优先级 | 说明                                |
+| ----------------- | ------ | ----------------------------------- |
+| `BusFrameMessage` | Data   | 封装 Pipecat `Frame` 以便经总线传输 |
+
+### BusFrameMessage
+
+| 字段        | 类型             | 默认值 | 说明                               |
+| ----------- | ---------------- | ------ | ---------------------------------- |
+| `source`    | `str`            |        | 发送方智能体名称                   |
+| `target`    | `str \| None`    | `None` | 接收方智能体名称                   |
+| `frame`     | `Frame`          |        | 要传输的 Pipecat 帧                |
+| `direction` | `FrameDirection` |        | 帧在接收方管道中的行进方向         |
+| `bridge`    | `str \| None`    | `None` | 多桥接器部署中用于路由的桥接器名称 |
+
+## 管道命令
+
+| 类型                 | 优先级 | 说明                                    |
+| -------------------- | ------ | --------------------------------------- |
+| `BusTTSSpeakMessage` | Data   | 请求 `PipelineWorker` 经其 TTS 朗读文本 |
+
+### BusTTSSpeakMessage
+
+| 字段                | 类型          | 默认值 | 说明                       |
+| ------------------- | ------------- | ------ | -------------------------- |
+| `source`            | `str`         |        | 发送方智能体名称           |
+| `target`            | `str \| None` | `None` | 接收方智能体名称           |
+| `text`              | `str`         |        | 要朗读的文本               |
+| `append_to_context` | `bool`        | `True` | 朗读的文本是否追加到上下文 |
+
+## 智能体生命周期
+
+| 类型                         | 优先级 | 本地 | 说明                       |
+| ---------------------------- | ------ | ---- | -------------------------- |
+| `BusActivateWorkerMessage`   | Data   | No   | 让目标智能体进入激活状态   |
+| `BusDeactivateWorkerMessage` | Data   | No   | 让目标智能体进入非激活状态 |
+| `BusEndMessage`              | Data   | No   | 请求优雅地结束会话         |
+| `BusEndWorkerMessage`        | Data   | No   | 让目标智能体结束其管道     |
+| `BusCancelMessage`           | System | No   | 请求硬取消会话             |
+| `BusCancelWorkerMessage`     | System | No   | 让目标智能体取消其管道     |
+
+### BusActivateWorkerMessage
+
+| 字段     | 类型           | 默认值 | 说明                             |
+| -------- | -------------- | ------ | -------------------------------- |
+| `source` | `str`          |        | 发送方智能体名称                 |
+| `target` | `str \| None`  | `None` | 要激活的智能体                   |
+| `args`   | `dict \| None` | `None` | 转发给 `on_activated` 的激活参数 |
+
+### BusEndMessage / BusEndWorkerMessage
+
+| 字段     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `source` | `str`         |        | 发送方智能体名称   |
+| `target` | `str \| None` | `None` | 接收方智能体名称   |
+| `reason` | `str \| None` | `None` | 结束的人类可读原因 |
+
+### BusCancelMessage / BusCancelWorkerMessage
+
+| 字段     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `source` | `str`         |        | 发送方智能体名称   |
+| `target` | `str \| None` | `None` | 接收方智能体名称   |
+| `reason` | `str \| None` | `None` | 取消的人类可读原因 |
+
+## 注册与错误
+
+| 类型                         | 优先级 | 本地 | 说明                            |
+| ---------------------------- | ------ | ---- | ------------------------------- |
+| `BusAddWorkerMessage`        | System | Yes  | 请求把一个智能体加入本地 Runner |
+| `BusWorkerRegistryMessage`   | System | No   | 某 Runner 所管理智能体的快照    |
+| `BusWorkerReadyMessage`      | Data   | No   | 宣告某智能体已就绪              |
+| `BusWorkerErrorMessage`      | System | No   | 报告根智能体的错误              |
+| `BusWorkerLocalErrorMessage` | System | Yes  | 向父智能体报告子智能体的错误    |
+
+### BusAddWorkerMessage
+
+| 字段     | 类型          | 默认值 | 说明                         |
+| -------- | ------------- | ------ | ---------------------------- |
+| `source` | `str`         |        | 发送方智能体名称             |
+| `target` | `str \| None` | `None` | 接收方名称                   |
+| `worker` | `BaseWorker`  |        | 要添加的智能体实例（内存中） |
+
+### BusWorkerRegistryMessage
+
+| 字段      | 类型                        | 默认值 | 说明                         |
+| --------- | --------------------------- | ------ | ---------------------------- |
+| `source`  | `str`                       |        | 发送方 Runner 名称           |
+| `runner`  | `str`                       |        | 拥有这些智能体的 Runner 名称 |
+| `workers` | `list[WorkerRegistryEntry]` |        | 智能体条目及其状态组成的列表 |
+
+### BusWorkerReadyMessage
+
+| 字段         | 类型            | 默认值  | 说明                            |
+| ------------ | --------------- | ------- | ------------------------------- |
+| `source`     | `str`           |         | 智能体名称                      |
+| `runner`     | `str`           |         | 管理该智能体的 Runner 名称      |
+| `parent`     | `str \| None`   | `None`  | 父智能体名称；根智能体为 `None` |
+| `active`     | `bool`          | `False` | 该智能体是否以激活状态启动      |
+| `bridged`    | `bool`          | `False` | 该智能体是否已桥接              |
+| `started_at` | `float \| None` | `None`  | 智能体就绪时的 Unix 时间戳      |
+
+### BusWorkerErrorMessage / BusWorkerLocalErrorMessage
+
+| 字段     | 类型  | 说明       |
+| -------- | ----- | ---------- |
+| `source` | `str` | 智能体名称 |
+| `error`  | `str` | 错误描述   |
+
+## 任务消息
+
+| 类型                          | 优先级 | 说明                             |
+| ----------------------------- | ------ | -------------------------------- |
+| `BusJobRequestMessage`        | Data   | 请求一个 Worker 智能体开始工作   |
+| `BusJobResponseMessage`       | Data   | 来自 Worker 智能体的响应         |
+| `BusJobResponseUrgentMessage` | System | 来自 Worker 智能体的高优先级响应 |
+| `BusJobUpdateMessage`         | Data   | 来自 Worker 智能体的进度更新     |
+| `BusJobUpdateUrgentMessage`   | System | 高优先级进度更新                 |
+| `BusJobUpdateRequestMessage`  | Data   | 向 Worker 智能体请求进度更新     |
+| `BusJobCancelMessage`         | System | 取消正在运行的任务               |
+
+### BusJobRequestMessage
+
+| 字段       | 类型           | 默认值 | 说明                                       |
+| ---------- | -------------- | ------ | ------------------------------------------ |
+| `source`   | `str`          |        | 请求方智能体名称                           |
+| `target`   | `str \| None`  | `None` | Worker 智能体名称                          |
+| `job_id`   | `str`          |        | 唯一的任务标识                             |
+| `job_name` | `str \| None`  | `None` | 任务名称，用于路由到具名的 `@job` 处理函数 |
+| `payload`  | `dict \| None` | `None` | 描述该工作的结构化数据                     |
+
+### BusJobResponseMessage / BusJobResponseUrgentMessage
+
+| 字段       | 类型                                                               | 默认值 | 说明              |
+| ---------- | ------------------------------------------------------------------ | ------ | ----------------- |
+| `source`   | `str`                                                              |        | Worker 智能体名称 |
+| `target`   | `str \| None`                                                      | `None` | 请求方智能体名称  |
+| `job_id`   | `str`                                                              |        | 任务标识          |
+| `status`   | [`JobStatus`](/zh-CN/api-reference/server/workers/types#jobstatus) |        | 完成状态          |
+| `response` | `dict \| None`                                                     | `None` | 结果数据          |
+
+### BusJobUpdateMessage / BusJobUpdateUrgentMessage
+
+| 字段     | 类型           | 默认值 | 说明              |
+| -------- | -------------- | ------ | ----------------- |
+| `source` | `str`          |        | Worker 智能体名称 |
+| `target` | `str \| None`  | `None` | 请求方智能体名称  |
+| `job_id` | `str`          |        | 任务标识          |
+| `update` | `dict \| None` | `None` | 进度数据          |
+
+### BusJobUpdateRequestMessage
+
+| 字段     | 类型          | 默认值 | 说明              |
+| -------- | ------------- | ------ | ----------------- |
+| `source` | `str`         |        | 请求方智能体名称  |
+| `target` | `str \| None` | `None` | Worker 智能体名称 |
+| `job_id` | `str`         |        | 任务标识          |
+
+### BusJobCancelMessage
+
+| 字段     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `source` | `str`         |        | 请求方智能体名称   |
+| `target` | `str \| None` | `None` | Worker 智能体名称  |
+| `job_id` | `str`         |        | 任务标识           |
+| `reason` | `str \| None` | `None` | 取消的人类可读原因 |
+
+## 任务流式传输
+
+| 类型                       | 优先级 | 说明                   |
+| -------------------------- | ------ | ---------------------- |
+| `BusJobStreamStartMessage` | Data   | 标记流式任务响应的开始 |
+| `BusJobStreamDataMessage`  | Data   | 一块流式任务数据       |
+| `BusJobStreamEndMessage`   | Data   | 标记流式任务响应的结束 |
+
+### BusJobStreamStartMessage / BusJobStreamDataMessage / BusJobStreamEndMessage
+
+| 字段     | 类型           | 默认值 | 说明                                                     |
+| -------- | -------------- | ------ | -------------------------------------------------------- |
+| `source` | `str`          |        | Worker 智能体名称                                        |
+| `target` | `str \| None`  | `None` | 请求方智能体名称                                         |
+| `job_id` | `str`          |        | 任务标识                                                 |
+| `data`   | `dict \| None` | `None` | 流元数据（start）、数据块载荷（data）或最终元数据（end） |
+
+## UI 消息
+
+这些载体是 [UI Worker 协议](/zh-CN/api-reference/server/workers/ui-worker)在总线上的形态，在 `UIWorker`
+与拥有传输的 `PipelineWorker` 之间交换。它们**不是**客户端看到的线上格式——那是由
+[RTVI User Interface](/api-reference/standards/rtvi/latest#user-interface)
+协议定义的。启用 RTVI 时，`PipelineWorker`
+在两者之间转换：其 `on_ui_message`
+处理函数把客户端入站消息重新发布到总线上，其 `on_bus_message`
+处理函数把出站载体转换成 RTVI 帧。
+
+它们放在总线层（而不是与 `UIWorker`
+同处），因为 `PipelineWorker`（在 `pipecat.pipeline`）和 `UIWorker`（在
+`pipecat.workers`）都要引用它们，而 `pipeline` 不得从 `workers`
+导入。它们全部继承自 `BusUIDataMessage`。
+
+| 类型                            | 方向            | 说明                                                        |
+| ------------------------------- | --------------- | ----------------------------------------------------------- |
+| `BusUIEventMessage`             | client → worker | 来自客户端的 UI 事件；分发给 `@ui_event(name)` 处理函数     |
+| `BusUICommandMessage`           | worker → client | 一条 UI 命令；转换为 `RTVIUICommandFrame`                   |
+| `BusUIJobGroupStartedMessage`   | worker → client | 一个面向用户的任务组已分发（`kind = "group_started"`）      |
+| `BusUIJobUpdateMessage`         | worker → client | 面向用户的任务组中各 Worker 的进度（`kind = "job_update"`） |
+| `BusUIJobCompletedMessage`      | worker → client | 任务组中某个 Worker 已完成（`kind = "job_completed"`）      |
+| `BusUIJobGroupCompletedMessage` | worker → client | 任务组已全部完成（`kind = "group_completed"`）              |
+
+### BusUIEventMessage
+
+| 字段         | 类型          | 默认值 | 说明                        |
+| ------------ | ------------- | ------ | --------------------------- |
+| `source`     | `str`         |        | 发布者名称                  |
+| `target`     | `str \| None` | `None` | 目标 Worker 名称，或全体    |
+| `event_name` | `str`         | `""`   | 应用定义的事件名            |
+| `payload`    | `Any`         | `None` | 应用定义的载荷（无 schema） |
+
+客户端的屏幕快照和它取消任务组的请求也以 `BusUIEventMessage`
+形式到达，使用保留的事件名。`UIWorker`
+会自行处理这两者，从不分发给 `@ui_event`
+处理函数。这些名称是公开的，供需要识别这类事件的代码使用：
+
+```python
+from pipecat.bus.ui import UI_SNAPSHOT_EVENT_NAME, UI_CANCEL_JOB_GROUP_EVENT_NAME
+```
+
+| 常量                             | 值                     | 说明                             |
+| -------------------------------- | ---------------------- | -------------------------------- |
+| `UI_SNAPSHOT_EVENT_NAME`         | `"__ui_snapshot"`      | 客户端屏幕快照的保留事件名       |
+| `UI_CANCEL_JOB_GROUP_EVENT_NAME` | `"__cancel_job_group"` | 客户端请求取消任务组的保留事件名 |
+
+### BusUICommandMessage
+
+| 字段           | 类型          | 默认值 | 说明                  |
+| -------------- | ------------- | ------ | --------------------- |
+| `source`       | `str`         |        | 发布的 Worker 名称    |
+| `target`       | `str \| None` | `None` | 目标，或全体          |
+| `command_name` | `str`         | `""`   | 应用定义的命令名      |
+| `payload`      | `Any`         | `None` | 命令载荷（普通 dict） |
+
+### BusUIJobGroupStartedMessage
+
+| 字段          | 类型                | 默认值 | 说明                            |
+| ------------- | ------------------- | ------ | ------------------------------- |
+| `job_id`      | `str`               | `""`   | 共享的任务组标识                |
+| `workers`     | `list[str] \| None` | `None` | 工作被派往的 Worker 名称        |
+| `label`       | `str \| None`       | `None` | 任务组的可选人类可读标签        |
+| `cancellable` | `bool`              | `True` | 客户端是否可以请求取消          |
+| `at`          | `int`               | `0`    | 任务组开始时的 Epoch 毫秒时间戳 |
+
+### BusUIJobUpdateMessage
+
+| 字段          | 类型  | 默认值 | 说明                           |
+| ------------- | ----- | ------ | ------------------------------ |
+| `job_id`      | `str` | `""`   | 共享的任务组标识               |
+| `worker_name` | `str` | `""`   | 产生该更新的 Worker            |
+| `data`        | `Any` | `None` | 该 Worker 的更新载荷，原样透传 |
+| `at`          | `int` | `0`    | 更新发送时的 Epoch 毫秒时间戳  |
+
+### BusUIJobCompletedMessage
+
+| 字段          | 类型  | 默认值 | 说明                       |
+| ------------- | ----- | ------ | -------------------------- |
+| `job_id`      | `str` | `""`   | 共享的任务组标识           |
+| `worker_name` | `str` | `""`   | 产生该响应的 Worker        |
+| `status`      | `str` | `""`   | 完成状态（`JobStatus` 值） |
+| `response`    | `Any` | `None` | 该 Worker 的响应载荷       |
+| `at`          | `int` | `0`    | 接收时的 Epoch 毫秒时间戳  |
+
+### BusUIJobGroupCompletedMessage
+
+| 字段     | 类型  | 默认值 | 说明                            |
+| -------- | ----- | ------ | ------------------------------- |
+| `job_id` | `str` | `""`   | 共享的任务组标识                |
+| `at`     | `int` | `0`    | 任务组结束时的 Epoch 毫秒时间戳 |

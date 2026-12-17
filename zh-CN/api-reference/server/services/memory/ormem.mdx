@@ -1,0 +1,160 @@
+---
+title: "Ormem 记忆服务"
+sidebarTitle: "Ormem"
+description: "OrmemMemoryService 为 Pipecat 语音智能体提供带日期的跨通话记忆：来电者最新的更正优先于此前的说法。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Ormem"
+  maintainerUrl="https://ormem.app"
+  repo="https://github.com/ormem/pipecat-ormem"
+/>
+
+## 概述
+
+`pipecat-ormem` 借助 [Ormem](https://ormem.app) 为 Pipecat 语音智能体提供对
+每位来电者的长期记忆。
+
+记忆带日期，因此更正会生效。`OrmemMemoryService` 按从旧到新的顺序列出带
+日期的来电者记忆，并告诉 LLM 以较新者为准。如果来电者先说 “I parked at
+B14”、后说 “I moved the car to C7”，下一次通话就会回答 C7。
+
+Ormem 公布其基准测试结果：在 LongMemEval-S（全部 500 个问题、完整聊天
+历史）上，OpenAI 模型得分为 91.8%（由 gpt-6-luna 作答），纯开源模型为
+94.0%（由 Kimi K3 作答），每个参与评分的答案均已公布。结果详见
+[结果页](https://ormem.app/api)。基准测试为每个问题提供约 6,000 Token 的
+记忆；插件的检索规模可通过 `evidence_budget` 配置。
+
+该服务位于用户上下文聚合器与 LLM 之间。在每个用户轮次，它查询来电者的
+记忆（`POST /v1/context`），并把它们作为一条消息插入最近一个问题之前，替换
+上一轮的记忆消息。与其他记忆服务一样，它有回忆时限（默认 1.5 s；超时时该
+轮次在无记忆的情况下继续），并在后台以幂等键保存新消息
+（`POST /v1/memories`）。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/ormem/pipecat-ormem"
+  >
+    包的源代码、演示、变更日志与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-ormem/"
+  >
+    PyPI 上的 `pipecat-ormem` 包
+  </Card>
+  <Card title="Ormem API" icon="book" href="https://ormem.app/api">
+    服务所用端点的 API 参考
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://app.ormem.app">
+    创建并管理你的 Ormem API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-ormem
+```
+
+需要 Python 3.11 或更新版本。
+
+## 前置条件
+
+### Ormem 账号设置
+
+1. **Ormem 账号**：在 [app.ormem.app](https://app.ormem.app) 注册
+2. **API 密钥**：在账户下创建密钥
+
+### 必需的环境变量
+
+- `ORMEM_API_KEY`：你的 Ormem API 密钥。请保存在你的服务器上。
+
+## 配置
+
+### `OrmemMemoryService`
+
+<ParamField path="api_key" type="str" required>
+  Ormem API 密钥。
+</ParamField>
+
+<ParamField path="owner" type="str" required>
+  这些记忆所属来电者的稳定 ID，例如电话号码或你的用户 ID。长度 1 到 200 个
+  字符，不能包含 `~`。
+</ParamField>
+
+<ParamField path="session_id" type="str" required>
+  本次通话的 ID。用于幂等键；每次通话使用新的 ID。
+</ParamField>
+
+<ParamField path="user_name" type="str" default="owner">
+  与来电者消息一起存储的说话者名称。
+</ParamField>
+
+<ParamField path="base_url" type="str" default='"https://app.ormem.app"'>
+  Ormem API 的 base URL。
+</ParamField>
+
+<ParamField path="params" type="OrmemMemoryService.InputParams" default="None">
+  调优选项，列于下文。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" default="None">
+  可选的共享 HTTP 会话。
+</ParamField>
+
+### `InputParams`
+
+| 参数                    | 类型          | 默认值             | 说明                                              |
+| ----------------------- | ------------- | ------------------ | ------------------------------------------------- |
+| `recall_timeout`        | `float`       | `1.5`              | 在不含记忆作答之前等待记忆的秒数。                |
+| `evidence_budget`       | `int`         | `800`              | 每轮记忆 Token 的上限（500 或更多）。             |
+| `store_timeout`         | `float`       | `30.0`             | 后台保存允许使用的秒数。                          |
+| `add_as_system_message` | `bool`        | `True`             | 把记忆作为 `developer` 消息而非 `user` 消息加入。 |
+| `position`              | `int \| None` | `None`             | 记忆消息的位置。`None`：紧邻最近的用户消息之前。  |
+| `max_memories`          | `int \| None` | `None`             | 可选的每轮记忆条数上限；匹配的记忆优先保留。      |
+| `conflict_note`         | `str`         | "If two memories…" | 告诉 LLM 较新的记忆是当前事实。                   |
+| `agent_name`            | `str`         | `"assistant"`      | 与智能体消息一起存储的说话者名称。                |
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from ormem_pipecat import OrmemMemoryService
+
+memory = OrmemMemoryService(
+    api_key=os.environ["ORMEM_API_KEY"],
+    owner=caller_phone_number,
+    session_id=call_id,
+    user_name=caller_name,
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        memory,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+待完成的保存在管道结束时收尾，因此通话结尾的内容不会丢失。仓库中有一个
+可运行的两次通话演示：`examples/demo.py`。
+
+## 兼容性
+
+已在 Pipecat v1.17.0 上测试。最新测试版本见仓库的变更日志。

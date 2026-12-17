@@ -1,0 +1,718 @@
+---
+title: "System Frames（系统帧）"
+description: "SystemFrame 类型参考：管道生命周期、打断、说话状态、输入与诊断帧"
+---
+
+SystemFrames 的优先级高于 DataFrames 和 ControlFrames，且在用户打断时永远不会被取消。它们与其他 SystemFrames 一起排队、按序处理，承载的是必须始终送达的信号：管道的启动与关闭、错误通知、用户输入，以及说话状态变化。基类细节、mixin 字段和所有帧共有的属性参见[帧总览](/zh-CN/api-reference/server/frames/overview)。
+
+## 管道生命周期
+
+### StartFrame
+
+推入管道的第一帧，标志着帧开始流动。每个处理器都会在任何 DataFrame 或 ControlFrame 到达之前收到它；更早到达处理器的帧会被先扣住，待 `StartFrame` 通过后再按到达顺序投递。
+
+管道配置通过 `setup()` 中的 [`FrameProcessorSetup`](/zh-CN/pipecat/fundamentals/custom-frame-processor#frameprocessorsetup) 到达处理器，`setup()` 在这一帧之前运行。
+
+<Warning>
+  从 `StartFrame` 上读取 `audio_in_sample_rate`、`audio_out_sample_rate`、
+  `enable_metrics`、`enable_tracing`、`enable_usage_metrics`、
+  `report_only_initial_ttfb` 或 `tracing_context` 自 v1.8.0 起已弃用并会产生警告。这些字段将在
+  2.0.0 移除——改为从传给 `setup()` 的 `FrameProcessorSetup` 读取：
+
+```python
+from pipecat.processors.frame_processor import FrameProcessorSetup
+
+async def setup(self, setup: FrameProcessorSetup):
+    await super().setup(setup)
+    self._sample_rate = setup.audio_out_sample_rate
+```
+
+</Warning>
+
+### CancelFrame
+
+立即停止管道，跳过所有排队的非 SystemFrame。需要不等挂起工作排空就中止时使用，例如用户已离开会话。
+
+<ParamField path="reason" type="Any | None" default="None">
+  取消的可选原因。
+</ParamField>
+
+## 错误
+
+### ErrorFrame
+
+携带错误通知，通常向上游推送，让更早的处理器得以响应。
+
+<ParamField path="error" type="str" required>
+  人类可读的错误消息。其中引用的凭证（API 密钥、令牌、签名 URL
+  的签名、认证头、URL 密码）会被替换为 `[REDACTED]`。
+</ParamField>
+
+<ParamField path="category" type="ErrorCategory | None" default="None">
+  失败的类型——例如 API
+  密钥被拒（`AUTHENTICATION`）与服务商故障（`SERVER`）的区别。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling#errorcategory)。
+</ParamField>
+
+<ParamField path="processor" type="FrameProcessor | None" default="None">
+  抛出错误的处理器。读取 `processor.is_usable`
+  可以区分处理器尚可继续工作的错误与已使其失效的错误。
+</ParamField>
+
+<ParamField path="exception" type="Exception | None" default="None">
+  被捕获的底层异常（如有）。
+</ParamField>
+
+<ParamField path="fatal" type="bool" default="False" deprecated>
+  _自 1.8.0 起弃用，2.0.0 移除。_改为检查 `processor.is_usable`，并设置管道的
+  [`processor_unusable_policy`](/zh-CN/pipecat/fundamentals/error-handling)
+  来决定不可用的处理器对运行的影响。
+</ParamField>
+
+### FatalErrorFrame
+
+<Warning>
+  v1.8.0 起弃用，2.0.0 移除。当错误使处理器无法继续工作时，用 `push_error(...,
+  force_treat_as_permanent=True)`
+  上报；当管道应因与处理器状态无关的原因停止时，在普通 `ErrorFrame` 之后推送
+  `EndWorkerFrame`。参见[从致命错误迁移](/zh-CN/pipecat/fundamentals/error-handling)。
+</Warning>
+
+需要机器人关停的不可恢复错误。`fatal` 字段始终为 `True`。
+
+继承自 `ErrorFrame`。
+
+## 处理器暂停与恢复
+
+恢复总是走高优先级输入队列，因此无论暂停之后排了多少帧，被暂停的处理器都能被送达。暂停有两种形式：[`FrameProcessorPauseFrame`](/zh-CN/api-reference/server/frames/control-frames#frameprocessorpauseframe)
+是 `ControlFrame`，按顺序在它前面的帧之后生效；`FrameProcessorPauseUrgentFrame` 则立即生效。
+
+### FrameProcessorResumeFrame
+
+恢复先前被暂停的处理器，按到达顺序释放其全部缓冲帧以供处理。
+
+<ParamField path="processor" type="FrameProcessor" required>
+  要恢复的处理器。
+</ParamField>
+
+### FrameProcessorPauseUrgentFrame
+
+立即暂停一个处理器，不等待排队帧排空。
+
+<ParamField path="processor" type="FrameProcessor" required>
+  要暂停的处理器。
+</ParamField>
+
+### FrameProcessorResumeUrgentFrame
+
+与 `FrameProcessorResumeFrame` 等价。同样恢复被暂停的处理器并释放其缓冲帧。
+
+<ParamField path="processor" type="FrameProcessor" required>
+  要恢复的处理器。
+</ParamField>
+
+## 打断
+
+### InterruptionFrame
+
+打断管道，丢弃排队的 DataFrame 与 ControlFrame（`interruptible` 为 `False` 的除外，如
+`EndFrame`）。典型触发场景是机器人在回答时用户开始说话。
+
+## 用户说话状态
+
+### UserStartedSpeakingFrame
+
+表示一个用户轮次已经开始。到这一帧时，转写通常已经在管道中流动。
+
+### UserStoppedSpeakingFrame
+
+标记用户轮次的结束。持有投机响应的 `SpeculationGate` 会在这帧上释放其持有的内容，因为该响应所回答的轮次已经结束。
+
+### UserTurnResponseCancelFrame
+
+取消当前用户轮次的投机响应。当急切轮次结束被撤回时发出——用户继续说话了，或提交的转写与急切转写不一致。当轮次的回答已开始但轮次尚未结束、用户又开口时，用户聚合器会打断机器人；轮次不打断机器人时则广播这一帧。LLM 服务停止生成，其
+`SpeculationGate` 丢弃所持有的全部内容——也就是该响应已产出的一切，因此管道下游没有任何需要撤销的东西。
+
+它是 SystemFrame，因此能越过它要取消的投机输出。
+
+`EagerEndOfTurnCancelFrame` 是已弃用的别名，自 1.15.0 起弃用，2.0.0 移除。改用
+`UserTurnResponseCancelFrame`。以旧名称推送的帧仍然生效。
+
+### ProposedUserStartedSpeakingFrame
+
+提出"用户轮次已开始"。由自带轮次检测的组件发出，通常是 STT 或实时 LLM 服务（其服务商报告了语音边界）。它是提案而非决定：[`ExternalUserTurnStartStrategy`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstartstrategy) 会把它裁决为
+`UserStartedSpeakingFrame` 并广播打断。
+
+与之对应的结束提案 [`ProposedUserStoppedSpeakingFrame`](/zh-CN/api-reference/server/frames/control-frames#proposeduserstoppedspeakingframe)
+是 `ControlFrame`。裁决开始提案会广播打断，必须先于队列中的其他内容到达管道；裁决停止提案则必须与最终的
+`TranscriptionFrame` 保持有序，因为策略需要拿到那段文本才能关闭轮次。
+
+### UserSpeakingFrame
+
+由 VAD 处理器在用户持续说话期间发出。可用于 UI 反馈或抑制空闲超时。
+
+### UserTurnInferenceCompletedFrame
+
+表示用户轮次在语义上已经完整。由任何能判断对话轮次完整性的组件发出——例如带轮次完成标记的 LLM、内置轮次检测的 STT 服务，或专门的轮次结束分类器。已弃用的
+[`ExternalUserTurnCompletionStopStrategy`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturncompletionstopstrategy) 会在这一帧上完成轮次。没有这一帧意味着轮次尚未被视为完整。
+
+### UserTurnCompletionFrame
+
+LLM 对用户轮次是否完整的判断。使用轮次完成标记的 LLM 服务每次推理向上游推送一帧。
+
+<ParamField path="kind" type="str | None" required>
+  `"complete"`、`"short"`（用户马上会继续说）或
+  `"long"`（用户需要更多时间）。响应没有标记时为
+  `None`。出现任何标记之前的工具调用计为 `"complete"`。
+</ParamField>
+
+<ParamField path="marker" type="str | None" default="None">
+  读到的标记；工具调用或无标记时为 `None`。
+</ParamField>
+
+<ParamField path="context_frame_id" type="int | None" default="None">
+  发起这次推理的 `LLMContextFrame` 的 id；不确定时为 `None`。
+</ParamField>
+
+### UserMuteStartedFrame
+
+在一个或多个[用户静音策略](/zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies)激活时广播。用户静音在机器人说话期间临时屏蔽用户输入以防打断。静音期间，`LLMUserAggregator` 会丢弃传入的用户帧（`InputAudioRawFrame`、`TranscriptionFrame`、`InterimTranscriptionFrame`、`EagerTranscriptionFrame`、`UserBackchannelFrame`、`UserStartedSpeakingFrame`、`UserStoppedSpeakingFrame`、`ProposedUserStartedSpeakingFrame`、`ProposedUserStoppedSpeakingFrame`、VAD 信号和
+`InterruptionFrame`）。生命周期帧（`StartFrame`、`EndFrame`、`CancelFrame`）永远不会被静音。
+
+### UserMuteStoppedFrame
+
+在所有激活的[用户静音策略](/zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies)解除时广播，用户输入恢复处理。
+
+## VAD 事件
+
+这些帧由语音活动检测（VAD）处理器直接发出，携带时间元数据。更高层的说话状态帧（`UserStartedSpeakingFrame`、`UserStoppedSpeakingFrame`）由它们派生。
+
+### VADUserStartedSpeakingFrame
+
+VAD 确认语音已开始。
+
+<ParamField path="start_secs" type="float" default="0.0">
+  VAD 的 `start_secs` 设置：确认开始所用的语音秒数。不是时间戳。
+</ParamField>
+
+<ParamField path="timestamp" type="float" default="time.time()">
+  帧创建时的墙上时钟时间。
+</ParamField>
+
+### VADUserStoppedSpeakingFrame
+
+VAD 确认语音已结束。
+
+<ParamField path="stop_secs" type="float" default="0.0">
+  VAD 的 `stop_secs` 设置：确认结束所用的静音秒数。不是时间戳。
+</ParamField>
+
+<ParamField path="timestamp" type="float" default="time.time()">
+  帧创建时的墙上时钟时间。
+</ParamField>
+
+### SpeechControlParamsFrame
+
+在管道启动时以及这些参数运行时发生变化时，广播当前的 VAD 或轮次检测参数。
+
+<ParamField path="vad_params" type="VADParams | None" default="None">
+  更新后的 VAD 参数。
+</ParamField>
+
+<ParamField path="turn_params" type="BaseTurnParams | None" default="None">
+  更新后的轮次检测参数。
+</ParamField>
+
+## 机器人说话状态
+
+### BotStartedSpeakingFrame
+
+由输出传输在机器人开始说话时发出，双向广播，使传输两侧的处理器都能响应。
+
+### BotStoppedSpeakingFrame
+
+由输出传输在机器人说完时发出，同样双向广播。
+
+### BotSpeakingFrame
+
+机器人说话期间持续发出。处理器可用它抑制空闲超时或驱动可视化指示。
+
+## 连接状态
+
+### BotConnectedFrame
+
+机器人已加入传输房间。仅对基于 SFU 的传输有意义：Daily、LiveKit、HeyGen 和 Tavus。
+
+### ClientConnectedFrame
+
+客户端或参与者已连接到传输。每个有远端或本地用户的传输，都会在该用户连接时从其输入端向下游推送这一帧，同时触发传输的
+`on_client_connected` 事件。有多个参与者的传输会为每个参与者各推一帧。本地传输在其输入启动时推送，因为用户从一开始就在场。
+
+## 输入帧
+
+输入帧把来自传输源的原始数据带进管道。作为 `SystemFrame`，它们在打断时永远不会被丢弃——传入的用户数据必须始终被处理。
+
+### InputAudioRawFrame
+
+从传输收到的原始音频。从 [`AudioRawFrame`](/zh-CN/api-reference/server/frames/overview#audiorawframe)
+mixin 继承 `audio`、`sample_rate`、`num_channels` 和 `num_frames` 字段。
+
+继承自 `AudioRawFrame`。
+
+### UserAudioRawFrame
+
+多参与者会话中来自特定用户的音频。
+
+继承自 `InputAudioRawFrame`。
+
+<ParamField path="user_id" type="str" default='""'>
+  产生这段音频的用户的标识符。
+</ParamField>
+
+### InputImageRawFrame
+
+从传输收到的原始图像。从 [`ImageRawFrame`](/zh-CN/api-reference/server/frames/overview#imagerawframe)
+mixin 继承 `image`、`size` 和 `format`。
+
+继承自 `ImageRawFrame`。
+
+### UserImageRawFrame
+
+来自特定用户的图像，可选地关联到一个待处理的图像请求。
+
+继承自 `InputImageRawFrame`。
+
+<ParamField path="user_id" type="str" default='""'>
+  产生这张图像的用户的标识符。
+</ParamField>
+
+<ParamField path="text" type="str | None" default="None">
+  与图像关联的可选文本。
+</ParamField>
+
+<ParamField path="append_to_context" type="bool | None" default="None">
+  是否把这张图像追加到 LLM 上下文。
+</ParamField>
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  追加这张图像是否应触发一次 LLM 补全。`None` 保持默认的触发行为；只有显式的
+  `False` 才抑制。
+</ParamField>
+
+<ParamField path="request" type="UserImageRequestFrame | None" default="None">
+  触发这次图像采集的原始请求帧。
+</ParamField>
+
+### InputFileRawFrame
+
+从传输收到的原始文件，通常来自 RTVI 客户端。从 [`FileRawFrame`](/zh-CN/api-reference/server/frames/overview#filerawframe)
+mixin 继承 `file`、`type`、`filename` 和 `format`。
+
+继承自 `FileRawFrame`。
+
+### UserFileRawFrame
+
+来自特定用户的文件。当 `append_to_context` 为 `True` 时，LLM 助手聚合器会把它作为通用
+`file_base64` 或 `file_url` 消息加入上下文，由各 LLM 服务转换为自家服务商的格式。不支持的 MIME
+类型或来源组合会在转换时抛错而不是被丢弃；出错的文件消息随后会从上下文中移除，避免阻塞后续请求。
+
+继承自 `InputFileRawFrame`。
+
+<ParamField path="user_id" type="str" default='""'>
+  提供该文件的用户的标识符。
+</ParamField>
+
+<ParamField path="text" type="str" default='""'>
+  与文件关联的文本。
+</ParamField>
+
+<ParamField path="append_to_context" type="bool | None" default="None">
+  是否把该文件追加到 LLM 上下文。
+</ParamField>
+
+<ParamField path="custom_options" type="dict | None" default="None">
+  处理该文件的 LLM 专属自定义选项，如 OpenAI 的 `detail` 或 Bedrock 的
+  `citations`。不会传给 LLM 服务，因此没有实际效果。
+</ParamField>
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  追加该文件是否应触发一次 LLM 补全。`None` 保持默认的触发行为；只有显式的
+  `False` 才抑制。
+</ParamField>
+
+### InputTextRawFrame
+
+从传输收到的文本，例如用户在聊天界面输入。从 `TextFrame` 继承 `text` 字段。
+
+继承自 `TextFrame`。
+
+## DTMF 输入
+
+### InputDTMFFrame
+
+从传输收到的一次 DTMF 按键。
+
+继承自 `DTMFFrame`。
+
+<ParamField path="button" type="KeypadEntry" required>
+  被按下的 DTMF 键。
+</ParamField>
+
+### OutputDTMFUrgentFrame
+
+立即输出的 DTMF 按键，绕过常规帧队列。设置 `buttons` 或 `button`；两者都未设置时抛出
+`ValueError`。
+
+继承自 `DTMFFrame`。
+
+<ParamField path="button" type="KeypadEntry | None" default="None">
+  要发送的单个 DTMF 键，等价于 `buttons=[button]`。设置 `buttons` 时忽略。
+</ParamField>
+
+<ParamField path="buttons" type="list[KeypadEntry] | None" default="None">
+  要发送的一个或多个 DTMF 键。 `OutputDTMFUrgentFrame.from_string("123#")`
+  可以从拨号字符串构建。
+</ParamField>
+
+## 传输消息
+
+### InputTransportMessageFrame
+
+从外部传输收到的消息。消息格式因传输而异。
+
+<ParamField path="message" type="Any" required>
+  传输消息载荷。
+</ParamField>
+
+### OutputTransportMessageUrgentFrame
+
+绕过常规队列、立即投递的出站传输消息。
+
+<ParamField path="message" type="Any" required>
+  传输消息载荷。
+</ParamField>
+
+## 函数调用
+
+### FunctionCallsStartedFrame
+
+表明一个或多个函数调用即将开始执行。
+
+<ParamField path="function_calls" type="Sequence[FunctionCallFromLLM]" required>
+  将要执行的函数调用序列。
+</ParamField>
+
+<ParamField path="group_id" type="str | None" default="None">
+  当 `group_parallel_tools` 启用时，由一次 LLM
+  响应中的各工具调用共享的标识符；否则为
+  `None`。助手聚合器用它判断运行推理前要等待哪些调用。
+</ParamField>
+
+### FunctionCallCancelFrame
+
+表明某个函数调用已被取消，通常因用户打断且该函数设置了
+`cancel_on_interruption` 标志。
+
+<ParamField path="function_name" type="str" required>
+  被取消的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  被取消函数调用的唯一标识符。
+</ParamField>
+
+<ParamField path="run_llm" type="bool" default="False">
+  取消后是否运行 LLM。仅在该调用因自身超时被取消时设置。
+</ParamField>
+
+### ExternalFunctionCallsStartedFrame
+
+报告发生在本管道之外的函数调用，例如 [`OpenAILiveLLMService`](/zh-CN/api-reference/server/services/s2s/openai-live)
+所委托的后端发起的调用。管道中没有任何组件处理 `ExternalFunctionCall*Frame`
+系列；`RTVIObserver` 等观察器会像上报对应的 `FunctionCall*Frame`
+一样上报它们。每个调用的后续阶段依次以
+`ExternalFunctionCallInProgressFrame`、`ExternalFunctionCallResultFrame` 和
+`ExternalFunctionCallCancelFrame` 到达。
+
+<ParamField
+  path="function_calls"
+  type="Sequence[ExternalFunctionCall]"
+  required
+>
+  已发生的调用。每个 `ExternalFunctionCall` 含 `function_name` 和
+  `tool_call_id`。
+</ParamField>
+
+### ExternalFunctionCallInProgressFrame
+
+一个外部函数调用正在运行。
+
+<ParamField path="function_name" type="str" required>
+  被调用的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  该调用的唯一标识符。
+</ParamField>
+
+<ParamField path="arguments" type="Any" required>
+  传给函数的参数。
+</ParamField>
+
+### ExternalFunctionCallResultFrame
+
+一个外部函数调用产出了结果。
+
+<ParamField path="function_name" type="str" required>
+  被调用的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  该调用的唯一标识符。
+</ParamField>
+
+<ParamField path="arguments" type="Any" required>
+  传给函数的参数。
+</ParamField>
+
+<ParamField path="result" type="Any" required>
+  结果。
+</ParamField>
+
+<ParamField path="is_final" type="bool" default="True">
+  该结果是否完成整个调用。`False` 表示流中以最终结果收尾之前的中间结果。
+</ParamField>
+
+### ExternalFunctionCallCancelFrame
+
+一个外部函数调用被取消。
+
+<ParamField path="function_name" type="str" required>
+  被调用的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  该调用的唯一标识符。
+</ParamField>
+
+## 用户交互
+
+### UserImageRequestFrame
+
+向特定用户请求图像，通常用于采集摄像头帧做视觉处理。
+
+<ParamField path="user_id" type="str" required>
+  要采集的用户的标识符。
+</ParamField>
+
+<ParamField path="text" type="str | None" default="None">
+  与图像请求关联的可选文本提示。
+</ParamField>
+
+<ParamField path="append_to_context" type="bool | None" default="None">
+  是否把采集到的图像追加到 LLM 上下文。
+</ParamField>
+
+<ParamField path="video_source" type="str | None" default="None">
+  要从中采集的指定视频源。
+</ParamField>
+
+<ParamField path="function_name" type="str | None" default="None">
+  若该请求源自工具调用，则为函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str | None" default="None">
+  若该请求源自工具调用，则为工具调用标识符。
+</ParamField>
+
+<ParamField path="result_callback" type="Any | None" default="None">
+  携带采集到的图像结果调用的回调。
+</ParamField>
+
+### STTMuteFrame
+
+静音或取消静音 STT 服务。静音期间，传入音频不会发送给 STT 服务商。
+
+<ParamField path="mute" type="bool" required>
+  `True` 静音，`False` 取消静音。
+</ParamField>
+
+### UserIdleTimeoutUpdateFrame
+
+运行时更新用户空闲超时。设为 `0` 禁用空闲检测，设为正值启用。更新立即生效：正在运行的空闲计时器以新时长重启；如果机器人正在等用户说话，计时器会立刻启动。
+
+<ParamField path="timeout" type="float" required>
+  新的空闲超时（秒）。`0` 禁用检测。
+</ParamField>
+
+### UserWaitingTimeoutUpdateFrame
+
+运行时更新用户等待超时。设为 `0` 禁用等待检测，设为正值启用。更新立即生效：正在运行的等待计时器以新时长重启；如果用户正在等待后台工作，计时器会立刻启动。
+
+<ParamField path="timeout" type="float" required>
+  新的等待超时（秒）。`0` 禁用检测。
+</ParamField>
+
+### UserTurnIdleFrame
+
+用户已空闲且没有后台工作进行、持续达到空闲超时后，与 `on_user_turn_idle`
+事件一起广播。
+
+<ParamField path="quiet_secs" type="float" required>
+  没人说话已持续的时长（秒）。
+</ParamField>
+
+### UserWaitingFrame
+
+用户安静地等待后台工作达到等待超时后，与 `on_user_waiting` 事件一起广播。
+
+<ParamField path="quiet_secs" type="float" required>
+  没人说话已持续的时长（秒）。
+</ParamField>
+
+### BackgroundWorkStartedFrame
+
+标记后台工作的开始：机器人不阻塞对话而运行的工作。`LLMService`
+会在异步函数调用（`cancel_on_interruption=False`）前后广播它，`LLMWithBackend`
+在其后端有在途工作时广播。分发类似工作（如向另一个 worker 派发任务）的组件也应广播同样的一对帧。
+
+<ParamField path="work_id" type="str" required>
+  标识该工作。配对的 `BackgroundWorkFinishedFrame` 携带相同 ID。
+</ParamField>
+
+### BackgroundWorkFinishedFrame
+
+标记后台工作结束，无论以结果、错误还是取消收尾。
+
+<ParamField path="work_id" type="str" required>
+  结束的工作，即其 `BackgroundWorkStartedFrame` 所命名的 ID。
+</ParamField>
+
+## 诊断
+
+### MetricsFrame
+
+从处理器收集的性能指标。在管道配置中启用指标上报时发出。
+
+<ParamField path="data" type="List[MetricsData]" required>
+  指标数据条目列表。
+</ParamField>
+
+## 服务元数据
+
+### ServiceMetadataFrame
+
+服务在启动时广播的基础元数据帧，提供服务能力与配置信息。
+
+<ParamField path="service_name" type="str" required>
+  发出该元数据的服务名称。
+</ParamField>
+
+<ParamField
+  path="user_turn_strategies"
+  type="UserTurnStrategies | None"
+  default="None"
+>
+  服务推荐的轮次策略（当它有倾向时）——自带轮次检测的服务用它请求
+  [`ExternalUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management)。
+</ParamField>
+
+### STTMetadataFrame
+
+来自 STT 服务的元数据，包括用于轮次检测调优的延迟特征。
+
+继承自 `ServiceMetadataFrame`。
+
+<ParamField path="ttfs_p99_latency" type="float" required>
+  从语音结束到最终片段的 P99 延迟（秒）。轮次检测器用它校准等待时间。
+</ParamField>
+
+### LLMServiceMetadataFrame
+
+由 LLM 服务在管道启动时双向广播。两侧的处理器（尤其是
+`LLMContextAggregatorPair`）读取 `is_realtime_service` 判断管道中是否有实时（语音到语音）服务并相应配置自身。参见[实时（语音到语音）服务](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#realtime-speech-to-speech-services)。
+
+继承自 `ServiceMetadataFrame`。
+
+<ParamField path="is_realtime_service" type="bool" default="False">
+  广播该帧的服务是否为实时（语音到语音）LLM 服务。
+</ParamField>
+
+## RTVI
+
+[实时语音接口（RTVI）](/zh-CN/api-reference/server/rtvi/introduction)协议的帧，用于桥接客户端与管道。这些帧处理客户端与服务端之间的自定义消息。
+
+### RTVIServerMessageFrame
+
+向已连接的客户端发送服务端消息。
+
+<ParamField path="data" type="Any" required>
+  要发送给客户端的消息数据。
+</ParamField>
+
+### RTVIFlowNodeEnteredFrame
+
+告知已连接的客户端对话流进入了某个节点。由 `FlowManager`
+推送；`RTVIObserver` 以 `flow-node-entered` 消息发给 RTVI 协议 2.4.0
+及以上的客户端。
+
+<ParamField path="data" type="FlowNodeEnteredMessageData" required>
+  进入的节点（`node`）以及对话流如何到达该节点：`previous_node`、`function`、`metadata`、`function_metadata`
+  和 `parent`。无值字段为 `None` 且不出现在消息中。
+</ParamField>
+
+### RTVIClientMessageFrame
+
+从客户端收到的消息，期待服务端通过 `RTVIServerResponseFrame` 应答。
+
+<ParamField path="msg_id" type="str" required>
+  客户端消息的唯一标识符。
+</ParamField>
+
+<ParamField path="type" type="str" required>
+  消息类型。
+</ParamField>
+
+<ParamField path="data" type="Any | None" default="None">
+  客户端附带的可选消息数据。
+</ParamField>
+
+### RTVIServerResponseFrame
+
+应答 `RTVIClientMessageFrame`。带上原始客户端消息帧以确保应答正确关联。设置
+`error` 字段则以错误应答而非正常响应。
+
+<ParamField path="client_msg" type="RTVIClientMessageFrame" required>
+  该应答所对应的原始客户端消息。
+</ParamField>
+
+<ParamField path="data" type="Any | None" default="None">
+  发送给客户端的响应数据。
+</ParamField>
+
+<ParamField path="error" type="str | None" default="None">
+  错误消息。设置后客户端收到 `error-response` 而非 `server-response`。
+</ParamField>
+
+## 管道 Worker 帧
+
+管道 Worker 帧提供一种系统级优先机制，用于从常规帧流之外请求管道动作。它们在被处理时转换成对应的标准帧。
+
+### WorkerSystemFrame
+
+系统级优先 Worker 帧的基类。
+
+### CancelWorkerFrame
+
+请求立即取消管道。由管道处理时转换为 `CancelFrame`。
+
+继承自 `WorkerSystemFrame`。
+
+<ParamField path="reason" type="Any | None" default="None">
+  取消请求的可选原因。
+</ParamField>
+
+### InterruptionWorkerFrame
+
+请求打断管道。处理时转换为 `InterruptionFrame`。
+
+继承自 `WorkerSystemFrame`。

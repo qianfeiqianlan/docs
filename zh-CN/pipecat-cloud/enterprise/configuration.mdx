@@ -1,0 +1,217 @@
+---
+title: "Pipecat Enterprise 配置"
+sidebarTitle: "配置"
+description: "区域安装包 Helm values 参考：workloads 命名空间、外部 broker 与日志存储、激活密钥、WebSocket 暴露方式、副本数与镜像拉取凭据等生产配置，以及让升级无痛的两条 values 编写规则。"
+---
+
+import { productNameSingular } from "/snippets/self-hosted-vars.mdx";
+
+区域安装包自带可直接用于评估的默认值。下面的 values 是生产环境 {productNameSingular} 通常需要设置的。两条规则能让升级无痛：
+
+- **你的 values 文件只承载安装包无法得知的集群信息**——端点、主机名、规格。绝不要添加镜像引用或版本号：values 里的镜像引用是一个钉死的版本，会跨越每一次升级一直生效。
+- **升级只改版本号。**用同一份 values 文件执行 `helm upgrade … --version <new>`，所有平台组件就会一起升级。如果你依赖 `--reuse-values`，请改用 `--reset-then-reuse-values`，这样新安装包的默认值才不会被旧安装包的覆盖。
+
+## 区域标识
+
+```yaml
+global:
+  regionKey: pce-acme-us-east # usually passed as --set global.regionKey=…
+  workloadsNamespace: pipecat-agents # must match the registered region
+workloadsNamespace:
+  create: true # false if a GitOps pipeline owns the namespace
+```
+
+`global.regionKey` 是每次安装都必须提供的唯一值。`global.workloadsNamespace` 必须与你注册区域时使用的命名空间一致；每个组件都从这一个值派生出各自的取值。
+
+当命名空间由你自己的工具创建时，设置 `workloadsNamespace.create: false`。该命名空间必须在安装之前存在，并带有 `pod-security.kubernetes.io/enforce: privileged` 标签（参见[环境要求](/zh-CN/pipecat-cloud/enterprise/requirements)）。平台通过添加一个管理标签来接管它；Argo CD 与 Flux 默认容忍外来标签，因此请避免会把它删掉的 prune 或自愈（self-heal）规则。
+
+## Broker
+
+平台使用兼容 Valkey 或 Redis 的 broker 处理会话激活与自动扩缩信号。内置 broker 是单副本的，仅用于评估；生产环境区域应使用你自己的：
+
+```yaml
+valkey:
+  enabled: false
+externalBroker:
+  host: my-broker.internal
+  port: 6379
+  tls: true
+  username: default
+  passwordSecret: broker-auth # Secret in pipecat-system, key `password`
+  # password: "…"            # alternatively, the value itself (see below)
+```
+
+broker 必须能从系统命名空间和工作负载命名空间双方访问，因为智能体 Pod 也要连接它。密码有两种提供方式；对无认证的 broker，两者都留空：
+
+- **`passwordSecret`**——`pipecat-system` 中一个 Secret 的名称，密码存放在其 `password` 键下。安装前先创建它。chart 在渲染时会从集群读取该值，因此对集群执行的 `helm install` 与 `helm upgrade` 都适用；无法读取该 Secret 的渲染（例如没有集群连接的 `helm template`）会以一条指明替代方式的消息失败，而不是装上一个空密码。
+- **`password`**——值本身，适用于已经把密钥注入 values 的流水线（SOPS 加密的 values 文件、由 Operator 物化的密钥、vault 插件）。这是 Argo CD、Flux 与 CI 渲染所走的路径。两者都设置时，它优先于 `passwordSecret`。
+
+无论哪种方式，值都在 chart 渲染时读取，因此轮换 broker 密码的流程是：修改值或 Secret，运行 `helm upgrade`（或同步），然后重启平台组件。
+
+## 激活密钥
+
+region agent 与会话激活服务共享同一个密钥，用于在你集群内部认证会话启动。它存放在 `pipecat-system` 中名为 `pipecat-bot-starter-secret` 的 Secret 里，两个键（`secret` 与 `BOT_STARTER_SECRET`）持有相同的值，并且必须在平台组件启动之前存在——组件以 required 方式引用它，因此缺少该 Secret 会阻塞启动，而不是以未认证状态运行。提供方式有三种，互斥：
+
+```yaml
+botStarter:
+  generateSecret: true # default: a pre-install/pre-upgrade job creates it if absent
+# botStarterSecret: "…" # or: render it from this value (deterministic; GitOps-safe)
+```
+
+- **自动生成（默认）。**pre-install/pre-upgrade 作业在 Secret 缺失时创建它，且从不轮换已有值。它在 `helm install` 与 Argo CD 的 pre-sync 阶段下以相同方式运行，且该 Secret 不出现在任何渲染出的清单中，因此不会产生漂移。它不带 Helm 或 Argo 的属主标签，并能在 `helm uninstall` 之后保留。
+- **由值渲染。**设置 `botStarterSecret`，chart 会从中渲染出该 Secret；作业不再运行。适合把密钥注入 values 的团队。
+- **由你提供。**设置 `botStarter.generateSecret: false`，并在安装前自行创建该 Secret——两个键、一个值。使用 External Secrets Operator 时，用它的 `Password` 生成器配合 `refreshPolicy: CreatedOnce` 与不可变（immutable）目标，确保后续的调谐（reconcile）不会改写它：
+
+  ```yaml
+  apiVersion: generators.external-secrets.io/v1alpha1
+  kind: Password
+  metadata:
+    name: pipecat-bot-starter-secret
+    namespace: pipecat-system
+  spec:
+    length: 43
+  ---
+  apiVersion: external-secrets.io/v1
+  kind: ExternalSecret
+  metadata:
+    name: pipecat-bot-starter-secret
+    namespace: pipecat-system
+  spec:
+    refreshPolicy: CreatedOnce
+    target:
+      name: pipecat-bot-starter-secret
+      immutable: true
+      template:
+        data:
+          secret: "{{ .password }}"
+          BOT_STARTER_SECRET: "{{ .password }}"
+    dataFrom:
+      - sourceRef:
+          generatorRef:
+            apiVersion: generators.external-secrets.io/v1alpha1
+            kind: Password
+            name: pipecat-bot-starter-secret
+  ```
+
+轮换是刻意的操作，绝不是升级或同步的副作用：删除该 Secret 并重新运行钩子（或在两个键下设置新值），然后先重启激活服务，再重启 region agent。
+
+## 日志存储
+
+智能体日志收集**默认关闭**，启用后也留在你的区域内。启用它需要三处设置，因为写日志、查询日志与初始化存储的组件是分开配置的：
+
+```yaml
+logging:
+  enabled: true
+  bundled:
+    enabled: false # the bundled store is single-node and for evaluation only
+  external:
+    url: https://my-opensearch.internal:9200
+    credsSecret: pipecat-log-store-creds # Secret in pipecat-system: username, password (+ ca.crt for a private CA)
+  retentionDays: 7
+
+pipecat-cloud-operator:
+  logShipper:
+    enabled: true # do not set an image — the package provides it
+    opensearchUrl: https://my-opensearch.internal:9200
+    credsSecret: pipecat-log-store-creds
+  operatorConfig:
+    systemCopySecrets:
+      - pipecat-log-store-creds # mirrored into the workloads namespace for agent pods
+
+region-agent:
+  logs:
+    opensearch:
+      url: https://my-opensearch.internal:9200
+      index: pcc-logs
+      credsSecretName: pipecat-log-store-creds
+      caInSecret: false # true if the Secret carries ca.crt
+```
+
+安装时会把日志 schema 自动应用到你的存储；没有手动步骤。采集了哪些内容、保留策略如何工作，参见[日志与可观测性](/zh-CN/pipecat-cloud/enterprise/logs)。
+
+## WebSocket 暴露
+
+区域的 WebSocket 路由如何暴露到集群之外。默认值 `none` 不渲染任何资源——你自己路由到激活服务。其余模式会渲染一个标准 `Ingress`、一个绑定到你自运营 Gateway 的 Gateway API `HTTPRoute`，或该 release 自有的 Gateway API `Gateway`：
+
+```yaml
+wsExposure:
+  mode: ingress # none | ingress | httpRoute | gateway
+  ingress:
+    host: ws.acme-us-east.example.com
+    className: alb
+    annotations: {}
+    tls: []
+  httpRoute:
+    parentRefs: [] # your Gateway, for mode: httpRoute
+    hostnames: []
+    requestTimeout: "0s" # disabled — WebSocket sessions outlive request deadlines
+  gateway: # mode: gateway — the release owns the Gateway, load balancer, and certificate
+    host: ws.acme-us-east.example.com
+    className: "" # a Gateway API implementation installed in the cluster
+    annotations: {} # on the Gateway (for example, a cert-manager issuer)
+    infrastructureAnnotations: {} # passed to the load balancer the implementation creates
+    tls:
+      secretName: "" # certificate Secret for the https listener
+    requestTimeout: "0s"
+
+envoy-gateway:
+  enabled: false # bundle Envoy Gateway as the Gateway API implementation
+```
+
+`gateway` 模式需要集群中已有一个 Gateway API 实现。设置 `envoy-gateway.enabled: true` 让安装包安装 [Envoy Gateway](https://gateway.envoyproxy.io/)，或者保持关闭并在 `className` 中指定你自己实现的类名。
+
+最终得到的公网 URL 就是你注册为区域 WebSocket 端点的地址。更多细节（包括各控制器的超时设置）见 [WebSocket 与电话](/zh-CN/pipecat-cloud/enterprise/websockets)。
+
+## 副本与可用性
+
+```yaml
+region-agent:
+  replicaCount: 2 # default; each replica holds its own connection to Pipecat Cloud
+pipecat-bot-starter:
+  replicaCount: 2 # default; scale up as session-start volume grows
+```
+
+两个组件在两副本下即具备高可用，并渲染一个 `PodDisruptionBudget`。激活服务的水平自动扩缩器默认关闭；在你启用它之前，`replicaCount` 决定其规模（启用需要集群中有 metrics server）。
+
+## 智能体 Pod 设置
+
+两个 Operator 设置会塑造每个智能体 Pod。两者都在服务下一次部署时生效，绝不影响正在运行的 Pod：
+
+```yaml
+pipecat-cloud-operator:
+  # Resolver settings for agent pods. ndots:2 stops every external lookup
+  # from walking the cluster search list first — recommended at scale.
+  botPodDnsConfig:
+    options:
+      - name: ndots
+        value: "2"
+  # Spare-capacity policy for autoscaled services. Empty keeps the default
+  # (two pods per active or pending session).
+  botScalingPolicy: {}
+```
+
+智能体 Pod 的调度约束（节点选择器、容忍、亲和性）通过 Operator 的调度 overlay 设置；[EKS 参考架构](/zh-CN/pipecat-cloud/enterprise/reference/aws-eks)展示了一个按此方式接线的、专用的带污点（taint）智能体节点池。
+
+## 镜像拉取凭据
+
+```yaml
+registry:
+  pullSecret:
+    managed: true
+```
+
+使用默认值时，登记会把集群拉取平台镜像的凭据以 `pipecat-pull` Secret 的形式下发，并自动轮换；values 中不会出现任何敏感信息。只有当你端到端自行提供 `pipecat-pull`（私有镜像代理、节点级仓库认证，或你自己的密钥工具链）时，才设置 `managed: false`。
+
+## 网络策略
+
+在 {productNameSingular} 中，按智能体的出站网络策略**默认关闭**：这是你的集群，智能体调用你网络中的服务往往正是目的所在。把你自己的 `NetworkPolicy` 资源挂到工作负载命名空间上；或者，如果你希望把智能体限制为只能访问公网目的地加平台服务，可以在 `pipecat-cloud-operator.networkPolicy` 下启用平台的按智能体出站策略。两种方式都需要一个会实际执行网络策略的 CNI。
+
+## 诊断
+
+```yaml
+region-agent:
+  supportBundle:
+    enabled: true # default
+```
+
+支持包让 Daily 支持团队在你求助时拉取平台组件状态的只读快照。它仅限于安装包渲染的两个只读角色所能看到的范围，绝不包含密钥值或智能体日志，且每次拉取都记录在区域的事件流上。设置 `enabled: false` 可同时移除该路由与相关角色。参见 [Pipecat Cloud 能看到什么](/zh-CN/pipecat-cloud/enterprise/what-daily-can-see)。

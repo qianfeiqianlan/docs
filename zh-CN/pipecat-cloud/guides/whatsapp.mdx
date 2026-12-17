@@ -1,0 +1,97 @@
+---
+title: "Pipecat Cloud WhatsApp Business 语音通话"
+sidebarTitle: "WhatsApp 语音通话"
+description: "使用 WhatsApp Business Calling API 与 SmallWebRTCTransport 在 Pipecat Cloud 智能体中接听 WhatsApp 语音通话：Webhook 配置、密钥设置与通话测试。"
+---
+
+## 概述
+
+本指南介绍如何使用 **WhatsApp Cloud API** 与 **SmallWebRTC**，把 WhatsApp Business 语音通话集成到你的 **Pipecat Cloud** 应用中。配置完成后，你的 Pipecat Cloud 机器人将能够直接接收并处理来自 WhatsApp 用户的实时语音通话。
+
+> 关于 WhatsApp Business 设置、语音通话与 Webhook 配置的更详细说明，参见我们的[完整 WhatsApp Business Calling 指南](/zh-CN/pipecat/features/whatsapp)。
+
+---
+
+## Pipecat Cloud 专属设置
+
+在 Pipecat Cloud 中，你只需确保机器人已部署且环境变量配置正确。
+
+### 为 Pipecat Cloud 配置 Webhook
+
+你的 Webhook URL 必须指向你已部署的 Pipecat 智能体：
+
+```
+https://api.pipecat.daily.co/v1/public/webhooks/$ORGANIZATION_ID/$AGENT_NAME/whatsapp
+```
+
+- **重要**：在 Meta 开发者控制台验证时，请使用你的**公开 API 密钥**作为 `Verify Token`。
+- Webhook URL 末尾始终带上 `/whatsapp` 路径。
+- 确保你的 Pipecat 智能体**已部署并在运行**。
+
+### Pipecat Cloud 密钥
+
+在 Pipecat Cloud 中，把以下环境变量配置为**密钥（secrets）**。
+
+```bash
+WHATSAPP_TOKEN=<your_access_token>
+WHATSAPP_PHONE_NUMBER_ID=<your_phone_number_id>
+WHATSAPP_APP_SECRET=<your_app_secret>
+```
+
+如果这些变量已在 `.env` 文件中，可以像这样作为密钥集上传到 Pipecat Cloud：
+
+```bash
+uv run pipecat cloud secrets set whatsapp-secrets --file .env
+```
+
+这会创建名为 `whatsapp-secrets` 的密钥集，并为你的 Pipecat Cloud 智能体安全地存储 API 密钥。
+
+> 关于生成访问令牌、电话号码 ID 与应用密钥的说明，参见 [WhatsApp Cloud API 配置](/zh-CN/pipecat/features/whatsapp)。
+
+### 示例
+
+你的机器人必须使用启用音频的 `SmallWebRTCTransport`：
+
+```python
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+transport = SmallWebRTCTransport(
+    webrtc_connection=webrtc_connection,
+    params=TransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+)
+```
+
+## 完整演示
+
+<Card
+  horizontal
+  title="演示"
+  icon="play"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/pipecat-cloud"
+>
+  Pipecat Cloud WhatsApp 演示
+</Card>
+
+### 测试通话
+
+1. 在 WhatsApp 中拨打你注册的 WhatsApp Business 号码。
+2. 通话会被路由到你的 Pipecat Cloud 智能体。
+3. 机器人应自动接听并处理对话。
+
+### 故障排查
+
+常见的 Pipecat Cloud 问题：
+
+1. **Webhook 验证失败**
+   - 检查公开 API 密钥与 Meta 开发者控制台中的 verify token 是否一致。
+   - 确保 Webhook URL 使用了正确的组织名与服务名。
+
+2. **机器人不接听来电**
+   - 确保 WhatsApp Business 号码已开通通话功能。
+   - 确保 WhatsApp 令牌仍然有效。
+
+> 完整的故障排查章节参见 [WhatsApp Business Calling 指南](/zh-CN/pipecat/features/whatsapp#故障排查)。

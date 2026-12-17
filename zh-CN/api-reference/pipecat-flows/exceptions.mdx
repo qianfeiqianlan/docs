@@ -1,0 +1,152 @@
+---
+title: "异常"
+"og:title": "异常 - Pipecat Flows"
+description: "Pipecat Flows 的异常层级：对话流执行期间抛出的 FlowError 及其子类，以及各类错误的应对方式。"
+---
+
+## 概述
+
+Pipecat Flows 定义了一套异常层级，用于处理对话流执行期间的错误。所有异常都继承自
+`FlowError`，因此用一个处理程序就能捕获所有对话流相关的错误。
+
+```python
+from pipecat.flows import (
+    FlowError,
+    FlowInitializationError,
+    FlowProblem,
+    FlowReferenceError,
+    FlowTransitionError,
+    InvalidFunctionError,
+    ActionError,
+)
+```
+
+## 异常层级
+
+```
+FlowError
+├── FlowInitializationError
+├── FlowTransitionError
+├── InvalidFunctionError
+├── ActionError
+└── FlowReferenceError
+```
+
+## FlowError
+
+```python
+class FlowError(Exception)
+```
+
+所有对话流相关错误的基础异常。用于一般的对话流错误，或作为捕获任何对话流异常的兜底。
+
+```python
+try:
+    await flow_manager.initialize(initial_node)
+except FlowError as e:
+    logger.error(f"Flow error: {e}")
+```
+
+## FlowInitializationError
+
+```python
+class FlowInitializationError(FlowError)
+```
+
+`initialize()` 失败时抛出，例如初始节点配置无效。
+
+**抛出方：**`FlowManager.initialize()`
+
+## FlowTransitionError
+
+```python
+class FlowTransitionError(FlowError)
+```
+
+节点流转失败时抛出。通常出现在 FlowManager 尚未初始化就尝试流转时，或目标节点配置无效时。
+
+**抛出方：**`FlowManager.set_node_from_config()`、内部的节点流转逻辑
+
+## InvalidFunctionError
+
+```python
+class InvalidFunctionError(FlowError)
+```
+
+处理函数无效时抛出：签名不正确或没有 docstring 的直接函数、返回值既不是结果也不是
+`(result, next_node)` 元组的处理函数，以及在 Python 构建的节点上返回
+`TRANSITION_IN_YAML` 的工具。
+
+**抛出方：**函数注册、`FlowsDirectFunctionWrapper.validate_function()`，以及执行函数调用的处理函数
+
+## ActionError
+
+```python
+class ActionError(FlowError)
+```
+
+动作执行失败时抛出。内置动作（`tts_say`、`end_conversation`、`function`）和自定义注册动作都包括在内。常见原因包括缺少必填字段（如 `tts_say` 的
+`text`）、动作类型未注册，或处理函数执行出错。
+
+**抛出方：**`ActionManager.execute_actions()`、动作处理函数注册
+
+## FlowReferenceError
+
+```python
+class FlowReferenceError(FlowError)
+```
+
+对话流配置的引用无法全部解析时抛出。构造
+[`Flow`](/zh-CN/api-reference/pipecat-flows/flow) 时会检查配置点名的每个工具和动作处理函数，并一次性抛出该异常、带上所有未解析的引用，而不是在第一个就停下。
+
+**抛出方：**`Flow.__init__()`
+
+```python
+from pipecat.flows import Flow, FlowConfig, FlowReferenceError
+
+try:
+    flow = Flow(FlowConfig.from_file("flow.yaml"), handlers=handlers)
+except FlowReferenceError as e:
+    for problem in e.problems:
+        logger.error(f"{problem.code}: {problem.message}")
+```
+
+<ParamField path="problems" type="list[FlowProblem]">
+  按发现顺序排列的所有未解析引用。它们也会逐行呈现在异常消息中。
+</ParamField>
+
+## FlowProblem
+
+```python
+@dataclass
+class FlowProblem
+```
+
+对话流配置做出的、其 handlers 无法满足的一条引用。它本身不是异常——`FlowReferenceError` 会携带一组 FlowProblem。
+
+<ParamField path="code" type="str">
+  问题类型的稳定标识。见下表。
+</ParamField>
+
+<ParamField path="message" type="str">
+  人类可读的描述，指出涉及的节点、函数或处理函数。
+</ParamField>
+
+<ParamField path="node" type="str | None">
+  问题涉及的节点（如适用）。子流程的节点为其
+  `<node>.<subflow node>` 名称。`global_functions` 中的问题为 `None`。
+</ParamField>
+
+<ParamField path="function" type="str | None">
+  问题涉及的函数条目（如适用）。
+</ParamField>
+
+### 问题码
+
+| 代码                | 含义                                                           |
+| ------------------- | -------------------------------------------------------------- |
+| `missing_tool`      | 配置点名的工具不在 `handlers` 中。                             |
+| `ambiguous_tool`    | 同一工具名在多个 `handlers` 中解析到不同的可调用对象。         |
+| `invalid_tool`      | 工具不可调用，或不是有效的直接函数。                           |
+| `missing_handler`   | 配置点名的动作处理函数不在 `handlers` 中，或不可调用。         |
+| `ambiguous_handler` | 同一动作处理函数名在多个 `handlers` 中解析到不同的可调用对象。 |

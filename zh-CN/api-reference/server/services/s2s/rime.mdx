@@ -1,0 +1,221 @@
+---
+title: "Rime Realtime"
+"og:title": "Rime Realtime - 语音到语音（S2S）服务"
+description: "RimeRealtimeLLMService 基于 Rime Prism 提供实时语音到语音（S2S）对话：工具调用与中间结果、运行时设置更新、工具填充语、打断规则与 Token 用量。"
+---
+
+## 概述
+
+`RimeRealtimeLLMService` 运行一次 Rime Prism 语音到语音对话。它支持工具（包括中间结果）、运行时设置更新、Prism 工具填充语、语音速度、打断规则与 Token 用量指标。配合 `LLMContextAggregatorPair` 与任意传输使用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Rime Realtime API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.rime.realtime.llm.html"
+  >
+    Pipecat 的 Rime Realtime 集成 API 方法
+  </Card>
+  <Card
+    title="完整示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-rime.py"
+  >
+    完整的 Rime Realtime 对话示例
+  </Card>
+  <Card
+    title="异步工具示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-rime-async-tool.py"
+  >
+    Rime 异步函数调用示例（cancel_on_interruption=False）
+  </Card>
+  <Card
+    title="Handoff 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-rime-billing-handoff.py"
+  >
+    Rime 配合工具填充语与运行时 handoff 的示例
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[rime]"
+```
+
+## 前置条件
+
+1. **Rime 账号**：注册 Rime 并创建 API 密钥。
+2. **环境变量**：设置 `RIME_API_KEY`。不传 `client` 时 Rime client 会读取它。
+
+## 配置
+
+```python
+from pipecat.services.rime.realtime.llm import RimeRealtimeLLMService
+```
+
+<ParamField path="client" type="rimelabs_sdk.Rime | None" default="None">
+  你自己持有的 Rime SDK client。为 `None` 时服务自行创建。注入的 client
+  在服务停止时不会被关闭。
+</ParamField>
+
+<ParamField path="endpoint" type="str | None" default="None">
+  Prism WebSocket 端点。为 `None` 时使用 SDK 默认值。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="RimeRealtimeLLMService.Settings"
+  default="None"
+>
+  初始设置与工具。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="turn_detection"
+  type="rimelabs_sdk.realtime.TurnDetection | None"
+  default="None"
+>
+  开场对话的服务端轮次检测配置，例如急切度与轮次结束前的静音下限。其打断规则（`interrupt_min_words`、`interrupt_phrases`、`acknowledgment_phrases`）也可以改在
+  `settings` 中设置。两处设置同一条规则会抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="timeouts"
+  type="rimelabs_sdk.realtime.RealtimeTimeouts | None"
+  default="None"
+>
+  连接、就绪与确认的时限。为 `None` 时使用 SDK 默认值。
+</ParamField>
+
+<ParamField path="request_id" type="str | None" default="None">
+  为本次对话向 Rime 请求的关联 ID。
+</ParamField>
+
+<ParamField path="startup" type="RimeStartupParams | None" default="None">
+  打开对话的重试策略：`max_retries`（默认 3，0–10）、`retry_interval`（默认 2
+  秒）、`attempt_timeout`（默认 30 秒）与 `total_timeout`（默认 60 秒）。
+</ParamField>
+
+<ParamField
+  path="playback"
+  type='Literal["estimated", "discard"]'
+  default='"estimated"'
+>
+  `"estimated"` 正常播放输出音频。`"discard"` 丢弃所有输出音频，并向 Prism
+  报告为未播放。
+</ParamField>
+
+### Settings
+
+通过 `RimeRealtimeLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                     | 类型                                       | 默认值    | 说明                                                                                                                              |
+| ------------------------ | ------------------------------------------ | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                  | `str`                                      | `"prism"` | 必须为 `"prism"`。_（继承自基础设置。）_                                                                                          |
+| `system_instruction`     | `str`                                      | `None`    | 系统指令。_（继承自基础设置。）_                                                                                                  |
+| `tools`                  | `ToolsSchema \| list`                      | `None`    | 提供给 Prism 的工具。空列表移除所有工具。                                                                                         |
+| `voice`                  | `str \| None`                              | `None`    | Prism 语音。`None` 使用服务端默认值。                                                                                             |
+| `interrupt_on_speech`    | `bool`                                     | `True`    | Prism 听到用户说话时，是否打断自己的回复。                                                                                        |
+| `tool_fillers`           | `dict[str, PrismFiller]`                   | `{}`      | 工具运行期间 Prism 说出的填充语，以工具名为键。每个键必须对应一个已声明的工具，每个值必须是 `rimelabs_sdk.realtime.PrismFiller`。 |
+| `speed`                  | `float \| None`                            | `None`    | 语音速度，0.85 到 1.3。`None` 使用服务端默认值。                                                                                  |
+| `interrupt_min_words`    | `int \| None`                              | `None`    | 用户盖过回复多少个词（1 到 10）后 Prism 打断它。`None` 使用服务端默认值。                                                         |
+| `interrupt_phrases`      | `list[str] \| None`                        | `None`    | 无视 `interrupt_min_words` 直接打断回复的短语。空列表清空它们。                                                                   |
+| `acknowledgment_phrases` | `list[str] \| None`                        | `None`    | 不打断回复的短语，例如 "uh huh"。空列表清空它们。                                                                                 |
+| `truncation`             | `rimelabs_sdk.realtime.Truncation \| None` | `None`    | 历史容量策略。                                                                                                                    |
+| `response_metadata`      | `dict[str, str] \| None`                   | `None`    | 应用到响应上的标签。                                                                                                              |
+
+构造函数会对无效值抛出 `ValueError`，例如 `speed` 超出 0.85–1.3。
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.services.rime.realtime.llm import RimeRealtimeLLMService
+
+llm = RimeRealtimeLLMService(
+    settings=RimeRealtimeLLMService.Settings(
+        system_instruction="You are a helpful voice assistant.",
+        speed=1.1,
+    ),
+)
+```
+
+### 配合打断规则与工具填充语
+
+```python
+from rimelabs_sdk.realtime import PrismFiller
+
+llm = RimeRealtimeLLMService(
+    settings=RimeRealtimeLLMService.Settings(
+        system_instruction="You are a billing assistant.",
+        tools=tools,
+        tool_fillers={
+            "lookup_invoice": PrismFiller(type="text", text="Checking your invoice."),
+        },
+        interrupt_min_words=3,
+        interrupt_phrases=["stop", "wait"],
+        acknowledgment_phrases=["uh huh", "okay"],
+    ),
+)
+```
+
+### 运行时更新设置
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=RimeRealtimeLLMService.Settings(
+            system_instruction="You are now a refunds specialist.",
+            speed=1.0,
+        )
+    )
+)
+```
+
+### 请求生成回复
+
+要让机器人在对话中途开口，入队一个带 `run_llm=True` 的 `LLMMessagesAppendFrame`：
+
+```python
+from pipecat.frames.frames import LLMMessagesAppendFrame
+
+await worker.queue_frame(
+    LLMMessagesAppendFrame(
+        [{"role": "user", "content": "Greet the user."}], run_llm=True
+    )
+)
+```
+
+## 属性
+
+| 属性           | 类型                  | 说明                                      |
+| -------------- | --------------------- | ----------------------------------------- |
+| `session_info` | `SessionInfo \| None` | 已确认的会话信息，包括服务商侧的请求 ID。 |
+
+## 注意事项
+
+- **上下文**：第一个上下文帧会带着上下文中的消息打开对话，并启动一次回复。此后服务只向 Prism 历史追加内容：替换上下文消息不会改变 Prism 历史，`LLMRunFrame` 也不会触发回复。改用 `LLMMessagesAppendFrame(run_llm=True)`。
+- **每个实例一次对话**：没有自动重连或重放。失败之后，用有效且完整的历史另起一个新实例。
+- **轮次检测**：Prism 在服务端检测轮次，因此该服务使用外部轮次策略。
+- **异步工具**：支持以 `cancel_on_interruption=False` 注册的函数。中间结果（`is_final=False`）会在调用仍开放时写入 Prism 历史，只有最终结果用来回答该调用。在响应轮次已关闭之后才到达的结果，会触发一次报告该结果的回复。
+- **播放**：播放位置是估算值，不会发送完成回执。
+- **指标**：输出轮次到首次输出的指标与 Token 用量。
+
+## Event Handlers
+
+| 事件                 | 参数    | 说明                               |
+| -------------------- | ------- | ---------------------------------- |
+| `on_session_updated` | `info`  | Prism 确认会话信息时调用           |
+| `on_rime_event`      | `event` | SDK 事件时调用，包括服务商诊断信息 |
+
+```python
+@llm.event_handler("on_session_updated")
+async def on_session_updated(service, info):
+    print(f"Prism session: {info}")
+```

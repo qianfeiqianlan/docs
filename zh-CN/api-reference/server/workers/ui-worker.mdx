@@ -1,0 +1,537 @@
+---
+title: "UIWorker"
+"og:title": "UIWorker - RTVI UI 通道 Worker"
+description: "UIWorker 参考：经 RTVI UI 通道观察并驱动客户端 GUI 的 LLM 智能体，内置 respond 与 screen 任务、screen_tools 工具、UI 命令与屏幕问答方法。"
+---
+
+`UIWorker` 在
+[`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+的基础上增加了看见并操作用户所看内容的能力。它经 RTVI UI
+通道连接客户端 GUI：以无障碍快照的形式接收屏幕、响应用户的 UI
+事件，并通过向客户端发回命令来操作页面。
+
+`UIWorker` 是语音/界面分工中负责屏幕的那一半。语音智能体（主管道的
+LLM）掌控对话并负责所有发言。当它需要屏幕上的信息时，就向
+`UIWorker` 发送一个任务，Worker 用简短的数据作答，绝不会是整个页面。语音
+LLM 的上下文保持精简，且对屏幕内容一无所知。
+
+最小的 `UIWorker` 就是这个类本身，外加一个 LLM：
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.workers.ui import UIWorker
+
+ui_worker = UIWorker(
+    "ui",
+    llm=OpenAILLMService(
+        api_key="...",
+        settings=OpenAILLMService.Settings(
+            system_instruction="Answer questions about the page in one or two sentences.",
+        ),
+    ),
+)
+```
+
+它开箱即答两个内置任务：[`respond`](#respond)——一轮立足屏幕的
+LLM，其回复就是答案；[`screen`](#screen)——用 Worker
+的[分类器](#classifier)查找、核验、列出并操作元素，无需 LLM
+轮次。继承它以添加自己的 `@job` 处理函数、`@ui_event` 处理函数或工具。
+
+启用 RTVI（默认启用）时，
+[`PipelineWorker`](/zh-CN/api-reference/server/pipeline/pipeline-worker)
+会自动把 `UIWorker` 连接到客户端，无需额外接线。
+
+<Note>
+  客户端以 `ui-snapshot` 消息流式发送屏幕，Worker 用 `ui-command` 与
+  `ui-job-group` 消息驱动它。线路协议参见 [The RTVI
+  Standard](/api-reference/standards/rtvi/latest#user-interface)，完整演练参见
+  [控制用户界面](/zh-CN/pipecat/learn/ui-worker)。
+</Note>
+
+## 配置
+
+继承自
+[`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+的 `name`（在此处必填）与 `llm`，另有：
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  可选的预构建 `LLMContext`。预置消息属于可变历史的一部分，每次
+  `keep_history=False` 重置时都会被清空；持久的指令应放进 LLM 的
+  `system_instruction`。
+</ParamField>
+
+<ParamField path="classifier" type="BaseClassifier | None" default="None">
+  不经 LLM 轮次回答 Worker
+  关于屏幕的小问题：用户指的是哪个元素、屏幕上某事是否成立、哪些元素匹配某个描述、某条
+  UI 事件是否值得回应。省略时，由 Worker 自己的 `llm` 经一个
+  [`LLMClassifier`](/zh-CN/api-reference/server/classifiers/llm)
+  作答——可行，但每个问题都要付出一次 LLM 调用。一个
+  [`JevClassifier`](/zh-CN/api-reference/server/classifiers/jev)
+  则能在约十分之一秒内带着校准过的概率作答。
+</ParamField>
+
+<ParamField
+  path="assistant_params"
+  type="LLMAssistantAggregatorParams | None"
+  default="None"
+>
+  可选的助手聚合器参数，例如为 `keep_history=True` 的 Worker 启用上下文摘要。
+</ParamField>
+
+<ParamField path="inject_events" type="bool" default="True">
+  为 `True`（默认）时，把每条 UI 事件作为 `<ui_event>`
+  开发者消息追加到上下文。重写 `render_ui_event()`
+  可改变内容，设为 `False` 可禁用。
+</ParamField>
+
+<ParamField path="auto_inject_ui_state" type="bool" default="True">
+  为 `True`（默认）时，在每次应答用户轮次的推理前，把最新的 `<ui_state>`
+  快照追加到上下文。设为 `False` 可改为用 `inject_ui_state()` 手动注入。
+</ParamField>
+
+<ParamField path="keep_history" type="bool" default="False">
+  为 `False`（默认）时，每个 `respond`
+  任务开始前都会清空上下文，因此每轮只看到当前的 `<ui_state>`
+  与问题。为 `True` 时，历史跨任务累积，LLM
+  因此能解析多轮指代（"下一个"、"Pro
+  版本"），代价是消耗更多 token。搭配上下文摘要可修剪历史。
+</ParamField>
+
+<ParamField path="prompt_guide" type="str | None" default="UI_STATE_PROMPT_GUIDE">
+  附加到 LLM `system_instruction` 的线路格式指南，使其能解析 `<ui_state>` 与
+  `<ui_event>` 消息。传字符串可覆盖，传 `None`
+  可禁用。它位于 `system_instruction` 中，因此在上下文重置后仍然保留。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  转发给
+  [`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+  并继续传给 `PipelineWorker` 的其他参数，如 `enable_tracing` 或 `observers`。
+</ParamField>
+
+## 属性
+
+继承
+[`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+的全部属性（包括 `context`、`user_aggregator`、`assistant_aggregator`、`llm`）。
+
+### snapshot
+
+```python
+worker.snapshot -> dict[str, Any] | None
+```
+
+页面最新的无障碍快照，第一份到达之前为
+`None`。任务需要页面内容时用普通代码读取它，而不是让 LLM 去解析
+`<ui_state>`。
+
+### selection
+
+```python
+worker.selection -> UISelection | None
+```
+
+用户在页面上选中的文本，未选中时为 `None`。`UISelection`
+是一个具名元组，包含 `ref`（所选内容所在元素的快照 ref）与 `text`。
+
+### classifier
+
+```python
+worker.classifier -> BaseClassifier
+```
+
+Worker 提出屏幕小问题时询问的分类器：即传给构造函数的那个，或构建在 Worker
+`llm` 之上的 `LLMClassifier`。自定义 `@job`
+处理函数可以向它提自己的问题。
+
+### current_job
+
+```python
+worker.current_job -> BusJobRequestMessage | None
+```
+
+此 Worker 正在处理的 `respond` 任务，空闲时为
+`None`。让 `@tool` 方法无需把消息层层传递到每次调用，就能查看进行中的任务。
+
+## 内置任务
+
+请求方按名称向 Worker 发送任务，通常来自语音 LLM 的工具：
+
+```python
+async with params.pipeline_worker.job(
+    "ui", params=JobParams(name="respond", payload={"query": question}, timeout=30)
+) as t:
+    pass
+await params.result_callback(t.response)
+```
+
+### respond
+
+运行一轮立足屏幕的 LLM。Worker 清空自己的上下文（除非
+`keep_history=True`），把 `payload["query"]`
+中的问题作为用户消息追加，并在注入最新 `<ui_state>`
+的情况下运行其 LLM。LLM 写出的回复就是答案：任务以
+`{"answer": reply}` 应答，再由请求方的语音 LLM 组织成面向用户的话术。
+
+子类上的 `@tool` 可以改为调用
+[`respond_to_job()`](#respond_to_job)
+作答，例如在对页面执行操作之后。带有工具调用的回复被视为铺垫，而不是答案。
+
+`respond` 任务同一时间只跑一个：Worker 一次处理一个，下一个要等当前这个应答完毕。
+
+### screen
+
+不经 LLM 轮次回答关于屏幕的问题，或对屏幕执行操作。payload 指明
+`action`、`target`，`fill` 还要 `value`。每个答案都是简短的数据，绝不是整个页面。
+[`screen_tools()`](#screen_tools)
+为语音 LLM 提供发送该任务的工具。
+
+| `action`                                                 | `target`                  | 答案                                                         |
+| -------------------------------------------------------- | ------------------------- | ------------------------------------------------------------ |
+| `find`                                                   | 某个描述，如"结账按钮"    | `{"label", "confidence"}`，没有高置信度匹配时无 label        |
+| `check`                                                  | 关于屏幕的是/否问题       | `{"yes", "probability"}`                                     |
+| `select`                                                 | 某个描述，如"乳制品"      | `{"matches": [{"label", "probability"}, ...]}`，最可能的在前 |
+| `list`                                                   | 可选角色，如 `"checkbox"` | `{"elements": [{"role", "name", "state", "value"}, ...]}`    |
+| `selection`                                              | 无                        | `{"text"}`，用户选中的文本；未选中任何内容时为 `None`        |
+| `click`, `scroll_to`, `highlight`, `select_text`, `fill` | 元素的描述                | `{"done", "label"}`                                          |
+
+`fill` 把 `value` 写入元素。分类器失败时，任务以 `{"error": ...}`
+和错误状态应答。
+
+## screen_tools
+
+```python
+from pipecat.workers.ui import screen_tools
+```
+
+```python
+def screen_tools(worker: str, *, timeout: float = 30.0) -> list
+```
+
+让语音 LLM 向 `UIWorker` 询问屏幕或对屏幕执行操作的工具。其中一个工具
+`screen(action, target, value)` 发送 Worker 的
+[`screen`](#screen)
+任务，把答案作为数据返回给语音 LLM。工具描述会教 LLM
+每个动作的用法。把这些工具交给语音 LLM 的上下文：
+
+```python
+context = LLMContext(tools=screen_tools("ui"))
+```
+
+| 参数      | 类型    | 默认值 | 说明                       |
+| --------- | ------- | ------ | -------------------------- |
+| `worker`  | `str`   |        | 要询问的 `UIWorker` 名称。 |
+| `timeout` | `float` | `30.0` | 等待答案的秒数。           |
+
+用户打断时该工具不会被取消。任务失败时，工具向语音 LLM 返回 `{"error": ...}`。
+
+## UI 命令
+
+这些辅助方法向客户端发送命令。它们是普通方法，不是 LLM 工具：请在 `@job`
+处理函数、`@ui_event` 处理函数或 `@tool`
+主体中调用。每个都是
+[`send_command`](#send_command)
+的包装，使用来自
+[`pipecat.processors.frameworks.rtvi.models`](/api-reference/standards/rtvi/latest#user-interface)
+的类型化载荷模型。
+
+### send_command
+
+```python
+async def send_command(self, name: str, payload: Any = None) -> None
+```
+
+向客户端发送一条具名 UI 命令。发布一条 `BusUICommandMessage`；启用 RTVI 时，`PipelineWorker`
+会把它转换为管道上的 `RTVIUICommandFrame`。订阅了
+[`RTVIEvent.UICommand`](/zh-CN/api-reference/client/js/callbacks)（或
+React 的
+[`useUICommandHandler`](/zh-CN/api-reference/client/react/hooks#useuicommandhandler)）的客户端处理函数按命令名分发。
+
+| 参数      | 类型  | 默认值 | 说明                                                                                             |
+| --------- | ----- | ------ | ------------------------------------------------------------------------------------------------ |
+| `name`    | `str` |        | 应用定义的命令名（如 `"toast"`、`"navigate"` 或任何应用自定义名称）。                            |
+| `payload` | `Any` | `None` | pydantic `BaseModel` 或 dataclass（转换为字典）、`dict`（原样转发），或 `None`（以 `{}` 转发）。 |
+
+### scroll_to
+
+```python
+async def scroll_to(self, ref: str) -> None
+```
+
+把元素滚动到可视区域。`ref` 是最新快照中的快照 ref（如 `"e42"`）。
+
+### highlight
+
+```python
+async def highlight(self, ref: str) -> None
+```
+
+短暂闪烁一个元素以吸引用户注意。
+
+### select_text
+
+```python
+async def select_text(
+    self,
+    ref: str,
+    *,
+    start_offset: int | None = None,
+    end_offset: int | None = None,
+) -> None
+```
+
+选中元素的文本，用于向用户指示页面上的内容。默认选中整个元素；同时给出
+`start_offset`..`end_offset` 时选中该字符子区间。
+
+### click
+
+```python
+async def click(self, ref: str) -> None
+```
+
+点击元素（复选框、单选按钮、提交按钮）。对 `disabled`
+的目标，标准客户端处理函数不做任何事。
+
+### set_input_value
+
+```python
+async def set_input_value(self, ref: str, value: str, *, replace: bool = True) -> None
+```
+
+填写文本输入框或文本域。`replace=True`（默认）时覆盖字段内容；`replace=False`
+时追加该值。
+
+## 屏幕问答
+
+这些方法回答关于最新快照的问题。除 `list_elements()`
+外都会询问 Worker 的[分类器](#classifier)，因此分类器是
+`JevClassifier` 时不消耗 LLM 轮次，分类器无法回答时抛出
+`ClassifierError`。内置 `screen`
+任务用的就是它们，自定义 `@job` 处理函数也可直接调用。
+
+### which_element
+
+```python
+async def which_element(self, description: str, threshold: float = 0.5) -> str | None
+```
+
+用户指的是屏幕上哪个具名元素，如"蓝色按钮"。返回该元素的快照
+ref；没有快照、没有具名元素、或没有概率不低于 `threshold`
+的匹配时返回 `None`。
+
+### check_screen
+
+```python
+async def check_screen(self, criteria: str) -> YesNoResult
+```
+
+屏幕上某件事是否成立，如"清单里还有没有未勾选的项？"。返回一个
+[`YesNoResult`](/zh-CN/api-reference/server/classifiers/overview#yesnoresult)。
+
+### select_elements
+
+```python
+async def select_elements(self, criteria: str) -> list[dict[str, Any]]
+```
+
+屏幕上哪些具名元素匹配某个描述，如"乳制品"。对每个元素问一个是/否问题，全部合并在一次分类器调用中。以
+`{"ref", "label", "probability"}`
+字典返回匹配项，最可能的在前；没有匹配或没有快照时返回空列表。
+
+### act
+
+```python
+async def act(self, action: str, description: str, *, value: str | None = None) -> str | None
+```
+
+先用 `which_element()` 找出描述所指的元素，再对它执行操作。`action`
+取 `"click"`、`"scroll_to"`、`"highlight"`、`"select_text"` 或
+`"set_input_value"` 之一；`value` 是 `set_input_value`
+要写入的文本。返回被操作元素的 ref；没有元素达到置信匹配时返回
+`None`。未知 `action` 抛出 `ValueError`。
+
+### should_respond
+
+```python
+async def should_respond(
+    self,
+    message: BusUIEventMessage,
+    criteria: str = "the assistant should say something about what the user just did",
+) -> bool
+```
+
+某条 UI 事件是否值得助手说点什么。大多数点击与编辑无需评论；在
+`@ui_event`
+处理函数中用它把少数需要的挑出来，且不消耗 LLM
+轮次。问题中携带该事件与最新的 `<ui_state>`。
+
+### list_elements
+
+```python
+def list_elements(self, role: str | None = None) -> list[dict[str, Any]]
+```
+
+屏幕上的具名元素，用普通代码直接从快照读取。每项含 `role`、`name`、`state`
+标记，输入框还有 `value`，但没有 ref。传入 `"checkbox"`
+之类的 `role` 可只列出该类。
+
+## 应答任务
+
+### respond_to_job
+
+```python
+async def respond_to_job(
+    self,
+    answer: str | None = None,
+    *,
+    tts_speak: bool = False,
+    status: JobStatus = JobStatus.COMPLETED,
+) -> None
+```
+
+从 `@tool` 中完成进行中的 `respond`
+任务，而不是让 LLM 的回复作答。任务以 `{"answer": answer}`
+应答，交给请求方的语音 LLM 组织话术；`answer`
+为假值时任务以无答案完成，适用于 Worker
+执行了操作但无话可说的轮次。没有任务在进行或已应答时为空操作。
+
+| 参数        | 类型          | 默认值                | 说明                                             |
+| ----------- | ------------- | --------------------- | ------------------------------------------------ |
+| `answer`    | `str \| None` | `None`                | Worker 的答案，交给请求方的语音 LLM 组织话术。   |
+| `tts_speak` | `bool`        | `False`               | *已弃用。*改为经请求方的 TTS 原样说出 `answer`。 |
+| `status`    | `JobStatus`   | `JobStatus.COMPLETED` | 完成状态。                                       |
+
+<Warning>
+  `tts_speak` 自 1.12.0 起弃用，2.0.0 移除。UI Worker 不应自己说话：用 `answer`
+  应答，再由请求方的语音 LLM 说出来。
+</Warning>
+
+### render_query
+
+```python
+def render_query(self, message: BusJobRequestMessage) -> str
+```
+
+从 `respond` 任务中提取问题文本。默认读取
+`payload["query"]`。重写它以读取其他 payload
+形状；返回的字符串会在 LLM 运行前作为用户消息追加到上下文。
+
+### render_ui_state
+
+```python
+def render_ui_state(self) -> str
+```
+
+把最新的无障碍快照渲染为 `<ui_state>`
+块（Playwright-MCP 风格的缩进文本，元素 ref
+稳定）。快照带有文本选区时，会追加一个嵌套的 `<selection ref="...">...</selection>` 块，使 LLM
+能解析"这一段"之类的指代。尚未收到快照时返回空字符串。重写它可自定义渲染形式。
+
+### inject_ui_state
+
+```python
+async def inject_ui_state(self) -> None
+```
+
+手动把最新的 `<ui_state>` 块追加到 LLM
+上下文。尚未收到快照时为空操作。`auto_inject_ui_state=False` 时使用它。
+
+### render_ui_event
+
+```python
+def render_ui_event(self, message: BusUIEventMessage) -> str
+```
+
+把 UI 事件渲染为字符串供上下文注入。默认把事件包在一个 `<ui_event name="...">` 标签中，载荷为 JSON 编码。重写它可自定义注入内容。
+
+## Job groups
+
+`UIWorker` 用普通的
+[`job_group()`](/zh-CN/api-reference/server/workers/base-worker#job_group)
+与
+[`request_job_group()`](/zh-CN/api-reference/server/workers/base-worker#request_job_group)
+把工作扇出给对等 Worker。它派发的每个任务组在运行期间都会上报给客户端：组开始时一张卡片，每个
+Worker 的进度与完成各占一行，组完成时收尾——无论正常完成、被取消还是超时。没有单独的 UI 专用调用。
+
+给任务组一个 `label`
+作为卡片标题，并用 `cancellable`
+说明客户端是否可以停止它。从 `@job`
+处理函数中派发，这样用户观看进度的同时，语音 LLM 的工具在等待任务完成：
+
+```python
+from pipecat.bus.messages import BusJobRequestMessage
+from pipecat.pipeline.job_context import JobGroupError, JobGroupParams, JobStatus
+from pipecat.pipeline.job_decorator import job
+from pipecat.workers.ui import UIWorker
+
+
+class ResearchWorker(UIWorker):
+    @job(name="research")
+    async def _research(self, message: BusJobRequestMessage) -> None:
+        query = (message.payload or {}).get("query", "")
+        try:
+            async with self.job_group(
+                "wikipedia", "news", "scholar",
+                params=JobGroupParams(payload={"query": query}, label=f"Research: {query}"),
+            ) as group:
+                pass
+        except JobGroupError as e:
+            await self.send_job_response(message.job_id, {"error": str(e)}, status=JobStatus.ERROR)
+            return
+        await self.send_job_response(message.job_id, {"results": group.responses})
+```
+
+改用 `request_job_group()` 可在后台启动工作并立即应答。
+
+<Warning>
+  `ui_job_group()`、`start_ui_job_group()` 与 `UIJobGroupContext` 已弃用，将在
+  2.0.0 移除。改用 `job_group()`、`request_job_group()` 与
+  [`JobGroupContext`](/zh-CN/api-reference/server/workers/types#jobgroupcontext)。
+</Warning>
+
+## 处理 UI 事件
+
+### @ui_event
+
+```python
+from pipecat.workers.ui import ui_event
+```
+
+```python
+def ui_event(name: str)
+```
+
+把 Worker 方法标记为具名 UI 事件的处理函数。客户端经
+`PipecatClient.sendUIEvent(event, payload)`
+派发事件时，匹配的处理函数在自己的任务中运行。处理函数收到
+`BusUIEventMessage`（事件数据读 `message.payload`）。
+
+```python
+class MyUIWorker(UIWorker):
+    @ui_event("note_click")
+    async def on_note_click(self, message):
+        ref = (message.payload or {}).get("ref")
+        await self.scroll_to(ref)
+        await self.select_text(ref)
+```
+
+<Note>
+  同一子类上两个处理函数不能共用同一个事件名。子类中的重写优先于基类定义。
+</Note>
+
+## ReplyToolMixin
+
+```python
+from pipecat.workers.ui import ReplyToolMixin
+```
+
+<Warning>
+  `ReplyToolMixin` 自 1.12.0 起弃用，2.0.0 移除。改用
+  [`screen_tools()`](#screen_tools)：语音 LLM 经 `screen` 任务向 UI Worker
+  提问，并自己把答案说出来。
+</Warning>
+
+`ReplyToolMixin` 为 `UIWorker` 子类添加一个 `reply` 工具（`class
+MyUIWorker(ReplyToolMixin, UIWorker)`）。该工具接收必填的口述
+`answer`，外加可选的 `scroll_to`、`highlight`、`select_text`、`fills` 与
+`click` 动作，按此顺序执行动作，然后经请求方的 TTS 原样说出答案。

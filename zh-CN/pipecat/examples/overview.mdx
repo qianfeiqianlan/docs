@@ -1,0 +1,371 @@
+---
+title: "Pipecat 示例"
+sidebarTitle: "示例"
+description: "完整的 Pipecat 示例应用与快速开始演示：单智能体与多智能体应用，覆盖电话、Web 与移动端、视频数字人与可观测性，加速开发。"
+---
+
+## 单智能体示例
+
+<Update label={<><Icon icon="rocket" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>快速开始</span></>} tags={["入门"]}>
+
+用 `pipecat init quickstart` 上手一个基础语音机器人。
+
+[查看快速开始指南 →](/zh-CN/pipecat/get-started/quickstart)
+
+</Update>
+
+<Update label={<><Icon icon="laptop-mobile" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>简单聊天机器人</span></>} tags={["Web 与移动端"]}>
+
+完整的客户端-服务器示例，演示如何把不同的客户端接到 Pipecat 机器人上。客户端 SDK 示例覆盖 JavaScript、React、React Native、iOS 与 Android。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Twilio 聊天机器人</span></>} tags={["电话"]}>
+
+Twilio WebSocket + 媒体流。支持呼入与呼出通话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Telnyx 聊天机器人</span></>} tags={["电话"]}>
+
+Telnyx WebSocket + 媒体流。支持呼入与呼出通话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Plivo 聊天机器人</span></>} tags={["电话"]}>
+
+Plivo WebSocket + 媒体流。支持呼入与呼出通话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Exotel 聊天机器人</span></>} tags={["电话"]}>
+
+Exotel WebSocket + 媒体流。支持呼入与呼出通话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Daily PSTN 与 SIP 通话</span></>} tags={["电话"]}>
+
+为 Pipecat 机器人添加 PSTN 与 SIP 通话。示例包括 Daily PSTN 与 Daily + Twilio SIP，介绍如何拨入和拨出电话，以及如何做冷转移（cold transfer）。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot)
+
+</Update>
+
+<Update label={<><Icon icon="phone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>PSTN 协商转接（Warm Transfer）</span></>} tags={["电话"]}>
+
+使用 Daily PSTN 把 PSTN 通话协商转接给人工坐席。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-warm-transfer)
+
+</Update>
+
+<Update label={<><Icon icon="whatsapp" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>WhatsApp 聊天机器人</span></>} tags={["电话"]}>
+
+为 Pipecat 机器人添加 WhatsApp WebRTC 通话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/whatsapp)
+
+</Update>
+
+<Update label={<><Icon icon="route" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>OpenTelemetry</span></>} tags={["日志与分析"]}>
+
+为 Pipecat 机器人接入 OpenTelemetry。示例包括 Langfuse 与 Jaeger。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry)
+
+</Update>
+
+<Update label={<><Icon icon="arrows-turn-to-dots" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>IVR 导航</span></>} tags={["电话"]}>
+
+只需给 Pipecat 一个目标，它就能自动在 IVR 通话树中导航。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/ivr-navigation)
+
+</Update>
+
+<Update label={<><Icon icon="voicemail" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>语音信箱检测</span></>} tags={["电话"]}>
+
+在通话中检测语音信箱并留下留言。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-voicemail-detection.py)
+
+</Update>
+
+<Update label={<><Icon icon="video" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Tavus</span></>} tags={["视频数字人"]}>
+
+使用 Tavus 为 Pipecat 机器人创建视频数字人。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-tavus-video-service.py)
+
+</Update>
+
+<Update label={<><Icon icon="video" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>HeyGen</span></>} tags={["视频数字人"]}>
+
+使用 HeyGen 为 Pipecat 机器人创建视频数字人。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-heygen-video-service.py)
+
+</Update>
+
+<Update label={<><Icon icon="video" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Simli</span></>} tags={["视频数字人"]}>
+
+使用 Simli 为 Pipecat 机器人创建视频数字人。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-simli-video-service.py)
+
+</Update>
+
+<Update label={<><Icon icon="tower-broadcast" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>按键说话（Push to Talk）</span></>} tags={["Web 与移动端"]}>
+
+按键说话客户端界面，用户按下按钮即可开始与机器人对话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/push-to-talk)
+
+</Update>
+
+<Update label={<><Icon icon="docker" size={24} color="currentColor" /><span style={{marginLeft: '8px'}}>SmallWebRTC + Docker</span></>} tags={["Web 与移动端"]}>
+
+学习如何在 Docker 容器中部署 SmallWebRTCTransport。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/docker)
+
+</Update>
+
+<Update label={<><Icon icon="list-check" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>结构化对话</span></>} tags={["Flows"]}>
+
+学习如何用 Pipecat Flows 创建结构化的导航流程。本示例展示一个简单的餐厅预订流程。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/restaurant_reservation)
+
+</Update>
+
+<Update label={<><Icon icon="chart-mixed" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Sentry 指标</span></>} tags={["日志与分析"]}>
+
+学习如何用 Sentry 跟踪 Pipecat 机器人中的指标与错误。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/observability/observability-sentry-metrics.py)
+
+</Update>
+
+<Update label={<><Icon icon="video" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Vonage Audio Connector</span></>} tags={["WebSocket 音频"]}>
+
+通过 Vonage Audio Connector 把进行中的 Vonage Video API 会话的实时音频流接入 Pipecat 管道。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/vonage-audio-bot)
+
+</Update>
+
+<Update label={<><Icon icon="bolt" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>即时语音</span></>} tags={["Web 与移动端"]}>
+
+借助服务端的房间热池与客户端连接优化，让机器人在用户按下连接的瞬间就开口说话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/instant-voice)
+
+</Update>
+
+<Update label={<><Icon icon="comment-sms" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>短信验证</span></>} tags={["电话"]}>
+
+通过短信发送 6 位验证码并回读确认，用户可以口述，也可以用 DTMF 在键盘输入。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/sms-verification)
+
+</Update>
+
+<Update label={<><Icon icon="microchip" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>PhoneLLM</span></>} tags={["电话"]}>
+
+在 Modal 上运行 Pipecat PhoneLLM——一个为电话智能体微调的开放权重 30B 模型，STT 与 TTS 使用 Deepgram Flux。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/phonellm)
+
+</Update>
+
+<Update label={<><Icon icon="robot" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>AWS Strands Agents</span></>} tags={["智能体"]}>
+
+在语音管道内部，把多步骤、需要使用工具的任务委托给 AWS Strands 智能体。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/aws-strands)
+
+</Update>
+
+<Update label={<><Icon icon="aws" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Bedrock AgentCore</span></>} tags={["智能体"]}>
+
+把托管在 AgentCore 上的智能体放进管道中 LLM 的位置，并把它的响应流式转为语音。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/aws-agentcore)
+
+</Update>
+
+<Update label={<><Icon icon="earth-americas" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>多语言翻译</span></>} tags={["多语言"]}>
+
+把一路英语输入流同时翻译成西班牙语、法语和德语，各自走独立的 Daily 自定义轨道。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/daily-multi-translation)
+
+</Update>
+
+<Update label={<><Icon icon="cloud-arrow-up" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>录音上传到 S3</span></>} tags={["日志与分析"]}>
+
+使用 `AudioBufferProcessor` 与分片上传把录音上传到 S3，长通话也不会让缓冲区一直增长到进程内存耗尽。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat-examples/tree/main/audio-recording-s3-multipart-upload)
+
+</Update>
+
+## 多智能体示例
+
+这些示例构建协同工作的多智能体系统。全部位于 [pipecat 仓库](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker) 中。
+
+<Update label={<><Icon icon="arrows-repeat" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>双 LLM 智能体</span></>} tags={["本地"]}>
+
+一个迎宾智能体和一个客服智能体，在彼此之间移交控制权。演示如何用 `activate_worker()` 与 `@tool` 装饰器实现智能体交接。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/local-handoff/local-handoff-two-agents.py)
+
+</Update>
+
+<Update label={<><Icon icon="microphone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>带 TTS 的双 LLM 智能体</span></>} tags={["本地"]}>
+
+与上例相同，但每个智能体都有各自音色的 TTS。主智能体没有 TTS——音频由处于活跃状态的 LLM 智能体经总线（Bus）送出。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/local-handoff/local-handoff-two-agents-tts.py)
+
+</Update>
+
+<Update label={<><Icon icon="comments" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>并行辩论</span></>} tags={["本地"]}>
+
+主持人用 `job_group()` 把一个话题并行派发给三个智能体，各自从不同角度展开辩论。演示任务（Job）协调。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/parallel-debate/parallel-debate.py)
+
+</Update>
+
+<Update label={<><Icon icon="code" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>语音编程助手</span></>} tags={["本地"]}>
+
+语音智能体背后是一个代码智能体，它使用 Claude Agent SDK 及其工具（Read、Bash、Glob、Grep）回答编程问题。演示基于任务的智能体集成。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/code-assistant)
+
+</Update>
+
+<Update label={<><Icon icon="satellite-dish" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>传感器控制器</span></>} tags={["本地"]}>
+
+语音智能体把问题转发给一个持有模拟传感器的 sidecar `PipelineWorker`，让硬件状态不进入对话。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/sensor-controller)
+
+</Update>
+
+<Update label={<><Icon icon="robot" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>OpenClaw Agent</span></>} tags={["本地"]}>
+
+OpenClaw 智能体在后台干活的同时，语音循环依然保持响应，用户可以在任务进行中引导或叫停它。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/openclaw-agent)
+
+</Update>
+
+<Update label={<><Icon icon="server" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Redis 交接</span></>} tags={["分布式"]}>
+
+使用 `RedisBus` 把双智能体交接拆分到不同进程。主传输智能体与 LLM 智能体各自独立运行。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/distributed-handoff/redis-handoff)
+
+</Update>
+
+<Update label={<><Icon icon="database" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>PGMQ 交接</span></>} tags={["分布式"]}>
+
+同样的分布式交接，改用 `PgmqBus`（Postgres / Supabase），运维更省心。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/distributed-handoff/pgmq-handoff)
+
+</Update>
+
+<Update label={<><Icon icon="globe" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>远程代理助手</span></>} tags={["分布式"]}>
+
+主智能体通过代理智能体（proxy agent）经 WebSocket 连接远程 LLM 服务器。演示点对点的分布式部署。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/remote-proxy-assistant)
+
+</Update>
+
+### UI Worker
+
+[`UIWorker`](/zh-CN/pipecat/learn/ui-worker) 充当总线与 Web 客户端之间的桥梁：页面快照、状态更新、任务进度与用户操作都经由它流转。
+
+<Update label={<><Icon icon="window" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Hello Snapshot</span></>} tags={["UI"]}>
+
+最小的 UIWorker 示例：一个带系统提示词的普通 `UIWorker`，回答语音智能体关于当前页面内容的问题。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/hello-snapshot)
+
+</Update>
+
+<Update label={<><Icon icon="list-check" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>购物清单</span></>} tags={["UI"]}>
+
+语音智能体通过自定义 `UIWorker` 任务修改并读出屏幕上的清单，任务用分类器定位每一项。屏幕上的内容是唯一事实来源。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/shopping-list)
+
+</Update>
+
+<Update label={<><Icon icon="pen-to-square" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>表单填写</span></>} tags={["UI"]}>
+
+以无障碍为先、由语音引导的网页表单填写流程，全程通过 `screen` 工具驱动。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/form-fill)
+
+</Update>
+
+<Update label={<><Icon icon="hand-pointer" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>Deixis</span></>} tags={["UI"]}>
+
+语音智能体向 `screen` 工具询问用户当前选中的内容，于是“解释一下这个”就能对应用户高亮的部分。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/deixis)
+
+</Update>
+
+<Update label={<><Icon icon="spinner" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>异步任务</span></>} tags={["UI"]}>
+
+一个 `UIWorker` 任务把耗时的研究工作分发给对等智能体，客户端以可取消的卡片展示各自的进度。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/async-tasks)
+
+</Update>
+
+<Update label={<><Icon icon="file-lines" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>文档审阅</span></>} tags={["UI"]}>
+
+一个综合演示：快照、指代、表单填写操作与异步任务组汇聚在一个应用中。
+
+[查看示例 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/ui-worker/document-review)
+
+</Update>
+
+---
+
+## 💡 需要上手帮助？
+
+<CardGroup cols={3}>
+  <Card
+    title="更多示例"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-examples"
+  >
+    在 GitHub 上浏览全部示例
+  </Card>
+  <Card title="实践配方" icon="book" href="/zh-CN/pipecat/examples/recipes">
+    浏览代码片段与技巧
+  </Card>
+  <Card title="Discord 社区" icon="discord" href="https://discord.gg/pipecat">
+    向社区寻求帮助
+  </Card>
+</CardGroup>

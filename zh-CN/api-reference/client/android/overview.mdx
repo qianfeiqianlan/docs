@@ -1,0 +1,76 @@
+---
+title: "Android SDK 概览"
+sidebarTitle: "Overview"
+description: "Pipecat Android SDK：用于在 Android 上构建语音与多模态 AI 应用的 Kotlin 客户端库。"
+---
+
+Pipecat Android SDK 提供 Kotlin 实现，用于在 Android 上构建语音与多模态 AI 应用。它负责：
+
+- 实时音频与视频流传输
+- 机器人通信与状态管理
+- 媒体设备处理
+- 事件处理
+
+## 安装
+
+把所选传输的依赖加入 `app/build.gradle.kts` 文件。例如使用 Daily 传输：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:daily-transport:1.2.0")
+}
+```
+
+## 示例
+
+下面是一个使用 Daily 作为传输层的简单示例。
+
+```kotlin
+val callbacks = object : PipecatEventCallbacks() {
+
+    override fun onBackendError(message: String) {
+        Log.e(TAG, "Error from backend: $message")
+    }
+
+    // ...
+}
+
+val options = PipecatClientOptions(callbacks = callbacks)
+
+val client = PipecatClientDaily(DailyTransport(context), options)
+
+val startBotParams = APIRequest(
+    endpoint = "https://your-server.com/start",
+    requestData = Value.Object(
+        "transport" to Value.Str("daily"),
+        "createDailyRoom" to Value.Bool(true),
+    )
+)
+
+// Kotlin coroutines:
+client.startBotAndConnect(startBotParams).await()
+
+// Or, callbacks:
+client.startBotAndConnect(startBotParams).withCallback {
+    // ...
+}
+```
+
+## 文档
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/android/api-reference"
+  >
+    SDK API 文档
+  </Card>
+  <Card
+    title="传输包"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/android/transports/daily"
+  >
+    Daily、Gemini、OpenAI WebRTC 与 SmallWebRTC 传输
+  </Card>
+</CardGroup>

@@ -1,0 +1,111 @@
+---
+title: "Pipecat Enterprise 诊断"
+sidebarTitle: "诊断与支持"
+description: "诊断自托管区域：regions show 状态查看、doctor 自检命令、区域事件时间线与支持包（support bundle）、常见故障排查，以及联系 Daily 支持前应收集的信息。"
+---
+
+import { productNameSingular } from "/snippets/self-hosted-vars.mdx";
+
+{productNameSingular}（自托管区域）自带诊断能力，Pipecat Cloud 也会记录区域上发生的事件。出现异常时，从这里开始。
+
+## 区域状态
+
+在你的工作站上：
+
+```bash
+pipecat cloud regions show pce-acme-us-east
+```
+
+记录中显示区域的登记状态、证书过期时间、声明的架构、工作负载命名空间和 WebSocket 端点。控制台的 **Settings → Regions** 页面显示相同信息，外加区域当前是否已连接，以及每个 region agent 运行的平台版本。
+
+在集群中，平台组件位于 `pipecat-system`：
+
+```bash
+kubectl -n pipecat-system get pods
+kubectl -n pipecat-system logs deploy/pipecat-region-agent
+```
+
+健康的区域应满足：所有 Pod 处于 `Running`，`pipecat-region-enroll` 作业为 `Completed`，且 region agent 的日志显示通道已建立。
+
+## doctor 自检命令
+
+安装包自带一个自诊断命令，对区域的配置、登记材料、证书链、平台 Pod，以及——最有用的——可达 Pipecat Cloud 的能力，逐项执行分级的是/否检查，从而区分“出口被阻断”与“证书有误”这两种从外部看起来一模一样的故障。没有任何数据离开集群；报告归你所有，联系支持时应首先附上它。
+
+安装完成后会打印两种可直接运行的命令形式；随时可用以下命令重新查看：
+
+```bash
+helm get notes pipecat -n pipecat-system
+```
+
+- **region agent 正在运行时**——信息最丰富的形式，因为它测试的是真实连接：
+
+  ```bash
+  kubectl -n pipecat-system exec deploy/pipecat-region-agent -- /app doctor
+  ```
+
+- **agent 无法运行时**——从未登记、镜像拉取失败、出口被阻断——第二种形式从登记镜像运行 doctor；该镜像无需凭据即可拉取，并以安装包专为此目的创建的只读 Service Account 运行。请使用 `helm get notes` 输出的命令；其中带有与你所装版本匹配的镜像标签。
+
+## 区域事件
+
+Pipecat Cloud 为每个区域记录一条时间线：注册、登记、每次证书续期及其结果、agent 的连接与断开、区域上报的部署失败、支持包拉取，以及吊销。你联系 Daily 支持时，他们会读取这条事件流，因此报告只需提供你的区域密钥和大致的问题开始时间。
+
+## 支持包（support bundle）
+
+当你寻求帮助时，Daily 支持可以经由区域自身的连接拉取一份只读快照，内容为区域的平台状态——系统和工作负载命名空间中的 Pod 与事件、每个部署的状态、自动扩缩器状态、平台组件最近的日志行，以及可达性检查。它绝不包含你智能体的日志、密钥值或环境变量；[Pipecat Cloud 能看到什么](/zh-CN/pipecat-cloud/enterprise/what-daily-can-see)逐项列出了其内容。每次拉取都会记录在区域的事件流上，你也可以用 `region-agent.supportBundle.enabled: false` 关闭该能力。
+
+## 常见故障
+
+<AccordionGroup>
+  <Accordion title="注册区域时返回 403">
+    要么你的组织尚未开通自托管区域，要么已用完全部区域配额。如果你正在重建集群，请复用
+    现有的区域密钥，而不是注册新键。否则请[联系
+    Daily](/zh-CN/pipecat-cloud/support)。
+  </Accordion>
+  <Accordion title="helm install --wait 超时">
+    查看 `pipecat-system` 中的 Pod。全新集群上 Pod 卡在
+    `Pending`，通常意味着节点太小、无法满足平台组件的资源请求——参见[平台组件的资源规划](/zh-CN/pipecat-cloud/enterprise/requirements)。
+    登记作业失败通常意味着令牌已过期（签发新令牌并重新安装）、集群无法访问
+    `api.pipecat.daily.co`，或 cert-manager 尚未就绪。登记作业的日志会说明原因。
+  </Accordion>
+  <Accordion title="区域显示为 active 但未连接">
+    运行 doctor。它能区分通往 `region-gateway.pipecat.daily.co:8443`
+    的出口被阻断与证书问题两种情况。如果区域的证书颁发机构已过期，参见[证书生命周期](/zh-CN/pipecat-cloud/enterprise/operations)。
+  </Accordion>
+  <Accordion title="部署失败并报 ImageResolutionFailed">
+    平台在创建任何 Pod 之前会先把智能体镜像解析为
+    digest，因此拉取密钥缺失或错误的私有镜像会在这一步失败，而不是报
+    `ImagePullBackOff`。检查引用的镜像拉取密钥是否存在于工作负载命名空间中且状态为
+    `ready`。在重建的集群上，引用的密钥必须重新创建。
+  </Accordion>
+  <Accordion title="智能体 Pod 失败并报 CreateContainerConfigError">
+    智能体使用的某个引用密钥集在工作负载命名空间中不存在。重新创建它即可；引用会自行恢复。
+  </Accordion>
+  <Accordion title="部署被拒绝：架构不受支持">
+    部署声明的架构不是区域注册时所声明的。要么为受支持的架构构建镜像，要么用
+    `pipecat cloud regions register … --architectures …`
+    更新区域声明的架构——前提是你的节点确实能运行它。
+  </Accordion>
+  <Accordion title="WebSocket 会话停止连接">
+    如果区域本身健康，用 `pipecat cloud regions show` 检查注册的 WebSocket
+    端点：`/start`
+    会把存储的主机名原样交给客户端，因此更换主机名后未重新注册时，集群内的诊断全部通过，而每个会话都会失败。同时确认负载均衡器的空闲超时大于你最长的会话时长。
+  </Accordion>
+  <Accordion title="pipecat cloud project logs 提示日志不可用">
+    自托管区域默认关闭日志采集。参见[启用日志存储](/zh-CN/pipecat-cloud/enterprise/logs)。
+  </Accordion>
+  <Accordion title="缺少会话指标">
+    节点运行的是 cgroup
+    v1。会话不受影响；参见[会话指标](/zh-CN/pipecat-cloud/enterprise/logs)。
+  </Accordion>
+</AccordionGroup>
+
+## 联系支持
+
+请附上：
+
+- 你的组织与**区域密钥**；
+- **doctor 报告**；
+- 问题发生的大致时间；如果是失败的 API 调用，还包括响应中的 `X-Request-Id`，支持人员借此可在双方定位该请求；
+- 你在集群中观察到的现象（`kubectl -n pipecat-system get pods`，以及平台组件故障时相应 Pod 的日志）。
+
+Daily 不会读取你智能体的日志。如果问题出在你的智能体内部，希望支持人员查看其输出，请自行附上相关日志行。

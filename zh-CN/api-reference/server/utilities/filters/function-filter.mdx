@@ -1,0 +1,95 @@
+---
+title: "函数过滤器"
+description: "FunctionFilter 用自定义异步函数灵活过滤 Pipecat 管道中的帧：方向控制、系统帧过滤开关与基于内容的动态过滤。"
+---
+
+## 概述
+
+`FunctionFilter` 是一个灵活的处理器，用自定义异步函数决定哪些帧可以放行。这允许超出简单类型检查的复杂、动态过滤逻辑。
+
+## 构造函数参数
+
+<ParamField path="filter" type="Callable[[Frame], Awaitable[bool]]" required>
+  检查每个帧的异步函数，返回 True 放行、返回 False 过滤掉
+</ParamField>
+
+<ParamField
+  path="direction"
+  type="FrameDirection | None"
+  default="FrameDirection.DOWNSTREAM"
+>
+  要过滤哪个方向的帧（DOWNSTREAM 或 UPSTREAM）。`None` 表示两个方向都 过滤。
+</ParamField>
+
+<ParamField path="filter_system_frames" type="bool" default="False">
+  系统帧是否也经过过滤函数。生命周期帧（`StartFrame`、`EndFrame`、
+  `CancelFrame`）始终放行。
+</ParamField>
+
+## 工作原理
+
+帧经过处理器时：
+
+1. 生命周期帧始终放行；除非 `filter_system_frames` 为 `True`，其他系统帧也放行
+2. 与指定方向不同的帧始终放行
+3. 其余帧交给过滤函数
+4. 过滤函数返回 True 时，帧放行
+
+## 输出帧
+
+处理器按以下条件有选择地放行帧：
+
+- 帧类型（生命周期帧始终放行；除非 `filter_system_frames` 为 `True`，系统帧放行）
+- 帧方向（只在指定方向过滤）
+- 自定义过滤函数的结果
+
+## 使用示例
+
+```python
+from pipecat.frames.frames import TextFrame, Frame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.filters.function_filter import FunctionFilter
+from pipecat.processors.frame_processor import FrameDirection
+
+# Create filter that only allows TextFrames with more than 10 characters
+async def long_text_filter(frame: Frame) -> bool:
+    if isinstance(frame, TextFrame):
+        return len(frame.text) > 10
+    return False
+
+# Apply filter to downstream frames only
+text_length_filter = FunctionFilter(
+    filter=long_text_filter,
+    direction=FrameDirection.DOWNSTREAM
+)
+
+# Add to pipeline
+pipeline = Pipeline([
+    source,
+    text_length_filter,  # Filters out short text frames
+    destination
+])
+```
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Input Frames] --> B[FunctionFilter]
+    B --> C{System/End Frame?}
+    C -->|Yes| F[Output Frame]
+    C -->|No| D{Correct Direction?}
+    D -->|No| F
+    D -->|Yes| E{Filter Function}
+    E -->|Returns True| F
+    E -->|Returns False| G[Dropped]
+```
+
+## 注意事项
+
+- 为复杂过滤逻辑提供最大灵活性
+- 可以纳入运行时变化的动态条件
+- 只过滤沿指定方向移动的帧
+- 始终放行系统帧，保证管道正常运行
+- 可用于构建基于内容的复杂过滤器
+- 支持异步过滤函数以进行复杂处理

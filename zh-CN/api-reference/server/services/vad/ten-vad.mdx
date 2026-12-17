@@ -1,0 +1,124 @@
+---
+title: "TEN 语音活动检测（VAD）"
+sidebarTitle: "TEN"
+description: "TenVadAnalyzer 基于 TEN VAD 后端实现 Pipecat 的 VADAnalyzer 接口，为实时语音智能体提供低延迟、高性能的语音活动检测（VAD）。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="rahulsolanki001"
+  maintainerUrl="https://github.com/rahulsolanki001"
+  repo="https://github.com/rahulsolanki001/pipecat-ten-vad"
+/>
+
+## 概述
+
+`TenVadAnalyzer` 是一个 Pipecat `VADAnalyzer` 实现，底层由
+[TEN VAD](https://github.com/TEN-framework/ten-vad) 提供支持——一个面向实时语音智能体的低延迟、高性能语音活动检测器。它分析输入音频并报告语音活动置信度，让
+Pipecat 能够检测用户何时开始和停止说话。它是 Pipecat 内置
+`SileroVADAnalyzer` 的直接替代品。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/rahulsolanki001/pipecat-ten-vad"
+  >
+    TEN VAD 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-ten-vad/"
+  >
+    PyPI 上的 `pipecat-ten-vad` 包
+  </Card>
+  <Card
+    title="TEN VAD"
+    icon="book"
+    href="https://github.com/TEN-framework/ten-vad"
+  >
+    TEN VAD 上游项目及支持的平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包。
+
+先安装 TEN VAD 后端（按源代码仓库的说明，直接从 GitHub 安装）：
+
+```bash
+uv add git+https://github.com/TEN-framework/ten-vad.git
+```
+
+再安装集成包：
+
+```bash
+uv add pipecat-ten-vad
+```
+
+## 前置条件
+
+VAD 分析器本身无需 API 密钥。你需要：
+
+- **TEN VAD 后端**：按上文说明从 GitHub 安装。
+- **16 kHz 音频**：TEN VAD 要求 `16000` Hz 采样率。
+
+<Note>
+  支持的平台（按源代码仓库）：Linux x64、macOS（arm64 + x64）与 Windows x64。
+</Note>
+
+## 配置
+
+`TenVadAnalyzer` 的构造函数参数：
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。提供时必须为 `16000`，传入其他值会抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="threshold" type="float" default="0.6">
+  TEN VAD 使用的检测阈值（0.0–1.0）。值越高，触发检测所需的语音信号越强。
+</ParamField>
+
+<ParamField path="params" type="VADParams" default="None">
+  Pipecat VAD 平滑参数（如 `stop_secs`）。参见下文 [`VADParams`](#vadparams)。
+</ParamField>
+
+### VADParams
+
+标准 Pipecat VAD 平滑参数，通过 `params` 参数以 `VADParams(...)` 传入。常调的字段：
+
+| 参数        | 类型    | 默认值 | 说明                                                               |
+| ----------- | ------- | ------ | ------------------------------------------------------------------ |
+| `stop_secs` | `float` | `0.3`  | 触发轮次结束前所需的静音秒数。值越低响应越快；值越高截断轮次越少。 |
+
+## Usage
+
+将 `TenVadAnalyzer` 通过 `vad_analyzer` 传给 `LLMUserAggregatorParams`，用法与
+`SileroVADAnalyzer` 相同：
+
+```python
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat_ten_vad import TenVadAnalyzer
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=TenVadAnalyzer(
+            sample_rate=16000,
+            threshold=0.6,
+            params=VADParams(stop_secs=0.3),
+        ),
+    ),
+)
+```
+
+## 兼容性
+
+已在 Pipecat v0.0.106 上测试。最新测试版本与变更日志请查看[源代码仓库](https://github.com/rahulsolanki001/pipecat-ten-vad)。

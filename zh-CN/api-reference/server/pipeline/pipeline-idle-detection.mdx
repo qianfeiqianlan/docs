@@ -1,0 +1,115 @@
+---
+title: "管道空闲检测（Pipeline Idle Detection）"
+description: "检测并处理没有机器人或用户活动的空闲 Pipecat 管道，在配置的超时后自动取消或通知，防止管道无限运行。"
+---
+
+## 概述
+
+管道空闲检测监控管道中的活动，可以在没有有意义交互发生时自动取消任务。这有助于防止对话已经自然结束、却未被正确终止的管道无限期运行下去。
+
+## 工作方式
+
+系统监控指示机器人仍在积极参与对话的特定"活动帧"。默认是：
+
+- `BotSpeakingFrame` - 机器人正在说话时
+- `UserSpeakingFrame` - 用户正在说话时（来自 VAD）
+- `UserStartedSpeakingFrame` - 用户轮次开始时
+- `InterimTranscriptionFrame` 和 `TranscriptionFrame` - 用户语音被转写时，适用于由服务商而非
+  VAD 检测轮次的管道
+
+如果配置的超时时间内（默认 5 分钟）没有检测到活动帧，系统认为管道空闲，可以自动终止它。
+
+<Note>
+  空闲检测只在管道开始处理帧之后启动。每当收到一个活动帧（按
+  `idle_timeout_frames` 的指定），空闲计时器就会重置。
+</Note>
+
+## 配置
+
+创建 `PipelineWorker` 时即可配置空闲检测行为：
+
+```python
+from pipecat.frames.frames import BotSpeakingFrame
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+# Default configuration - cancel after 5 minutes of inactivity
+worker = PipelineWorker(pipeline)
+
+# Custom configuration
+worker = PipelineWorker(
+    pipeline,
+    idle_timeout_secs=600,  # 10 minute timeout
+    idle_timeout_frames=(BotSpeakingFrame,),  # Only monitor bot speaking
+    cancel_on_idle_timeout=False,  # Don't auto-cancel, just notify
+)
+```
+
+## 配置参数
+
+<ParamField path="idle_timeout_secs" type="float | None" default="300">
+  判定管道空闲前的超时秒数。设为 `None` 可禁用空闲检测。
+</ParamField>
+
+<ParamField
+  path="idle_timeout_frames"
+  type="tuple[type[Frame], ...]"
+  default="(BotSpeakingFrame, InterimTranscriptionFrame, TranscriptionFrame, UserSpeakingFrame, UserStartedSpeakingFrame)"
+>
+  应阻止管道被视为空闲的帧类型。
+</ParamField>
+
+<ParamField path="cancel_on_idle_timeout" type="bool" default="True">
+  达到空闲超时后是否自动取消管道 Worker。在默认的
+  `cancel_runner_on_idle_timeout=True` 下，这还会取消 `WorkerRunner`
+  及其中的所有其他 Worker；参见
+  [`PipelineWorker`](/zh-CN/api-reference/server/pipeline/pipeline-worker)。
+</ParamField>
+
+## 处理空闲超时
+
+可以通过添加事件处理器来响应空闲超时事件：
+
+```python
+@worker.event_handler("on_idle_timeout")
+async def on_idle_timeout(worker):
+    logger.info("Pipeline has been idle for too long")
+    # Perform any custom cleanup or logging
+    # Note: If cancel_on_idle_timeout=True, the pipeline is cancelled, so frames queued here are not heard
+```
+
+## 完整示例
+
+下面是一个完整示例，展示如何配置空闲检测并自定义处理：
+
+```python
+from pipecat.frames.frames import EndFrame, TTSSpeakFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineWorker
+
+# Create pipeline
+pipeline = Pipeline([...])
+
+# Configure worker with custom idle settings
+worker = PipelineWorker(
+    pipeline,
+    idle_timeout_secs=180,  # 3 minutes
+    cancel_on_idle_timeout=False  # Don't auto-cancel
+)
+
+# Add event handler for idle timeout
+@worker.event_handler("on_idle_timeout")
+async def on_idle_timeout(worker):
+    logger.info("Conversation has been idle for 3 minutes")
+
+    # Add a farewell message
+    await worker.queue_frame(TTSSpeakFrame("I haven't heard from you in a while. Goodbye!"))
+
+    # Then end the conversation gracefully
+    await worker.queue_frame(EndFrame())
+
+runner = WorkerRunner()
+
+await runner.add_workers(worker)
+await runner.run()
+```

@@ -1,0 +1,187 @@
+---
+title: "Pipecat Cloud 部署"
+sidebarTitle: "部署"
+description: "使用 pipecat cloud deploy 命令部署智能体：从 Dockerfile 云端构建镜像、pcc-deploy.toml 部署配置、算力规格选择、多区域部署与部署修改删除。"
+---
+
+## 选择部署方式
+
+Pipecat Cloud 提供四种发布智能体的方式。前三种会根据你项目中的 `Dockerfile` 为你构建镜像；第四种部署你自己构建并推送的镜像。
+
+| 方式                                       | 最适合                                                                                                                                   |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **CLI 云端构建**（`pipecat cloud deploy`） | 从本地电脑或已有 CLI 的脚本部署。参见[云端构建](/zh-CN/pipecat-cloud/guides/cloud-builds)。                                              |
+| **GitHub 集成**                            | 无需搭建 CI、无需管理 API 密钥的推送即部署。参见[从 GitHub 部署](/zh-CN/pipecat-cloud/guides/deploy-from-github)。                       |
+| **GitHub Actions**                         | 需要在部署前执行测试、审批或自定义步骤的流水线。参见[使用 GitHub Actions 持续集成](/zh-CN/pipecat-cloud/guides/ci-with-github-actions)。 |
+| **自己的容器镜像仓库**                     | 复用现有构建流水线已经产出的镜像。参见[容器镜像仓库](/zh-CN/pipecat-cloud/guides/container-registries/overview)。                        |
+
+这些方式可以混用。连接到 GitHub 仓库的智能体仍然可以用 CLI 部署，只是下一次向已连接分支的推送会覆盖这次部署。
+
+无论使用哪种方式，智能体都可以拥有[环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)：即关联在其下的智能体，各自部署自己的分支或镜像，并通过晋级把代码从环境提升到智能体本身。
+
+## 部署智能体
+
+只需一条命令即可将智能体部署到 Pipecat Cloud：
+
+```bash
+pipecat cloud deploy
+```
+
+CLI 会根据你项目的 Dockerfile 在云端构建镜像并部署——无需配置容器镜像仓库。关于云端构建的工作原理，参见[云端构建指南](/zh-CN/pipecat-cloud/guides/cloud-builds)。
+
+### 部署到指定区域
+
+智能体默认部署到你组织的默认区域，即 `us-west`。你可以部署到指定区域来降低延迟，或满足数据驻留要求：
+
+```bash
+pipecat cloud deploy --region us-east
+```
+
+<Info>
+  智能体名称在所有区域中全局唯一。对于多区域部署，请向每个目标区域部署名称
+  不同的智能体（例如 `my-agent-us-west`、`my-agent-us-east`）。环境本身也是
+  一个智能体，因此同样需要自己的名字；`my-agent-staging` 这样的命名让两者
+  放在一起仍然易读。
+</Info>
+
+部署完成后，你就可以按需运行智能体。
+
+完整的部署配置选项列表，请参见 [CLI deploy 参考](/zh-CN/api-reference/cli/cloud/deploy)。
+
+### 使用自定义镜像部署
+
+如果你更愿意自己构建并推送镜像到自己的容器镜像仓库，可以直接指定镜像，以及 Pipecat Cloud 用于拉取该镜像的[镜像拉取密钥](/zh-CN/pipecat-cloud/fundamentals/secrets)：
+
+```bash
+pipecat cloud deploy my-agent my-image:0.1 --credentials my-pull-secret
+```
+
+对于公开镜像，改为传入 `--no-credentials`。
+
+<Note>
+  在使用私有容器镜像仓库？参见我们的[容器镜像仓库
+  指南](../guides/container-registries/overview)，了解 GCP Artifact
+  Registry、AWS ECR 及其他私有仓库的配置说明。
+</Note>
+
+系统会在继续之前要求你确认部署配置。
+
+### 部署状态
+
+完成后，Pipecat Cloud 会返回部署状态，或部署过程中发生的任何错误。
+
+### 使用 pcc-deploy.toml
+
+为了支持可分享的部署配置，你可以在项目根目录（即你运行 CLI 命令的位置旁）创建一个 `pcc-deploy.toml` 文件。
+
+CLI 会自动检测该文件，并用它填充部署配置。你提供的任何 CLI 参数都会覆盖 `pcc-deploy.toml` 中的值。
+
+一个 `pcc-deploy.toml` 文件的示例可能如下：
+
+```toml
+agent_name = "my-agent"
+secret_set = "my-agent-secrets"
+agent_profile = "agent-1x"
+region = "us-west"
+
+[scaling]
+    min_agents = 1
+```
+
+你可以添加 `websocket_auth = "token"` 来启用 WebSocket 身份验证，要求对[通用 WebSocket 端点](/zh-CN/pipecat-cloud/guides/generic-websocket)进行 HMAC 令牌认证。默认为 `"none"`（无需身份验证）。详情参见 [WebSocket 身份验证指南](/zh-CN/pipecat-cloud/guides/websocket-authentication)。
+
+如果你使用自定义镜像部署，请添加 `image` 字段（私有仓库还需 `image_credentials`）：
+
+```toml
+agent_name = "my-agent"
+image = "your-docker-repository/my-agent:0.1"
+image_credentials = "dockerhub-access"
+secret_set = "my-agent-secrets"
+```
+
+<Tip>
+  所有配置选项的完整参考，请参见 [deploy 命令
+  文档](/zh-CN/api-reference/cli/cloud/deploy)。
+</Tip>
+
+### 算力规格（Agent Profile）
+
+算力规格决定分配给已部署智能体的 CPU 和内存资源。请选择最符合智能体需求的规格：
+
+- **`agent-1x`**（默认）：0.5 vCPU 和 1 GB 内存。最适合语音智能体。
+- **`agent-2x`**：1 vCPU 和 2 GB 内存。适合语音与视频智能体，或需要额外算力的语音智能体。
+- **`agent-3x`**：1.5 vCPU 和 3 GB 内存。最适合需要额外算力或多路视频输入的语音与视频智能体。
+
+你可以在部署时指定算力规格：
+
+**通过 CLI：**
+
+```bash
+pipecat cloud deploy --profile agent-2x
+```
+
+**通过 pcc-deploy.toml：**
+
+```toml
+agent_profile = "agent-2x"
+```
+
+<Note>
+  算力规格影响资源分配，也影响你的使用成本。请选择满足智能体性能要求的最小规格。
+</Note>
+
+在[自托管区域](/zh-CN/pipecat-cloud/enterprise/overview)中，你可以改为显式声明 CPU 和内存（`--resources cpu=1,memory=2Gi`），或定义组织自己的算力规格，并选择智能体运行的 CPU 架构。参见 [Pipecat Enterprise 算力规格选型](/zh-CN/pipecat-cloud/enterprise/sizing)。
+
+### 查看部署状态
+
+你可以使用 CLI 查看部署状态：
+
+```bash
+pipecat cloud project status my-first-agent
+```
+
+如果部署成功并可以启动，你应该会看到 `ready` 状态。
+
+## 修改部署
+
+在 Pipecat Cloud 中，智能体被引用为一个可变的清单（manifest）。向同一个智能体名称推送新的镜像或配置，会更新你的智能体清单，并用于之后的所有新请求。
+
+```bash
+pipecat cloud deploy --min-agents 2
+```
+
+该命令会将部署更新为最小实例数 2。
+
+为避免中断任何活动会话，正在运行的智能体实例会继续使用旧镜像，直到会话结束。这些会话结束后，运行旧镜像的实例将被丢弃，不会归还到实例池。
+
+<Note>
+  没有新部署时，实例会在会话结束后归还实例池，并在冷却期内保持可用、继续服务
+  新会话。新部署会改变这一行为：运行先前镜像的实例在其会话结束后即被终止，
+  而不再被回收复用。
+</Note>
+
+实例池中空闲的智能体实例会按照 Pipecat Cloud 的自动扩缩容策略替换为新配置。因此，在更新尚未完全传播时，新的智能体请求可能仍以先前部署的配置启动。这保证了按需可用性的一致性，并避免了潜在的冷启动。
+
+### 何时部署不会替换正在运行的智能体
+
+只有当部署创建了智能体的新版本时，它才会替换正在运行的智能体实例，因此一次常规部署不会切断正在进行中的会话。有些改动看起来像是没有改动，会保留当前版本：仅扩缩容的变更（`min-agents` 或 `max-agents`）、你已经部署过的镜像 tag（Pipecat Cloud 存储的是 tag 本身，而不是其背后的镜像，因此重新推送到 `:latest` 这类 tag 看起来没有任何变化），以及你已在使用的密钥集中某个密钥的新值。如果你保持热实例（`min-agents` 设为 1 或更高），它们可能在部署报告成功的同时仍在服务你的旧代码。请运行 [`pipecat cloud deploy --force`](/zh-CN/api-reference/cli/cloud/deploy) 强制创建新版本。
+
+### 部署失败
+
+如果部署失败（即未能进入 `ready` 状态），请求将被路由到任何处于就绪状态的先前部署。
+
+这确保了即使部署失败，你的智能体对最终用户仍然保持可用。
+
+## 删除部署
+
+<Warning>
+  此操作不可逆，将从 Pipecat Cloud 中移除与该智能体相关的所有数据。
+</Warning>
+
+如果不再需要某个部署，可以使用 `delete` 命令删除它：
+
+```bash
+pipecat cloud project delete my-first-agent
+```
+
+任何正在运行的智能体实例会继续运行，直到其会话结束或被停止。

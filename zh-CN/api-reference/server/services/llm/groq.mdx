@@ -1,0 +1,136 @@
+---
+title: "Groq 大语言模型（LLM）"
+sidebarTitle: "Groq"
+description: "GroqLLMService 在 Groq 高速推理 API 上运行聊天补全，经 OpenAI 兼容接口获得流式响应与函数调用。"
+---
+
+## 概述
+
+`GroqLLMService` 通过 OpenAI 兼容接口提供 Groq 大语言模型（LLM）的访问。它
+继承自 `OpenAILLMService`，以超高速推理支持流式响应、函数调用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Groq LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.groq.llm.html"
+  >
+    Groq 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-grok.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Groq 文档"
+    icon="book"
+    href="https://console.groq.com/docs/api-reference#chat-create"
+  >
+    Groq API 官方文档与功能说明
+  </Card>
+  <Card title="Groq 控制台" icon="microphone" href="https://console.groq.com/">
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Groq 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[groq]"
+```
+
+## 前置条件
+
+### Groq 账号设置
+
+使用 Groq LLM 服务之前，需要：
+
+1. **Groq 账号**：在 [Groq 控制台](https://console.groq.com/) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **模型选择**：从支持超高速推理的可用模型中选择
+
+### 必需的环境变量
+
+- `GROQ_API_KEY`：用于身份验证的 Groq API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Groq API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.groq.com/openai/v1">
+  Groq API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GroqLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="GroqLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+构造函数还接受 `default_headers`、`service_tier`、`retry_on_timeout` 与
+`retry_timeout_secs`，说明见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai)。
+
+### Settings
+
+通过 `GroqLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+本服务在 `OpenAILLMService` 设置的基础上增加了 Groq 专属参数。继承的参数参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+默认模型为 `"openai/gpt-oss-120b"`。
+
+<ParamField path="reasoning_effort" type='Literal["none", "default", "low", "medium", "high"] | None' default="None">
+  控制模型在回答前的思考量。模型接受哪些值各有不同：GPT-OSS 模型与
+  `qwen/qwen3.8-27b` 为 `"low"`、`"medium"`、`"high"`，Qwen 模型为 `"none"`
+  与 `"default"`，非推理模型则完全拒绝该参数。`"none"` 还能让 Qwen 模型的
+  推理内容不进入语音回复——否则 Groq 会把它以 `<think>` 标签内联流式输出。
+  未设置时适用 Groq 的按模型默认值。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.groq.llm import GroqLLMService
+
+llm = GroqLLMService(
+    api_key=os.getenv("GROQ_API_KEY"),
+    settings=GroqLLMService.Settings(model="openai/gpt-oss-120b"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.groq.llm import GroqLLMService
+
+llm = GroqLLMService(
+    api_key=os.getenv("GROQ_API_KEY"),
+    settings=GroqLLMService.Settings(
+        model="openai/gpt-oss-120b",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+        reasoning_effort="medium",
+    ),
+)
+```
+
+## 注意事项
+
+- Groq 使用自研的 LPU（Language Processing Unit）硬件提供超高速推理。
+- Groq 完整支持继承自 `OpenAILLMService` 的 OpenAI 兼容参数集。

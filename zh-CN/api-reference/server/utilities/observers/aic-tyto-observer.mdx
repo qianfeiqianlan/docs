@@ -1,0 +1,181 @@
+---
+title: "AIC Tyto 观察器"
+sidebarTitle: "AIC Tyto"
+description: "AICTytoObserver 用 ai-coustics Tyto 模型为用户音频质量评分，并在通话结束时汇总各项评分。"
+---
+
+## 概述
+
+`AICTytoObserver` 用 ai-coustics Tyto 模型为用户音频质量评分。每收到 5 秒音频，它就在后台线程分析最近 5 秒的窗口，并通过 `on_analysis_result` 发出每个结果。通话结束时，它会通过 `on_call_summary` 发出一份汇总。
+
+<CardGroup cols={2}>
+  <Card
+    title="AIC Tyto 观察器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.observers.aic_tyto_observer.html"
+  >
+    Tyto 观察器的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-aicoustics-tyto.py"
+  >
+    包含 AICFilter 与 AICTytoObserver 的完整示例
+  </Card>
+  <Card
+    title="ai-coustics 文档"
+    icon="book"
+    href="https://docs.ai-coustics.com/tutorials/pipecat-quickstart"
+  >
+    ai-coustics 的 Pipecat 快速开始与模型指南
+  </Card>
+  <Card
+    title="ai-coustics 模型"
+    icon="cube"
+    href="https://artifacts.ai-coustics.io/"
+  >
+    浏览可用的 Tyto 与 Quail 模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[aic]"
+```
+
+## 前置条件
+
+你需要一个 ai-coustics 许可证密钥。在 [developers.ai-coustics.io](https://developers.ai-coustics.io) 获取。
+
+### 必需的环境变量
+
+- `AIC_SDK_LICENSE`: 你的 ai-coustics SDK 许可证密钥
+
+## 配置
+
+```python
+from pipecat.observers.aic_tyto_observer import AICTytoObserver
+```
+
+<ParamField path="license_key" type="str" required>
+  ai-coustics SDK 许可证密钥。
+</ParamField>
+
+<ParamField path="model_id" type="str | None" default='"tyto-1.2-l-16khz"'>
+  Tyto 模型标识符。设置了 `model_path` 时会被忽略。可用模型见
+  [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)。
+</ParamField>
+
+<ParamField path="model_path" type="Path | None" default="None">
+  本地 `.aicmodel` 文件的路径。
+</ParamField>
+
+<ParamField path="model_download_dir" type="Path | None" default="None">
+  下载模型的存放目录。默认为 `~/.cache/pipecat/aic-models`。
+</ParamField>
+
+<ParamField path="degraded_threshold" type="float" default="0.3">
+  `risk_score` 达到或超过该值时，汇总会把该窗口计为降级。取值必须在 `0.0` 到
+  `1.0` 之间。请根据你在应用中看到的故障进行校准。
+</ParamField>
+
+<ParamField path="audio_filter" type="AICFilter | None" default="None">
+  传输的
+  [`AICFilter`](/zh-CN/api-reference/server/services/audio-filters/aic-filter)。设置后，过滤器会把增强前的音频交给分析。为
+  `None` 时，观察器分析输入传输推送的 `InputAudioRawFrame` 音频。
+</ParamField>
+
+`model_id` 和 `model_path` 都未设置，或 `degraded_threshold` 超出 `0.0` 到 `1.0` 范围时，会抛出 `ValueError`。
+
+## Usage
+
+### 在增强前对音频评分
+
+Tyto 必须对增强前的音频评分。当 `AICFilter` 是传输的 `audio_in_filter` 时，把同一个过滤器作为 `audio_filter` 传入：
+
+```python
+import os
+
+from loguru import logger
+
+from pipecat.audio.filters.aic_filter import AICFilter
+from pipecat.observers.aic_tyto_observer import AICTytoObserver
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-2.3-l-16khz",
+)
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_in_filter=aic_filter,
+    ),
+)
+
+tyto = AICTytoObserver(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    audio_filter=aic_filter,
+)
+
+@tyto.event_handler("on_analysis_result")
+async def on_analysis_result(observer, scores, audio_secs):
+    logger.info(f"Risk score {scores.risk_score:.2f} at {audio_secs:.0f}s")
+
+@tyto.event_handler("on_call_summary")
+async def on_call_summary(observer, summary):
+    logger.info(f"Mean risk score: {summary.mean.risk_score}")
+
+worker = PipelineWorker(pipeline, observers=[tyto])
+```
+
+传输上没有 `AICFilter` 时，省略 `audio_filter`，观察器会直接分析输入音频帧。
+
+## 注意事项
+
+- **每个会话一个过滤器**：观察器会附着到 `audio_filter` 上，而过滤器同一时间只持有一个附着，因此请为每个会话创建新的 `AICFilter` 和观察器，不要在会话之间共享过滤器。
+- **首个结果**：第一次分析要等满 5 秒窗口，因此用户音频不足 5 秒的通话不会发出任何结果。
+- **模型加载失败**：模型加载失败时，观察器会记录错误，通话继续但无分析。
+- **分析失败**：某次分析失败时，观察器会记录错误，并在本次通话的剩余时间停止分析。
+- **过滤器初始化**：设置了 `audio_filter` 且过滤器初始化失败时，音频会未经增强直接通过，观察器不会分析任何内容。
+
+## Event Handlers
+
+| 事件                 | 说明                                                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `on_analysis_result` | 一个窗口完成分析。接收 `scores`（`AICAudioQualityScores`）和 `audio_secs`（`float`），即到目前为止收到的用户音频秒数。 |
+| `on_call_summary`    | 通话已结束。接收 `summary`（`AICAudioQualitySummary`）。未分析任何窗口时不会发出。                                     |
+
+### AICAudioQualityScores
+
+所有评分的取值范围都是 `0.0` 到 `1.0`。数值越高表示音频问题越大。
+
+| 字段                 | 类型    | 说明                                                                 |
+| -------------------- | ------- | -------------------------------------------------------------------- |
+| `risk_score`         | `float` | 下游模型（STT、VAD、轮次判定、语音到语音）在这段音频上失败的可能性。 |
+| `noise`              | `float` | 环境噪声或周边噪声。                                                 |
+| `speaker_reverb`     | `float` | 说话人距离与混响。                                                   |
+| `speaker_loudness`   | `float` | 主要说话人的音量水平。中性水平，不代表降级。                         |
+| `interfering_speech` | `float` | 来自其他说话人的语音，无论是现场的还是设备播放的。                   |
+| `packet_loss`        | `float` | 音频流中的丢包或中断。                                               |
+| `codec_degradation`  | `float` | 有损语音编解码器造成的伪影。                                         |
+
+### AICAudioQualitySummary
+
+| 字段                 | 类型                    | 说明                                                                                                                |
+| -------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `windows`            | `int`                   | 已分析的窗口数。                                                                                                    |
+| `mean`               | `AICAudioQualityScores` | 每项评分在所有窗口上的均值。                                                                                        |
+| `p95`                | `AICAudioQualityScores` | 每项评分在所有窗口上的第 95 百分位。                                                                                |
+| `max`                | `AICAudioQualityScores` | 每项评分在所有窗口上的最大值。                                                                                      |
+| `degraded_threshold` | `float`                 | 窗口被计为降级的 `risk_score` 阈值（达到或超过）。                                                                  |
+| `degraded_fraction`  | `float`                 | 降级窗口所占比例。                                                                                                  |
+| `dominant_dimension` | `str`                   | 均值最高的评分名称（不包括 `risk_score` 和 `speaker_loudness`）。它反映最大的降级维度，而不是 `risk_score` 的成因。 |

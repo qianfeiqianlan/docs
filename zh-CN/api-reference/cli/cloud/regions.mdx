@@ -1,0 +1,215 @@
+---
+title: "pipecat cloud regions（区域）"
+sidebarTitle: "regions"
+description: "pipecat cloud regions 列出可用于部署智能体与存储密钥的区域，并注册和管理自托管区域的生命周期。"
+---
+
+import {
+  cliMinVersion,
+  SelfHostedCliNote,
+} from "/snippets/self-hosted-vars.mdx";
+
+`regions` 命令显示哪些区域可用于部署智能体和存储密钥；对拥有[自托管区域](/zh-CN/pipecat-cloud/enterprise/overview)的组织，还负责注册和管理你自己托管的区域。
+
+## list
+
+列出你的组织可用的所有区域，包括它们的代码、显示名称和支持的 CPU 架构。
+
+**用法：**
+
+```shell
+pipecat cloud regions list
+```
+
+此处显示的区域代码可与其他命令中的 `--region` flag 搭配使用。**Architectures** 与
+**Default** 列说明每个区域可以运行什么：部署可以用 [`--architecture`](/zh-CN/api-reference/cli/cloud/deploy) 声明一种受支持的架构，不声明时使用默认值。
+
+**示例输出：**
+
+```
+Code              Name                      Architectures   Default
+us-west           US West (Oregon)          arm64           arm64
+us-east           US East (Virginia)        arm64           arm64
+eu-central        Europe (Frankfurt)        arm64           arm64
+ap-south          Asia Pacific (Mumbai)     arm64           arm64
+uk-south          UK South (London)         arm64           arm64
+pce-acme-us-east  Acme US East              amd64, arm64    amd64
+```
+
+## register
+
+<SelfHostedCliNote />
+
+注册一个新的自托管区域，或更新已有区域。注册是一次 upsert：省略的选项保留已存储的值，因此之后用同一条命令即可只更新单个字段。
+
+**用法：**
+
+```shell
+pipecat cloud regions register [REGION_KEY] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="region_key" type="string" required>
+  区域的 key，如 `pce-acme-us-east`。自托管区域的 key 以 `pce-`
+  开头，在你的组织内唯一。它们必须是 DNS 安全的：小写字母、数字和连字符，最长 63
+  个字符，不能以连字符结尾。在区域的整个生命周期内使用同一个
+  key，包括跨集群重建。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--display-name" type="string">
+  区域选择器中显示的人类可读名称。不提供时，选择器显示大写的
+  key。交互式运行且不带该选项时，命令会要求输入名称（按 Enter 跳过）。
+</ParamField>
+
+<ParamField path="--workloads-namespace" type="string">
+  集群中运行智能体的命名空间。必须与区域安装包安装时的
+  `global.workloadsNamespace` 值一致（默认 `pipecat-agents`）。
+</ParamField>
+
+<ParamField path="--architectures" type="string">
+  集群可以调度的 CPU 架构，逗号分隔，如
+  `amd64,arm64`。只声明你的节点真正能运行的架构；部署会对照这份列表校验。
+</ParamField>
+
+<ParamField path="--default-architecture" type="string">
+  部署未声明架构时使用的架构。必须是 `--architectures` 之一。
+</ParamField>
+
+<ParamField path="--ws-public-endpoint" type="string">
+  用于 WebSocket 与电话传输的公网 `wss://` 端点，如 [Pipecat Enterprise
+  WebSockets](/zh-CN/pipecat-cloud/enterprise/websockets) 中所述。没有 WebSocket
+  前门的区域可省略；之后只需带这一个选项重新运行 `register` 即可添加或修改。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  在哪个组织中注册区域。未提供时使用配置中的当前组织。
+</ParamField>
+
+**示例：**
+
+```shell
+# Register a new region
+pipecat cloud regions register pce-acme-us-east \
+  --display-name "Acme US East" \
+  --workloads-namespace pipecat-agents \
+  --architectures amd64,arm64 \
+  --default-architecture amd64
+
+# Later: add a WebSocket endpoint, leaving everything else unchanged
+pipecat cloud regions register pce-acme-us-east --ws-public-endpoint wss://ws.acme-us-east.example.com
+```
+
+## show
+
+<SelfHostedCliNote />
+
+显示一个自托管区域的完整记录：显示名称、登记状态、证书有效期、架构、工作负载命名空间和 WebSocket 端点。
+
+**用法：**
+
+```shell
+pipecat cloud regions show [REGION_KEY] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="region_key" type="string" required>
+  区域的 key。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  区域所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## enroll-token
+
+<SelfHostedCliNote />
+
+为一个自托管区域签发一次性登记令牌，并打印把令牌暂存到你集群的 `kubectl` 命令。令牌一次性使用，一小时后过期，且只显示一次。参见[搭建 Pipecat Enterprise 区域](/zh-CN/pipecat-cloud/enterprise/setup)。
+
+**用法：**
+
+```shell
+pipecat cloud regions enroll-token [REGION_KEY] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="region_key" type="string" required>
+  区域的 key。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  区域所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<Tip>
+  使用 `--output json` 时，令牌与暂存命令会以 `token` 和 `kubectlCommand` 输出到
+  stdout，脚本无需解析人类可读的输出即可暂存令牌。
+</Tip>
+
+## delete
+
+<SelfHostedCliNote />
+
+删除（吊销）一个自托管区域。区域与 Pipecat Cloud 的连接会被切断，它也会从区域选择器中消失。区域仍有已部署智能体或活动会话时，请求会被拒绝——请先删除或迁移智能体。参见[退役区域](/zh-CN/pipecat-cloud/enterprise/operations)。
+
+**用法：**
+
+```shell
+pipecat cloud regions delete [REGION_KEY] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="region_key" type="string" required>
+  区域的 key。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--yes / -y" type="boolean" default="false">
+  跳过确认提示。这不会绕过对已部署智能体或活动会话的防护。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  区域所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+不带 `--yes` 时命令会请求确认；stdin 不是终端时，它以退出码 `2` 结束，而不是提示。
+
+## 使用区域
+
+在其他命令中使用区域代码：
+
+**把智能体部署到指定区域：**
+
+```shell
+pipecat cloud deploy my-agent my-image:latest --credentials my-pull-secret --region eu-central
+```
+
+**在指定区域创建密钥：**
+
+```shell
+pipecat cloud secrets set my-secrets API_KEY=abc123 --region eu-central
+```
+
+**列出指定区域中的智能体：**
+
+```shell
+pipecat cloud project list --region us-east
+```
+
+<Info>
+  密钥与镜像拉取密钥必须与使用它们的智能体位于同一区域。部署多区域应用时，请为每个区域创建单独的密钥集。在自托管区域中，密钥是
+  [引用](/zh-CN/api-reference/cli/cloud/secrets#reference)而非创建的。
+</Info>
+
+<Tip>为获得最佳延迟与性能，请选择靠近用户的区域。</Tip>

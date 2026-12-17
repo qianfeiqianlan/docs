@@ -1,0 +1,271 @@
+---
+title: "Media over QUIC 传输（Transport）"
+sidebarTitle: "MoQ"
+description: "用 MOQTransport 与 MOQParams 在 Media over QUIC 上承载实时音频：服务模式、支持重连的中继客户端模式，以及 TLS 配置。"
+---
+
+## 概述
+
+`MOQTransport` 通过 [Media over QUIC](https://quic.video) 承载会话，用 QUIC 而非 WebRTC 协议栈传输音频与 RTVI 消息。它有两种运行模式：
+
+- **服务模式**（runner 的默认模式）：机器人绑定自己的 UDP socket，由浏览器拨入。无需运行中继进程，本地开发会自动生成自签名证书。
+- **客户端模式**：机器人与浏览器都拨号到一个中继，并在那里会合。双方都不需要可达地址，因此机器人位于 NAT 后时也能工作。掉落的中继会话会被重新拨号，而不是视为通话结束（参见[重连与错误](#重连与错误)）。
+
+<CardGroup cols={2}>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-moq.py"
+  >
+    覆盖两种模式的可运行机器人
+  </Card>
+  <Card title="Media over QUIC" icon="book" href="https://quic.video">
+    协议及其参考中继
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[moq]"
+```
+
+## 服务模式与客户端模式
+
+服务模式是本地开发的捷径：除了机器人之外什么都不用跑。
+
+```bash
+python bot.py -t moq
+```
+
+机器人监听 `[::]:4080`，为 `localhost` 生成自签名证书，并发布自己的 SHA-256 指纹，浏览器据此钉定该证书。
+
+指定中继即选择客户端模式：
+
+```bash
+python bot.py -t moq --moq-connect https://cdn.moq.dev/anon
+```
+
+两个对端都拨号到中继，因此双方都不必被对方直接访问到。
+
+<Warning>
+  每个客户端模式会话都有自己的随机命名空间；在匿名中继上，该命名空间是会话
+  唯一的访问控制——知道它的人都能订阅。只有在中继自身限制谁能加入时， 才用
+  `--moq-namespace` 钉定一个人尽皆知的房间。
+</Warning>
+
+## 广播路径
+
+每一侧在一个路径上发布，并订阅对方的路径。默认由命名空间和两个参与者 id 组合而成，两者按方向命名：
+
+```
+bot publishes   <namespace>/<participant_id>   default: pipecat/response
+bot subscribes  <namespace>/<peer_id>          default: pipecat/request
+```
+
+设置 `response_path` 与 `request_path` 可以完全绕过命名空间，直接给出路径。这适合路径由外部分配的部署——一台主机为每个来电者运行一个机器人，用来电者生成的 id 命名两条路径，双方没有可以事先约定的命名空间。两者可以只设其一，另一个仍从命名空间派生。
+
+## 配置
+
+### MOQTransport
+
+<ParamField path="params" type="MOQParams" required>
+  传输配置。参见下文 [MOQParams](#moqparams)。
+</ParamField>
+
+<ParamField path="host" type="str" default="localhost">
+  未设置 `params.relay_url` 时，用于组合中继 URL 的主机名。
+</ParamField>
+
+<ParamField path="port" type="int" default="4080">
+  用于组合中继 URL 的端口；未设置 `params.bind` 时也是服务模式的监听端口。
+</ParamField>
+
+<ParamField path="path" type="str" default="/moq">
+  用于组合中继 URL 的路径。
+</ParamField>
+
+<ParamField path="input_name" type="str | None" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str | None" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### MOQParams
+
+扩展自 [`TransportParams`](/zh-CN/api-reference/server/services/transport/transport-params)，因此标准音频选项同样适用。
+
+**连接**
+
+| 参数                 | 类型          | 默认值  | 说明                                                                                                                                       |
+| -------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `relay_url`          | `str \| None` | `None`  | 完整中继 URL，按原样拨号，包含查询串，因此 `?jwt=…` 这类中继令牌可以随之携带。未设置时由构造函数的 host/port/path 组合而成。服务模式下忽略 |
+| `serve`              | `bool`        | `False` | 绑定本地 UDP socket 并接受会话，而不是拨号到中继                                                                                           |
+| `bind`               | `str \| None` | `None`  | 服务模式：监听地址，默认 `[::]:<port>`。客户端模式：拨号使用的源地址                                                                       |
+| `connection_timeout` | `float`       | `60.0`  | 允许对端缺席多久：包括等待其加入的时间，以及客户端模式下的一次中断——从会话掉落算起，直到对端的数据重新流动，跨越每一次重拨                 |
+
+**路径**
+
+| 参数               | 类型          | 默认值                | 说明                                                    |
+| ------------------ | ------------- | --------------------- | ------------------------------------------------------- |
+| `namespace`        | `str`         | `"pipecat"`           | 双方共享的顶层命名空间                                  |
+| `participant_id`   | `str`         | `"response"`          | 机器人的 id；它在 `<namespace>/<participant_id>` 下发布 |
+| `peer_id`          | `str`         | `"request"`           | 对端的 id；机器人订阅 `<namespace>/<peer_id>`           |
+| `response_path`    | `str \| None` | `None`                | 机器人发布的完整路径，绕过命名空间                      |
+| `request_path`     | `str \| None` | `None`                | 机器人订阅的完整路径，绕过命名空间                      |
+| `audio_out_track`  | `str`         | `"bot-audio"`         | 机器人输出音频轨道的名称                                |
+| `transcript_track` | `str`         | `"transcript.json.z"` | 承载 RTVI 消息的 JSON 流轨道名称                        |
+
+**客户端侧 TLS**（仅客户端模式）
+
+| 参数                      | 类型                | 默认值 | 说明                                                       |
+| ------------------------- | ------------------- | ------ | ---------------------------------------------------------- |
+| `verify_ssl`              | `bool`              | `True` | 校验中继的证书                                             |
+| `client_tls_cert`         | `str \| None`       | `None` | 要出示的 PEM 客户端证书链路径，用于使用 mTLS 的中继        |
+| `client_tls_key`          | `str \| None`       | `None` | 与 `client_tls_cert` 匹配的 PEM 私钥路径。两者必须同时设置 |
+| `client_tls_roots`        | `list[str] \| None` | `None` | 要信任的额外 PEM CA 证书路径，用于位于私有 CA 之后的中继   |
+| `client_tls_fingerprints` | `list[str] \| None` | `None` | 要接受的 SHA-256 指纹，用于钉定某个特定证书                |
+
+<Note>
+  `client_tls_roots` 与 `client_tls_fingerprints` 是替代关闭 `verify_ssl`
+  的手段，而不是与之搭配使用。当中继使用私有 CA 或自签名证书时求助于它们，
+  并保持校验开启。
+</Note>
+
+**服务侧 TLS**（仅服务模式）
+
+| 参数             | 类型          | 默认值        | 说明                                               |
+| ---------------- | ------------- | ------------- | -------------------------------------------------- |
+| `serve_tls_host` | `str`         | `"localhost"` | 生成的自签名证书中的主机名                         |
+| `serve_tls_cert` | `str \| None` | `None`        | PEM 证书链路径。与密钥一起未设置时，会自动生成一个 |
+| `serve_tls_key`  | `str \| None` | `None`        | 与 `serve_tls_cert` 匹配的 PEM 私钥路径            |
+
+**音频**
+
+| 参数                      | 类型  | 默认值  | 说明                                                         |
+| ------------------------- | ----- | ------- | ------------------------------------------------------------ |
+| `audio_out_sample_rate`   | `int` | `24000` | 机器人的发布速率；音频会重采样到最接近的 Opus 速率           |
+| `audio_in_sample_rate`    | `int` | `16000` | 解码后的音频在送往下游之前重采样到的速率                     |
+| `audio_in_max_latency_ms` | `int` | `500`   | 等待迟到帧多久之后跳过                                       |
+| `audio_out_frame_ms`      | `int` | `20`    | 输出帧时长。取 2、5、10、20、40、60 之一                     |
+| `audio_out_max_buffer_ms` | `int` | `2000`  | 输出缓冲上限。也限定被打断后一段已取消的话语还能继续播放多久 |
+
+<Warning>
+  `serve_bind` 自 v1.8.0 起弃用，2.0.0 移除。改用 `bind`——它在服务模式设置
+  监听地址，在客户端模式设置源地址。
+</Warning>
+
+## 重连与错误
+
+客户端模式下，掉落的中继会话会被重新拨号，而不是报告为对端离开。每次拨号都会在同一路径上重新通告机器人的广播，并把此前累积的转写回放进去，因此对端看到的是同一个会话回归；传输以从 0.5 s 加倍到 2 s 的延迟重试。`connection_timeout` 限定整个中断的时长：从会话掉落算起，直到对端的数据重新流动；重拨成功不会重新计时，因为中继会继续通告一条路由已死的路径，仅凭通告并不能说明对端回来了。中继未关闭会话就消失的情况由流量停滞看门狗发现，远早于 QUIC 的空闲超时。只有时限到了，传输才对见过面的对端触发 `on_client_disconnected`，由常规处理器结束通话。
+
+每个中继会话都是一次独立的连接与断开：`on_connected` 在第一个会话和每个重拨的会话上触发，`on_disconnected` 在会话结束时触发。因此一次重拨表现为先断开再连接，机器人应从 `on_client_disconnected` 结束通话——它只在对端真正离开后才触发。把 `connection_timeout` 设得比中继前面的负载均衡器剔除死目标所需的时间更长，因为在那之前重拨可能一直被钉在死目标上。
+
+每一侧在离开之前都会在自己的转写流里追加一个 `session-ending` 标记。机器人会在会话刚开始结束时立即发布它——在任何进行中的 LLM 或 TTS 轮次完成、缓冲的输出音频（至多 `audio_out_max_buffer_ms`）排空之前——因此客户端无需等待拆解就能知道通话已结束。该标记之后对端轨道结束即是挂断，传输会立即报告客户端离开。没有该标记就结束的情况：双方之间的中继故障，或重连的对端用新广播替换了旧广播——两种情况下传输都会重拨，并给对端 `connection_timeout` 的时间出现在新会话上，只有它没出现才报告离开。对端非正常离开也可能让中继无法继续提供其轨道，而会话本身仍在；此时订阅会报错，传输以同样的方式丢弃该会话并重拨。读取对端轨道的其他任何失败都会让传输以错误结束。客户端不发标记就关闭——例如标签页被直接杀掉——会在其广播消失后的 `connection_timeout` 内被报告为离开。
+
+拒绝令牌的中继不会重试。中继先接受 QUIC 连接，再以未授权为由关闭会话，因此伪造的令牌在第一个会话上就失败，过期的令牌在到期时结束通话，两者都不会重拨。
+
+失败会以 `ErrorFrame` 形式从输入传输进入管道，同时还有 `on_error` 事件：被拒绝的令牌携带身份验证或授权类别；在 `connection_timeout` 内无法到达的中继携带标记为永久的连接类别。两者都会让传输无法继续工作，管道是否结束由管道 worker 的 [`processor_unusable_policy`](/zh-CN/pipecat/fundamentals/error-handling) 决定。默认值 `CONTINUE` 只记录日志，因此应当在死中继上退出的机器人要把它设为 `END` 或 `CANCEL`，或者自行处理 `on_error`。
+
+### 转写记录
+
+每条转写轨道都是一个单一的 group，订阅者从它的第一条记录读起，因此任何一侧重连都会回放整个日志。传输写入的每条记录都是 RTVI 消息外加两个字段：`seq`，记录在日志中的位置，跨重连累计；`epoch`，标识该传输实例的不透明字符串。订阅时，传输会丢弃当前 `epoch` 下不大于其已接受的最后 `seq` 的记录，把不同的 `epoch` 视为从头计数的新对端，并在消息进入管道前剥掉这两个字段。没有 `seq` 的记录原样投递，因此早于这些字段的客户端仍然可用。
+
+[`@pipecat-ai/moq-transport`](/zh-CN/api-reference/client/js/transports/moq) 实现了相同的格式。这条流上的其他客户端也应如此；否则一次重连会重复投递 `client-ready`，机器人会再次问候。
+
+## 属性
+
+### cert_fingerprints
+
+```python
+transport.cert_fingerprints -> list[str]
+```
+
+机器人所提供证书的 SHA-256 指纹（十六进制）。服务模式下，浏览器钉定其中之一以接受自签名证书。
+
+## Usage
+
+```python
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.transports.moq.transport import MOQTransport, MOQParams
+
+transport = MOQTransport(
+    params=MOQParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        namespace="my-room",
+    ),
+    host="localhost",
+    port=4080,
+)
+
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    await worker.queue_frames([LLMRunFrame()])
+
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, client):
+    # In client mode the transport redials, so end the call here
+    await runner.cancel()
+```
+
+使用[开发 runner](/zh-CN/api-reference/server/utilities/runner/guide)时，`create_transport` 会替你构建：
+
+```python
+transport_params = {
+    "moq": lambda: MOQParams(audio_in_enabled=True, audio_out_enabled=True),
+}
+```
+
+`MOQRunnerArguments` 既接受用于组合中继 URL 的 `host` 与 `port`，也接受包含查询串的完整 `relay_url`——后者由 `create_transport` 原样透传。从中继拿到带令牌 URL 的主机使用第二种形式：
+
+```python
+from pipecat.runner.types import MOQRunnerArguments
+
+args = MOQRunnerArguments(
+    relay_url="https://relay.example.com/?jwt=…",
+    namespace="pcc/session-id",
+)
+```
+
+## Runner 选项
+
+| 标志                      | 默认值                       | 说明                                                   |
+| ------------------------- | ---------------------------- | ------------------------------------------------------ |
+| `--moq-connect URL`       | 未设置                       | 要拨号的完整中继 URL，包含查询串。传入即选择客户端模式 |
+| `--moq-bind ADDR:PORT`    | 服务模式下 `[::]:4080`       | 服务：监听地址。客户端：拨号使用的源地址               |
+| `--moq-serve`             | 无 `--moq-connect` 时开启    | 强制服务模式                                           |
+| `--moq-namespace NAME`    | 服务时 `pipecat`，拨号时随机 | 钉定一个人尽皆知的房间，而不是每会话命名空间           |
+| `--moq-bot-id ID`         | `response`                   | 机器人在 `<namespace>/<id>` 下发布                     |
+| `--moq-client-id ID`      | `request`                    | 机器人订阅 `<namespace>/<id>`                          |
+| `--moq-tls-cert PEM`      | 未设置                       | 服务：证书，与 `--moq-tls-key` 搭配                    |
+| `--moq-tls-key PEM`       | 未设置                       | `--moq-tls-cert` 的密钥                                |
+| `--moq-tls-generate HOST` | 未给 TLS 时为 `localhost`    | 生成自签名开发证书。仅服务模式                         |
+| `--moq-tls-insecure`      | `False`                      | 跳过中继证书校验。仅用于开发                           |
+
+`/start` 响应携带一个 `moq` 块——`relayUrl`、`certHash`、`serve`、`namespace`、`clientId`、`botId` 与 `transcriptTrack`——这就是浏览器加入所需的全部信息。`runner` extra 自带的预构建客户端 UI 支持 MoQ，因此 `http://localhost:7860` 无需你自己写任何客户端代码即可连接。
+
+## Event Handlers
+
+| 事件                     | 说明                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `on_connected`           | 与中继的会话已建立——第一个及每个重拨的会话——或服务模式的绑定已就绪                                                   |
+| `on_disconnected`        | 某个会话结束，或传输在从未有过会话的情况下停止。客户端模式会在其后重拨，因此应改由 `on_client_disconnected` 结束通话 |
+| `on_client_connected`    | 对端的广播已通告。接收 client，即 `{"id": peer_id}`                                                                  |
+| `on_client_disconnected` | 对端已离开：它说了再见，或已缺席超过 `connection_timeout`。接收 client，即 `{"id": peer_id}`                         |
+| `on_track_subscribed`    | 远端轨道订阅成功                                                                                                     |
+| `on_error`               | 底层传输出错。接收消息与异常；管道同时也会收到 `ErrorFrame`                                                          |
+
+<Warning>
+  只接收 `transport` 一个参数的 `on_client_connected` 或
+  `on_client_disconnected` 处理器仍会触发，但自 v1.8.0 起弃用，2.0.0 移除。
+  请加上 `client` 参数。
+</Warning>
+
+## 注意事项
+
+- **RTVI over MoQ**：`transcript_track` 是一条无损、有序的 JSON 流，双向承载 RTVI 消息，因此 MoQ 是与 Daily 或 WebSocket 同级的完整 RTVI 传输，而不只是音频通道。
+- **音频**：每个方向各一条 Opus 轨道。库在编码前重采样到最接近的 Opus 支持速率，因此 `audio_out_sample_rate` 不必是其中之一。
+- **延迟**：`audio_in_max_latency_ms` 在交互性与抗性之间权衡——值越低，等待迟到帧的时间越短，代价是差网络上丢弃更多。

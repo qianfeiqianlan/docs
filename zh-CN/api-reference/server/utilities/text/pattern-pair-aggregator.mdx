@@ -1,0 +1,324 @@
+---
+title: "PatternPairAggregator"
+"og:title": "PatternPairAggregator - 模式对文本聚合器"
+description: "PatternPairAggregator 文本聚合器参考：在流式文本中识别模式对（XML 标签、自定义定界符）之间的内容，支持移除、保留、单独聚合与回调，适用于语音切换与结构化内容处理。"
+---
+
+## 概述
+
+`PatternPairAggregator` 是一种专用文本聚合器，它会缓冲流式文本，直到能够识别出完整的模式对（如 XML 标签、Markdown 格式或自定义定界符）。它用一组预定义的动作（移除、保留或聚合）处理模式之间的内容，并在句子边界返回模式之外的文本。该聚合器支持注册回调函数，在特定模式对匹配时调用，以便在匹配发生时做自定义处理。注意：这些回调不支持修改正在聚合的文本；它们用于日志记录、状态更新之类的副作用。
+
+这个聚合器特别适用于语音切换、结构化内容处理、从 LLM 输出中提取元数据等场景——既能确保跨越多个文本块的模式被正确识别，也能根据内嵌标记对文本分类，让下游服务与处理逻辑对不同的段落区别对待。例如：识别 LLM 响应中的 URL 模式、代码块或特殊格式，它们在 TTS 中可能需要专门的语音处理，或在客户端经 RTVI 做专门处理。
+
+<Tip>
+  想看实际效果？参见[语音切换
+  demo](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-pattern-pair-voice-switching.py)
+  或 [bot output
+  demo](https://github.com/pipecat-ai/pipecat-examples/blob/main/code-helper)。
+</Tip>
+
+## 构造函数
+
+```python
+from pipecat.utils.text.pattern_pair_aggregator import PatternPairAggregator
+
+pattern_aggregator = PatternPairAggregator()
+```
+
+初始化无需任何参数。聚合器以空缓冲区、无已注册模式的状态启动。
+
+## 方法
+
+### add_pattern
+
+```python
+pattern_aggregator.add_pattern(
+  type,
+  start_pattern,
+  end_pattern,
+  action
+)
+```
+
+注册一个新的模式对，用于在文本中检测。
+
+<ParamField path="type" type="str" required>
+  该模式对的唯一标识，同时应体现标签之间文本所代表的内容（如
+  "voice"、"xml"、"credit_card" 等）。 该值会作为 PatternMatch
+  的一部分提供给回调，也会包含在 `aggregate()` 返回的 Aggregation 对象中。
+  <Warning>
+    该值不能设为 "sentence"、"word" 或 "token"，它们是标准聚合的保留值。
+    对这些值 `add_pattern` 会抛出 `ValueError`。
+  </Warning>
+  <Tip>
+    选择有描述性且唯一的 type 名称，避免在处理多个模式时产生混淆。TTS
+    也会引用这个 type，用于可选地跳过这些类型的文本或在朗读前做自定义文本转换；
+    RTVI 中同样可以引用它，实现不发送某些类型或在发送给客户端前做转换。
+  </Tip>
+</ParamField>
+
+<ParamField path="start_pattern" type="str" required>
+  标记内容开始的模式
+</ParamField>
+
+<ParamField path="end_pattern" type="str" required>
+  标记内容结束的模式
+</ParamField>
+
+<ParamField path="action" type="MatchAction" default="MatchAction.REMOVE">
+
+对匹配到的模式及其内容做什么：
+
+- `MatchAction.REMOVE`：文本连同其定界符会从流式文本中移除。句子聚合会继续进行，就像这段文本不存在一样。
+- `MatchAction.KEEP`：匹配到的文本连同定界符一起保留。句子聚合会在包含它的情况下继续进行。
+  如果你希望保留内容、同时在其出现时通过回调获得通知，这会很有用。
+- `MatchAction.AGGREGATE`：把匹配到的模式及其内容作为一次单独的聚合。模式完成时，匹配内容会以指定的
+  type 包含在一个 `Aggregation` 对象中返回。检测到该模式开始时，此前缓冲的全部文本会作为标准
+  "sentence" 聚合返回。
+
+</ParamField>
+
+<ResponseField name="Returns">返回 Self，支持方法链式调用</ResponseField>
+
+### on_pattern_match
+
+```python
+pattern_aggregator.on_pattern_match(type, handler)
+```
+
+注册一个处理函数，在特定模式对匹配时调用。
+
+<ParamField path="type" type="str" required>
+  要监听的模式对类型（在 `add_pattern` 中定义）
+</ParamField>
+
+<ParamField
+  path="handler"
+  type="Callable[[PatternMatch], Awaitable[None]]"
+  required
+>
+  模式匹配时调用的函数。该函数应接受一个 PatternMatch 对象。
+</ParamField>
+
+<ResponseField name="Returns">返回 Self，支持方法链式调用</ResponseField>
+
+## PatternMatch 对象
+
+模式匹配时，处理函数会收到一个 `PatternMatch` 对象，它是 `Aggregation` 对象的子类，包含以下字段：
+
+<ResponseField name="type" type="str">
+  匹配到的模式对的标识与描述。该字段属于 `Aggregation` 基类。
+</ResponseField>
+
+<ResponseField name="text" type="str">
+  开始模式与结束模式之间的文本内容。该字段属于 `Aggregation` 基类。
+</ResponseField>
+
+<ResponseField name="full_match" type="str">
+  包含开始与结束模式的完整文本。
+</ResponseField>
+
+## Usage Examples
+
+### Removing Tagged Content
+
+要把内容从文本流中彻底丢弃，注册一个 `MatchAction.REMOVE` 模式。标签及其之间的所有内容都会在到达下游处理器之前被移除——TTS 不会朗读，也不会进入对话上下文。当你的提示词让模型输出内联标签、而标签内容并非给用户看时（如推理标签（`<thinking>...</thinking>`）或面向其他处理器的标注），这会很有用：
+
+```python
+from pipecat.processors.aggregators.llm_text_processor import LLMTextProcessor
+from pipecat.utils.text.pattern_pair_aggregator import MatchAction, PatternPairAggregator
+
+pattern_aggregator = PatternPairAggregator()
+pattern_aggregator.add_pattern(
+    type="thinking",
+    start_pattern="<thinking>",
+    end_pattern="</thinking>",
+    action=MatchAction.REMOVE,
+)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# add the llm_text_processor to your pipeline after the llm and before the tts
+# llm -> llm_text_processor -> tts
+```
+
+由于这是对文本流本身的过滤，它对任何 LLM 服务商、任何自定义内联标签都适用。
+
+### TTS 中的语音切换
+
+这个示例演示在流式文本中查找自定义 `<voice>` 标签，以便在 Cartesia 这类 TTS 服务中动态切换音色。它移除标签及其之间的内容，就像这些内容不存在一样：不会被 TTS 朗读，不会加入上下文，也不会经 RTVI 发送给客户端。它只是触发一个切换音色的副作用。
+
+```python
+# Define voice IDs
+VOICE_IDS = {
+    "narrator": "c45bc5ec-dc68-4feb-8829-6e6b2748095d",
+    "female": "71a7ad14-091c-4e8e-a314-022ece01c121",
+    "male": "7cf0e2b1-8daf-4fe4-89ad-f6039398f359",
+}
+
+# Initialize TTS service, starting with default narrator voice
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(voice=VOICE_IDS["narrator"]),
+)
+
+# Create pattern aggregator
+pattern_aggregator = PatternPairAggregator()
+
+# Add pattern for voice tags
+pattern_aggregator.add_pattern(
+    type="voice",
+    start_pattern="<voice>",
+    end_pattern="</voice>",
+    action=MatchAction.REMOVE
+)
+
+# Register handler for voice switching
+async def on_voice_tag(match: PatternMatch):
+    voice_name = match.text.strip().lower()
+    if voice_name in VOICE_IDS:
+        voice_id = VOICE_IDS[voice_name]
+        await tts.queue_frame(
+            TTSUpdateSettingsFrame(delta=CartesiaTTSService.Settings(voice=voice_id))
+        )
+        logger.info(f"Switched to {voice_name} voice")
+
+pattern_aggregator.on_pattern_match("voice", on_voice_tag)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# add the llm_text_processor to your pipeline after the llm and before the tts
+# llm -> llm_text_processor -> tts
+```
+
+### 从 LLM 输出中提取结构化数据
+
+这个示例演示如何从 LLM 输出中提取 JSON 数据块，把它们单独聚合，从而从朗读文本中移除、但不从上下文或客户端显示中移除。
+
+````python
+# Create pattern aggregator
+pattern_aggregator = PatternPairAggregator()
+
+# Add pattern for JSON data
+pattern_aggregator.add_pattern(
+    type="json",
+    start_pattern="```json",
+    end_pattern="```",
+    action=MatchAction.AGGREGATE
+)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# Initialize TTS service, and don't speak JSON data
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    skip_text_types=["json"],
+)
+
+# add the llm_text_processor to your pipeline after the llm and before the tts
+# llm -> llm_text_processor -> tts
+````
+
+### 处理 LLM 输出中的特殊值
+
+这个示例演示如何识别并处理 LLM 输出中标记特殊内容的自定义标签，例如信用卡号——下游服务需要区别对待：
+TTS 应逐字拼读，而 RTVI 应混淆号码。
+
+```python
+from pipecat.utils.text.pattern_pair_aggregator import MatchAction, PatternPairAggregator
+
+# Create pattern aggregator
+pattern_aggregator = PatternPairAggregator()
+
+# Add patterns for different parts of an explanation
+pattern_aggregator.add_pattern(
+    type="credit_card",
+    start_pattern="<card>",
+    end_pattern="</card>",
+    action=MatchAction.AGGREGATE
+)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# Text-to-Speech service
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+)
+
+# Text transformers for TTS
+# This will insert Cartesia's spell tags around the provided text.
+async def spell_out_text(text: str, type: str) -> str:
+    return CartesiaTTSService.SPELL(text)
+
+# Setup the text transformers in TTS to spell out credit card numbers.
+# The string below matches the type defined in the PatternPairAggregator
+# above so that whenever those segments are encountered, this transform
+# is applied
+tts.add_text_transformer(spell_out_text, "credit_card")
+
+# RTVI is automatically enabled. Use rtvi_observer_params to add
+# a text transformer that obfuscates credit card numbers in client output.
+from pipecat.processors.frameworks.rtvi import (
+    BotOutputTransformResult,
+    RTVIObserverParams,
+)
+
+async def obfuscate_credit_card(
+    text: str,
+    text_type: str,
+    accumulated_text: str | None = None,
+    remaining_text: str | None = None,
+) -> BotOutputTransformResult:
+    masked = "XXXX-XXXX-XXXX-" + text[-4:]
+    if accumulated_text is not None and remaining_text is not None:
+        # Progress event: split the masked text where the spoken text splits
+        split = int(len(accumulated_text) / max(len(text), 1) * len(masked))
+        return BotOutputTransformResult(
+            text=masked,
+            accumulated_text=masked[:split],
+            remaining_text=masked[split:],
+        )
+    return BotOutputTransformResult(text=masked)
+
+worker = PipelineWorker(
+    pipeline,  # llm -> llm_text_processor -> tts
+    rtvi_observer_params=RTVIObserverParams(
+        bot_output_transforms=[("credit_card", obfuscate_credit_card)],
+    ),
+)
+```
+
+## 工作方式
+
+```mermaid
+flowchart TD
+  A[New Text] --> B[Add to Buffer]
+  B --> C{Start & End Patterns Found?}
+    C --> |Yes| C1[Call Handlers]
+    C1 --> D{Pattern Action?}
+      D --> E{{AGGREGATE}}
+        E --> E1[Reset buffer with trailing text]
+        E1 --> E2[RETURN contents as Aggregation with specified type]
+      D --> F{{REMOVE}}
+        F --> F1[Remove pattern from buffer]
+        F1 --> S{End of Sentence?}
+      D --> G{{KEEP}}
+        G --> S
+    C --> |No| H{Start Pattern Found?}
+      H --> |No| S
+      H --> |Yes| I{Pattern Action == AGGREGATE?}
+        I --> |Yes| I1[Reset buffer to pattern start]
+        I1 --> I2[RETURN prior buffer as Aggregation of type 'sentence']
+    S --> |Yes| S1[return Aggregation of type 'sentence']
+    S --> | No| S2[return None]
+```
+
+## 注意事项
+
+- 模式按其在文本中出现的顺序处理
+- 找到完整模式时才调用处理函数
+- 模式可以跨越多句文本，但请注意编码大量"推理"token 可能拖慢 LLM 响应

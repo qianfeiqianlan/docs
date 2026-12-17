@@ -1,0 +1,110 @@
+---
+title: "Daily WebRTC 传输"
+"og:title": "Daily WebRTC 传输 - Android SDK"
+sidebarTitle: "Daily"
+description: "Pipecat Android SDK 的 Daily 传输：在 Daily 基础设施上为 Kotlin 应用提供实时 WebRTC 音频与视频。"
+---
+
+Daily 传输实现借助 [Daily](https://www.daily.co/) 的 WebRTC 基础设施，为你的 Pipecat Android 应用提供实时音频与视频通信。
+
+## 安装
+
+把 Daily 传输依赖加入 `app/build.gradle.kts`：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:daily-transport:1.2.0")
+}
+```
+
+在 `AndroidManifest.xml` 中添加麦克风权限：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+```
+
+## Usage
+
+使用 Daily 传输创建客户端：
+
+```kotlin
+import ai.pipecat.client.PipecatClientOptions
+import ai.pipecat.client.PipecatEventCallbacks
+import ai.pipecat.client.daily.DailyTransport
+import ai.pipecat.client.daily.PipecatClientDaily
+import ai.pipecat.client.types.APIRequest
+import ai.pipecat.client.types.Value
+
+val callbacks = object : PipecatEventCallbacks() {
+
+    override fun onBackendError(message: String) {
+        Log.e(TAG, "Error from backend: $message")
+    }
+
+    // ...
+}
+
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+
+val client = PipecatClientDaily(DailyTransport(context), options)
+
+val startBotParams = APIRequest(
+    endpoint = "https://your-server.com/start",
+    // Pipecat Cloud and the Pipecat development runner use these fields
+    // to decide how to run the bot; unknown fields are ignored
+    requestData = Value.Object(
+        "transport" to Value.Str("daily"),
+        "createDailyRoom" to Value.Bool(true),
+    )
+)
+
+// Kotlin coroutines
+client.startBotAndConnect(startBotParams).await()
+
+// Callbacks
+client.startBotAndConnect(startBotParams).withCallback {
+    // ...
+}
+```
+
+## 配置
+
+你的服务器端点应返回 Daily 专有配置：
+
+```json
+{
+  "dailyRoom": "https://your-domain.daily.co/room-name",
+  "dailyToken": "your-daily-token"
+}
+```
+
+## 资源
+
+<CardGroup cols={2}>
+    <Card
+        horizontal
+        title="演示"
+        icon="play"
+        href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot/client/android"
+    >
+        简单聊天机器人演示
+    </Card>
+
+    <Card
+        horizontal
+        title="源码"
+        icon="github"
+        href="https://github.com/pipecat-ai/pipecat-client-android-transports/"
+    >
+        客户端传输
+    </Card>
+
+</CardGroup>
+
+<Card
+  title="Daily 传输参考"
+  icon="book-open"
+  href="https://docs-android.pipecat.ai/"
+>
+  Daily 传输实现的完整 API 文档
+</Card>

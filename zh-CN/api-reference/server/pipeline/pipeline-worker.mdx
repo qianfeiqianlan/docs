@@ -1,0 +1,618 @@
+---
+title: "PipelineWorker"
+"og:title": "PipelineWorker - 管道 Worker"
+description: "PipelineWorker 参考：管理 Pipecat 管道的执行与生命周期，处理双向帧流、取消与空闲检测，含构造参数、帧管理方法与事件处理器。"
+---
+
+## 概述
+
+`PipelineWorker` 是管理管道执行的核心类。它负责管道的生命周期，双向处理帧、管理取消，并提供用于监控管道活动的事件处理器。
+
+<Note>
+  `PipelineWorker` 构建于
+  [`BaseWorker`](/zh-CN/api-reference/server/workers/base-worker)
+  之上，因此可以参与多 Worker 系统。完整的 Worker 模型参见
+  [Workers](/zh-CN/api-reference/server/workers/base-worker)。`PipelineTask` 是
+  `PipelineWorker` 的已弃用别名；使用它的现有代码仍然有效。
+</Note>
+
+## 基本用法
+
+```python
+from pipecat.frames.frames import TTSSpeakFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+# Create a pipeline
+pipeline = Pipeline([...])
+
+# Create a worker with the pipeline
+worker = PipelineWorker(pipeline)
+
+# Queue frames for processing
+await worker.queue_frame(TTSSpeakFrame("Hello, how can I help you today?"))
+
+# Run the pipeline
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+## 构造参数
+
+<ParamField path="pipeline" type="BasePipeline" required>
+  要执行的管道。
+</ParamField>
+
+<ParamField path="params" type="PipelineParams" default="PipelineParams()">
+  管道的配置参数。详情参见
+  [PipelineParams](/zh-CN/api-reference/server/pipeline/pipeline-params)。
+</ParamField>
+
+<ParamField path="observers" type="list[BaseObserver] | None" default="None">
+  监控管道执行的观察器列表。详情参见
+  [Observers](/zh-CN/api-reference/server/utilities/observers/observer-pattern)。
+</ParamField>
+
+<ParamField path="clock" type="BaseClock" default="SystemClock()">
+  用于计时的时钟实现。
+</ParamField>
+
+<ParamField path="task_manager" type="BaseTaskManager | None" default="None">
+  处理 asyncio 任务的自定义任务管理器。为 None 时使用默认的 TaskManager。
+</ParamField>
+
+<ParamField path="check_dangling_tasks" type="bool" default="True">
+  Worker 结束时是否对仍在运行的任务发出警告。仅在 Worker
+  拥有自己的任务管理器时生效；否则由 runner 报告悬空任务。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  Worker 名称，用于在总线上寻址该 Worker。为 `None` 时自动生成一个名称。
+</ParamField>
+
+<ParamField path="active" type="bool" default="True">
+  Worker 启动时是否接受总线消息。在 Worker 轮流工作的多 Worker
+  部署中，可以把一个 Worker 以非激活状态启动，这样它在另一个 Worker
+  或应用将其激活之前不会做任何事。
+</ParamField>
+
+<ParamField path="bridged" type="tuple[str, ...] | None" default="None">
+  桥接配置。`None` 表示管道未桥接。空元组 `()` 接受来自所有桥接器的帧，而像
+  `("voice",)` 这样的名称元组只接受来自这些桥接器的帧。总线来自 runner。
+</ParamField>
+
+<ParamField
+  path="exclude_frames"
+  type="tuple[type[Frame], ...] | None"
+  default="None"
+>
+  设置 `bridged` 时，不应穿越总线的额外帧类型。生命周期帧始终被排除。
+</ParamField>
+
+<ParamField path="handle_flush_frame" type="bool | None" default="None">
+  该 Worker 是否应答冲刷探测。默认取决于管道是否未桥接：桥接的 Worker
+  会让探测继续前行、由拥有传输的管道来完成。没有这种对端的桥接 Worker
+  永远无法完成冲刷，每次 `flush_pipeline()` 调用都会等满超时。
+</ParamField>
+
+<ParamField path="idle_timeout_secs" type="float | None" default="300">
+  判定管道空闲前的超时秒数。设为 None
+  可禁用空闲检测。详情参见[管道空闲检测](/zh-CN/api-reference/server/pipeline/pipeline-idle-detection)。
+</ParamField>
+
+<ParamField
+  path="idle_timeout_frames"
+  type="Tuple[Type[Frame], ...]"
+  default="(BotSpeakingFrame, InterimTranscriptionFrame, TranscriptionFrame, UserSpeakingFrame, UserStartedSpeakingFrame)"
+>
+  应阻止管道被视为空闲的帧类型。默认值把仅 VAD 的 `UserSpeakingFrame`
+  与服务商驱动的管道改为上报的轮次及转写帧搭配在一起。详情参见[管道空闲检测](/zh-CN/api-reference/server/pipeline/pipeline-idle-detection)。
+</ParamField>
+
+<ParamField path="cancel_on_idle_timeout" type="bool" default="True">
+  达到空闲超时后是否自动取消管道
+  Worker。详情参见[管道空闲检测](/zh-CN/api-reference/server/pipeline/pipeline-idle-detection)。
+</ParamField>
+
+<ParamField path="cancel_runner_on_idle_timeout" type="bool" default="True">
+  当 `cancel_on_idle_timeout` 也为 `True` 时，达到空闲超时是否还取消
+  `WorkerRunner` 中的所有其他 Worker。应随空闲自行取消、但不想连累同侪的 sidecar
+  Worker 设为 `False`。
+</ParamField>
+
+<ParamField path="cancel_timeout_secs" type="float" default="20.0">
+  等待取消干净完成的时长（秒）。
+</ParamField>
+
+<ParamField path="enable_tracing" type="bool" default="False">
+  是否启用 OpenTelemetry 追踪。未安装 OpenTelemetry 时无效，且轮次与对话 span
+  还需要 `enable_turn_tracking=True`。详情参见 [OpenTelemetry
+  指南](/zh-CN/api-reference/server/utilities/opentelemetry)。
+</ParamField>
+
+<ParamField path="enable_turn_tracking" type="bool" default="True">
+  是否启用轮次跟踪。详情参见 [OpenTelemetry
+  指南](/zh-CN/api-reference/server/utilities/opentelemetry)。
+</ParamField>
+
+<ParamField path="enable_rtvi" type="bool | None" default="None">
+  是否自动为管道添加 RTVI 支持。`None` 表示添加，除非管道已桥接：桥接的 Worker
+  没有自己的客户端，它的 RTVI 会在每帧穿越桥时把它重复上报一遍。桥接的 Worker
+  想启用 RTVI 可传 `True`，想彻底禁用可传 `False`。如果管道已包含
+  `RTVIProcessor` 且 `observers` 包含一个 `RTVIObserver`，Worker
+  会使用这一对组件并忽略 `enable_rtvi`、`rtvi_processor` 与
+  `rtvi_observer_params`。两者只出现其一时，Worker 记录一条错误且不搭建任何
+  RTVI。
+</ParamField>
+
+<ParamField path="rtvi_processor" type="RTVIProcessor | None" default="None">
+  启用 RTVI 时要添加的 RTVI 处理器。为 `None` 时会创建一个默认的
+  `RTVIProcessor`。
+</ParamField>
+
+<ParamField
+  path="rtvi_observer_params"
+  type="RTVIObserverParams | None"
+  default="None"
+>
+  启用 RTVI 时为 RTVI 观察器提供的参数。
+</ParamField>
+
+<ParamField path="conversation_id" type="str | None" default="None">
+  对话的自定义 ID。未提供时会生成一个 UUID。详情参见 [OpenTelemetry
+  指南](/zh-CN/api-reference/server/utilities/opentelemetry)。
+</ParamField>
+
+<ParamField path="additional_span_attributes" type="dict | None" default="None">
+  要加到顶层 OpenTelemetry 对话 span 上的附加属性。详情参见 [OpenTelemetry
+  指南](/zh-CN/api-reference/server/utilities/opentelemetry)。
+</ParamField>
+
+<ParamField path="setup_timeout_secs" type="float" default="20.0">
+  等待每个处理器完成设置的时长。在连接时阻塞的处理器会让 `run()`
+  永远等下去；等待超时后，管道上报 `on_setup_timeout` 并拆除自身。
+</ParamField>
+
+<ParamField path="start_timeout_secs" type="float" default="20.0">
+  等待 `StartFrame`
+  到达管道末端的时长，从每个处理器都完成设置时起算。等待超时后，管道上报
+  `on_pipeline_timeout`。
+</ParamField>
+
+<ParamField
+  path="processor_unusable_policy"
+  type="ProcessorUnusablePolicy"
+  default="ProcessorUnusablePolicy.CONTINUE"
+>
+  当某个处理器上报的错误使它无法继续工作时，管道做什么，例如 API
+  密钥被拒的服务。`CONTINUE`（默认）上报错误并继续运行，把决定留给应用；`END`
+  优雅停止管道，`CANCEL`
+  立即停止。每个处理器应用一次，而不是每个失败请求一次。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+</ParamField>
+
+<ParamField path="app_resources" type="Any" default="None">
+  应用定义的资源包（数据库句柄、API 客户端、状态等），在工具 handler
+  之间共享。通过 `FunctionCallParams.app_resources` 以引用方式传给每个函数
+  handler。框架从不复制或清空该对象；调用方保留自己的引用，并可在 Worker
+  结束后读到其中的变更。
+</ParamField>
+
+<ParamField path="tool_resources" type="Any" default="None" deprecated>
+  _自 1.2.0 起弃用，2.0.0 移除。_改用 `app_resources`。
+</ParamField>
+
+<ParamField path="capabilities" type="BotCapabilities | None" default="None">
+  机器人在本次会话中做什么，用于管道无法体现的字段。已知的（非
+  `None`）字段会替换从管道推导出的值。参见 [`capabilities`](#bot-capabilities)。
+</ParamField>
+
+## 方法
+
+### Bot Capabilities
+
+<ResponseField name="capabilities" type="BotCapabilities">
+属性，返回机器人在本次会话中做什么。它由管道的传输收发的媒体和
+`PipelineParams.enable_metrics` 推导而来，再在其上应用 `capabilities`
+构造参数。RTVI 会在 `bot-ready` 消息中把它发给客户端。
+
+`BotCapabilities`（来自 `pipecat.pipeline.capabilities`）有以下可选字段：`audio_in`、`audio_out`、`video_in`、`screen_in`、`video_out` 和
+`metrics`。`None` 表示未知，客户端保留默认值；`False` 表示机器人不做这件事。
+
+```python
+from pipecat.pipeline.capabilities import BotCapabilities
+
+worker = PipelineWorker(pipeline, capabilities=BotCapabilities(video_out=True))
+print(worker.capabilities.video_out)
+```
+
+</ResponseField>
+
+### Worker Lifecycle Management
+
+<Note>
+  `end()` 以及带 `deactivate_self=True` 的 `activate_worker()`
+  会等待在途帧处理完毕后才生效，这样收尾的话能被听见而不是被截断，交接的 Worker
+  会在接手的 Worker
+  开始之前停止说话。从未启动过的管道或已经结束的管道则不受影响。
+</Note>
+
+<ResponseField name="run(params)" type="async">
+启动并管理管道执行，直至完成或取消。`params` 是一个 `WorkerParams`（来自
+`pipecat.workers.base_worker`），携带任务管理器。通常经 `WorkerRunner`
+调用——由它提供该参数——而不是直接调用：
+
+```python
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+</ResponseField>
+
+<ResponseField name="stop_when_done()" type="async">
+向管道发送一个 EndFrame，在所有排队帧处理完毕后优雅地停止 Worker。
+
+```python
+await worker.stop_when_done()
+```
+
+</ResponseField>
+
+<ResponseField name="end(reason=None)" type="async">
+请求优雅地结束会话，先排空管道。该 Worker 已推送的任何内容都会在会话消失前到达管道末端，因此收尾的话能被听见而不是被截断。
+
+```python
+  await worker.end(reason="done")
+```
+
+</ResponseField>
+
+<ResponseField name="cancel(*, reason=None)" type="async">
+通过发送 CancelFrame 立即停止正在运行的管道。`reason`
+是一个可选字符串，说明原因。管道尚未启动时不发送 `CancelFrame`；仍在设置的处理器不会启动，管道改为被清理。
+
+```python
+  await worker.cancel()
+```
+
+</ResponseField>
+
+<ResponseField name="has_finished()" type="bool">
+返回 Worker 是否已结束（所有处理器都已停止）。
+
+```python
+if worker.has_finished(): print("Worker is complete")
+```
+
+</ResponseField>
+
+### Frame Management
+
+<ResponseField name="flush_pipeline(*, probe=None, timeout=5.0)" type="async">
+等待在途帧处理完毕。把一个冲刷探测沿下游推到汇，再把一个新的探测沿上游推回源，第三个又沿下游推向汇，然后等最后一个到达。它到达时，排在冲刷之前的每一帧都已处理完，处理器因向上游推帧而启动的任何工作也同样处理完了。第一个探测进入 Worker
+的推送队列，排在已在等待的内容之后。冲刷可以穿过包含 `ParallelPipeline` 或
+`ServiceSwitcher` 的管道。
+
+**参数：**
+
+| 参数      | 类型                         | 默认值 | 说明                                                                                                                                     |
+| --------- | ---------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `probe`   | `PipelineFlushFrame \| None` | `None` | 要推送的冲刷帧，让你在冲刷开始前就知道它的 `flush_id`（例如在 `on_pipeline_flushed` 中匹配它）。未提供时创建新的。                       |
+| `timeout` | `float`                      | `5.0`  | 放弃前允许多少秒没有进展（一帧到达汇，或探测穿入的另一个 Worker 报告进展）。仍在工作的管道会保持等待；停滞的管道在这么久的安静之后放弃。 |
+
+```python
+drained = await worker.flush_pipeline(timeout=10.0)
+if not drained:
+    print("Pipeline gave up after timeout")
+```
+
+按位置传递 `timeout` 已弃用，将在 2.0.0 移除。改用 `timeout=`。
+
+**返回：** 管道已排空为 `True`，先安静下来则为 `False`。
+
+</ResponseField>
+
+<ResponseField name="queue_frame(frame, direction=FrameDirection.DOWNSTREAM)" type="async">
+将单个帧排队，以便推过管道。
+
+下游帧从管道开头推送。上游帧从管道末端推送。
+
+**参数：**
+
+| 参数        | 类型             | 默认值                      | 说明         |
+| ----------- | ---------------- | --------------------------- | ------------ |
+| `frame`     | `Frame`          | （必填）                    | 要处理的帧   |
+| `direction` | `FrameDirection` | `FrameDirection.DOWNSTREAM` | 推送帧的方向 |
+
+```python
+# Push a frame downstream (default behavior)
+await worker.queue_frame(TTSSpeakFrame("Hello!"))
+
+# Push a frame upstream from the end of the pipeline
+from pipecat.frames.frames import UserStoppedSpeakingFrame
+from pipecat.processors.frame_processor import FrameDirection
+await worker.queue_frame(UserStoppedSpeakingFrame(), direction=FrameDirection.UPSTREAM)
+```
+
+</ResponseField>
+
+<ResponseField name="queue_frames(frames, direction=FrameDirection.DOWNSTREAM)" type="async">
+
+将多个帧排队，以便推过管道。
+
+下游帧从管道开头推送。上游帧从管道末端推送。
+
+**参数：**
+
+| 参数        | 类型                                      | 默认值                      | 说明                       |
+| ----------- | ----------------------------------------- | --------------------------- | -------------------------- |
+| `frames`    | `Iterable[Frame] \| AsyncIterable[Frame]` | （必填）                    | 帧的可迭代或异步可迭代对象 |
+| `direction` | `FrameDirection`                          | `FrameDirection.DOWNSTREAM` | 推送帧的方向               |
+
+```python
+# Push frames downstream (default behavior)
+frames = [TTSSpeakFrame("Hello!"), TTSSpeakFrame("How are you?")]
+await worker.queue_frames(frames)
+
+# Push frames upstream from the end of the pipeline
+from pipecat.frames.frames import TranscriptionFrame, UserStoppedSpeakingFrame
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.utils.time import time_now_iso8601
+frames = [
+    TranscriptionFrame("user input", user_id="user", timestamp=time_now_iso8601()),
+    UserStoppedSpeakingFrame(),
+]
+await worker.queue_frames(frames, direction=FrameDirection.UPSTREAM)
+```
+
+</ResponseField>
+
+## Event Handlers
+
+PipelineWorker 提供用于监控管道生命周期与帧流的事件处理器。用 `@event_handler`
+装饰器注册 handler。
+
+| 事件                          | 说明                                 |
+| ----------------------------- | ------------------------------------ |
+| `on_pipeline_started`         | 管道已开始处理                       |
+| `on_pipeline_finished`        | 管道到达终止状态                     |
+| `on_pipeline_error`           | 一个错误帧到达了管道 Worker          |
+| `on_setup_timeout`            | 处理器始终未能完成设置               |
+| `on_pipeline_flushed`         | 一次冲刷走完了它在管道中的旅程       |
+| `on_pipeline_timeout`         | Worker 等待的某帧始终没有到达        |
+| `on_frame_reached_upstream`   | 被过滤的帧类型到达了管道源           |
+| `on_frame_reached_downstream` | 被过滤的帧类型到达了管道汇           |
+| `on_heartbeat_timeout`        | 监控超时内未收到心跳（管道可能停滞） |
+| `on_idle_timeout`             | 空闲超时时间内未检测到活动           |
+
+### on_pipeline_started
+
+在 `StartFrame` 被管道中所有处理器处理完之后触发。表示管道已完全初始化并正在运行。
+
+```python
+@worker.event_handler("on_pipeline_started")
+async def on_pipeline_started(worker, frame):
+    print("Pipeline is running!")
+```
+
+输入传输的 `on_client_connected` 可能早于后续服务连接完成而触发。任何需要所有服务就绪的事情都用
+`on_pipeline_started`。
+
+**参数：**
+
+| 参数     | 类型             | 说明                |
+| -------- | ---------------- | ------------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例    |
+| `frame`  | `StartFrame`     | 被处理完的 start 帧 |
+
+### on_pipeline_finished
+
+在管道到达任意终止状态之后触发。包括正常完成（`EndFrame`）、显式停止（`StopFrame`）或取消（`CancelFrame`）。设置或
+`StartFrame` 超时（`on_setup_timeout`，或 `StartFrame` 上的
+`on_pipeline_timeout`）时不触发。清理、日志或后处理用这个事件。
+
+```python
+from pipecat.frames.frames import CancelFrame, EndFrame, StopFrame
+
+@worker.event_handler("on_pipeline_finished")
+async def on_pipeline_finished(worker, frame):
+    if isinstance(frame, EndFrame):
+        print("Pipeline ended normally")
+    elif isinstance(frame, CancelFrame):
+        print("Pipeline was cancelled")
+    elif isinstance(frame, StopFrame):
+        print("Pipeline was stopped")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明                                               |
+| -------- | ---------------- | -------------------------------------------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例                                   |
+| `frame`  | `Frame`          | 终止帧（`EndFrame`、`StopFrame` 或 `CancelFrame`） |
+
+### on_pipeline_flushed
+
+在冲刷走完它在管道中的全程之后触发，此时排在它前面的每一帧都已处理完。用帧的
+`flush_id` 区分各次冲刷；向 `flush_pipeline()` 传 `probe`
+可提前知道它。
+
+```python
+@worker.event_handler("on_pipeline_flushed")
+async def on_pipeline_flushed(worker, frame):
+    print(f"Flush {frame.flush_id} drained")
+```
+
+**参数：**
+
+| 参数     | 类型                 | 说明             |
+| -------- | -------------------- | ---------------- |
+| `worker` | `PipelineWorker`     | 管道 Worker 实例 |
+| `frame`  | `PipelineFlushFrame` | 已排空的冲刷帧   |
+
+### on_setup_timeout
+
+在处理器始终未能在 `setup_timeout_secs`
+内完成设置时触发。此后管道被拆除。不携带帧——此时还没有任何帧流动过。
+
+```python
+@worker.event_handler("on_setup_timeout")
+async def on_setup_timeout(worker):
+    print("A processor never finished connecting")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+
+### on_pipeline_timeout
+
+在 Worker 等待的某帧始终没有到达时触发——`StartFrame` 未能在
+`start_timeout_secs` 内到达管道末端，或 `CancelFrame`
+始终没有排空。检查 `frame` 来区分这两种情况。
+
+```python
+@worker.event_handler("on_pipeline_timeout")
+async def on_pipeline_timeout(worker, frame):
+    print(f"Timed out waiting for {frame}")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+| `frame`  | `Frame`          | Worker 等待的帧  |
+
+### on_pipeline_error
+
+在 `ErrorFrame` 到达管道 Worker 时触发（从某处理器向上游推送）。如果错误使该处理器无法继续工作，管道会在这个
+handler 运行之后应用其
+[`processor_unusable_policy`](/zh-CN/pipecat/fundamentals/error-handling)。
+
+```python
+@worker.event_handler("on_pipeline_error")
+async def on_pipeline_error(worker, frame):
+    print(f"Pipeline error: {frame.error}")
+    if frame.processor and not frame.processor.is_usable:
+        print(f"{frame.processor} can no longer do its job")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明               |
+| -------- | ---------------- | ------------------ |
+| `worker` | `PipelineWorker` | 管道 Worker 实例   |
+| `frame`  | `ErrorFrame`     | 含错误详情的错误帧 |
+
+### on_frame_reached_upstream
+
+在已注册类型的帧到达管道源（管道开头）时触发。必须用 `set_reached_upstream_filter()`
+或 `add_reached_upstream_filter()` 配置哪些帧类型触发该事件。
+
+```python
+from pipecat.frames.frames import TranscriptionFrame
+
+# Configure which frame types to monitor
+worker.set_reached_upstream_filter((TranscriptionFrame,))
+
+@worker.event_handler("on_frame_reached_upstream")
+async def on_frame_reached_upstream(worker, frame):
+    print(f"Frame reached upstream: {frame}")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+| `frame`  | `Frame`          | 到达管道源的帧   |
+
+<Note>
+  该事件只对你显式注册的帧类型触发。默认不监控任何帧类型。这是出于效率考虑——当你通常只关心特定类型时，检查每一帧是浪费的。
+</Note>
+
+### on_frame_reached_downstream
+
+在已注册类型的帧到达管道汇（管道末端）时触发。必须用 `set_reached_downstream_filter()`
+或 `add_reached_downstream_filter()` 配置哪些帧类型触发该事件。
+
+```python
+from pipecat.frames.frames import TTSAudioRawFrame
+
+# Configure which frame types to monitor
+worker.set_reached_downstream_filter((TTSAudioRawFrame,))
+
+@worker.event_handler("on_frame_reached_downstream")
+async def on_frame_reached_downstream(worker, frame):
+    print(f"Frame reached downstream: {frame}")
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+| `frame`  | `Frame`          | 到达管道汇的帧   |
+
+### on_heartbeat_timeout
+
+在监控超时时间内未收到心跳帧时触发。表示管道可能已停滞或未在处理帧。只要停滞持续，该事件每
+`heartbeats_monitor_secs` 就会重复触发。
+
+```python
+@worker.event_handler("on_heartbeat_timeout")
+async def on_heartbeat_timeout(worker):
+    print("Heartbeat timeout detected — pipeline may be stalled")
+    # Optionally cancel the pipeline or take other action
+    await worker.cancel()
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+
+<Note>
+  必须在 `PipelineParams` 中设置 `enable_heartbeats=True`
+  才能启用心跳监控。超时时间由 `heartbeats_monitor_secs` 控制（默认：10
+  秒）。配置详情参见
+  [PipelineParams](/zh-CN/api-reference/server/pipeline/pipeline-params)。
+</Note>
+
+### on_idle_timeout
+
+在空闲超时时间内未收到任何活动帧（按 `idle_timeout_frames`
+的指定）时触发。配置详情参见[管道空闲检测](/zh-CN/api-reference/server/pipeline/pipeline-idle-detection)。
+
+```python
+# Keep the worker running after the timeout so the prompt is heard
+worker = PipelineWorker(pipeline, cancel_on_idle_timeout=False)
+
+@worker.event_handler("on_idle_timeout")
+async def on_idle_timeout(worker):
+    print("Pipeline has been idle too long")
+    await worker.queue_frame(TTSSpeakFrame("Are you still there?"))
+```
+
+**参数：**
+
+| 参数     | 类型             | 说明             |
+| -------- | ---------------- | ---------------- |
+| `worker` | `PipelineWorker` | 管道 Worker 实例 |
+
+<Note>
+  如果 `cancel_on_idle_timeout` 为 `True`（默认），该事件一触发 Worker
+  就会被取消，不会等待 handler 跑完，因此 handler
+  排队的任何内容都听不到。想自己处理空闲超时就把它设为 `False`。
+</Note>
+
+<Note>
+  前一次空闲超时的 handler 还在运行时，该事件不会再次触发，因此慢于
+  `idle_timeout_secs` 的 handler 永远不会与自己并发运行。
+</Note>

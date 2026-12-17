@@ -1,0 +1,118 @@
+---
+title: "STT 延迟调优"
+sidebarTitle: "STT 延迟调优"
+description: "了解如何测量并调优 Pipecat 的 STT 延迟（TTFS）：用 stt-benchmark 测量 P50/P90/P99，通过 ttfs_p99_latency 覆盖内置默认值，改善轮次检测时机与轮次结束的响应速度。"
+---
+
+## 什么是 TTFS？
+
+**Time To Final Segment（TTFS，最终转写到达时延）**衡量从用户停止说话到 STT 服务交付最终转写之间需要多长时间。这段延迟直接影响机器人在开始回应前要等待多久。
+
+```
+User stops → [TTFS latency] → Final transcript arrives → Bot starts
+```
+
+每个 STT 服务的 TTFS 特性都不同，取决于其架构、模型复杂度和基础设施。Pipecat 为每个受支持的服务都内置了实测的 P99 延迟值，让轮次检测能够自动把这个延迟考虑在内。实测值使用 [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark) 工具测得。
+
+## TTFS 为什么重要
+
+TTFS 直接作用于[轮次结束策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)，后者决定用户何时说完话、机器人何时应当回应。
+
+- **值太低**：轮次结束策略会在最终转写到达之前放弃等待。机器人会基于不完整的文本作出回应，或完全漏掉用户的输入。
+- **值太高**：用户停止说话后，机器人会等待比必要时间更长的时间，在对话中造成尴尬的停顿。
+- **值恰到好处**：机器人等待的时间刚好够转写到达，然后立即回应。
+
+调好 TTFS 是改善对话响应体感最有影响力的调节项之一。
+
+<Note>
+  TTFS
+  是轮次结束策略使用的一个配置值，不是运行时记录的指标。要观察运行中机器人的实时延迟（首字节时间、用户到机器人延迟），请参阅[指标指南](/zh-CN/pipecat/fundamentals/metrics)。
+</Note>
+
+## 默认 P99 延迟值
+
+Pipecat 为每个受支持的 STT 服务都内置了实测的 P99 TTFS 值。创建服务时会自动使用这些值——无需任何配置。
+
+各服务当前的 P99 TTFS 值见 [`stt_latency.py`](https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/services/stt_latency.py)。这些值会经常被修正和补充，因此源文件是权威来源。
+
+<Note>
+  这些内置值都是在推荐的默认设置 `VADParams.stop_secs=0.2`
+  下测得的。如果你修改了 `stop_secs`，内置值就不再匹配你的配置，Pipecat
+  会记录一条警告。请用你的 VAD 设置重新运行基准测试，并把测得的值传给 STT
+  服务构造函数。它如何与轮次检测交互的完整说明见[结束策略（Stop
+  Strategies）部分](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+</Note>
+
+<Note>
+  本地服务（NVIDIA、Whisper）的默认值为 1.0
+  秒，因为实际延迟完全取决于你的硬件。本地部署务必实测并覆盖该值。
+</Note>
+
+<Note>
+  基于轮次的 STT 服务（例如 `CartesiaTurnsSTTService` 和
+  `DeepgramFluxSTTService`）没有有意义的 TTFS
+  值。轮次边界由服务端直接定义，因此不存在单独的“语音结束到最终转写”区间可测量。
+</Note>
+
+## 为你的部署测量延迟
+
+默认值是在标准条件下测得的，但你的实际延迟取决于：
+
+- 到 STT 服务商的**网络距离**
+- 服务托管的**区域**
+- **服务配置**（模型大小、语言、启用的功能）
+- **音频质量**与编码设置
+
+使用 [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark) 工具为你的具体配置测量 TTFS。该工具向你的 STT 服务发送标准化音频样本，并报告 P50、P90 和 P99 延迟值。
+
+运行方式：克隆仓库并用 [`uv`](https://docs.astral.sh/uv/) 安装：
+
+```bash
+git clone https://github.com/pipecat-ai/stt-benchmark
+cd stt-benchmark
+uv sync
+
+# Add your provider API keys
+cp env.example .env
+
+# Download standardized audio samples
+uv run stt-benchmark download --num-samples 100
+
+# Run the benchmark for one or more services
+uv run stt-benchmark run --services deepgram,openai
+
+# View the P50/P90/P99 report
+uv run stt-benchmark report --service deepgram
+```
+
+如果你的机器人使用非默认的 VAD 设置，请用 `--vad-stop-secs` 让基准测试与之匹配，使测得的值反映你的配置：
+
+```bash
+uv run stt-benchmark run --services deepgram --vad-stop-secs 0.3
+```
+
+完整的命令参考见 [stt-benchmark README](https://github.com/pipecat-ai/stt-benchmark)。
+
+## 覆盖默认值
+
+向任意 STT 服务构造函数传入 `ttfs_p99_latency` 参数即可覆盖内置默认值：
+
+```python
+import os
+
+from pipecat.services.deepgram.stt import DeepgramSTTService
+
+# Use a measured value from your deployment
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    ttfs_p99_latency=0.45,  # Override with your measured P99
+)
+```
+
+该值会在启动时通过 `STTMetadataFrame` 广播到管道，轮次结束策略会自动调整其计时。
+
+<Tip>
+  如果你部署在特定区域，或使用自托管（self-hosted）的 STT
+  服务，务必实测并覆盖默认的 TTFS 值。即使很小的差异（例如 0.35 秒与 0.55
+  秒）也会明显影响对话的响应速度。
+</Tip>

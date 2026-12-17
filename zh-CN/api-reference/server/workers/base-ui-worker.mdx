@@ -1,0 +1,110 @@
+---
+title: "BaseUIWorker"
+"og:title": "BaseUIWorker - 客户端可见的 Worker"
+description: "无需 LLM、把任务与任务组以进度卡形式呈现在客户端 UI 上的 Worker。已弃用，改用 UIWorker。"
+---
+
+<Warning>
+  `BaseUIWorker` 自 1.12.0 起弃用，将在 2.0.0 移除。改用
+  [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)。`UIWorker`
+  现在会自行把任务组上报给客户端，因此不再需要单独的 `BaseUIWorker`
+  分发器，请在你的 `UIWorker` 的 `@job` handler 中分发任务组。
+</Warning>
+
+`BaseUIWorker` 在 [`BaseWorker`](/zh-CN/api-reference/server/workers/base-worker)
+之上增加了客户端可见性。它分发的每个任务组都会以 `ui-job-group`
+信封把生命周期流式发给客户端，后台工作因此呈现为一张用户可以查看和取消的进度卡。
+
+它不涉及 LLM。当管道应用想要由自己的工具驱动、对客户端可见的后台工作时，直接实例化一个并作为分发器注册到
+runner 上：
+
+```python
+from pipecat.pipeline.job_context import JobGroupParams
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.workers.base_ui_worker import BaseUIWorker
+
+ui_jobs = BaseUIWorker("ui-jobs")
+
+async def research(params: FunctionCallParams, query: str):
+    job_id = await params.worker_runner.get_worker("ui-jobs").request_job_group(
+        "wikipedia", "news",
+        params=JobGroupParams(payload={"query": query}, label=f"Research: {query}"),
+    )
+    await params.result_callback({"status": "started", "job_id": job_id})
+```
+
+## 迁移到 UIWorker
+
+[`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)
+不再继承自 `BaseUIWorker`：它以同样的方式自行向客户端上报任务组。不要再让主管道的工具通过
+runner 访问一个 `BaseUIWorker` 分发器，而是在你的 `UIWorker`
+上为这项工作写一个 `@job` handler，让工具发送该任务：
+
+```python
+class ResearchWorker(UIWorker):
+    @job(name="research")
+    async def _research(self, message: BusJobRequestMessage) -> None:
+        query = (message.payload or {}).get("query", "")
+        async with self.job_group(
+            "wikipedia", "news",
+            params=JobGroupParams(payload={"query": query}, label=f"Research: {query}"),
+        ) as group:
+            pass
+        await self.send_job_response(message.job_id, {"results": group.responses})
+
+
+async def research(params: FunctionCallParams, query: str):
+    async with params.pipeline_worker.job(
+        "ui", params=JobParams(name="research", payload={"query": query}, timeout=60)
+    ) as t:
+        pass
+    await params.result_callback(t.response)
+```
+
+客户端看到的卡片不变。参见 `UIWorker`
+页面上的 [Job groups](/zh-CN/api-reference/server/workers/ui-worker#job-groups)。
+
+## 到达客户端的内容
+
+`BaseUIWorker` 分发的任务组会发布：
+
+| 信封              | 时机                                                |
+| ----------------- | --------------------------------------------------- |
+| `group_started`   | 分发时，携带该组的 worker、`label` 与 `cancellable` |
+| `job_update`      | 每个 worker 发送中间更新时                          |
+| `job_completed`   | 每个 worker 响应时                                  |
+| `group_completed` | 任务组收尾时——正常完成、取消或超时                  |
+
+客户端保留的 `__cancel_job_group`
+事件会被转换为取消操作，对任何以可取消方式（默认）分发的任务组生效。以
+`JobGroupParams(cancellable=False)` 分发的任务组仍会上报给客户端，但客户端无法停止它。
+
+## 任务分发
+
+`BaseUIWorker` 使用与 `BaseWorker` 相同的任务 API——
+[`job_group()`](/zh-CN/api-reference/server/workers/base-worker#job_group)、[`request_job_group()`](/zh-CN/api-reference/server/workers/base-worker#request_job_group)
+与
+[`create_job_group_and_request_job()`](/zh-CN/api-reference/server/workers/base-worker#create_job_group_and_request_job)。没有单独的
+UI 专用分发方法：这个类本身决定了它分发的每个任务组都对客户端可见。
+
+给任务组一个 `label`。它是用户看到的卡片的标题；没有它，卡片就没有能说明这项工作的名字：
+
+```python
+async with self.job_group(
+    "wikipedia", "news", "scholar",
+    params=JobGroupParams(
+        payload={"query": query},
+        label=f"Research: {query}",
+        cancellable=True,
+    ),
+) as jg:
+    pass
+results = jg.responses
+```
+
+## 任务钩子
+
+与 [`BaseWorker`](/zh-CN/api-reference/server/workers/base-worker)
+相同的钩子——`on_job_update`、`on_job_response`、`on_job_stream_end`
+与 `on_job_completed`——在其上叠加了客户端转发。重写时务必调用
+`super()`，否则客户端将不再收到任务组的生命周期。

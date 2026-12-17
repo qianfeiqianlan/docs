@@ -1,0 +1,134 @@
+---
+title: "Asterisk 帧序列化器"
+sidebarTitle: "Asterisk"
+description: "AsteriskFrameSerializer 在 Pipecat 帧与 Asterisk 服务器的媒体流之间互转，用于自托管电话语音，基于 Asterisk WebSocket 通道与 slin 音频。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="NikolayShakin"
+  maintainerUrl="https://github.com/NikolayShakin"
+  repo="https://github.com/NikolayShakin/pipecat-asterisk"
+/>
+
+## 概述
+
+`AsteriskFrameSerializer` 在 Pipecat 帧与 [Asterisk](https://www.asterisk.org/) WebSocket
+通道的媒体流之间互转。它把通道的 JSON 或纯文本事件与原始音频载荷转换为
+Pipecat 帧（反向亦然），让 Pipecat 管道可以处理经 Asterisk 桥接的电话通话。该序列化器设计为与 Pipecat 的
+`FastAPIWebsocketTransport` 配合使用。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/NikolayShakin/pipecat-asterisk"
+  >
+    Asterisk 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-asterisk/"
+  >
+    PyPI 上的 `pipecat-asterisk` 包
+  </Card>
+  <Card title="Asterisk" icon="phone" href="https://www.asterisk.org/">
+    了解 Asterisk 开源电话平台
+  </Card>
+  <Card
+    title="WebSocket 通道文档"
+    icon="book"
+    href="https://docs.asterisk.org/Configuration/Channel-Drivers/WebSocket/"
+  >
+    Asterisk WebSocket 通道驱动文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-asterisk
+```
+
+或者，如果你用 `pip` 管理依赖，使用 `pip install pipecat-asterisk`。
+
+## 前置条件
+
+Asterisk 是自托管的开源电话平台，因此没有服务商账号或 API 密钥要配置。你需要：
+
+1. **一台 Asterisk 服务器**，配置好 WebSocket 通道。序列化器与传输基于
+   [Asterisk WebSocket 通道](https://docs.asterisk.org/Configuration/Channel-Drivers/WebSocket/)。
+2. **`slin` 编码的音频**：序列化器处理 `slin` 音频，因为 Asterisk 原生支持各种 `slin` 变体，而 Pipecat 音频帧必须是
+   `slin` 编码。需要其他编解码器时在 Asterisk 侧转码。
+
+仓库在 `examples/pipecat_asterisk/` 下包含示例 `docker-compose.yml` 与 Asterisk
+配置文件，可用于搭建本地测试环境。详情见
+[源代码仓库](https://github.com/NikolayShakin/pipecat-asterisk)。
+
+## 配置
+
+`AsteriskFrameSerializer` 用单个可选参数构造：
+
+<ParamField path="sample_rate" type="int" default="0">
+  Asterisk 通道使用的采样率（kHz）。保持为 `0` 时，会在设置阶段或从 Asterisk
+  `MEDIA_START` 事件填充。支持的 `slin` 采样率为 `12, 16, 24, 32, 44, 48, 96,
+  192, 128` kHz。
+</ParamField>
+
+<Note>
+  该序列化器不使用 Pipecat 的 Settings dataclass 模式。权威、最新的实现见
+  [源代码仓库](https://github.com/NikolayShakin/pipecat-asterisk)。
+</Note>
+
+## Usage
+
+通过 `FastAPIWebsocketParams` 把序列化器传给 `FastAPIWebsocketTransport`，然后照常搭建管道：
+
+```python
+from fastapi import WebSocket
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketTransport,
+    FastAPIWebsocketParams,
+)
+from pipecat_asterisk import AsteriskFrameSerializer
+
+
+async def run_bot(websocket: WebSocket):
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket,
+        params=FastAPIWebsocketParams(
+            serializer=AsteriskFrameSerializer(),
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            # ... VAD, STT, LLM, TTS, etc.
+            transport.output(),
+        ]
+    )
+
+    worker = PipelineWorker(pipeline)
+    # ... run the pipeline
+```
+
+<Tip>
+  该包还提供
+  `AsteriskWebsocketTransport`，它把该序列化器与流控逻辑包装在一起，管理 Pipecat
+  与 Asterisk
+  之间的缓冲利用。完整示例见[源代码仓库](https://github.com/NikolayShakin/pipecat-asterisk)。
+</Tip>
+
+## 兼容性
+
+已在 Pipecat v1.1.0 与 Python 3.12+ 上测试。最新测试版本与变更日志见
+[源代码仓库](https://github.com/NikolayShakin/pipecat-asterisk)。

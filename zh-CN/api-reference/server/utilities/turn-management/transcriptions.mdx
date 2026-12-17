@@ -1,0 +1,109 @@
+---
+title: "转写文本"
+description: "用轮次管理转写事件与上下文聚合器收集 Pipecat 用户与助手转写文本：监听 on_user_turn_stopped 与 on_assistant_turn_stopped 获取每轮完整转写。"
+---
+
+## 概述
+
+Pipecat 提供了一种使用[轮次事件](/zh-CN/api-reference/server/utilities/turn-management/turn-events)收集对话转写文本的直观方式。用户或助手轮次结束时，对应的事件会携带该轮次的完整转写。
+
+收集转写文本的关键事件是：
+
+- **`on_user_turn_stopped`** - 通过 `UserTurnStoppedMessage` 提供用户的完整转写
+- **`on_assistant_turn_stopped`** - 通过 `AssistantTurnStoppedMessage` 提供助手的完整转写
+
+<Note>
+  以下示例假设使用级联（STT → LLM →
+  TTS）管道。使用实时（语音到语音）服务时，请改从
+  [`on_user_turn_message_added`](/zh-CN/api-reference/server/utilities/turn-management/turn-events#on_user_turn_message_added)
+  收集用户转写——在该模式下 `UserTurnStoppedMessage.content` 为 `None`。
+</Note>
+
+## 基本示例
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    UserTurnStoppedMessage,
+    AssistantTurnStoppedMessage,
+)
+
+# Create context aggregator
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+
+# Handle user transcriptions
+@user_aggregator.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(aggregator, strategy, message: UserTurnStoppedMessage):
+    print(f"[USER] {message.content}")
+
+# Handle assistant transcriptions
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message: AssistantTurnStoppedMessage):
+    if message.content:
+        print(f"[ASSISTANT] {message.content}")
+    if message.interrupted:
+        print("[ASSISTANT] (interrupted)")
+```
+
+## 将转写文本保存到文件
+
+```python
+import json
+from datetime import datetime
+
+transcript_log = []
+
+@user_aggregator.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(aggregator, strategy, message: UserTurnStoppedMessage):
+    transcript_log.append({
+        "role": "user",
+        "content": message.content,
+        "timestamp": message.timestamp,
+        "user_id": message.user_id,
+    })
+
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message: AssistantTurnStoppedMessage):
+    transcript_log.append({
+        "role": "assistant",
+        "content": message.content,
+        "timestamp": message.timestamp,
+        "interrupted": message.interrupted,
+    })
+
+# Save transcript when session ends
+async def save_transcript():
+    with open(f"transcript_{datetime.now().isoformat()}.json", "w") as f:
+        json.dump(transcript_log, f, indent=2)
+```
+
+## 将转写文本发送到外部服务
+
+```python
+import aiohttp
+
+async def send_to_service(role: str, content: str, timestamp: str):
+    async with aiohttp.ClientSession() as session:
+        await session.post(
+            "https://api.example.com/transcripts",
+            json={"role": role, "content": content, "timestamp": timestamp}
+        )
+
+@user_aggregator.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(aggregator, strategy, message: UserTurnStoppedMessage):
+    await send_to_service("user", message.content, message.timestamp)
+
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message: AssistantTurnStoppedMessage):
+    await send_to_service("assistant", message.content, message.timestamp)
+```
+
+## 消息类型
+
+关于 `UserTurnStoppedMessage` 与 `AssistantTurnStoppedMessage`
+字段的详细信息，见[轮次事件 - 消息类型](/zh-CN/api-reference/server/utilities/turn-management/turn-events)。
+
+## 相关内容
+
+- [轮次事件](/zh-CN/api-reference/server/utilities/turn-management/turn-events) - 轮次生命周期事件的完整参考
+- [保存转写文本指南](/zh-CN/pipecat/fundamentals/saving-transcripts) - 保存对话转写文本的指南

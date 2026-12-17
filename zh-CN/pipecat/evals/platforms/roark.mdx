@@ -1,0 +1,257 @@
+---
+title: "Roark 评估平台"
+sidebarTitle: "Roark"
+description: "使用 Roark 测试并监控 Pipecat 语音智能体：借助 RoarkObserver 经 Daily 传输运行带人设与流程的自动化仿真，并采集生产通话、OpenTelemetry 链路与各轮延迟指标。"
+---
+
+## 概述
+
+[Roark](https://roark.ai) 是一个用于测试与监控语音 AI 智能体的端到端平台。它通过 Daily 传输对你的 [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 智能体运行自动化仿真，捕获每一通生产通话，对每一轮做端到端追踪，并用同一套指标库为所有内容打分——因此你上线前测试的行为，正是你在生产环境中度量的行为。
+
+<Frame>
+  <img src="/images/roark-overview.png" alt="Roark 控制台——客户流程" />
+</Frame>
+
+借助 Roark，你可以：
+
+- 使用逼真的**人设（persona）**与可分支的**流程（flow）**运行自动化仿真，通过 Daily 传输呼叫你的智能体
+- 用**内置指标**加上你自己的 LLM 评分自定义指标，为每一通通话——无论是仿真还是线上——打分
+- 通过 OpenTelemetry **追踪**每一轮（STT → LLM → TTS、工具调用、延迟），并直接在通话上查看
+- 持续监控生产流量，并把任意一通真实通话转成可重复的回归测试
+
+## 集成的运作方式
+
+Roark 通过一个观察器（observer）连接 Pipecat，然后在其上叠加测试与监控：
+
+1. **用观察器同步并捕获。** [`pipecat-roark`](https://pypi.org/project/pipecat-roark/) 包会向你的管道添加一个 `RoarkObserver`。它在首次运行时把你的智能体注册（“同步”）到 Roark，随后把每通通话的转写文本、工具调用和立体声录音流式传输给 Roark。完整配置参见 [Roark 分析观察器](/zh-CN/api-reference/server/services/analytics/roark)参考。
+
+2. **通过 Daily 传输仿真。** 连接你的 Pipecat Cloud 凭据后，Roark 会在 Pipecat Cloud 上启动你的智能体，以模拟来电者的身份加入 Daily 房间，用选定的人设驱动你的流程，并自动收集转写文本、录音、trace 和指标——除观察器外无需任何代码改动。
+
+## 快速开始
+
+<Steps>
+  <Step title="创建 Roark 账号与 API 密钥">
+    在 [roark.ai](https://roark.ai) 注册，然后在你项目的 **API keys** 页面创建
+    一个 API 密钥。后续步骤会把它作为 `api_key` 传入。
+  </Step>
+
+  <Step title="安装观察器并同步你的智能体">
+    添加 [`pipecat-roark`](https://pypi.org/project/pipecat-roark/) 包，并把
+    `RoarkObserver` 放入你的管道。首次通话会自动把你的智能体注册到 Roark，
+    使其出现在 Pipecat 来源筛选器下，并可用于仿真和报告。
+
+    ```bash
+    pip install pipecat-roark
+    ```
+
+    ```python
+    import os
+
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.pipeline.worker import PipelineWorker
+    from pipecat_roark import RoarkObserver
+
+    roark = RoarkObserver(
+        api_key=os.environ["ROARK_API_KEY"],
+        agent_id="support-bot-v3",
+        agent_name="Support Bot v3",
+        agent_prompt=SYSTEM_PROMPT,
+    )
+
+    pipeline = Pipeline([
+        transport.input(), stt, context_aggregator.user(), llm, tts,
+        transport.output(),
+        roark.audio_processor,  # after transport.output() — L=user, R=bot
+        context_aggregator.assistant(),
+    ])
+
+    worker = PipelineWorker(pipeline, observers=[roark])
+    ```
+
+    <Tip>
+      完整配置（包括音频捕获，以及[链路追踪](#链路追踪)所使用的
+      OpenTelemetry 关联）参见 [Roark 分析观察器](/zh-CN/api-reference/server/services/analytics/roark)参考。
+    </Tip>
+
+  </Step>
+
+  <Step title="连接你的 Pipecat Cloud 凭据">
+    在 Roark 控制台中创建一个 Pipecat 集成，输入你的 **Pipecat Cloud API 密钥**
+    和 **Pipecat 智能体名称**（即你部署的 Pipecat Cloud 智能体的名称——Roark
+    每次运行启动的就是它，注意区别于你在观察器上设置的 Roark 智能体名称）。
+    Roark 用这些信息来启动你的智能体，并将其作为仿真运行的目标。
+
+    <Frame>
+      <video autoPlay muted loop playsInline>
+        <source src="/videos/roark-pipecat-integration.mp4" type="video/mp4" />
+      </video>
+    </Frame>
+
+  </Step>
+
+  <Step title="构建运行计划并仿真">
+    组装一个运行计划——由流程、人设和指标组成的测试矩阵——然后从控制台
+    运行它，或按计划定时运行。Roark 会自动为每次仿真完成配置，并处理每次
+    运行的会话创建、执行与清理。
+  </Step>
+</Steps>
+
+## 仿真测试
+
+当你启动一次运行时，Roark 会在 Pipecat Cloud 上启动你的智能体，把它引导进一个 Daily 房间；Roark 则以模拟来电者的身份通过 Daily 传输加入该房间。由于 Pipecat Cloud 会预先返回房间 URL 和 token，Roark 无需任何 SDP 握手即可连接，并为你管理完整的会话生命周期。
+
+一次运行由**运行计划**定义——一个“流程 × 人设 × 指标”的测试矩阵。每个测试用例可运行 1–100 次迭代，可以按计划定时运行，还可以对比不同时间的运行来发现回退。
+
+<Frame>
+  <video autoPlay muted loop playsInline>
+    <source src="/videos/roark-create-simulation.mp4" type="video/mp4" />
+  </video>
+</Frame>
+
+### 人设
+
+人设是驱动每通对话的模拟来电者——可配置的角色，让你测试智能体面对各种真实来电者时的表现，而不只是理想路径：
+
+- **语音**：语言与口音（美式、英式、印度式等）、性别，以及可选的背景噪音（如办公室）
+- **说话方式**：语速、清晰度（清晰、含糊、絮叨），以及“嗯”“呃”等自然的不流畅之处
+- **行为**：基础情绪（中性、愉快、困惑、恼火、怀疑、匆忙）、意图明确程度、确认风格和记忆可靠性
+- **上下文**：可选的背景故事和自定义键值属性（账号、会员状态等）
+
+先创建 3–5 个核心人设来映射你最常见的来电者，然后在各流程中复用它们。
+
+### 流程
+
+流程定义仿真遵循的对话路径——来电者说什么、智能体应如何回应，以及对话可以在哪里分支。流程有两种模式：
+
+- **脚本式（Scripted）** —— 由节点和边组成的可视化图，铺出精确的路径。节点涵盖客户轮次、智能体轮次、静音、DTMF 按键输入和语音信箱；边让对话可以分支或回环，因此一个流程就能覆盖多种结果。
+- **即兴式（Improv）** —— 模拟来电者据此即兴发挥的自然语言简报，适合你不想逐轮编写脚本的开放式对话。
+
+构建流程有三种方式：
+
+- **从智能体提示词生成** —— Roark 根据对你智能体功能的描述起草流程
+- **从真实通话生成** —— 把一通生产对话变成可重复的流程
+- **自己构建** —— 在可视化编辑器中铺出图（脚本式）或撰写简报（即兴式）
+
+每个流程都可以携带**变体（variant）**——如打断型、困惑型或敌对型来电者等边缘情况的变化——它们复用该流程，同时换用不同的人设。
+
+## 指标
+
+每一通通话——仿真或线上——都用同一套指标库打分，因此你在仿真中验证的修复，会在生产环境中以同样的方式度量。
+
+- **内置指标**无需配置即可自动采集，覆盖延迟与响应时间、打断与重叠、情感与情绪、语音质量（DNSMOS），以及 PII 处理和提示词注入抵御等合规检查。
+- **自定义指标**用自然语言定义，由 Roark Prism（Roark 专为语音对话评分构建的模型）评分——例如身份验证（布尔值）、共情程度（量表）、通话原因（分类）或追加销售尝试次数（计数）。
+- **阈值**把任意指标变成通过/失败的结果（例如 `Response Time < 1000ms`），可以按通话应用，也可以在一次运行内聚合应用。
+
+<Note>
+  由于仿真与生产通话使用相同的 `RoarkObserver` 捕获路径，二者的评分方式
+  完全一致——因此把生产问题复现为可重复、按指标把关的测试非常直接。
+</Note>
+
+## 链路追踪
+
+Roark 接收来自 Pipecat 内置追踪的 [OpenTelemetry](https://opentelemetry.io/docs/what-is-opentelemetry/) trace，因此每通通话完整的轮次树——STT、LLM、TTS 与工具调用，以及每个 span 的延迟——会显示在通话的 **Tracing** 标签页中。
+
+请在构造 `PipelineWorker` **之前**配置 tracer provider（Pipecat 在任务初始化时获取 provider），并向 `RoarkObserver(pipecat_call_id=...)` 与 `PipelineWorker(conversation_id=...)` 传入**相同**的通话 ID，以便 Roark 把 trace 关联到这通通话。
+
+```python
+import os
+import uuid
+
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat_roark import RoarkObserver
+
+
+def setup_roark_tracing() -> None:
+    """Must run BEFORE constructing PipelineWorker."""
+    resource = Resource.create({
+        "deployment.environment": os.getenv("ENVIRONMENT", "production"),
+        # Optional: tag spans for the trace explorer.
+        "roark.project.tag.env": os.getenv("ENVIRONMENT", "production"),
+    })
+    provider = TracerProvider(resource=resource)
+    provider.add_span_processor(
+        BatchSpanProcessor(
+            OTLPSpanExporter(
+                endpoint="https://api.roark.ai/v1/traces",
+                headers={"Authorization": f"Bearer {os.environ['ROARK_API_KEY']}"},
+                timeout=30,
+            )
+        )
+    )
+    trace.set_tracer_provider(provider)
+
+
+setup_roark_tracing()
+
+# Generate ONE id and pass it to both sides so Roark can correlate.
+call_id = str(uuid.uuid4())
+
+roark = RoarkObserver(
+    api_key=os.environ["ROARK_API_KEY"],
+    agent_id="support-bot-v3",
+    pipecat_call_id=call_id,  # appears on the Roark record as pipecatCallId
+)
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[roark],
+    enable_tracing=True,
+    conversation_id=call_id,  # set as the conversation.id span attribute
+)
+```
+
+<Warning>
+  如果两个 ID 不匹配，通话仍会被记录——但它的 **Tracing** 标签页将为空， 因为
+  Roark 无法把 trace 关联到这通通话。
+</Warning>
+
+## 可观测性
+
+仿真覆盖的是部署前测试；`RoarkObserver` 则让同样的覆盖持续作用于真实流量。由于观察器已经在你的管道中，每通生产通话都会自动流向 Roark——转写文本、工具调用、立体声录音、trace 和指标——无需额外接线。你可以实时观看通话、在控制台上跟踪指标随时间的变化，并把任何值得关注的真实通话转成新的流程，让同样的问题在下次运行中得到覆盖。
+
+捕获细节与配置参见 [Roark 分析观察器](/zh-CN/api-reference/server/services/analytics/roark)参考。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Roark 文档"
+    icon="book"
+    iconType="duotone"
+    href="https://docs.roark.ai"
+  >
+    完整的配置指南、API 参考与配置选项。
+  </Card>
+
+<Card
+  title="Pipecat 集成指南"
+  icon="plug"
+  iconType="duotone"
+  href="https://docs.roark.ai/documentation/integrations/pipecat"
+>
+  将 Roark 连接到你的 Pipecat 智能体的分步指南。
+</Card>
+
+<Card
+  title="仿真测试"
+  icon="flask-vial"
+  iconType="duotone"
+  href="https://docs.roark.ai/documentation/simulation-testing/running-simulations"
+>
+  人设、流程、运行计划，以及仿真的执行方式。
+</Card>
+
+  <Card
+    title="Roark 分析观察器"
+    icon="chart-line"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/services/analytics/roark"
+  >
+    用于捕获生产通话的 `RoarkObserver` 参考。
+  </Card>
+</CardGroup>

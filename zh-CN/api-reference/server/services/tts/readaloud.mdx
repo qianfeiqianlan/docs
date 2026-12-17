@@ -1,0 +1,96 @@
+---
+title: "ReadAloud 语音合成（TTS）"
+sidebarTitle: "ReadAloud"
+description: "ReadAloudHttpTTSService 在 Pipecat 管道中提供低延迟 HTTP 流式语音合成（TTS），支持 8 kHz 电话输出。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="tsushanth"
+  maintainerUrl="https://github.com/tsushanth"
+  repo="https://github.com/tsushanth/pipecat-readaloud"
+/>
+
+## 概述
+
+[ReadAloud](https://readaloudai.org)
+是为语音智能体与电话通话打造的流式语音合成 API。`ReadAloudHttpTTSService`
+在音频生成的同时从 ReadAloud HTTP 端点流式接收，因此管道可以在几百毫秒内开始朗读。
+它输出 24 kHz、16 kHz 或 8 kHz 的 PCM 以及 mu-law 或 A-law，
+适合 Twilio 与 Telnyx 媒体流。该集成由 ReadAloud（该语音 API 服务商）的作者维护。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/tsushanth/pipecat-readaloud"
+  >
+    源代码、可运行示例与变更日志
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-readaloud/"
+  >
+    PyPI 上的 `pipecat-readaloud` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+```sh
+uv add pipecat-readaloud
+```
+
+最后测试于 Pipecat 1.12.0。该包要求 `pipecat-ai>=1.12,<2`。
+
+## 前置条件
+
+- 从 [readaloudai.org/developers](https://readaloudai.org/developers)
+  获取 ReadAloud API 密钥。新密钥附带少量免费额度。
+- 在应用环境中设置 `READALOUD_API_KEY`。
+
+## 配置
+
+| 参数              | 默认值                        | 说明                                                                      |
+| ----------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `api_key`         | `READALOUD_API_KEY` 环境变量  | ReadAloud API 密钥                                                        |
+| `base_url`        | `https://api.readaloudai.org` | API 源地址                                                                |
+| `engine`          | `"piper"`                     | `"piper"`（默认，最快）或 `"kokoro"`                                      |
+| `output_format`   | `"auto"`                      | `auto`、`pcm_24000`、`pcm_16000`、`pcm_8000`、`mulaw_8000` 或 `alaw_8000` |
+| `sample_rate`     | 管道采样率                    | 管道输出采样率。Twilio 与 Telnyx 使用 `8000`                              |
+| `aiohttp_session` | 省略时自建                    | 共享的 `aiohttp.ClientSession`                                            |
+| `max_retries`     | `3`                           | 收到首个音频字节前，对容量、5xx 与连接错误的重试次数                      |
+
+其他关键字参数会透传给 Pipecat 的 `TTSService`。`voice` 与 `speed`
+是运行时设置：在 `TTSUpdateSettingsFrame(delta=...)` 中用
+`ReadAloudHttpTTSService.Settings(voice="default", speed=1.1)` 更改。
+
+## Usage
+
+```python
+import os
+import aiohttp
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_readaloud import ReadAloudHttpTTSService
+
+async def build_pipeline(transport, stt, llm):
+    async with aiohttp.ClientSession() as session:
+        tts = ReadAloudHttpTTSService(
+            api_key=os.environ["READALOUD_API_KEY"],
+            aiohttp_session=session,
+            sample_rate=8000,  # 8000 for Twilio/Telnyx; 24000 is the native rate
+            settings=ReadAloudHttpTTSService.Settings(voice="default", speed=1.0),
+        )
+        # Supply your application's transport, STT, LLM and context aggregators.
+        return Pipeline([transport.input(), stt, llm, tts, transport.output()])
+```
+
+打断时 Pipecat 会取消进行中的合成并关闭连接，从而在服务器端停止生成。容量错误（HTTP
+503 与 429）以及 502/504
+响应在收到首个音频字节前会按退避策略重试；身份验证、配额与未知音色错误会立即以
+`ErrorFrame` 上报。该 API 不返回词级时间戳，因此 `TTSTextFrame`
+不与音频对齐。
+
+只需一个 ReadAloud API 密钥即可运行的单文件示例与变更日志见[源代码仓库](https://github.com/tsushanth/pipecat-readaloud)。

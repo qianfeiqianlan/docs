@@ -1,0 +1,125 @@
+---
+title: "jambonz 帧序列化器"
+sidebarTitle: "jambonz"
+description: "JambonzFrameSerializer 通过 `listen` 动词的原始 PCM WebSocket 协议，把 Pipecat 管道接入 jambonz 上的电话通话。"
+---
+
+## 概述
+
+`JambonzFrameSerializer` 通过 `listen` 动词的 WebSocket 协议，把 Pipecat 管道接入 [jambonz](https://jambonz.org) 上的通话。音频为原始 16 位有符号小端单声道 PCM，通话的采样率从 jambonz 在 socket 打开时发送的前导消息（preamble）中读取，因此无需任何配置。
+
+<CardGroup cols={2}>
+  <Card
+    title="jambonz 序列化器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.serializers.jambonz.html"
+  >
+    Pipecat 的 jambonz WebSocket 集成 API 方法
+  </Card>
+  <Card
+    title="jambonz `listen` 动词"
+    icon="book"
+    href="https://docs.jambonz.org/verbs/verbs/listen"
+  >
+    `listen` 动词的 jambonz 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+`JambonzFrameSerializer` 不需要 Pipecat 核心库之外的任何额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+1. **一个 jambonz 账号或服务器**：带一个会执行 `listen` 动词的应用。
+2. **一个公网 WebSocket URL**：你的机器人的公网 WebSocket URL，动词的 `url` 指向它。
+
+### `listen` 动词
+
+该动词需要显式给出三个设置：
+
+```json
+{
+  "verb": "listen",
+  "url": "wss://your-bot.example.com/ws",
+  "sampleRate": 16000,
+  "mixType": "mono",
+  "bidirectionalAudio": {
+    "enabled": true,
+    "streaming": true,
+    "sampleRate": 16000
+  }
+}
+```
+
+- `bidirectionalAudio.streaming` 默认为 `false`。保持默认时，发回的音频会被忽略，来电者什么也听不到。
+- `sampleRate` 默认为 `8000`。其他允许的取值为 16000、24000、48000 和 64000。
+- `bidirectionalAudio.sampleRate` 没有默认值。把它设成与 `sampleRate` 相同的值，或把序列化器的 `audio_out_sample_rate` 设成该值：除非设置了 `audio_out_sample_rate`，序列化器会按前导消息中的 `sampleRate` 发送音频，不匹配会导致播放过快或过慢。
+- `mixType` 必须为 `mono`。`stereo` 或 `mixed` 时音频会被丢弃并给出警告。
+- 设置 `passDtmf` 即可把按键数字以 `InputDTMFFrame` 接收。
+
+## 配置
+
+<ParamField
+  path="params"
+  type="JambonzFrameSerializer.InputParams | None"
+  default="None"
+>
+  配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                         | 类型            | 默认值 | 说明                                                                                                                     |
+| ---------------------------- | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `audio_in_sample_rate`       | `int \| None`   | `None` | 覆盖 jambonz 分流音频所用的采样率。为 `None` 时，采样率来自连接的前导消息。                                              |
+| `audio_out_sample_rate`      | `int \| None`   | `None` | jambonz 读取回发音频所用的采样率，即动词的 `bidirectionalAudio.sampleRate`。为 `None` 时，按前导消息中的采样率发送音频。 |
+| `disconnect_on_end`          | `bool`          | `True` | 管道结束时发送 `disconnect`，这会结束 `listen` 动词，让 jambonz 执行该动词的 `actionHook` 或挂断。无需任何 API 凭据。    |
+| `ignore_rtvi_messages`       | `bool`          | `True` | 序列化期间是否忽略 RTVI 协议消息。                                                                                       |
+| `resampler_clear_after_secs` | `float \| None` | `0.2`  | *自 1.16.0 起弃用，2.0.0 移除。*无效果。无替代项。                                                                       |
+
+### 属性
+
+前导消息到达后即被填充。
+
+| 属性                    | 类型             | 说明                             |
+| ----------------------- | ---------------- | -------------------------------- |
+| `audio_in_sample_rate`  | `int \| None`    | jambonz 分流该通话所用的采样率。 |
+| `audio_out_sample_rate` | `int \| None`    | 序列化器发送音频所用的采样率。   |
+| `mix_type`              | `str \| None`    | 前导消息中声明的通道布局。       |
+| `call_sid`              | `str \| None`    | jambonz 通话标识符。             |
+| `trace_id`              | `str \| None`    | jambonz 追踪标识符。             |
+| `call_meta`             | `dict[str, Any]` | 完整前导消息的副本。             |
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.serializers.jambonz import JambonzFrameSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+
+serializer = JambonzFrameSerializer()
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        serializer=serializer,
+    ),
+)
+```
+
+## 注意事项
+
+- **打断**：`InterruptionFrame` 会发送 `killAudio`，清空 jambonz 正在播放或已缓冲的音频。
+- **DTMF 支持**：动词上设置了 `passDtmf` 时，按键数字会被转换为 `InputDTMFFrame` 对象。`mark` 与 `playDone` 事件被忽略。
+- **前导消息先行**：在前导消息到达之前到达的音频会被丢弃。

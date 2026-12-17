@@ -1,0 +1,264 @@
+---
+title: "Gnani 语音识别（STT）"
+sidebarTitle: "Gnani"
+description: "Gnani 平台上支持 10+ 种印度语言的语音识别（STT）：GnaniSTTService（WebSocket 流式）与 GnaniHttpSTTService（REST）。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Gnani-AI-Mintlify"
+  maintainerUrl="https://github.com/Gnani-AI-Mintlify"
+  repo="https://github.com/Gnani-AI-Mintlify/pipecat-gnani"
+/>
+
+## 概述
+
+`GnaniHttpSTTService` 与 `GnaniSTTService` 使用
+[Gnani](https://gnani.ai/)
+转写语音——一个面向 10+ 种印度语言的生产级语音 AI 平台，支持实时流式与多语言转写。
+
+对 VAD 切分的话语做基于 REST 的文件转写，用
+`GnaniHttpSTTService`；需要带内置 VAD 事件的低延迟 WebSocket 流式传输，用
+`GnaniSTTService`。当 API 设置 `is_final: false` 时，WebSocket 服务会发出
+`TranscriptionFrame`（最终）与 `InterimTranscriptionFrame`。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Gnani-AI-Mintlify/pipecat-gnani"
+  >
+    Gnani 集成的源代码、示例与 issue
+  </Card>
+  <Card title="PyPI 包" icon="cube" href="https://pypi.org/project/pipecat-gnani/">
+    PyPI 上的 `pipecat-gnani` 包
+  </Card>
+  <Card title="Gnani 网站" icon="globe" href="https://gnani.ai">
+    了解 Gnani 的语音 AI 平台
+  </Card>
+  <Card title="Gnani API 文档" icon="book" href="https://docs.gnani.ai/">
+    STT REST 与 WebSocket API 参考
+  </Card>
+  <Card
+    title="演示视频"
+    icon="play"
+    href="https://go.screenpal.com/watch/cOi2nynUax5"
+  >
+    Gnani × Pipecat 集成——STT/TTS 管道与打断处理
+  </Card>
+  <Card
+    title="gnani-vachana SDK"
+    icon="cube"
+    href="https://pypi.org/project/gnani-vachana/"
+  >
+    作为依赖安装的 Gnani 核心 Python SDK（>= 0.9.0）
+  </Card>
+</CardGroup>
+
+## 安装
+
+直接安装社区包：
+
+```bash
+uv add pipecat-gnani
+```
+
+这会同时安装 [`gnani-vachana`](https://pypi.org/project/gnani-vachana/)
+（>= 0.9.0）核心 SDK。Python import 包名仍为 `gnani`。
+
+## 前置条件
+
+### Gnani 账号设置
+
+使用 Gnani STT 服务之前，需要：
+
+1. **Gnani API 密钥**：从 [Gnani APIs](https://app.gnani.ai/voice) 获取
+2. **设置凭据**：将 `GNANI_API_KEY` 导出为环境变量
+
+### 必需的环境变量
+
+- `GNANI_API_KEY`：用于认证的 Gnani API 密钥
+
+## 配置
+
+### `GnaniHttpSTTService` (REST)
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Gnani API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的共享 aiohttp 会话。
+</ParamField>
+
+<ParamField path="settings" type="GnaniHttpSTTService.Settings" default="None">
+  运行时可更新的 STT 设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<Note>
+  `GnaniHttpSTTService` 继承自 `SegmentedSTTService`，需要管道中有
+  VAD，语音分段才会被缓冲并按完整话语发送。每个请求最多 30 秒音频。
+</Note>
+
+### `GnaniSTTService` (WebSocket)
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Gnani API 密钥。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。取 `8000`、`16000`、`44100` 或 `48000`
+  之一。省略时按管道配置协商采样率。
+</ParamField>
+
+<ParamField path="keepalive_timeout" type="float" default="None">
+  发送 keepalive 音频前的静音秒数。`None` 禁用 keepalive。
+</ParamField>
+
+<ParamField path="keepalive_interval" type="float" default="5.0">
+  启用 keepalive 后，两次 keepalive 检查之间的秒数。
+</ParamField>
+
+<ParamField path="settings" type="GnaniSTTService.Settings" default="None">
+  运行时可更新的 STT 设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数传入的运行时可配置设置。
+
+**`GnaniHttpSTTService.Settings`**
+
+| 参数                  | 类型                    | 默认值           | 说明                                                                                                           |
+| --------------------- | ----------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `model`               | `str`                   | `None`           | `prisma-v2.5` 或 `prisma-v3.0`。`None` 时使用 Gnani 默认模型（`prisma-v2.5`）。                                |
+| `language`            | `Language \| str`       | `Language.EN_IN` | 识别语言（BCP-47，如 `Language.HI_IN`），或 `"indic-auto"` 逐话语检测语言。`"indic-auto"` 需要 `prisma-v3.0`。 |
+| `language_candidates` | `list[Language \| str]` | `None`           | 2 到 4 个可能的语言。需要 `language="indic-auto"`。这是提示，不是限制。                                        |
+| `format`              | `str`                   | `None`           | `verbatim` 输出原始文本，`transcribe` 输出 ITN 规范化文本。`codemix` 与 `transliterate` 需要 `prisma-v3.0`。   |
+| `itn_native_numerals` | `bool`                  | `None`           | `format="transcribe"` 时，用本地文字渲染数字。                                                                 |
+| `keywords`            | `list[str]`             | `None`           | 最多 200 个要偏向识别的词或短语。需要 `prisma-v3.0`。                                                          |
+| `topic`               | `str`                   | `None`           | 对话主题，最多 1,600 字符。需要 `prisma-v3.0`。                                                                |
+| `previous_text`       | `str`                   | `None`           | 音频之前的转写文本；只使用最后 600 字符。需要 `prisma-v3.0`。                                                  |
+| `speaker_names`       | `list[str]`             | `None`           | 1 到 4 个说话人姓名。需要 `prisma-v3.0`。                                                                      |
+
+**`GnaniSTTService.Settings`**
+
+| 参数                  | 类型                    | 默认值           | 说明                                                                                                           |
+| --------------------- | ----------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `model`               | `str`                   | `None`           | `prisma-v2.5` 或 `prisma-v3.0`。`None` 时使用 Gnani 默认模型（`prisma-v2.5`）。                                |
+| `language`            | `Language \| str`       | `Language.EN_IN` | 识别语言（BCP-47，如 `Language.HI_IN`），或 `"indic-auto"` 逐话语检测语言。`"indic-auto"` 需要 `prisma-v3.0`。 |
+| `language_candidates` | `list[Language \| str]` | `None`           | 2 到 4 个可能的语言。需要 `language="indic-auto"`。这是提示，不是限制。                                        |
+| `sample_rate`         | `int`                   | `None`           | 音频采样率（`8000`、`16000`、`44100` 或 `48000`）。                                                            |
+| `format`              | `str`                   | `None`           | `verbatim` 输出原始文本，`transcribe` 输出 ITN 规范化文本。`codemix` 与 `transliterate` 需要 `prisma-v3.0`。   |
+| `itn_native_numerals` | `bool`                  | `None`           | `format="transcribe"` 时，用本地文字渲染数字。                                                                 |
+| `keywords`            | `list[str]`             | `None`           | 最多 200 个要偏向识别的词或短语。需要 `prisma-v3.0`。                                                          |
+
+与服务创建或更新时，与所选模型冲突或超出限额的设置会抛出
+`ValueError`。WebSocket 服务只接受 `keywords` 作为唯一的上下文提示；`topic`、`previous_text` 与
+`speaker_names` 仅在 `GnaniHttpSTTService` 上可用。
+
+<Note>
+  在 WebSocket 服务上于会话中途修改
+  `model`、`language`、`language_candidates`、`format`、
+  `itn_native_numerals`、`keywords` 或 `sample_rate` 会触发重连以重跑 init
+  握手。支持的语言见 [Gnani STT
+  文档](https://docs.gnani.ai/api/STT/speech-to-text#supported-languages)。
+</Note>
+
+### 流式 PCM 规格
+
+WebSocket STT 发送**原始 PCM 二进制帧**——流中不含 WAV 或 MP3 容器。每帧为
+**1,024 字节**（512 采样 × 2 字节，16 位小端单声道）。要获得最佳 VAD
+精度，请按**实时节奏**发送帧。
+
+| 属性       | 16 kHz                          | 8 kHz                           |
+| ---------- | ------------------------------- | ------------------------------- |
+| 编码       | PCM signed 16-bit little-endian | PCM signed 16-bit little-endian |
+| 采样率     | 16,000 Hz                       | 8,000 Hz                        |
+| 通道数     | 1 (mono)                        | 1 (mono)                        |
+| 每帧字节数 | 1,024                           | 1,024                           |
+| 帧时长     | 32 ms                           | 64 ms                           |
+
+`GnaniSTTService` 也接受 **44,100 Hz** 与 **48,000 Hz**
+采样率（`x-sample-rate` 请求头）。服务器会在内部重采样——仍按相应节奏发送 1,024 字节的帧。参见 [STT Realtime — PCM
+Specification](https://docs.gnani.ai/api/STT/stt-websocket#pcm-specification)。
+
+## Usage
+
+### 流式（WebSocket）
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_gnani import GnaniSTTService
+
+stt = GnaniSTTService(
+    api_key=os.getenv("GNANI_API_KEY"),
+    sample_rate=16000,
+    settings=GnaniSTTService.Settings(
+        language=Language.HI_IN,
+    ),
+)
+
+# ... add stt to your pipeline
+```
+
+### REST（基于文件）
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_gnani import GnaniHttpSTTService
+
+stt = GnaniHttpSTTService(
+    api_key=os.getenv("GNANI_API_KEY"),
+    aiohttp_session=session,
+    settings=GnaniHttpSTTService.Settings(
+        language=Language.HI_IN,
+    ),
+)
+
+# ... add stt to your pipeline (VAD required)
+```
+
+### 自动语言检测
+
+使用 `prisma-v3.0` 时，`language="indic-auto"` 会检测每段话语的语言。传
+`language_candidates` 可缩小候选范围：
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_gnani import GnaniSTTService
+
+stt = GnaniSTTService(
+    api_key=os.getenv("GNANI_API_KEY"),
+    settings=GnaniSTTService.Settings(
+        model="prisma-v3.0",
+        language="indic-auto",
+        language_candidates=[Language.HI_IN, Language.EN_IN],
+        keywords=["Gnani", "Vachana"],
+    ),
+)
+
+# ... add stt to your pipeline
+```
+
+<Tip>
+  不传 `language_candidates` 时，`"indic-auto"`
+  可能误判以静音结尾的短话语的语言。给出候选语言，或固定 `language`，都更可靠。
+</Tip>
+
+## 注意事项
+
+- **检测到的语言**：`TranscriptionFrame.language` 在可用时是 Gnani 为该条转写报告的语言，否则是配置的
+  `language`。使用 `"indic-auto"` 时，它会跟随切换语言的说话人。
+
+## 兼容性
+
+已用最新 **Pipecat** main 分支（**v1.5.0+**）配合 `pipecat-gnani` 测试。需要
+**`gnani-vachana` >= 0.9.0**。最新测试版本与变更记录见[源代码仓库](https://github.com/Gnani-AI-Mintlify/pipecat-gnani)。

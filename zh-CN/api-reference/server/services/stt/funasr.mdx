@@ -1,0 +1,159 @@
+---
+title: "FunASR 语音识别（STT）"
+sidebarTitle: "FunASR"
+description: "FunASRSTTService 在 CPU 或 GPU 本地运行 SenseVoice 模型的离线语音识别（STT）：多语言，中文效果尤佳。"
+---
+
+## 概述
+
+`FunASRSTTService` 使用 FunASR 的 SenseVoice 模型在本地 CPU 或 GPU
+上提供离线语音识别。SenseVoice 是一个多语言模型，中文准确率高，支持中文、粤语、英语、日语、韩语等多种语言。其非自回归架构推理速度快，是语音智能体理想的完全本地
+STT 选择。无需 API 密钥——模型在首次使用时下载一次并缓存到本地，转写全程本地进行、注重隐私。
+
+<CardGroup cols={2}>
+  <Card
+    title="FunASR STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.funasr.stt.html"
+  >
+    FunASR STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="FunASR 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-funasr.py"
+  >
+    FunASR STT 的完整示例
+  </Card>
+  <Card
+    title="FunASR 文档"
+    icon="book"
+    href="https://github.com/modelscope/FunASR"
+  >
+    FunASR 模型细节与研究
+  </Card>
+  <Card
+    title="SenseVoice 模型"
+    icon="microphone"
+    href="https://github.com/FunAudioLLM/SenseVoice"
+  >
+    SenseVoice 多语言 ASR 模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[funasr]"
+```
+
+## 前置条件
+
+### 本地模型设置
+
+使用 FunASR STT 服务之前，需要：
+
+1. **模型选择**：选择合适的 FunASR 模型（默认：`iic/SenseVoiceSmall`）
+2. **存储空间**：确保磁盘空间足以容纳模型下载（首次使用后模型会被缓存）
+3. **CPU 或 GPU 资源**：FunASR 可以在 CPU 或 GPU（CUDA）上运行
+
+### 配置选项
+
+- **模型选择**：默认 `iic/SenseVoiceSmall`，也支持其他 FunASR 模型
+- **语言支持**：SenseVoice 原生支持中文（`zh`）、粤语（`yue`）、英语（`en`）、日语（`ja`）和韩语（`ko`），其他语言自动检测
+- **设备选择**：根据硬件选择 `"cpu"` 或 `"cuda"`
+- **无需 API 密钥**：完全本地运行，隐私无忧
+
+<Tip>
+  无需 API 密钥——FunASR 完全本地运行，隐私无忧。可以在 CPU 或 GPU 上运行。
+</Tip>
+
+## 配置
+
+<ParamField path="device" type="str" default='"cpu"'>
+  推理设备。用 `"cpu"` 或 `"cuda"` 启用 GPU 加速。
+</ParamField>
+
+<ParamField path="settings" type="FunASRSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [FunASRSTTSettings](#funasrsttsettings)。
+</ParamField>
+
+## FunASRSTTSettings
+
+通过 `FunASRSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以用 `STTUpdateSettingsFrame`
+在对话中途更新，但 `model` 除外——它在运行时不生效：服务继续使用构造时加载的模型。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                  | 说明                                                                                                                                                   |
+| ---------- | ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`    | `str`             | `"iic/SenseVoiceSmall"` | FunASR 模型标识。默认 SenseVoiceSmall。_（继承自基础 STT 设置。）_                                                                                     |
+| `language` | `Language \| str` | `Language.EN`           | 转写语言。原生支持中文（`zh`）、粤语（`yue`）、英语（`en`）、日语（`ja`）和韩语（`ko`）。其他语言及 `None` 回落到自动检测。_（继承自基础 STT 设置。）_ |
+| `use_itn`  | `bool`            | `True`                  | 应用逆文本规范化（例如把口语数字 "nine" 转为数字 "9"）。                                                                                               |
+
+## Usage
+
+### 基础配置
+
+```python
+from pipecat.services.funasr.stt import FunASRSTTService
+
+stt = FunASRSTTService()
+```
+
+### 使用 GPU 加速
+
+```python
+from pipecat.services.funasr.stt import FunASRSTTService
+
+stt = FunASRSTTService(device="cuda")
+```
+
+### 使用自定义语言
+
+```python
+from pipecat.services.funasr.stt import FunASRSTTService
+from pipecat.transcriptions.language import Language
+
+stt = FunASRSTTService(
+    settings=FunASRSTTService.Settings(
+        language=Language.ZH,  # Chinese
+    ),
+)
+```
+
+### 关闭逆文本规范化
+
+```python
+from pipecat.services.funasr.stt import FunASRSTTService
+
+stt = FunASRSTTService(
+    settings=FunASRSTTService.Settings(
+        use_itn=False,
+    ),
+)
+```
+
+### 使用自定义模型
+
+```python
+from pipecat.services.funasr.stt import FunASRSTTService
+
+stt = FunASRSTTService(
+    settings=FunASRSTTService.Settings(
+        model="iic/SenseVoiceSmall",  # or another FunASR model identifier
+    ),
+)
+```
+
+## 注意事项
+
+- **首次运行下载**：所选模型在首次使用时从 ModelScope hub 下载并缓存到本地，之后的运行从缓存加载。
+- **分段转写**：`FunASRSTTService` 继承自 `SegmentedSTTService`，即在 VAD
+  检测到用户停止说话后处理完整音频分段。
+- **CPU 与 GPU 支持**：FunASR 可以在 CPU 或 GPU（CUDA）上运行，用 `device` 参数选择。
+- **音频格式**：FunASR 读取 16 kHz 的 16 位单声道 PCM 音频。服务会把每个分段重采样到 16
+  kHz，因此任何管道输入采样率都可以。
+- **多语言支持**：SenseVoice 原生支持中文、粤语、英语、日语和韩语。其他语言回落到自动语言检测。
+- **无外部依赖**：与基于 API 的 STT 服务不同，FunASR 在完成首次模型下载后不需要 API 密钥，也不需要网络连接。
+- **逆文本规范化**：默认 `use_itn=True` 把口语数字转换为数字形式（如 "nine" →
+  "9"）。需要原始转写时用 `use_itn=False` 关闭。
+- **非自回归推理**：SenseVoice 采用非自回归架构，推理速度快，适合实时语音智能体。

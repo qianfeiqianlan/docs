@@ -1,0 +1,246 @@
+---
+title: "管道与帧处理"
+sidebarTitle: "管道与帧"
+description: "了解 Pipecat 的管道（Pipeline）架构如何为语音 AI 应用编排帧处理：帧与 FrameProcessor 的工作方式、帧类型与处理顺序、ParallelPipeline 并行分支与帧队列机制。"
+---
+
+**管道**（Pipeline）是 Pipecat 的核心编排组件：它把各个帧处理器连接起来，为数据构建一条流经语音 AI 应用的结构化路径。
+
+## 管道的基本结构
+
+管道接收一组帧处理器，并把它们按顺序连接起来。下面是一条简单的语音 AI 管道，与我们前面讨论的语音 AI 智能体架构一致：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),              # Receives user audio
+    stt,                            # Speech-to-text conversion
+    context_aggregator.user(),      # Collect user responses
+    llm,                            # Language model processing
+    tts,                            # Text-to-speech conversion
+    transport.output(),             # Sends audio to user
+    context_aggregator.assistant(), # Collect assistant responses
+])
+```
+
+## 理解帧与帧处理
+
+在深入管道之前，需要先理解数据如何借助**帧**（Frame）和**帧处理器**（Frame Processor）在管道中流动。
+
+### 什么是帧？
+
+**帧**（Frame）是承载信息流经管道的数据容器。可以把它想象成传送带上的包裹：每种帧装载一类特定的数据，处理器可以检查这些数据并据此采取动作。
+
+帧会自动获得唯一的标识符和名称（如 `TranscriptionFrame#1`），便于调试，也便于跟踪数据在管道中的流动。
+
+常见的帧类型包括：
+
+- **音频帧**：来自用户的或由 TTS 生成的原始音频数据
+- **文本帧**：转写文本、LLM 回复或其他文本内容
+- **图像帧**：面向多模态应用的视觉数据
+- **系统帧**：用于管道管理的控制信号
+- **上下文帧**：对话历史与状态信息
+
+帧沿管道逐个处理器向前流动，携带着语音 AI 应用运行所需的数据。
+
+### 什么是帧处理器？
+
+**帧处理器**是管道里的“工人”。每个处理器各司其职——比如把语音转成文本、生成回复、播放音频。它们会：
+
+- 从管道中的上一个处理器**接收帧**
+- **处理数据**（转写音频、生成文本等）
+- 用自己的输出**创建新帧**
+- 把帧**传递**给下一个处理器
+
+帧处理器是模块化且可复用的：更换不同的 STT 服务或 LLM 服务商时，管道的其余部分无需改动。
+
+### 帧类型
+
+Pipecat 中的帧有不同的基类，基类决定了帧会如何被处理：
+
+```python
+@dataclass
+class SystemFrame(Frame):
+    """System frames are queued with high priority."""
+    pass
+
+@dataclass
+class DataFrame(Frame):
+    """Data frames are queued and processed in order."""
+    pass
+
+@dataclass
+class ControlFrame(Frame):
+    """Control frames are queued and processed in order."""
+    pass
+```
+
+**关键区别：**
+
+- **SystemFrames**：优先级高，且与其他 SystemFrames 保持相对顺序；打断不会丢弃这类帧（用于打断、管道控制、用户输入）
+- **DataFrames 与 ControlFrames**：排队后按顺序处理（音频输出、文本、图像）
+
+**按类型举例：**
+
+```python
+# SystemFrames (high-priority and ordered with other SystemFrames)
+InputAudioRawFrame         # User audio input
+UserStartedSpeakingFrame   # Speech detection events
+InterruptionFrame          # Interruption control
+ErrorFrame                 # Error notifications
+
+# DataFrames (queued and ordered)
+OutputAudioRawFrame        # Audio for playback
+TextFrame                  # Text content
+TranscriptionFrame         # Speech-to-text results
+LLMTextFrame               # LLM responses
+AggregatedTextFrame        # Text aggregated into a describable unit
+TTSTextFrame               # Text-to-speech text output
+
+# ControlFrames (queued and ordered)
+EndFrame                   # Pipeline shutdown
+TTSStartedFrame            # TTS response boundaries
+LLMFullResponseStartFrame  # LLM response boundaries
+```
+
+### 帧处理顺序
+
+**帧在其所属的处理通道（lane）内按保证顺序处理**，跨 ParallelPipeline 也是如此。SystemFrames 在高优先级通道中排队，与其他 SystemFrames 保持相对顺序；DataFrames 和 ControlFrames 则一起在非系统通道中排队，彼此保持顺序。这带来了可靠的顺序性：你可以按顺序推送两个非系统帧，它们的先后会得到尊重；而且只有前一个帧处理完成后，才会处理下一个非系统帧。看一个例子：我们按顺序推送 `TTSSpeakFrame` 和 `EndFrame` 两个帧——先说再见，再结束管道：
+
+```python
+from pipecat.frames.frames import EndFrame, TTSSpeakFrame
+
+# These will execute in order: speak first, then end pipeline
+await worker.queue_frames([
+    TTSSpeakFrame("Goodbye!"),
+    EndFrame()
+])
+```
+
+### 帧处理器的工作方式
+
+每个帧处理器都遵循同一个模式，其中有两个关键方法：
+
+```python
+class TranscriptionLogger(FrameProcessor):
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        # Always call parent first
+        await super().process_frame(frame, direction)
+
+        # Handle specific frame types
+        if isinstance(frame, TranscriptionFrame):
+            print(f"Transcription: {frame.text}")
+
+        # Push frame to next processor
+        await self.push_frame(frame, direction)
+```
+
+**关键方法：**
+
+- **`process_frame()`**：检查并处理传入的帧
+- **`push_frame()`**：把帧发送到上游或下游
+
+<Card
+  title="自定义帧处理器"
+  icon="code"
+  href="/zh-CN/pipecat/fundamentals/custom-frame-processor"
+>
+  了解如何构建自己的帧处理器
+</Card>
+
+## 数据如何流经管道
+
+理解数据流，对构建高效的管道至关重要：
+
+### 帧处理顺序
+
+**顺序很重要**：处理器的排列必须保证每个处理器都能收到自己需要的帧类型：
+
+1. `transport.input()` 从用户音频生成 `InputAudioRawFrame`
+2. `stt` 接收音频帧，输出 `TranscriptionFrame`
+3. `llm` 处理文本，生成 `LLMTextFrame`
+4. `tts` 把文本帧转换为 `TTSAudioRawFrame`、`AggregatedTextFrame` 和 `TTSTextFrame`
+5. `transport.output()` 生成 `OutputAudioRawFrame`，把音频送回给用户
+
+- 注意：可以在 `llm` 和 `tts` 之间放一个 `LLMTextProcessor`，把 `LLMTextFrame` 预先聚合为 `AggregatedTextFrame`——这只是把聚合这一步从 TTS 中挪了出来。
+
+### 帧的传播
+
+**处理器总是推送帧**：处理器不消费帧，而是把帧继续向后传递：
+
+```python
+# This pipeline allows multiple processors to use the same audio
+pipeline = Pipeline([
+    transport.input(),          # Creates InputAudioRawFrame
+    stt,                        # Uses audio → creates TranscriptionFrame
+    # ...                       # Other processors can use the same audio
+    tts,                        # Uses various text frames → creates TTSAudioRawFrame
+    transport.output(),         # Uses TTSAudioRawFrame → sends audio to user
+    audio_buffer_processor,     # Also uses the same user and assistant audio for recording
+])
+```
+
+这种设计让多个处理器可以在同一份数据流上工作而互不干扰。
+
+### 并行处理模式
+
+用 `ParallelPipeline` 创建分支，每个分支都会收到全部上游帧，各分支分别收集并推送帧：
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    ParallelPipeline([
+        # English branch
+        [FunctionFilter(english_filter), english_tts],
+        # Spanish branch
+        [FunctionFilter(spanish_filter), spanish_tts],
+    ]),
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+在这个例子中：
+
+- 两个 TTS 分支都会收到全部 LLM 输出
+- 每个分支都可以独立地过滤和处理帧
+- 两个分支的结果都汇入 `transport.output()`
+
+ParallelPipeline 通常与过滤器（filter）或门控（gate）搭配使用，控制帧的去向，从而实现复杂的条件逻辑。
+
+### 帧的排队与处理
+
+帧处理器内部维护着队列，保证按序处理：
+
+- **SystemFrames 使用高优先级输入队列**，与其他 SystemFrames 按序处理（打断、错误、输入音频）
+- **DataFrames 和 ControlFrames 使用非系统处理队列**，彼此按序处理
+- **排队由管道基础设施自动管理**
+- **每个通道内顺序都有保证**，即使跨越复杂的管道结构也是如此
+
+<Note>
+  更多帧流动模式，请参阅[自定义帧处理器指南](/zh-CN/pipecat/fundamentals/custom-frame-processor)。
+</Note>
+
+## 要点回顾
+
+- **顺序很重要**——安排好处理器的顺序，让每个处理器都拿到自己需要的帧
+- **处理器推送帧**——处理器把帧传给下游，而不是消费帧
+- **帧类型决定处理方式**——SystemFrames 走高优先级输入队列，DataFrames 和 ControlFrames 走非系统处理队列
+- **排队保证可靠性**——帧在其处理通道内按保证顺序处理
+- **并行处理**——支持条件逻辑与多模态处理
+
+## 下一步
+
+了解了管道如何编排处理之后，接下来看看把管道与用户连接起来的各种传输（Transport）选项。
+
+<Card
+  title="传输（Transport）"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/transports"
+>
+  了解用户接入语音 AI 管道的不同方式
+</Card>

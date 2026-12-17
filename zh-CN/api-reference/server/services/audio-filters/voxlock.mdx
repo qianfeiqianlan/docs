@@ -1,0 +1,166 @@
+---
+title: "VoxLock 音频滤镜"
+sidebarTitle: "VoxLock"
+description: "VoxLockFilter 在 VAD 与语音识别之前保留来电者人声、去除房间里的其他说话人，全部在 CPU 上本地运行。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="arbazsiddiqui"
+  maintainerUrl="https://github.com/arbazsiddiqui"
+  repo="https://github.com/arbazsiddiqui/voxlock"
+/>
+
+## 概述
+
+`VoxLockFilter` 是一个 `BaseAudioFilter` 实现，底层是
+[VoxLock](https://huggingface.co/arbazsiddiqui/voxlock)——一个开源
+（Apache-2.0）语音隔离模型。把它挂到传输的 `audio_in_filter`
+上，它会保留来电者的声音、去除其房间里其他说话人的声音，让 VAD 和你的 STT
+服务只听到来电者。它用 onnxruntime 在本地 CPU 上运行：无需 API 密钥，模型下载之后也没有任何网络调用。
+
+VoxLock 会锁定一个声音。在听到来电者 3 秒语音之前，滤镜让音频原样通过；随后它把这段语音作为声音样本，从那时起开始隔离。如果你已有来电者的声音样本，直接传入即可，隔离从第一帧就开始。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/arbazsiddiqui/voxlock"
+  >
+    代码、Pipecat 示例机器人、基准测试工具与变更日志
+  </Card>
+  <Card
+    title="模型"
+    icon="cube"
+    href="https://huggingface.co/arbazsiddiqui/voxlock"
+  >
+    Hugging Face 上的模型卡、基准测试结果与 ONNX 文件
+  </Card>
+  <Card title="PyPI 包" icon="box" href="https://pypi.org/project/voxlock/">
+    PyPI 上的 `voxlock` 包
+  </Card>
+  <Card
+    title="在线演示"
+    icon="play"
+    href="https://www.arbazsiddiqui.me/voxlock"
+  >
+    在浏览器里试听滤镜关闭与开启时的通话效果
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add "voxlock[pipecat]"
+```
+
+与 `pipecat-ai` 一样，需要 Python 3.11 到 3.14。
+
+## 前置条件
+
+- **无需 API 密钥。** 模型（74 MB）在首次使用时从 Hugging Face
+  下载并缓存。`voxlock download` 可以提前拉取，例如在构建 Docker 镜像时。
+- **CPU。** 默认设置下，每次通话占用一个 CPU 核心的 61%。参见[选择 CPU
+  设置](#选择-cpu-设置)。
+
+## 配置
+
+<ParamField path="voice_sample" type="np.ndarray | None" default="None">
+  来电者语音的至少 3 秒样本，16 kHz 单声道
+  float32。提供时，隔离从第一个音频帧开始。
+</ParamField>
+
+<ParamField path="sample_seconds" type="float" default="3.0">
+  未提供 `voice_sample` 时，收集为声音样本的语音秒数。在此之前音频原样通过。
+</ParamField>
+
+<ParamField path="chunk_ms" type="int" default="80">
+  音频以该长度的块送入模型。块越大 CPU 占用越少，但延迟也越高。
+</ParamField>
+
+<ParamField path="threads" type="int" default="1">
+  该滤镜使用的 onnxruntime 线程数。
+</ParamField>
+
+<ParamField path="precision" type="str" default='"int8"'>
+  模型文件：`"int8"`、`"int8-full"`、`"fp16"` 或 `"fp32"`（基准测试所用模型）。
+</ParamField>
+
+<ParamField path="model_dir" type="str | None" default="None">
+  ONNX 文件所在的文件夹。`None` 时从 Hugging Face
+  下载。模型每个进程加载一次，由所有通话共享。
+</ParamField>
+
+<ParamField path="delay_ms" type="float | None" default="None">
+  输出落后于输入多少。`None` 表示两个块加 24 ms；传输不是 16 kHz
+  时再加上重采样延迟。
+</ParamField>
+
+## Usage
+
+为每次通话创建一个滤镜，作为 `audio_in_filter` 传给你的传输：
+
+```python
+from pipecat.transports.base_transport import TransportParams
+from voxlock.pipecat import VoxLockFilter
+
+transport_params = TransportParams(
+    audio_in_enabled=True,
+    audio_in_filter=VoxLockFilter(),
+)
+```
+
+传输驱动滤镜的生命周期（`start(sample_rate)`、`filter(audio)`、`process_frame(frame)` 与 `stop()`），因此无需额外接线。完整的语音智能体见
+[examples/pipecat_bot.py](https://github.com/arbazsiddiqui/voxlock/blob/main/examples/pipecat_bot.py)。
+
+### 使用声音样本
+
+```python
+import voxlock
+from voxlock.pipecat import VoxLockFilter
+
+sample = voxlock.load_audio("caller_sample.wav")  # about 3 s, any format
+audio_filter = VoxLockFilter(voice_sample=sample)
+```
+
+### 选择 CPU 设置
+
+| 设置                         | 每次通话 CPU 占用 | 16 kHz 下延迟 |
+| ---------------------------- | ----------------- | ------------- |
+| `VoxLockFilter()`（默认）    | 一个核心的 61%    | 184 ms        |
+| `VoxLockFilter(chunk_ms=40)` | 一个核心的 77%    | 104 ms        |
+
+单线程，测试于 Google Cloud Xeon @ 2.20 GHz。默认设置适合单个
+vCPU，例如 Pipecat Cloud 的 `agent-2x`；半个 vCPU（`agent-1x`）不够用。48 kHz 下重采样会给延迟增加 39 ms，8 kHz 下增加 120 ms。
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  在运行时开关隔离的控制帧。把该帧排入管道，即可切换用作 `audio_in_filter`
+  的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Bypass isolation: audio passes through unchanged
+await worker.queue_frame(FilterEnableFrame(enable=False))
+
+# Resume isolation
+await worker.queue_frame(FilterEnableFrame(enable=True))
+```
+
+</ParamField>
+
+## 音频要求
+
+- 输入是传输采样率下的 16 位单声道 PCM。滤镜会为模型重采样到 16 kHz
+  再采回来，因此 8 kHz 电话音频与 48 kHz WebRTC 都可用。
+- 模型在自己的线程上运行，传输的音频循环永远不会等它。每次 `filter()`
+  调用返回与收到的字节数相同的数据，只是落后一个固定延迟；模型没来得及处理完的片段（例如刚锁定来电者后的最初几秒）会未经处理地输出。
+
+## 兼容性
+
+需要 `voxlock` 1.3.0 或更高版本。已在 Pipecat 1.15.0 上测试。最新测试版本见[变更日志](https://github.com/arbazsiddiqui/voxlock/blob/main/CHANGELOG.md)。

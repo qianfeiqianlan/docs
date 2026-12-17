@@ -1,0 +1,42 @@
+---
+title: "LLM 日志观察器"
+sidebarTitle: "LLM Observer"
+description: "LLMLogObserver 记录 Pipecat 管道中的 LLM 活动：上下文帧、响应与函数调用。"
+---
+
+`LLMLogObserver` 为 Pipecat 管道中的 LLM 活动提供详细日志。它跟踪 LLM 交互的完整生命周期，从初始提示词到最终响应。
+
+## 监听的帧类型
+
+观察器跟踪以下帧类型（仅限来自/发往 LLM 服务）：
+
+- **LLMFullResponseStartFrame**: LLM 开始生成响应时
+- **LLMFullResponseEndFrame**: LLM 完成响应时
+- **LLMTextFrame**: LLM 生成的各个文本块
+- **FunctionCallInProgressFrame**: LLM 发起的函数/工具调用
+- **LLMContextFrame**: 发送给 LLM 的更新后上下文
+- **FunctionCallResultFrame**: 函数调用返回的结果
+
+## Usage
+
+```python
+from pipecat.observers.loggers.llm_log_observer import LLMLogObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[LLMLogObserver()],
+)
+```
+
+## 日志输出格式
+
+观察器使用 emoji 和一致的格式，便于阅读日志：
+
+- 🧠 [Source] → LLM START/END RESPONSE
+- 🧠 [Source] → LLM GENERATING: [text]
+- 🧠 [Source] → LLM FUNCTION CALL: [details]
+- 🧠 → [Destination] LLM MESSAGES FRAME: [messages]
+- 🧠 → [Destination] LLM CONTEXT FRAME: [context]
+
+所有日志条目都带时间戳，便于精确的时序分析。

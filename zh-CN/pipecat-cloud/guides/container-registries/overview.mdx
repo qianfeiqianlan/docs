@@ -1,0 +1,80 @@
+---
+title: "Pipecat Cloud 容器镜像仓库"
+sidebarTitle: "概览"
+description: "从私有容器镜像仓库部署 Pipecat Cloud 智能体：支持的镜像仓库、镜像拉取密钥（image pull secret）配置与各仓库设置指南。"
+---
+
+<Tip>
+  不需要自建镜像仓库？[云端构建](/zh-CN/pipecat-cloud/guides/cloud-builds)让你用
+  `pipecat cloud deploy` 直接从源码部署——无需配置镜像仓库。
+</Tip>
+
+部署智能体到 Pipecat Cloud 时，可以使用来自公有和私有容器镜像仓库的镜像。公有镜像开箱即用，而来自任何镜像仓库（包括 Docker Hub）的私有镜像都需要配置认证。
+
+## 公有镜像与私有镜像
+
+来自任何镜像仓库（包括 Docker Hub）的**公有镜像**无需额外配置即可在 Pipecat Cloud 中使用。但在部署生产智能体时，为了更好的数据隐私与安全性，**我们强烈建议使用私有镜像**。
+
+特别是 **Docker Hub**：即使使用公有镜像，由于其未认证拉取的速率限制很低，我们也建议配置镜像拉取密钥。设置步骤参见 [Docker Hub 指南](./docker-hub)。
+
+## 私有镜像仓库配置
+
+对于来自任何镜像仓库（包括 Docker Hub 私有仓库）的**私有镜像**，你需要配置镜像拉取密钥进行认证。
+
+在下方选择你的镜像仓库提供商，查看详细的设置说明：
+
+<CardGroup cols={3}>
+  <Card title="Docker Hub" icon="docker" href="./docker-hub">
+    Docker Hub 设置指南，包括访问令牌与 build-push 命令。
+  </Card>
+
+<Card
+  title="Google Cloud Artifact Registry"
+  icon="google"
+  href="./gcp-artifact-registry"
+>
+  GCP Artifact Registry 完整设置指南，包括服务账号配置与认证。
+</Card>
+
+  <Card title="Amazon ECR" icon="aws" href="./aws-ecr">
+    AWS ECR 详细集成指南，包括面向持续部署的自动令牌刷新配置。
+  </Card>
+</CardGroup>
+
+## 通用流程
+
+所有私有镜像仓库集成遵循类似的模式：
+
+1. 在本地向你的镜像仓库**认证 Docker**
+2. 使用 CLI 在 Pipecat Cloud 中**创建镜像凭据**
+3. 在部署配置中**引用凭据**
+4. 使用私有镜像**部署你的智能体**
+
+```bash
+# Create image pull secret
+pipecat cloud secrets image-pull-secret my-registry-creds https://your-registry-url
+```
+
+然后配置你的 `pcc-deploy.toml` 文件：
+
+```toml
+agent_name = "my-agent"
+image = "your-registry-url/my-agent:tag"
+image_credentials = "my-registry-creds"
+secret_set = "my-secrets"
+
+[scaling]
+    min_agents = 0
+```
+
+最后，部署：
+
+```bash
+pipecat cloud deploy
+```
+
+## 使用其他镜像仓库？
+
+如果你使用的是其他容器镜像仓库（Azure Container Registry、GitHub Container Registry、Harbor 等），上述通用流程同样适用。主要差异通常在于认证方式和镜像仓库 URL 格式。
+
+如需其他镜像仓库提供商的支持，请在我们的 [Discord 社区](https://discord.gg/pipecat)联系我们。

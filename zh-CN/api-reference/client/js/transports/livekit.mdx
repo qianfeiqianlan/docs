@@ -1,0 +1,156 @@
+---
+title: "LiveKit 传输"
+"og:title": "LiveKit 传输 - JavaScript SDK"
+sidebarTitle: "LiveKit"
+description: "Pipecat JavaScript SDK 的 LiveKitTransport：在 LiveKit 基础设施上提供 WebRTC 音频与视频，封装 LiveKit 客户端。"
+---
+
+LiveKitTransport 类基于 [LiveKit](https://livekit.io) 的基础设施提供 WebRTC 传输层。它封装了一个 LiveKit 客户端，负责音频/视频设备管理、WebRTC 连接以及客户端与机器人之间的实时通信。LiveKit API 的完整文档见 [LiveKit Client SDK 参考](https://docs.livekit.io/client-sdk-js/)。
+
+该传输面向生产用例设计，借助 LiveKit 的基础设施实现低延迟、高质量的音视频流。它要求你的 Pipecat 服务器包含对应的 [`LiveKitTransport` 服务端实现](/zh-CN/api-reference/server/services/transport/livekit)。
+
+## 安装
+
+```bash
+npm install @pipecat-ai/client-js @pipecat-ai/livekit-transport
+```
+
+## Usage
+
+### 基本设置
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { LiveKitTransport } from "@pipecat-ai/livekit-transport";
+
+const pcClient = new PipecatClient({
+  transport: new LiveKitTransport({
+    // LiveKitTransport constructor options (RoomOptions)
+  }),
+  enableCam: false, // Default camera off
+  enableMic: true, // Default microphone on
+  callbacks: {
+    // Event handlers
+  },
+  // ...
+});
+
+await pcClient.connect({
+  url: "wss://your-livekit-server.com",
+  token: "your-livekit-token",
+});
+```
+
+## API 参考
+
+### 构造函数选项
+
+```typescript
+type LiveKitTransportConstructorOptions = RoomOptions;
+```
+
+`LiveKitTransportConstructorOptions` 是 `livekit-client` 库的 `RoomOptions` 类型。这些选项会直接透传给 LiveKit 的 `Room` 构造函数。完整选项列表见 [LiveKit RoomOptions 文档](https://docs.livekit.io/client-sdk-js/interfaces/RoomOptions.html)。
+
+### TransportConnectionParams
+
+调用 `connect()` 时，`LiveKitTransport` 需要 `url` 和 `token` 来连接 LiveKit 房间。它们可以直接提供给 `PipecatClient` 的 `connect()` 方法，或通过传给 `PipecatClient` 的 `startBotAndConnect()` 方法的启动端点提供。若使用端点，端点应返回一个包含 `url`、`token` 和可选 `roomConnectionOptions` 的 JSON 对象。更多信息见[客户端 connect()](/zh-CN/api-reference/client/js/client-methods#connect) 文档。
+
+<ParamField path="url" type="string" required>
+  LiveKit 服务器的 WebSocket URL（例如 `wss://your-server.livekit.cloud`）。
+</ParamField>
+
+<ParamField path="token" type="string" required>
+  LiveKit 房间的身份验证令牌。在服务器上用 LiveKit 的访问令牌 API 生成。
+</ParamField>
+
+<ParamField path="roomConnectionOptions" type="RoomConnectOptions">
+  可选的 LiveKit 房间连接选项。可用选项见 [LiveKit RoomConnectOptions
+  文档](https://docs.livekit.io/client-sdk-js/interfaces/RoomConnectOptions.html)。
+</ParamField>
+
+<CodeGroup>
+```typescript client
+pcClient.connect({
+  url: 'wss://your-server.livekit.cloud',
+  token: 'your-livekit-token'
+});
+// OR...
+pcClient.startBotAndConnect({
+  endpoint: '/api/start', // Your server endpoint to start the bot
+});
+```
+
+```python server
+import os
+import subprocess
+
+@app.post("/api/start")
+async def start(request: Request) -> Dict[Any, Any]:
+    print("Creating room and token for RTVI connection")
+    room_url, token = await create_livekit_room_and_token()
+
+    # Start the bot process
+    print("Starting bot subprocess")
+    try:
+        subprocess.Popen(
+            [f"python3 -m bot.py -u {room_url} -t {token}"],
+            shell=True,
+            bufsize=1,
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start subprocess: {e}")
+
+    # Return the LiveKit connection params
+    return {"url": room_url, "token": token}
+```
+
+</CodeGroup>
+
+## 媒体支持
+
+`LiveKitTransport` 承载麦克风、摄像头、屏幕共享、机器人音频和机器人视频。`screenShare` 仅在浏览器提供 `getDisplayMedia` 时为 `true`，而包括 iOS Safari 在内的大多数移动浏览器都不提供。见 [`mediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)。
+
+## 事件
+
+该传输实现了各种 [`PipecatClient` 事件处理器](/zh-CN/api-reference/client/js/callbacks)。它不暴露底层 LiveKit `Room`，因此无法通过它使用 LiveKit 专属的[房间事件](https://docs.livekit.io/client-sdk-js/enums/RoomEvent.html)。
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="LiveKit 文档"
+    icon="book"
+    href="https://docs.livekit.io"
+  >
+    LiveKit 官方文档
+  </Card>
+
+<Card
+  horizontal
+  title="源码"
+  icon="github"
+  href="https://github.com/pipecat-ai/pipecat-client-web-transports/tree/main/transports/livekit-transport"
+>
+  `LiveKitTransport`
+</Card>
+
+<Card
+  horizontal
+  title="软件包"
+  icon="browser"
+  href="https://www.npmjs.com/package/@pipecat-ai/livekit-transport"
+>
+  `@pipecat-ai/livekit-transport`
+</Card>
+
+  <Card
+    horizontal
+    title="选择传输"
+    icon="compass"
+    href="/zh-CN/client/concepts/choosing-a-transport"
+  >
+    传输选择指南
+  </Card>
+</CardGroup>

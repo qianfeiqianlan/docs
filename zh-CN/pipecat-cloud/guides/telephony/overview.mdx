@@ -1,0 +1,86 @@
+---
+title: "Pipecat Cloud 电话集成"
+sidebarTitle: "概览"
+description: "将电话服务商接入 Pipecat Cloud 智能体：Twilio、Telnyx、Plivo、Exotel 的 WebSocket 音频流，以及 Daily PSTN 呼入与呼出。"
+---
+
+Pipecat Cloud 通过两大类方式支持电话：电话服务商的 **WebSocket 流式传输**，或 **Daily PSTN**。请根据你的电话号码的预配（provision）方式与所需的呼叫控制功能选择方案。
+
+## WebSocket 服务商
+
+电话服务商通过 WebSocket 连接与你的 Pipecat Cloud 智能体实时互传音频。Pipecat Cloud 为主要服务商提供了专属端点，每个端点都带协议校验，以进一步提升可靠性。
+
+所有服务商集成都遵循同一套搭建模式：
+
+1. 用 `pipecat cloud organizations list` 获取你的组织名称。
+2. 把服务商的呼叫流配置为连接 `wss://{region}.api.pipecat.daily.co/ws/{provider}?serviceHost={agentName}.{organizationName}`。
+3. 把该配置分配给你的电话号码。
+
+<CardGroup cols={2}>
+  <Card
+    title="Twilio"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/twilio-websocket"
+  >
+    通过 Media Streams 与 TwiML Bin 连接 Twilio 号码。
+  </Card>
+  <Card
+    title="Telnyx"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/telnyx-websocket"
+  >
+    通过 TeXML Application 连接 Telnyx 号码。
+  </Card>
+  <Card
+    title="Plivo"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/plivo-websocket"
+  >
+    通过你自己服务器返回的 XML 响应连接 Plivo 号码。
+  </Card>
+  <Card
+    title="Exotel"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/exotel-websocket"
+  >
+    通过 App Bazaar Voicebot 流程连接 Exotel 号码。
+  </Card>
+</CardGroup>
+
+## 自定义电话服务商
+
+如果上面没有列出你的服务商，请使用**通用 WebSocket 端点**。它直接中转消息、不做协议校验，因此解析服务商的格式由你的机器人负责。
+
+<Card
+  title="通用 WebSocket"
+  icon="plug"
+  href="/zh-CN/pipecat-cloud/guides/generic-websocket"
+>
+  面向自定义电话服务商与其他集成的协议无关 WebSocket 端点。
+</Card>
+
+## Daily PSTN
+
+Daily 负责预配电话号码，并通过 Daily 房间把通话交付给你的 Pipecat Cloud 智能体——无需任何 WebSocket 集成。该方案底层使用 WebRTC，支持转接等高级呼叫控制功能。
+
+<CardGroup cols={2}>
+  <Card
+    title="Daily 呼入"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/daily-dial-in"
+  >
+    在 Daily 预配的号码上接收 PSTN 来电。
+  </Card>
+  <Card
+    title="Daily 呼出"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/guides/telephony/daily-dial-out"
+  >
+    让你的智能体发起 PSTN 外呼。
+  </Card>
+</CardGroup>
+
+## 常见主题
+
+- **[区域端点](/zh-CN/pipecat-cloud/guides/regions)**：连接距你的智能体最近的区域以降低延迟。
+- **[WebSocket 鉴权](/zh-CN/pipecat-cloud/guides/websocket-authentication)**：要求 HMAC 令牌，防止未经授权的连接接入你的智能体。

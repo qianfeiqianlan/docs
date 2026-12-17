@@ -1,0 +1,269 @@
+---
+title: "对话流函数"
+sidebarTitle: "函数"
+description: "定义 Pipecat Flows 工具函数：节点函数与边函数、transition_only 条目、分支表，以及直接函数的处理函数约定与 FlowsFunctionSchema 进阶用法。"
+---
+
+函数（function）是 LLM 可以调用的工具：它可以执行实际工作（例如读写外部系统）、把对话移动到另一个节点，或两者兼有。节点的 `task_messages` 描述任务，并列出可以使用的函数；当 LLM 拿到了需要的信息，就会调用其中一个，对话随之推进。
+
+## 节点函数与边函数
+
+无论哪种写法，函数都属于两种之一：
+
+- **节点函数**在当前对话状态内执行工作，不切换节点。
+- **边函数**流转到另一个对话状态，可以先执行一些工作。
+
+两种写法的区别在于*由谁决定*函数属于哪一种。在[对话流配置](/zh-CN/pipecat/flows/flow-configs)中，由条目决定：带 `transition_to` 的条目就是边函数。在代码中，由处理函数决定：返回或不返回下一个节点。
+
+## 声明式
+
+`functions` 条目指定一个工具，以及（可选的）去向：
+
+```yaml
+functions:
+  - name: select_pizza_order
+    transition_to: confirm
+```
+
+<ParamField path="name" type="str" required>
+  工具的名称，即 LLM
+  看到的名字，也是处理函数中直接函数的名称。普通条目在配置中不携带
+  描述或参数——它们来自函数的签名与 docstring。
+</ParamField>
+
+<ParamField path="transition_to" type="str | Branch">
+  工具完成后流转到的节点，或一个[分支表](#分支表)。节点函数省略它，停留在当前节点。
+</ParamField>
+
+<ParamField path="transition_only" type="bool" default="false">
+  该工具是否在配置中定义而非在代码中定义。参见[下文](#仅流转函数)。
+</ParamField>
+
+<ParamField path="description" type="str">
+  面向 LLM 的工具用途说明。只有 `transition_only`
+  条目才允许设置；普通条目在自己的 docstring 中描述自己，在这里给它 description
+  是一个错误。
+</ParamField>
+
+### 处理函数约定
+
+普通条目背后的 Python 是一个**直接函数**：一个同时充当处理函数和 schema 的单个 async 函数。Flows 依据函数签名和 Google 风格的 docstring，推导出工具的描述、参数属性以及哪些参数必填。第一个参数永远是 `flow_manager`，函数自己的参数紧随其后。
+
+```python handlers.py
+from pipecat.flows import TRANSITION_IN_YAML, FlowManager
+
+
+async def select_pizza_order(flow_manager: FlowManager, size: str, pizza_type: str):
+    """Record the pizza order details.
+
+    Args:
+        size (str): Size of the pizza. Must be one of "small", "medium", or "large".
+        pizza_type (str): Type of pizza. Must be one of "pepperoni", "cheese", "supreme", or "vegetarian".
+    """
+    price = {"small": 10.00, "medium": 15.00, "large": 20.00}[size]
+    flow_manager.state["order"] = {"size": size, "type": pizza_type, "price": price}
+    return {"size": size, "type": pizza_type, "price": price}, TRANSITION_IN_YAML
+```
+
+声明式对话流中的处理函数返回 `(result, TRANSITION_IN_YAML)`。结果可以是任何可 JSON 序列化的值或 `None`，并作为上下文提供给 LLM。`TRANSITION_IN_YAML` 是一个哨兵值，含义是“由配置决定”——正是它把流转决定排除在你的 Python 之外。
+
+<Warning>
+  在下一个节点（next-node）槽位返回任何其他值，都会在调用时抛出 `FlowError`。
+  节点名字符串、`NodeConfig` 或 `None`
+  都会被拒绝：在声明式对话流中，流转由配置掌管，处理函数无权决定。
+  即使是停留在原地的节点函数，也要返回 `TRANSITION_IN_YAML`——配置中缺失的
+  `transition_to` 正是它停留的原因。
+</Warning>
+
+要让机器人在工具完成后保持沉默而不是立即响应，返回 `(result, NO_RESPONSE)`。它会原样传给管理器。
+
+### 仅流转函数
+
+只移动对话的函数不需要任何 Python。把条目标记为 `transition_only: true`，并给它一个面向 LLM 的 `description` 和一个流转目标节点名：
+
+```yaml
+functions:
+  - name: choose_pizza
+    transition_only: true
+    description: The caller wants to order pizza.
+    transition_to: pizza
+```
+
+它不接受参数，也不运行代码。`transition_only` 条目必须同时具有 `description` 和一个指向节点的 `transition_to`——分支表需要一个可供分支的结果，而它没有。
+
+### 分支表
+
+当去向取决于工具的执行结果时，`transition_to` 可以是一个**分支表**，按结果的某个字段路由：
+
+```yaml
+functions:
+  - name: check_availability
+    transition_to:
+      field: status
+      cases:
+        available: confirm
+        unavailable: no_availability
+```
+
+<ParamField path="field" type="str" required>
+  工具结果中用于选择分支的键。结果必须是带有该键的映射，否则调用会抛出
+  `FlowError`。
+</ParamField>
+
+<ParamField path="cases" type="dict[str, str]" required>
+  结果值到节点名的映射。至少一个条目。
+</ParamField>
+
+<ParamField path="default" type="str">
+  值不匹配任何分支时流转到的节点。省略时，未匹配的值停留在当前节点。
+</ParamField>
+
+分支键可以写成字符串、布尔值或数字。匹配时用规范化字符串与结果值比较，因此 YAML 中的 `true:` 匹配 Python 的 `True`，`"True":` 也能匹配：
+
+```yaml
+functions:
+  - name: verify_birthday
+    transition_to:
+      field: verified
+      cases:
+        true: get_prescriptions
+```
+
+### 按业务逻辑路由
+
+分支表按字段路由，而不是按任意逻辑路由，这正是它的设计意图。让业务逻辑与对话流无关，用一个薄封装工具（shim）包住它，把执行结果报告为一个命名字段，再让配置按该字段路由。
+
+[餐厅预订示例](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/restaurant_reservation)中的 `check_availability` 就是这个形态：
+
+```python handlers.py
+class MockReservationSystem:
+    """Business logic. Knows nothing about the flow."""
+
+    async def check_availability(
+        self, party_size: int, requested_time: str
+    ) -> tuple[bool, list[str]]:
+        ...
+
+
+reservation_system = MockReservationSystem()
+
+
+async def check_availability(flow_manager: FlowManager, time: str, party_size: int):
+    """Check availability for requested time.
+
+    Args:
+        time (str): Requested reservation time in "HH:MM AM/PM" format. Must be between 5 PM and 10 PM.
+        party_size (int): Number of people in the party.
+    """
+    is_available, alternative_times = await reservation_system.check_availability(
+        party_size, time
+    )
+
+    # The business logic answered with a bool. Report it as a named status so
+    # the config can branch on it; the config, not this tool, picks the node.
+    return {
+        "status": "available" if is_available else "unavailable",
+        "time": time,
+        "alternative_times": alternative_times,
+    }, TRANSITION_IN_YAML
+```
+
+预订系统保持可复用、可独立测试，工具只有几行代码，而“不可用”之后去哪里只是一次配置修改。
+
+## 程序化
+
+在代码构建的对话流中，处理函数自己返回下一个节点。直接函数的写法相同——先 `flow_manager`，再自有参数，用 Google 风格的 docstring 说明：
+
+```python
+async def record_favorite_color(
+    flow_manager: FlowManager,
+    color: str,
+) -> tuple[str, NodeConfig]:
+    """Record the color the user said is their favorite.
+
+    Args:
+        color: The user's favorite color.
+    """
+    print(f"Your favorite color is: {color}")
+    return color, create_end_node()
+
+# List the function in a node
+node_config = NodeConfig(
+    # ...
+    functions=[record_favorite_color],
+)
+```
+
+<Note>
+  直接函数的 schema 生成器尚不能把 `Literal` 类型映射为 JSON-schema 的
+  `enum`。请改在 docstring 文字中表达枚举类约束（例如_'Must be one of "red",
+  "green", or "blue"'_）。如果 schema 中需要严格的 `enum`，请使用
+  [`FlowsFunctionSchema`](#进阶-用-flowsfunctionschema-定义函数) 模式。
+</Note>
+
+### 返回值
+
+函数返回一个元组：
+
+- **结果**：提供给 LLM 作为后续补全上下文的数据，或 `None`。接受任何可 JSON 序列化的值。
+- **下一个节点**：Flows 接下来要流转到的 `NodeConfig`，或 `None`。
+
+节点函数对下一个节点返回 `None`。只改变对话状态、不做其他工作的函数，可以对结果返回 `None`。在下一个节点槽位返回 `NO_RESPONSE`，可以让机器人在调用之后保持沉默。
+
+### 进阶：用 `FlowsFunctionSchema` 定义函数
+
+直接函数覆盖大多数场景。当你需要对 schema 的显式控制——例如严格的 `enum` 约束或数值的 `minimum`/`maximum`——而直接函数还表达不了时，就使用 `FlowsFunctionSchema`。这也是把对话流写成代码而不是配置的理由之一。
+
+`FlowsFunctionSchema` 手工写明函数的名称、描述和参数，并接受 LLM 调用该函数时执行的 `handler`：
+
+```python
+from pipecat.flows import FlowsFunctionSchema
+
+async def record_favorite_color(
+    args: FlowArgs, flow_manager: FlowManager
+) -> tuple[str, NodeConfig]:
+    """Record the color, then set the next node."""
+    print(f"Your favorite color is: {args['color']}")
+    return args["color"], create_end_node()
+
+record_favorite_color_func = FlowsFunctionSchema(
+    name="record_favorite_color",
+    description="Record the color the user said is their favorite.",
+    properties={
+        # A strict enum — the kind of explicit control a direct function can't yet express.
+        "color": {"type": "string", "enum": ["red", "green", "blue"]},
+    },
+    required=["color"],
+    handler=record_favorite_color,
+)
+
+# List the schema in a node
+node_config = NodeConfig(
+    # ...
+    functions=[record_favorite_color_func],
+)
+```
+
+`handler` 是必填的。它接收 LLM 提供的参数，并返回与直接函数相同的[结果与下一个节点值](#返回值)。
+
+## 单个函数的调用选项
+
+默认情况下，用户打断不会取消函数，且它使用 LLM 服务的全局超时。要覆盖其中任意一项，用 `@flows_tool_options` 装饰处理函数。两种写法中用法一致——它是 Python 侧的属性，因此声明式对话流的处理函数同样可以使用：
+
+```python
+from pipecat.flows import TRANSITION_IN_YAML, flows_tool_options
+
+# This lookup is only useful for the current turn, so cancel it if the user
+# interrupts and the conversation moves on.
+@flows_tool_options(cancel_on_interruption=True)
+async def check_weather(
+    flow_manager: FlowManager,
+    city: str,
+):
+    """Look up the current weather for a city.
+
+    Args:
+        city: The city to look up.
+    """
+    return {"weather": await get_weather(city)}, TRANSITION_IN_YAML
+```

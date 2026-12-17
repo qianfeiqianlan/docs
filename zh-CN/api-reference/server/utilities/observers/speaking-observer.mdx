@@ -1,0 +1,117 @@
+---
+title: "说话观察器"
+description: "SpeakingObserver 上报说话生命周期的各个时刻：用户语音与轮次事件、机器人语音以及打断，并带准确的时间戳。"
+---
+
+`SpeakingObserver` 把一段对话的说话生命周期作为一系列离散时刻上报。每个时刻都在发生时即被上报，而关闭一段语音的时刻会附带这段语音开始的时间，因此一个区间可以从一条记录完整读出。
+
+## 概述
+
+对话是一系列人依次取得发言权、偶尔相互抢夺发言权的过程。这个观察器上报其中每个时刻，把什么算作一轮留给读取者判断。这些时刻本身可以在之后按不同方式、在同一份历史记录上重新分组。
+
+观察器区分用户语音的两个层面：
+
+- **语音检测**（`user_speech_*`）：语音活动检测器听到的东西，包括从未成为一轮的语音（咳嗽、说话未遂、句中停顿）
+- **轮次判定**（`user_turn_*`）：轮次策略对这些语音的裁决，也是管道其余部分实际响应的依据
+
+## 事件
+
+### on_speech_event
+
+说话生命周期的每个时刻都会发出。接收一个 `SpeechEvent`，包含以下字段：
+
+| 字段         | 类型              | 说明                                                                                                                                                             |
+| ------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`       | `SpeechEventKind` | 发生了什么：`user_speech_started`、`user_speech_stopped`、`user_turn_started`、`user_turn_stopped`、`bot_speech_started`、`bot_speech_stopped` 或 `interruption` |
+| `timestamp`  | `float`           | 该时刻本身的 Unix 时间戳。语音按其开始和结束的时刻计时，而不是按检测器确认的时刻                                                                                 |
+| `started_at` | `float \| None`   | 对应那段语音开始的时间（仅出现在结束一段语音的时刻上），因此区间无需配对记录即可读出                                                                             |
+
+## Usage
+
+### 基本设置
+
+把观察器加入管道并处理语音事件：
+
+```python
+from pipecat.observers.speaking_observer import SpeakingObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+observer = SpeakingObserver()
+
+@observer.event_handler("on_speech_event")
+async def on_speech_event(observer, event):
+    logger.info(event.model_dump_json())
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[observer],
+)
+```
+
+### 记录语音区间
+
+从结束时刻计算语音时长：
+
+```python
+@observer.event_handler("on_speech_event")
+async def on_speech_event(observer, event):
+    if event.kind == "bot_speech_stopped" and event.started_at:
+        duration = event.timestamp - event.started_at
+        logger.info(f"Bot spoke for {duration:.2f}s")
+```
+
+### 区分检测与轮次策略
+
+同时跟踪检测器听到了什么，以及策略实际响应了什么：
+
+```python
+@observer.event_handler("on_speech_event")
+async def on_speech_event(observer, event):
+    if event.kind == "user_speech_started":
+        # Raw speech detected
+        logger.debug("User audio detected")
+    elif event.kind == "user_turn_started":
+        # Turn strategy confirmed this is a user turn
+        logger.info("User turn started")
+```
+
+### 构建时间线
+
+重构带有重叠语音的对话流：
+
+```python
+events = []
+
+@observer.event_handler("on_speech_event")
+async def on_speech_event(observer, event):
+    events.append(event)
+
+    # Later: detect interruptions by checking if user started
+    # while bot speech was still open
+```
+
+## 配置
+
+### 构造函数参数
+
+<ParamField path="time_source" type="Callable[[], float]" default="time.time">
+  以秒为单位读取当前时间。测试时可传入自定义函数来控制时间戳，无需等待。
+</ParamField>
+
+## 语音事件类型
+
+`SpeechEventKind` 枚举包括：
+
+- **`user_speech_started`** / **`user_speech_stopped`**: 语音活动检测器听到的语音
+- **`user_turn_started`** / **`user_turn_stopped`**: 轮次策略对这些语音的裁决
+- **`bot_speech_started`** / **`bot_speech_stopped`**: 机器人说话生命周期
+- **`interruption`**: 发生了一次打断（任何处理器都可以触发）
+
+用户之所以出现在两个层面，是因为它们回答不同的问题：`user_speech_*` 捕获所有检测到的音频，包括从未成为一轮的说话未遂和咳嗽；而 `user_turn_*` 显示管道实际响应了什么。轮次事件比语音事件晚出现，晚多久取决于策略做出裁决所花的时间。
+
+## 注意事项
+
+- **计时准确**：语音按其开始和结束的时刻计时，而不是按检测器确认的时刻。用这些时间戳画出的区间与实际说出的内容一致。
+- **记录自包含**：关闭一段语音的时刻带有 `started_at`，因此只从一条记录就能读出时长，无需与开始时刻配对。
+- **不定义轮次**：什么算作一轮留给读取者判断。把轮次定义内置到记录里，会把某个定义固化进每个事件，而这些时刻本可以在之后按不同方式分组。
+- **未关闭的区间**：缺少结束时刻的区间会保持打开，而不会悄悄并到下一段语音里。

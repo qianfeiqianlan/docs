@@ -1,0 +1,318 @@
+---
+title: "Google Gemini 大语言模型（LLM）"
+sidebarTitle: "Google Gemini"
+description: "GoogleLLMService 集成 Google 的 Gemini 模型，支持流式响应、函数调用与多模态输入。"
+---
+
+## 概述
+
+`GoogleLLMService` 与 Google 的 Gemini 模型集成，支持流式响应、函数调用与
+多模态输入。它针对 Google 的消息格式提供专门的上下文处理，同时保持与
+OpenAI 风格上下文的兼容。
+
+<CardGroup cols={2}>
+  <Card
+    title="Gemini LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.llm.html"
+  >
+    Google Gemini 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-google.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Gemini 文档"
+    icon="book"
+    href="https://ai.google.dev/gemini-api/docs"
+  >
+    Google Gemini API 官方文档与功能说明
+  </Card>
+  <Card
+    title="Google AI Studio"
+    icon="microphone"
+    href="https://aistudio.google.com/"
+  >
+    访问 Gemini 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Google Gemini 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google Gemini 设置
+
+使用 Google Gemini LLM 服务之前，需要：
+
+1. **Google 账号**：在 [Google AI Studio](https://aistudio.google.com/) 注册
+2. **API 密钥**：从 AI Studio 生成 Gemini API 密钥
+3. **模型选择**：从可用的 Gemini 模型中选择
+
+### 必需的环境变量
+
+- `GOOGLE_API_KEY`：用于身份验证的 Google Gemini API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Google AI API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GoogleLLMService.Settings" default="None">
+  运行时可配置的模型设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="system_instruction" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleLLMService.Settings(system_instruction=...)`。
+</ParamField>
+
+<ParamField path="tools" type="List[Dict[str, Any]]" default="None">
+  供模型调用的工具/函数列表。仅在上下文不带工具时使用，且被 `run_inference()`
+  忽略。
+</ParamField>
+
+<ParamField path="tool_config" type="Dict[str, Any]" default="None">
+  工具使用行为的配置。被 `run_inference()` 忽略。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions" default="None">
+  Google API 客户端的 HTTP 选项。未在此设置时，API 版本默认为 `v1beta`。
+</ParamField>
+
+<ParamField path="stream_idle_timeout_secs" type="float | None" default="20.0">
+  等待流式响应下一个数据块的最长时间，超时即放弃该响应。用于约束 API 已接受
+  请求却不产出也不关闭流的情况。这是数据块之间的间隔上限，不限制整个响应的
+  总耗时。第一个数据块最慢，因为它的等待覆盖整个往返，包括模型产出任何内容
+  之前的思考；对配置为长时间思考的模型应调大该值。设为 `None` 表示无限等待。
+</ParamField>
+
+<ParamField path="retry_timeout_secs" type="float | None" default="5.0">
+  设置了 `retry_on_timeout` 时，等待第一个数据块的最长时间，超时即放弃请求并
+  重新发出。与上面的首块等待一样，这个窗口覆盖包括思考在内的整个往返，因此
+  只适合快速开始产出的模型。
+</ParamField>
+
+<ParamField path="retry_on_timeout" type="bool | None" default="False">
+  第一个数据块未在 `retry_timeout_secs` 内到达时，是否重新发出请求一次。只
+  重试第一个数据块：一旦有数据块已向下游推送，重新发出会重复响应。
+</ParamField>
+
+### Settings
+
+通过 `GoogleLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                            | 类型                           | 默认值             | 说明                                                                                                            |
+| ------------------------------- | ------------------------------ | ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `model`                         | `str`                          | `gemini-3.6-flash` | Gemini 模型标识符。_（继承自基础设置。）_                                                                       |
+| `system_instruction`            | `str`                          | `None`             | 模型的系统指令/提示词。_（继承自基础设置。）_                                                                   |
+| `max_tokens`                    | `int`                          | `4096`             | 生成的最大 Token 数。                                                                                           |
+| `temperature`                   | `float`                        | `None`             | 采样温度（0.0 到 2.0）。值越低越聚焦，越高越有创造性。                                                          |
+| `top_k`                         | `int`                          | `None`             | Top-k 采样参数。把候选 Token 限制到概率最高的前 k 个。                                                          |
+| `top_p`                         | `float`                        | `None`             | Top-p（nucleus）采样（0.0 到 1.0），控制输出的多样性。                                                          |
+| `frequency_penalty`             | `float`                        | `None`             | 频率惩罚（0.0 到 2.0）。本服务不发送该参数，因此无效。_（继承自基础设置。）_                                    |
+| `presence_penalty`              | `float`                        | `None`             | 存在惩罚（0.0 到 2.0）。本服务不发送该参数，因此无效。_（继承自基础设置。）_                                    |
+| `seed`                          | `int`                          | `None`             | 用于可复现输出的随机种子。_（继承自基础设置。）_                                                                |
+| `thinking`                      | `GoogleThinkingConfig \| None` | `None`             | 思考配置。未提供时，Pipecat 发送模型的最低思考设置。参见下文 [GoogleThinkingConfig](#googlethinkingconfig)。    |
+| `safety_settings`               | `list[SafetySetting]`          | `None`             | 内容安全过滤器。每项把一个伤害类别与一个拦截阈值配对。                                                          |
+| `use_provider_thinking_default` | `bool`                         | `False`            | 为 `True` 时，未配置 `thinking` 的模型按 Google 的默认值运行，而不是 Pipecat 的最低设置。_（继承自基础设置。）_ |
+
+<Note>
+  `None` 值会从 API 请求中省略，由 Gemini API 使用自己的默认值。未提供
+  `thinking` 时，Pipecat 会发送 Google 为该模型文档记载的最低思考设置，并记录
+  发送的内容：Gemini 2.5 Flash-Lite 上为 `thinking_budget=0`；后续模型上为
+  `thinking_level`（Gemini 3.1 Pro、3.7 Flash、3.8 Flash 与 Gemini 4 系列
+  （Argon、Carbon、Hydrogen、Neon）拒绝 `"minimal"`，用 `"low"`；其余用
+  `"minimal"`）。`gemini-2.5-flash` 与 `gemini-2.5-pro` 由 Gemini 3.5 Flash-Lite
+  与 Gemini 3.8 Flash 服务，因此分别得到 `"minimal"` 与 `"low"`。
+  能思考但未列出的模型按 Google 默认值运行并记录警告。
+</Note>
+
+### GoogleThinkingConfig
+
+控制模型内部思考过程的配置。Gemini 2.5 与 3 系列模型支持该特性。
+
+| 参数               | 类型   | 默认值 | 说明                                                                                                                                                                                 |
+| ------------------ | ------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `thinking_budget`  | `int`  | `None` | 思考的 Token 预算（Gemini 2.5 系列）。-1 表示动态，0 表示禁用，或指定具体数量（如 128-32768）。                                                                                      |
+| `thinking_level`   | `str`  | `None` | Gemini 3 系列的思考级别。3 Pro 为 `"low"`、`"high"`；多数 3 Flash 模型为 `"minimal"`、`"low"`、`"medium"`、`"high"`（3.7 Flash 与 3.8 Flash 只接受 `"low"`、`"medium"`、`"high"`）。 |
+| `include_thoughts` | `bool` | `None` | 是否在响应中包含思考摘要。                                                                                                                                                           |
+
+<Note>
+  Gemini 2.5 系列模型使用 `thinking_budget`，Gemini 3 系列模型使用
+  `thinking_level`。例外是 `gemini-2.5-flash` 与 `gemini-2.5-pro`：Google 用
+  Gemini 3 模型为它们服务，因此它们接受 `thinking_level`。两者只能设置其一，
+  不能同时设置。在 Gemini 3 模型或这两个名字上设置 `thinking_budget` 时，服务
+  会发出警告，因为其行为因模型与后端而异（可能被遵循、忽略或拒绝）。
+</Note>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.services.google.llm import GoogleLLMService
+
+llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(model="gemini-3.5-flash"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.google.llm import GoogleLLMService
+
+llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(
+        model="gemini-2.5-pro",
+        system_instruction="You are a helpful assistant.",
+        temperature=0.7,
+        max_tokens=2048,
+        top_p=0.9,
+    ),
+)
+```
+
+### 配置思考模式
+
+```python
+from pipecat.services.google.llm import GoogleLLMService, GoogleThinkingConfig
+
+# Gemini 2.5 Flash-Lite (using thinking_budget)
+llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(
+        model="gemini-2.5-flash-lite",
+        max_tokens=8192,
+        thinking=GoogleThinkingConfig(
+            thinking_budget=4096,
+            include_thoughts=True,
+        ),
+    ),
+)
+
+# Gemini 3 series (using thinking_level)
+llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(
+        model="gemini-3.5-flash",
+        max_tokens=8192,
+        thinking=GoogleThinkingConfig(
+            thinking_level="high",
+            include_thoughts=True,
+        ),
+    ),
+)
+```
+
+### 使用安全设置
+
+```python
+from google.genai.types import HarmBlockThreshold, HarmCategory, SafetySetting
+
+llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(
+        model="gemini-3.5-flash",
+        safety_settings=[
+            SafetySetting(
+                category=HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+                threshold=HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+            ),
+            SafetySetting(
+                category=HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+                threshold=HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
+            ),
+        ],
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `LLMUpdateSettingsFrame` 修改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.google.llm import GoogleLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=GoogleLLMSettings(
+            temperature=0.3,
+            max_tokens=1024,
+        )
+    )
+)
+
+# Update safety settings (accepts SafetySetting objects or plain dicts)
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=GoogleLLMSettings(
+            safety_settings=[
+                {
+                    "category": "HARM_CATEGORY_HATE_SPEECH",
+                    "threshold": "BLOCK_LOW_AND_ABOVE",
+                }
+            ]
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **系统指令优先级**：经构造函数或 `GoogleLLMSettings` 设置的 `system_instruction` 优先于上下文中的任何系统消息。两者同时设置时记录警告，并使用构造函数/设置中的值。
+- **思考默认值**：默认情况下，Pipecat 为每个列出的模型发送其最低思考设置以降低延迟（取值见 Settings 下的 Note）。`gemini-flash-latest` 等别名不在列表中，按 Google 默认值运行。同样的默认值适用于 `run_inference()` 路径与管道。要覆盖该行为，请通过 `settings` 显式传入 `GoogleThinkingConfig`。
+- **响应 schema**：`run_inference()` 接受可选的 `response_schema` 参数（JSON schema），要求 Gemini 遵循回复结构。Gemini 2.5 及之后的模型支持该特性。提供 schema 时，回复是匹配它的 JSON 文本。更旧的模型（Gemini 2.0 及更早）忽略 schema 并给出警告。
+- **思考预算警告**：在 Gemini 3 模型或 `gemini-2.5-flash`、`gemini-2.5-pro` 上设置 `thinking_budget` 时，服务会发出警告，因为 Gemini 3 模型改用 `thinking_level`。此时 `thinking_budget` 会被遵循、忽略还是拒绝，因模型与后端而异。对 Gemini 3 模型请使用 `thinking_level`。
+- **思考摘要**：开启 `include_thoughts` 后，`run_inference()` 只返回回答文本——各文本部分拼接在一起、思考摘要被剔除——与管道向下游推送的文本相同。若回复只含思考摘要，则返回 `None`。
+- **不完整响应**：当响应因值得注意的原因结束——因安全、recitation 或违禁内容被扣留、工具调用被拒绝、或输出达到 Token 上限——服务会记录警告，注明 Gemini 的 `finish_reason`，流式响应与 `run_inference()` 都是如此。已到达的文本仍会向下游推送或返回，因此提前结束的轮次在日志中有解释，而不是只留在转写里。
+- **安全设置**：`safety_settings` 中未指定的类别沿用 Gemini API 默认值。该设置接受 `SafetySetting` 对象或普通 dict，并可通过 `LLMUpdateSettingsFrame` 运行时更新。
+- **Seed 参数**：Gemini 把 `seed` 参数视为尽力而为。相同 seed 通常（但不总是）产生相同响应。
+- **多模态支持**：Gemini 模型通过 Google 的 Content/Part 格式原生支持图片与音频输入。图片与音频会从 OpenAI 风格上下文自动转换。承载 `data:` URI 的 `image_url` 内容部分会被内联；其他 URL 作为外部引用传给 Gemini，因此已托管在某处的图片不必再取回并重新编码进上下文。
+- **以 Google 搜索溯源**：响应中带有溯源 metadata 时（例如来自 Google Search 工具），服务会发出带搜索结果与来源归因的 `LLMSearchResponseFrame`。
+- **上下文格式**：服务会自动把 OpenAI 风格消息转换为 Google 原生 Content/Part 格式。要添加已是 Google 格式的消息，用 `llm.create_llm_specific_message(...)` 包一层；上下文中裸的 Google 格式 dict 会被丢弃。
+
+## Event Handlers
+
+`GoogleLLMService` 支持以下事件处理器，继承自 [LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                                             |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用（Google `DeadlineExceeded` 或流空闲超时） |
+| `on_function_calls_started`   | 收到函数调用且即将开始执行时调用                                 |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用                           |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

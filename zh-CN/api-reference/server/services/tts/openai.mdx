@@ -1,0 +1,258 @@
+---
+title: "OpenAI 语音合成（TTS）"
+sidebarTitle: "OpenAI"
+description: "OpenAIRealtimeTTSService 与 OpenAITTSService 经 OpenAI Realtime API 和 Speech API 提供语音合成（TTS），支持播报指令与语速控制。"
+---
+
+## 概述
+
+`OpenAIRealtimeTTSService` 经 WebSocket 连接通过 OpenAI 的 Realtime API
+提供语音合成。它逐字朗读每个句子，输出 24kHz PCM
+音频并重采样到管道的输出采样率。
+
+`OpenAITTSService` 经 HTTP 流式通过 OpenAI 的 Speech API 提供语音合成。
+
+<Warning>
+  `OpenAITTSService` 已弃用。OpenAI 将于 2027 年 1 月 6 日关停 Speech API
+  模型（`gpt-4o-mini-tts`、`tts-1` 与
+  `tts-1-hd`），此后该服务无法再合成语音。请改用 `OpenAIRealtimeTTSService`。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenAI TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openai.tts.html"
+  >
+    OpenAI TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-openai.py"
+  >
+    含音色定制的完整示例
+  </Card>
+  <Card
+    title="OpenAI 文档"
+    icon="book"
+    href="https://platform.openai.com/docs/api-reference/audio/createSpeech"
+  >
+    OpenAI TTS API 官方文档
+  </Card>
+  <Card
+    title="音色试听"
+    icon="microphone"
+    href="https://developers.openai.com/api/docs/guides/text-to-speech"
+  >
+    试听可用的音色选项
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 OpenAI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+### OpenAI 账号设置
+
+使用 OpenAI TTS 服务前，需要：
+
+1. **OpenAI 账号**：在 [OpenAI 平台](https://platform.openai.com/) 注册
+2. **API 密钥**：在 [API 密钥页面](https://platform.openai.com/api-keys) 生成 API 密钥
+3. **音色选择**：从可用音色中选择（alloy、ash、ballad、cedar、coral、echo、fable、marin、nova、onyx、sage、shimmer、verse）
+
+### 必需的环境变量
+
+- `OPENAI_API_KEY`：用于身份验证的 OpenAI API 密钥
+
+## 配置
+
+### OpenAIRealtimeTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 OpenAI API 密钥。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.openai.com/v1/realtime"
+>
+  Realtime API 的 WebSocket base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道的输出采样率。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="OpenAIRealtimeTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Realtime Settings](#realtime-settings)。
+</ParamField>
+
+### Realtime Settings
+
+通过 `OpenAIRealtimeTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。更改 `model` 会触发重连。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型              | 默认值                    | 说明                                                                                             |
+| ------------------ | ----------------- | ------------------------- | ------------------------------------------------------------------------------------------------ |
+| `model`            | `str`             | `"gpt-realtime-2.1-mini"` | Realtime 模型标识符。_（继承自基础 TTS 设置。）_                                                 |
+| `voice`            | `str`             | `"marin"`                 | 音色标识符。_（继承自基础 TTS 设置。）_                                                          |
+| `language`         | `Language \| str` | `None`                    | 分句时使用的语言；不会发送给 OpenAI。_（继承自基础 TTS 设置。）_                                 |
+| `instructions`     | `str`             | `None`                    | 如何播报语音（语气、语速、口音、情感）。服务会让模型逐字朗读文本。                               |
+| `speed`            | `float`           | `None`                    | 语速，为音色正常语速的倍数（0.25 到 1.5）。`None` 使用正常语速。                                 |
+| `reasoning_effort` | `str`             | `"minimal"`               | 具备推理能力模型（`gpt-realtime-2` 及之后）的推理力度。其他模型不发送。`None` 使用服务器默认值。 |
+
+### OpenAITTSService
+
+<ParamField path="api_key" type="str" default="None">
+  用于身份验证的 OpenAI API 密钥。为 `None` 时使用 `OPENAI_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  OpenAI API 的自定义 base URL。为 `None` 时使用默认 OpenAI 端点。
+</ParamField>
+
+<ParamField path="http_client" type="AsyncHTTPClient" default="None">
+  用于 API 请求的自定义异步 HTTP 客户端，例如请求超时更长的客户端。优先使用
+  `openai.DefaultAsyncHttpxClient`，它保留 SDK
+  的连接数限制与重定向处理；裸客户端则会使用自己的默认值。SDK 的 HTTP
+  客户端类族跟随所安装的 `openai` 版本，因此传入的 `Timeout`
+  也要用同一类族构造。默认为 `None`，由 SDK 自行构建客户端。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAITTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAITTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道的输出采样率。OpenAI TTS 输出 24kHz
+  音频，服务会重采样到该采样率。
+</ParamField>
+
+<ParamField path="instructions" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAITTSService.Settings(instructions=...)`。
+</ParamField>
+
+<ParamField path="speed" type="float" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAITTSService.Settings(speed=...)`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAITTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="OpenAITTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `OpenAITTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数           | 类型              | 默认值              | 说明                                                                                                        |
+| -------------- | ----------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `model`        | `str`             | `"gpt-4o-mini-tts"` | TTS 模型标识符。_（继承自基础 TTS 设置。）_                                                                 |
+| `voice`        | `str`             | `"alloy"`           | 音色标识符：必须是前置条件中列出的音色之一。其他值会产生 `ErrorFrame` 且无音频。_（继承自基础 TTS 设置。）_ |
+| `language`     | `Language \| str` | `None`              | 分句时使用的语言；不会发送给 OpenAI。_（继承自基础 TTS 设置。）_                                            |
+| `instructions` | `str`             | `None`              | 指导语音合成行为的指令（如情感、语气、节奏）。                                                              |
+| `speed`        | `float`           | `None`              | 音色语速控制（0.25 到 4.0）。                                                                               |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.openai.tts import OpenAIRealtimeTTSService
+
+tts = OpenAIRealtimeTTSService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeTTSService.Settings(
+        voice="nova",
+    ),
+)
+```
+
+### 自定义音色
+
+```python
+from pipecat.services.openai.tts import OpenAIRealtimeTTSService
+
+tts = OpenAIRealtimeTTSService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeTTSService.Settings(
+        voice="coral",
+        instructions="Speak in a warm, friendly tone with moderate pacing.",
+        speed=1.1,
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `TTSUpdateSettingsFrame` 更改音色设置：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+from pipecat.services.openai.tts import OpenAIRealtimeTTSSettings
+
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=OpenAIRealtimeTTSSettings(
+            instructions="Now speak more formally.",
+            speed=0.9,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **句子聚合**：`OpenAIRealtimeTTSService`
+  会把每段文本作为独立响应朗读，因此请使用
+  `TextAggregationMode.SENTENCE`。流式发送 token 会让每个 token
+  都变成一次单独的朗读。
+- **模型选择**：`gpt-4o-mini-tts`
+  模型支持用 `instructions` 参数控制语音的情感与语气，传统 TTS 模型不支持。
+- **基于 HTTP 的服务**：`OpenAITTSService`
+  使用 HTTP 流式，因此没有 WebSocket 连接事件。
+
+## Event Handlers
+
+`OpenAIRealtimeTTSService` 支持标准 TTS 连接事件：
+
+| 事件                  | 说明                   |
+| --------------------- | ---------------------- |
+| `on_connected`        | 已连接到 Realtime API  |
+| `on_disconnected`     | 已从 Realtime API 断开 |
+| `on_connection_error` | 连接 Realtime API 失败 |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(tts):
+    print("Connected to OpenAI Realtime")
+```

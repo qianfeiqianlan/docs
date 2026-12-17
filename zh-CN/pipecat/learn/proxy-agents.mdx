@@ -1,0 +1,206 @@
+---
+title: "代理智能体"
+sidebarTitle: "代理智能体"
+description: "用 WebSocketProxyClient 与 WebSocketProxyServer 代理智能体，把运行在不同总线上的 Pipecat 智能体通过 WebSocket 点对点桥接起来，并用消息过滤控制哪些消息类型允许跨越网络转发。"
+---
+
+## 概览
+
+代理智能体连接运行在**不同总线**上的智能体。与[分布式智能体](/zh-CN/pipecat/learn/distributed-agents)（全部共享同一总线）不同，代理智能体把两个隔离的总线实例点对点地桥接起来。这适用于：
+
+- 你想在没有共享基础设施的情况下，把一个 LLM 智能体运行在独立的服务器上
+- 你需要精细控制哪些消息跨越网络
+- 你在连接一个托管智能体的第三方服务
+
+## 架构
+
+<Frame>![代理智能体架构](/images/proxy-agents-architecture.png)</Frame>
+
+每一侧都有自己的 `WorkerRunner` 和总线。代理智能体通过 WebSocket 连接在两条总线之间转发消息。与任何 worker 一样，代理在注册时从 runner 获得自己的总线——永远不要在它的构造函数中传入 `bus=`。
+
+## 客户端一侧：WebSocketProxyClient
+
+客户端连接到远端服务器，并转发特定的消息类型：
+
+```python
+from pipecat.bus import BusFrameMessage
+from pipecat.workers.proxy.websocket import WebSocketProxyClient
+
+proxy = WebSocketProxyClient(
+    "proxy",
+    url="ws://remote-server:8765/ws",
+    local_worker_name="acme",         # Agent on this bus
+    remote_worker_name="assistant",   # Agent on remote bus
+    forward_messages=(BusFrameMessage,),
+)
+await runner.add_workers(proxy)
+```
+
+| 参数                 | 描述                           |
+| -------------------- | ------------------------------ |
+| `url`                | 远端服务器的 WebSocket URL     |
+| `local_worker_name`  | 与远端交换帧的本地智能体名称   |
+| `remote_worker_name` | 要与之通信的远端智能体名称     |
+| `forward_messages`   | 允许跨连接转发的消息类型元组   |
+| `headers`            | 可选的 HTTP 头（例如认证令牌） |
+
+代理在被激活时建立连接。在客户端连接时，通过在主智能体上调用 `activate_worker` 来激活它：
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    await main.activate_worker("proxy")
+```
+
+## 服务端一侧：WebSocketProxyServer
+
+服务端接受 WebSocket 连接，并为每个会话创建一个代理：
+
+```python
+from fastapi import FastAPI, WebSocket
+
+from pipecat.bus import BusFrameMessage
+from pipecat.workers.runner import WorkerRunner
+from pipecat.workers.proxy.websocket import WebSocketProxyServer
+
+app = FastAPI()
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+
+    runner = WorkerRunner(handle_sigint=False)
+
+    proxy = WebSocketProxyServer(
+        "gateway",
+        websocket=websocket,
+        worker_name="assistant",        # Agent on this bus
+        remote_worker_name="acme",      # Agent on remote bus
+        forward_messages=(BusFrameMessage,),
+    )
+
+    @proxy.event_handler("on_client_disconnected")
+    async def on_client_disconnected(proxy, client):
+        await runner.cancel()
+
+    assistant = build_assistant()  # an LLMWorker named "assistant"
+
+    await runner.add_workers(proxy, assistant)
+    await runner.run()
+```
+
+每个 WebSocket 连接都有自己的 `WorkerRunner`、总线和一组智能体，从而将会话彼此隔离。客户端断开后代理仍在运行，因此要在 `on_client_disconnected` 中取消 runner；否则 runner 及其智能体会一直运行，直到某个智能体结束会话。
+
+## 消息过滤
+
+代理智能体通过消息过滤提供安全性：
+
+- 只有目标为所配置智能体名称的消息才会跨越连接
+- 广播消息（无目标）**不会**被转发
+- 仅限本地的消息（`BusLocalMessage`）绝不跨越连接
+- `forward_messages` 控制允许哪些消息类型通过
+
+这意味着总线内部流量保持在本地。只有你明确选择允许的消息类型才会被转发。
+
+## 完整示例
+
+### 客户端（main.py）
+
+```python
+async def run_bot(transport, runner_args):
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+
+    # ... build the main transport pipeline with a BusBridgeProcessor ...
+    main = PipelineWorker(pipeline, name="acme", params=PipelineParams(...))
+
+    proxy = WebSocketProxyClient(
+        "proxy",
+        url=runner_args.cli_args.remote_url,
+        local_worker_name="acme",
+        remote_worker_name="assistant",
+        forward_messages=(BusFrameMessage,),
+    )
+
+    async def on_assistant_ready(_data):
+        await main.activate_worker(
+            "assistant",
+            args=LLMWorkerActivationArgs(
+                messages=[{"role": "developer", "content": "Welcome the user."}],
+            ),
+        )
+
+    await runner.registry.watch("assistant", on_assistant_ready)
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        await main.activate_worker("proxy")
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await runner.cancel()
+
+    await runner.add_workers(proxy, main)
+    await runner.run()
+```
+
+### 服务端（assistant.py）
+
+```python
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    runner = WorkerRunner(handle_sigint=False)
+
+    proxy = WebSocketProxyServer(
+        "gateway",
+        websocket=websocket,
+        worker_name="assistant",
+        remote_worker_name="acme",
+        forward_messages=(BusFrameMessage,),
+    )
+
+    @proxy.event_handler("on_client_connected")
+    async def on_client_connected(proxy, client):
+        logger.info("WebSocket client connected")
+
+    @proxy.event_handler("on_client_disconnected")
+    async def on_client_disconnected(proxy, client):
+        await runner.cancel()
+
+    assistant = AcmeAssistant()  # an LLMWorker named "assistant"
+    await runner.add_workers(proxy, assistant)
+    await runner.run()
+```
+
+### 运行
+
+```bash
+# Terminal 1: Start the LLM server
+python assistant.py --port 8765
+
+# Terminal 2: Start the transport client
+python main.py --remote-url ws://localhost:8765/ws
+```
+
+<Info>安装 WebSocket extra：`uv add "pipecat-ai[websocket]"`</Info>
+
+## 代理智能体与分布式智能体的对比
+
+|              | 代理智能体（不同总线） | 分布式智能体（同一总线） |
+| ------------ | ---------------------- | ------------------------ |
+| **拓扑**     | 点对点                 | 多对多                   |
+| **会话隔离** | 每个连接相互隔离       | 所有智能体共享一个通道   |
+| **使用场景** | 隔离网络、第三方智能体 | 跨机器扩展智能体         |
+
+## 下一步
+
+你已经构建了多智能体系统，并把它扩展到多进程、多机器和多网络。接下来是一个开箱即用的多智能体搭配：一个对话式 LLM，搭配一个处理繁重工作的后端。
+
+<Card
+  title="LLM 与后端协同"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/llm-with-backend"
+>
+  将对话式前端 LLM 与处理繁重工作的后端 LLM 配对
+</Card>

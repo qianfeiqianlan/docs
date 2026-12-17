@@ -1,0 +1,213 @@
+---
+title: "FreeSWITCH 帧序列化器"
+sidebarTitle: "FreeSWITCH"
+description: "FreeSWITCHFrameSerializer 通过 mod_audio_stream 把 Pipecat 接入 FreeSWITCH 通话，经 event socket 播放音频并支持打断。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="marujofln"
+  maintainerUrl="https://github.com/marujofln"
+  repo="https://github.com/marujofln/pipecat-freeswitch"
+/>
+
+## 概述
+
+`FreeSWITCHFrameSerializer` 通过开源
+[`mod_audio_stream`](https://github.com/amigniter/mod_audio_stream) 模块
+（community edition）把 Pipecat 管道连接到
+[FreeSWITCH](https://signalwire.com/freeswitch) 通话。来电者音频经该模块的 WebSocket 到达并变成
+`InputAudioRawFrame`；机器人音频以 `streamAudio` 块发回。
+
+`mod_audio_stream` 的 community edition 只把每个机器人音频块写入文件，并不播放它。因此序列化器为每路通话维护一条 FreeSWITCH
+event socket（ESL）连接：它把每个文件排入播放队列，
+打断时停止播放（`uuid_break`），在排队的音频播完后挂断通话（`uuid_kill`），
+并把来电者按下的按键（DTMF）作为 `InputDTMFFrame` 送达。它设计为与 Pipecat 的
+`FastAPIWebsocketTransport` 配合使用。
+
+把序列化器可选的 lookahead 处理器放进管道后，机器人语音会先于传输的实时时钟发往 FreeSWITCH，块的大小在机器人说话时不断增长，因此几次播放就能承载整句话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/marujofln/pipecat-freeswitch"
+  >
+    源代码、示例机器人、Docker 测试台与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-freeswitch/"
+  >
+    PyPI 上的 `pipecat-freeswitch` 包
+  </Card>
+  <Card
+    title="FreeSWITCH"
+    icon="phone"
+    href="https://signalwire.com/freeswitch"
+  >
+    开源电话平台
+  </Card>
+  <Card
+    title="mod_audio_stream"
+    icon="book"
+    href="https://github.com/amigniter/mod_audio_stream"
+  >
+    经 WebSocket 流式传输通话音频的 FreeSWITCH 模块
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-freeswitch
+```
+
+或者，如果你用 `pip` 管理依赖，使用 `pip install pipecat-freeswitch`。
+
+## 前置条件
+
+FreeSWITCH 是自托管的，因此没有服务商账号要配置。你需要：
+
+1. **加载了 `mod_audio_stream`（community edition）的 FreeSWITCH**。
+   dialplan 接听通话并以通道 UUID 作为元数据启动流：
+   `uuid_audio_stream ${uuid} start ws://BOT_HOST:8765/ws mono 8k ${uuid}`。
+2. **机器人可访问的 event socket（`mod_event_socket`）**，用 ACL 和专用密码加以限制：它拥有对 FreeSWITCH 的完全控制权。
+3. **WebSocket 握手上的 token**（推荐）：FreeSWITCH 可以通过 `STREAM_EXTRA_HEADERS` 通道变量发送
+   `Authorization: Bearer <token>`，你的端点在接受连接前检查它。使用
+   `wss://` 或私有网络。
+
+仓库包含一个 Docker 测试台（FreeSWITCH 1.11.3 与
+`mod_audio_stream`）和一个完整示例机器人。dialplan、安全设置与示例见
+[源代码仓库](https://github.com/marujofln/pipecat-freeswitch)。
+
+## 配置
+
+<ParamField path="call_uuid" type="str" default="None">
+  FreeSWITCH 通道的 UUID。省略时取自 `mod_audio_stream` 发送的第一条文本
+  消息。只接受规范的 UUID。
+</ParamField>
+
+<ParamField path="esl_host" type="str" default="127.0.0.1">
+  FreeSWITCH event socket 主机。
+</ParamField>
+
+<ParamField path="esl_port" type="int" default="8021">
+  FreeSWITCH event socket 端口。
+</ParamField>
+
+<ParamField path="esl_password" type="str" default="ClueCon">
+  event socket 密码。使用 FreeSWITCH 默认值时会记录警告。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="FreeSWITCHFrameSerializer.InputParams"
+  default="None"
+>
+  可选设置，包括 `freeswitch_sample_rate`（双向共用的采样率，默认
+  8000）、`freeswitch_in_sample_rate` 与
+  `freeswitch_out_sample_rate`（按方向覆盖：给 `uuid_audio_stream`
+  的采样率，以及通道的编解码器采样率：8000、16000、24000、32000 或
+  48000）、`output_gain_db`、`auto_hang_up`、`hang_up_timeout_secs` 与
+  `lookahead_margin_secs`（使用 lookahead
+  处理器时，已发送的音频必须领先传输时钟多远，下一个块才会被扣住；默认 0.1）。
+</ParamField>
+
+<Note>
+  该序列化器不使用 Pipecat 的 Settings dataclass 模式。权威、最新的参数见
+  [源代码仓库](https://github.com/marujofln/pipecat-freeswitch)。
+</Note>
+
+## Usage
+
+从第一条消息读取通道 UUID，把序列化器传给
+`FastAPIWebsocketTransport`，并在 WebSocket 关闭时调用 `serializer.cleanup()`：
+
+```python
+from fastapi import WebSocket
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat_freeswitch import FreeSWITCHFrameSerializer
+
+
+async def run_bot(websocket: WebSocket):
+    await websocket.accept()
+    call_uuid = (await websocket.receive_text()).strip()
+
+    serializer = FreeSWITCHFrameSerializer(
+        call_uuid=call_uuid,
+        esl_host="10.0.0.5",
+        esl_password="your-event-socket-password",
+        params=FreeSWITCHFrameSerializer.InputParams(
+            freeswitch_sample_rate=8000, output_gain_db=-12
+        ),
+    )
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket,
+        params=FastAPIWebsocketParams(
+            serializer=serializer,
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            audio_out_10ms_chunks=20,  # 200 ms: the first block of an utterance
+            audio_out_end_silence_secs=0,
+        ),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            # ... VAD, STT, LLM, TTS, etc.
+            serializer.lookahead(),  # optional: growing blocks (0.3.0 or later)
+            transport.output(),
+        ]
+    )
+    worker = PipelineWorker(
+        pipeline,
+        params=PipelineParams(audio_in_sample_rate=8000, audio_out_sample_rate=8000),
+    )
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await worker.cancel()
+        await serializer.cleanup()  # hang up and close the event socket
+
+    # ... run the worker
+```
+
+<Tip>
+  FreeSWITCH 每开始一次播放都会冲掉约 30-40 ms 来电者的
+  入站音频，因此大量短块会让机器人听不到打断。 把 `serializer.lookahead()` 放在
+  `transport.output()` 之前、
+  所有产生机器人音频的处理器之后：语音会以不断增长的块提前 到达
+  FreeSWITCH，`audio_out_10ms_chunks` 只决定第一块的大小。不用它时，输出块用 200
+  ms 或更大
+  （`audio_out_10ms_chunks=20`）。以通道的编解码器采样率发送机器人音频，
+  避免重采样伪影。测量数据见仓库 README。
+</Tip>
+
+使用 lookahead 处理器时，只有经过它的音频会被播放：
+传输的输出混音器、结束静音与
+`OutputDTMFFrame` 的提示音都不会。
+
+## 兼容性
+
+已在 Pipecat v1.14.0、FreeSWITCH 1.11.3、`mod_audio_stream` 提交
+`da8b068`（community edition）与 Python 3.12 和 3.13 上测试，覆盖 PCMU 与 Opus
+通话。单元与集成测试在 Pipecat v1.16.0 上也通过，后者要求 0.3.0 或更高版本。
+
+增长块（`serializer.lookahead()`）要求 0.3.0 或更高版本。
+
+DTMF 要求 0.2.0 或更高版本：按键 0-9、`*` 与 `#` 在电话以 RFC 2833 电话事件或 SIP
+INFO 发送时会变成 `InputDTMFFrame`。带内音只在 dialplan 在
+`uuid_audio_stream` 之前运行 `start_dtmf` 时才会被检测到。
+
+最新测试版本与变更日志见[源代码仓库](https://github.com/marujofln/pipecat-freeswitch)。

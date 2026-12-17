@@ -1,0 +1,132 @@
+---
+title: "Pipecat Cloud 上的 Daily PSTN 呼出"
+sidebarTitle: "Daily PSTN 呼出"
+description: "使用 Daily 传输（Transport）与呼出（dial-out）配置，从 Pipecat Cloud 智能体向 PSTN 号码和 SIP 地址发起外呼：dialout_settings 数组设置、callerId 来电显示与常见故障排查。"
+---
+
+要发起外呼，首先需要在 `dailyRoomProperties` 中设置 `enable_dialout`，让 Daily 房间允许呼出。然后在 `{service}/start` 请求的 `body` 中传入目标电话号码。
+
+本例使用 `dialout_settings` 数组传入一个或多个供机器人拨打的号码。数组中的每个对象包含 `phoneNumber` 或 `sipUri`，还可以指定 `callerId` 来控制外呼的来电显示号码（caller ID）。
+
+<Info>
+  如果不提供 `callerId`，系统将使用随机电话号码发起呼叫。要指定来电显示
+  号码，请把[所购电话号码的 `id`](/zh-CN/pipecat/telephony/daily-phone-numbers)
+  作为 `callerId`。
+</Info>
+
+```bash
+curl --request POST \
+--url https://api.pipecat.daily.co/v1/public/{service}/start \
+--header "Authorization: Bearer $API_KEY" \
+--header 'Content-Type: application/json' \
+--data-raw '{
+    "createDailyRoom": true,
+    "dailyRoomProperties": {
+        "enable_dialout": true,
+        "exp": 1742353929
+    },
+    "body": {
+        "dialout_settings": [
+            {"phoneNumber": "+12125550100", "callerId": "UUID_OF_PURCHASED_NUM"}
+        ]
+    }
+}'
+```
+
+<Info>
+  这里的 API_KEY 是 Pipecat Cloud 的 [公开 API
+  密钥](../../fundamentals/accounts-and-organizations)，通常以 “pk_...” 开头
+</Info>
+
+机器人加入房间后，应立即开始外呼。
+
+在呼入场景中机器人通常先开口说话，而呼出呼叫可能需要机器人等待对方用户先说话。这类情况下，可以在 `on_dialout_answered` 事件触发时开始监听对方用户。
+
+这也是启动语音信箱检测的好时机——例如分析对方用户的音频，判断呼叫是否进入了语音信箱。
+
+```python
+# The request's "body", as received by bot(runner_args)
+dialout_settings = runner_args.body.get("dialout_settings", [])
+
+@transport.event_handler("on_joined")
+async def on_joined(transport, data):
+    for settings in dialout_settings:
+        await transport.start_dialout(settings)
+
+@transport.event_handler("on_dialout_answered")
+async def on_dialout_answered(transport, data):
+    # The bot waits for the remote user to speak before responding
+    logger.info(f"Dial-out answered: {data}")
+```
+
+### `dialout_settings` 示例
+
+以下是 `dialout_settings` 数组中可用的几种配置：
+
+<CodeGroup>
+```json Twilio SIP Address
+"dialout_settings": [
+  { 
+    "sipUri": "sip:+12125550100@domain.sip.twilio.com" 
+  }
+]
+```
+
+```json Phone Number with CallerID
+
+"dialout_settings": [
+  {
+    "phoneNumber": "+12125550100",
+    "callerId": "uuid"
+  }
+]
+
+```
+
+```json Multiple Phone Numbers
+"dialout_settings": [
+  {
+    "phoneNumber": "+12125550100",
+    "callerId": "uuid-1"
+  },
+  {
+    "sipUri": "sip:+12125550101@domain.sip.twilio.com"
+  },
+  {
+    "phoneNumber": "+12125550102",
+    "callerId": "uuid-1"
+  }
+]
+```
+
+</CodeGroup>
+
+## 故障排查
+
+大多数呼出失败源于房间或 Daily 账户未开通外呼。错误文本会指明是哪一种：
+
+| 错误信息                                                                                          | 原因                                    | 解决方法                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dial-out not enabled for room. add enable_dialout property to room`                              | 房间创建时未设置 `enable_dialout`。     | 在创建房间时的 `dailyRoomProperties` 中设置 `"enable_dialout": true`（见上文）。                                                                                  |
+| `dial-out to PhoneNumber is not enabled for domain. Contact support to enable it for your domain` | 你的 Daily 域名尚未获批向电话号码外呼。 | 填写[外呼申请表单](https://docs.google.com/forms/d/e/1FAIpQLSe3hTnIchbS1NgOsO8HGrzyBk5B1WuwWT_qqfNQde14_L-Y_Q/viewform)。只有 `+` 目标受限制；`sip:` URI 不受限。 |
+| `property 'enable_dialout' cannot be set to that value with your current plan`                    | 密钥背后的 Daily 账户没有外呼功能。     | 外呼是 Daily 的付费功能。请使用按量付费的 Daily 密钥，并[联系销售](https://www.daily.co/contact/sales)。                                                          |
+| `International dialout not supported. Contact sales to enable it for your domain`                 | 你的账户域名限制了国际外呼。            | [联系销售](https://www.daily.co/contact/sales)为你的域名开通国际外呼。                                                                                            |
+
+<Note>
+  外呼开通状态与套餐限制适用于当前所用密钥所属的那个 Daily 账户——可能是 Pipecat
+  Cloud 预配的账户，也可能是你自带密钥对应的账户。请确保该账户已
+  开通电话（telephony）功能。
+</Note>
+
+## 后续步骤
+
+配置好呼出功能后，你可以实现一个 Pipecat 机器人来处理通话交互：
+
+<Card
+  title="呼入/呼出机器人示例"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-out"
+>
+  同时处理呼入（dial-in）与呼出（dial-out）呼叫、并带语音信箱检测的 Pipecat
+  机器人完整示例
+</Card>

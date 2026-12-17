@@ -1,0 +1,130 @@
+---
+title: "节点与消息"
+description: "配置 Pipecat Flows 对话节点：role_message 与 task_messages 消息结构、respond_immediately 字段，以及占位符与跨服务商消息格式兼容性。"
+---
+
+Pipecat Flows 把一段对话表示为一张图，其中每一步是一个**节点（node）**。节点是两种对话流写法共有的基本单元：在[对话流配置](/zh-CN/pipecat/flows/flow-configs)中，它是 `nodes` 下一个以名称为键的条目；在代码中，它是一个 `NodeConfig` 对象。无论哪种写法，节点都可以包含以下属性：
+
+- `name`：节点的名称，作为跳转到该节点时的引用。在配置中，`nodes` 下的键*就是*节点名，因此没有单独的字段。
+- `role_message`：一个 `str`，定义机器人的角色/人设。它作为 LLM 的系统指令发送，并在节点流转之间持续生效，直到被修改。通常只在初始节点设置一次。
+- `task_messages`：一组消息 `dicts`，定义当前节点的目标。
+- `functions`：该节点提供的工具。参见[函数](/zh-CN/pipecat/flows/functions)。
+- `pre_actions`：在 LLM 推理之前执行的动作。动作在流转到节点时执行一次。
+- `post_actions`：在 LLM 推理之后执行的动作。动作在该节点首次 LLM 推理完成后执行一次。
+- `context_strategy`：流转时更新上下文的策略。默认行为是把消息追加到上下文中。
+- `respond_immediately`：设置节点后是否立即运行 LLM 推理。默认为 True。
+- `metadata`：应用附着在节点上的数据。Flows 从不使用它，也不会把它发给 LLM，但 RTVI 客户端在进入节点时会收到它，所以不要把终端用户不应看到的内容放进去。
+
+<Info>
+  唯一必填的字段是 `task_messages`，因为机器人始终需要提示词来推进对话。
+</Info>
+
+## 消息
+
+`role_message` 以纯字符串设定机器人是谁。`task_messages` 以一组带 `role` 和 `content` 的条目说明它在该节点应当做什么，把 LLM 聚焦于眼前的任务，例如提出一个问题：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+nodes:
+  initial:
+    role_message: >
+      You are an inquisitive child. Use very simple language. Ask simple
+      questions. You must ALWAYS use one of the available functions to progress
+      the conversation. Your responses will be converted to audio. Avoid
+      outputting special characters and emojis.
+    task_messages:
+      - role: developer
+        content: >-
+          Say 'Hello world' and ask what is the user's favorite color.
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+from pipecat.flows import NodeConfig
+
+NodeConfig(
+    name="initial",
+    role_message="You are an inquisitive child. Use very simple language. Ask simple questions. You must ALWAYS use one of the available functions to progress the conversation. Your responses will be converted to audio. Avoid outputting special characters and emojis.",
+    task_messages=[
+        {
+            "role": "developer",
+            "content": "Say 'Hello world' and ask what is the user's favorite color.",
+        }
+    ],
+)
+```
+
+  </Tab>
+</Tabs>
+
+<Tip>
+  在代码中，节点既可以定义为普通 dict，也可以定义为 `NodeConfig`
+  对象——两者效果完全一致。
+</Tip>
+
+### 占位符
+
+`role_message` 和任务消息的 `content` 可以用 `{{ key }}` 占位符引用管理器的状态。`FlowManager` 在每次进入节点时填充它们，因此处理函数在对话早些时候存入的值，可以出现在之后的提示词里：
+
+```yaml
+role_message: You are an order-taking assistant for {{ restaurant_name }}.
+```
+
+对话流配置的节点始终渲染占位符。在代码构建的 `NodeConfig` 中，需要在节点上设置 `"render_placeholders": True` 才会启用。点号路径、转义以及键缺失时的行为，参见[占位符](/zh-CN/pipecat/flows/state-management)。
+
+### 跨服务商兼容性
+
+任务消息使用 Pipecat 的 OpenAI 风格消息格式，并会针对你使用的 LLM 服务商自动转换。角色消息则作为该服务商的系统指令发送。
+
+## 立即响应
+
+对对话中的每个节点，你可以决定 LLM 进入节点后立即响应（默认行为），还是等用户先说话再响应。这通过 `respond_immediately` 字段控制。
+
+<Tip>
+  `respond_immediately=False` 在最开始的节点上尤其有用，特别是在外呼场景中——
+  用户必须先接起电话，对话才会触发。
+</Tip>
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+nodes:
+  initial:
+    task_messages:
+      - role: developer
+        content: >-
+          Warmly greet the customer and ask how many people are in their party.
+          This is your only job for now; if the customer asks for something
+          else, politely remind them you can't do it.
+    respond_immediately: false
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+NodeConfig(
+    task_messages=[
+        {
+            "role": "developer",
+            "content": "Warmly greet the customer and ask how many people are in their party. This is your only job for now; if the customer asks for something else, politely remind them you can't do it.",
+        }
+    ],
+    respond_immediately=False,
+    # ... other fields
+)
+```
+
+  </Tab>
+</Tabs>
+
+<Warning>
+  请注意，指定 `respond_immediately=False`
+  后，用户在进入节点时可能还不清楚当下的对话任务（机器人尚未告诉他们）。
+  在节点消息中设置防护栏、让对话不跑题始终很重要，而让用户先开口时这一点就更加重要。
+</Warning>

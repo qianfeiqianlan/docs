@@ -1,0 +1,142 @@
+---
+title: "Sophon-Realtime"
+sidebarTitle: "Sophon-Realtime"
+"og:title": "Sophon-Realtime - 语音到语音（S2S）服务"
+description: "自托管的开源权重全双工语音到语音（S2S）模型，通过内置的 OpenAI Realtime 或 OpenAI Live 服务使用：服务端打断、轮次交互与函数调用。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Adventists AI"
+  maintainerUrl="https://github.com/adventists-ai"
+  repo="https://github.com/adventists-ai/sophon-realtime"
+/>
+
+## 概述
+
+[Sophon-Realtime](https://github.com/adventists-ai/sophon-realtime) 是一个开源权重（Apache-2.0）的全双工语音到语音模型家族，用 vLLM-Omni 自行托管（32B 版本需一块 80 GB GPU；4B 版本可在更小的显卡上运行）。它边说边听，在服务端处理打断与轮次交互，能听出语气（讽刺、压力、笑声），并用富有表现力的声音回答。
+
+它的 Live 网关讲 OpenAI Realtime 协议（GA 事件名、函数调用、打断截断、PCM16 与 G.711），因此 Pipecat 内置的 `OpenAIRealtimeLLMService` 可以直接连接它：把 `base_url` 指向你的网关即可。同一网关也讲 GPT-Live 协议，因此 `OpenAILiveLLMService` 也能用（参见 [GPT-Live 模式](#gpt-live-模式)）。无需额外安装包。
+
+两个版本共享同一模型：**Tag**（声音最有表现力）与 **Flash**（延迟最低，单 GPU 承载的会话最多）。
+
+## 安装
+
+在 Pipecat 一侧，安装 OpenAI extra：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+一台运行中的 Sophon-Realtime 服务器与 Live 网关（一块 80 GB GPU，例如 H100）：
+
+```bash
+pip install sophon-realtime
+sophon-realtime serve --port 8000            # downloads the weights on first run
+
+git clone https://github.com/adventists-ai/sophon-realtime
+cd sophon-realtime/live
+BUILD=tag PORT=8000 LIVE_PORT=8780 bash start_live.sh
+```
+
+之后网关在 `ws://YOUR_SERVER:8780/v1/realtime` 提供服务。除非在服务器上设置了 `SOPHON_LIVE_REALTIME_KEYS_FILE`，否则不需要 API 密钥。
+
+## 配置
+
+配合你的网关 URL 使用 `OpenAIRealtimeLLMService`：
+
+```python
+import os
+
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.getenv("SOPHON_API_KEY", "any"),
+    base_url="ws://YOUR_SERVER:8780/v1/realtime",
+    settings=OpenAIRealtimeLLMService.Settings(
+        model="sophon-realtime",
+        system_instruction="You are a friendly voice assistant.",
+    ),
+)
+```
+
+轮次交互在服务端运行，因此管道不需要本地 VAD 或轮次分析器：
+
+```python
+pipeline = Pipeline([transport.input(), llm, transport.output()])
+```
+
+服务的其他参数参见 [OpenAI Realtime](/zh-CN/api-reference/server/services/s2s/openai) 页面。
+
+## GPT-Live 模式
+
+如果你的机器人是为带客户端委托的 OpenAI GPT-Live 编写的（语音由模型说，活由你的后端干），把 `OpenAILiveLLMService` 指向同一网关：
+
+```python
+from pipecat.services.openai.live.llm import OpenAILiveLLMService
+
+llm = OpenAILiveLLMService(
+    api_key=os.getenv("SOPHON_API_KEY", "any"),
+    base_url="ws://YOUR_SERVER:8780/v1/live/sessions",
+)
+```
+
+与 OpenAI GPT-Live 一样，会话在第一个 `LLMContextFrame`（你的系统提示词）到达时启动。用用户所说的语言编写指令：回复语言会跟随它。
+
+## 性能
+
+测量环境为 Pipecat v1.17.0、单块 H100、每次一路会话：从用户语音结束到第一声可闻回复的用时，中位数（P90）。
+
+| 版本     | 直连 WebSocket | `OpenAIRealtimeLLMService` | `OpenAILiveLLMService` |
+| -------- | -------------- | -------------------------- | ---------------------- |
+| 32B Tag  | 0.47 s (0.56)  | 0.50 s (0.52)              | 0.51 s (0.52)          |
+| 4B Flash | 0.46 s (0.59)  | 0.47 s (0.67)              | 0.50 s (1.52)          |
+
+函数调用在 32B 版本上可用；4B 版本不调用工具。脚本与完整对比（包括 LiveKit）见[框架指南](https://github.com/adventists-ai/sophon-realtime/blob/main/docs/frameworks.md)。
+
+## 兼容性
+
+已在 Pipecat v1.17.0 上测试。双向音频均为 24 kHz 16 位单声道 PCM（也接受 G.711）。
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    title="示例机器人"
+    icon="github"
+    href="https://github.com/adventists-ai/sophon-realtime/blob/main/live/examples/pipecat_bot.py"
+  >
+    使用 development runner 的可运行 Pipecat 机器人
+  </Card>
+  <Card
+    title="框架指南"
+    icon="book-open"
+    href="https://github.com/adventists-ai/sophon-realtime/blob/main/docs/frameworks.md"
+  >
+    Realtime 与 GPT-Live 模式、测量数据与技巧
+  </Card>
+  <Card
+    title="Live 模式指南"
+    icon="book"
+    href="https://github.com/adventists-ai/sophon-realtime/tree/main/live"
+  >
+    网关搭建、协议覆盖范围与选项
+  </Card>
+  <Card
+    title="模型权重"
+    icon="cube"
+    href="https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Tag"
+  >
+    Hugging Face 上的 Sophon-Realtime-32B-Tag
+  </Card>
+  <Card
+    title="在线试用"
+    icon="microphone"
+    href="https://www.modelscope.ai/studios/AdventistsAI/Sophon-Realtime"
+  >
+    在浏览器里与它对话
+  </Card>
+</CardGroup>

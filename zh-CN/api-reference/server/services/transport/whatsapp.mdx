@@ -1,0 +1,223 @@
+---
+title: "WhatsApp 传输（Transport）"
+sidebarTitle: "WhatsApp"
+description: "WhatsAppClient 经由 WhatsApp Business API 与 SmallWebRTCTransport 把 Pipecat 机器人接入 WhatsApp 语音通话。"
+---
+
+## 概述
+
+`WhatsAppClient` 通过 WhatsApp Business API 实现 WhatsApp 用户与你的 Pipecat
+机器人之间的实时语音对话。当用户拨打你的 WhatsApp Business
+号码时，该客户端处理 webhook 事件、建立 WebRTC 连接，并管理语音通话的生命周期。
+
+该传输接入 Meta 的 WhatsApp Cloud API 来接听来电、处理 WebRTC 信令，并在整个对话过程中维护通话状态。
+
+<CardGroup cols={2}>
+  <Card
+    title="WhatsApp API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.whatsapp.api.html"
+  >
+    Pipecat WhatsApp Cloud API 集成的 API 方法
+  </Card>
+  <Card
+    title="WhatsApp 客户端参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.whatsapp.client.html"
+  >
+    Pipecat 用于处理 webhook 与 WebRTC 连接的客户端
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/whatsapp"
+  >
+    完整的 WhatsApp 语音机器人示例
+  </Card>
+  <Card
+    title="WhatsApp Business API 文档"
+    icon="book"
+    href="https://developers.facebook.com/docs/whatsapp/cloud-api/calling/"
+  >
+    Meta 官方 WhatsApp 通话文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 `WhatsAppClient` 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[webrtc]"
+```
+
+## 前置条件
+
+### WhatsApp Business API 设置
+
+使用 `WhatsAppClient` 前，需要：
+
+1. **WhatsApp Business API 账号**：通过 [Meta 开发者控制台](https://developers.facebook.com/apps) 设置
+2. **电话号码配置**：为你的商务号码启用语音通话能力
+3. **Webhook 配置**：配置 webhook 端点以接收通话事件
+4. **访问令牌**：生成 API 访问令牌与电话号码 ID
+
+<Tip>
+  开发阶段，Meta 提供有效期为 90
+  天的免费测试电话号码。生产使用需要完成商务验证。
+</Tip>
+
+### 必需的环境变量
+
+- `WHATSAPP_TOKEN`：WhatsApp Business API 访问令牌
+- `WHATSAPP_PHONE_NUMBER_ID`：你的商务电话号码 ID
+- `WHATSAPP_WEBHOOK_VERIFICATION_TOKEN`：用于 webhook 验证的令牌
+
+## 核心特性
+
+- **来电处理**：自动接听 WhatsApp 语音来电
+- **WebRTC 集成**：建立点对点音频连接
+- **Webhook 处理**：处理 Meta 的通话生命周期 webhook 事件
+- **通话管理**：支持接听、拒绝与终止通话
+- **实时音频**：双向音频流，支持自然对话
+
+## 配置
+
+### WhatsAppClient
+
+`WhatsAppClient` 是处理 WhatsApp 通话连接的主类。它管理 webhook 处理、WebRTC 连接建立与通话生命周期。
+
+<ParamField path="whatsapp_token" type="str" required>
+  用于身份验证的 WhatsApp Business API 访问令牌。
+</ParamField>
+
+<ParamField path="phone_number_id" type="str" required>
+  WhatsApp Business 电话号码 ID。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于向 WhatsApp Cloud API 发起异步 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="ice_servers" type="List[IceServer]" default="None">
+  WebRTC 连接使用的 ICE 服务器列表。为 `None` 时默认使用 Google 公共 STUN
+  服务器（`stun:stun.l.google.com:19302`）。
+</ParamField>
+
+<ParamField path="whatsapp_secret" type="str" default="None">
+  用于校验 webhook 请求确实来自 WhatsApp 的 WhatsApp App
+  Secret。设置后，所有传入 webhook 都会经过 HMAC SHA-256
+  签名验证，因此要把原始请求体和 `X-Hub-Signature-256` 头作为 `raw_body` 与
+  `sha256_signature` 传给 `handle_webhook_request()` ；缺少两者的 webhook
+  会抛出异常。
+</ParamField>
+
+## Usage
+
+`WhatsAppClient` 需要一个处理来电的 webhook 服务器和一个处理对话的机器人实现。它在底层使用
+`SmallWebRTCTransport` 提供 WebRTC 连接。
+
+`WhatsAppClient` 负责 WhatsApp 特有的 webhook 处理与通话管理，而实际的音频传输对每个通话使用一个
+`SmallWebRTCConnection`。
+
+### 连接回调签名
+
+处理 webhook 请求时，你提供一个连接回调，接收已建立的 WebRTC 连接与通话元数据：
+
+```python
+from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection
+from pipecat.transports.whatsapp.api import WhatsAppConnectCall
+
+async def connection_callback(
+    connection: SmallWebRTCConnection,
+    call: WhatsAppConnectCall
+):
+    # Access caller information
+    caller_number = call.from_  # Caller's phone number
+    call_id = call.id
+    direction = call.direction  # "inbound" or "outbound"
+
+    # Spawn your bot with the connection
+    await spawn_bot(connection, call)
+```
+
+`WhatsAppConnectCall` 对象包含：
+
+- `from_`：来电者的电话号码
+- `to`：被叫电话号码
+- `id`：唯一通话标识符
+- `direction`：通话方向（`"inbound"` 或 `"outbound"`）
+- `timestamp`：通话时间戳
+
+<Warning>
+  单参数的 `connection_callback(connection)` 签名自 Pipecat 1.4.0
+  起弃用。请更新你的回调以同时接受 `connection` 与 `call`
+  参数，从而获得来电元数据。旧签名仍然可用，但会发出 `DeprecationWarning`。
+</Warning>
+
+完整实现（包括以下内容）参见[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/whatsapp)：
+
+- 带验证端点的 FastAPI webhook 服务器
+- WhatsApp 客户端配置
+- 使用 `SmallWebRTCTransport` 与 Pipecat 管道集成的机器人
+- 环境设置与部署
+
+## 方法
+
+### handle_verify_webhook_request()
+
+```python
+async def handle_verify_webhook_request(
+    self, params: dict[str, str], expected_verification_token: str
+) -> int
+```
+
+返回 Meta webhook 验证请求的 `hub.challenge`，供端点原样返回。`params`
+是请求的查询参数。缺少参数、`hub.mode` 不是 `"subscribe"`、或
+`hub.verify_token` 与 `expected_verification_token`
+不匹配时抛出 `ValueError`。
+
+### handle_webhook_request()
+
+```python
+async def handle_webhook_request(
+    self,
+    request: WhatsAppWebhookRequest,
+    connection_callback: Callable[..., Awaitable[None]] | None = None,
+    raw_body: bytes | None = None,
+    sha256_signature: str | None = None,
+) -> bool
+```
+
+处理通话 webhook：`connect` 事件用一个新的 `SmallWebRTCConnection`
+接听电话并把它传给 `connection_callback`；`terminate` 事件挂断通话。事件被处理时返回
+`True`，结束通话失败时返回 `False`。请求中没有 connect 或 terminate
+事件时抛出 `ValueError`；签名校验或接听失败时抛出 `Exception`。`connection_callback`
+中的异常会被记录，不会向上抛出。
+
+| 参数                  | 类型                                     | 默认值   | 说明                                                          |
+| --------------------- | ---------------------------------------- | -------- | ------------------------------------------------------------- |
+| `request`             | `WhatsAppWebhookRequest`                 | （必填） | webhook 的 JSON 请求体                                        |
+| `connection_callback` | `Callable[..., Awaitable[None]] \| None` | `None`   | 每个新连接及其通话都会调用。参见[连接回调签名](#连接回调签名) |
+| `raw_body`            | `bytes \| None`                          | `None`   | 原始请求体，设置 `whatsapp_secret` 时用于校验签名             |
+| `sha256_signature`    | `str \| None`                            | `None`   | 请求的 `X-Hub-Signature-256` 头                               |
+
+### terminate_all_calls()
+
+```python
+async def terminate_all_calls() -> None
+```
+
+通过 WhatsApp API 结束每一通进行中的通话并断开其连接。服务器关闭时调用。
+
+## 注意事项
+
+- WhatsApp 的 SDP 只支持 SHA-256 指纹，因此客户端会自动过滤其他指纹类型。
+- 每个来电都会创建一个新的 `SmallWebRTCConnection`，可配合 `SmallWebRTCTransport` 使用。
+- 客户端同时支持 WhatsApp Cloud API 要求的 `pre_accept` 与 `accept` 通话流程。
+
+## 更多资源
+
+- [事件概述](/zh-CN/api-reference/server/events/overview) - Pipecat 中所有事件的概述
+- [SmallWebRTCTransport](/zh-CN/api-reference/server/services/transport/small-webrtc) - 底层用于 WebRTC 连接的传输
+- [WhatsApp Cloud API 通话文档](https://developers.facebook.com/docs/whatsapp/cloud-api/calling/) - WhatsApp 通话官方文档

@@ -1,0 +1,113 @@
+---
+title: "pipecat cloud spend-limit（消费上限）"
+sidebarTitle: "spend-limit"
+description: "pipecat cloud spend-limit 设置、查看和清除组织的消费上限，达到上限后阻止新会话启动，已在运行的会话不受影响。"
+---
+
+`spend-limit` 命令组限制一个组织在一个账期内可花费的金额上限。达到上限后，新会话会被阻止；已在运行的会话不受影响。
+
+它是配置失误的兜底——一个失控的 `min-agents`、一个不断启动会话的循环——而不是[合理规划部署规模](/zh-CN/pipecat-cloud/fundamentals/scaling)的替代品。
+
+## show
+
+查看当前消费上限与用量。
+
+**用法：**
+
+```shell
+pipecat cloud spend-limit show [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要查询的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--json" type="boolean" default="false" deprecated>
+  `--output json`
+  的弃用别名。改用[全局输出模式](/zh-CN/api-reference/cli/cloud/output)。
+</ParamField>
+
+报告上限、当前消费、所覆盖的账期，以及组织当前是否已被阻止。未设置上限的组织显示
+`no limit set` 而不是报错。
+
+## set
+
+设置或更新消费上限。
+
+**用法：**
+
+```shell
+pipecat cloud spend-limit set [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="amount" type="string" required>
+  上限金额（美元），非负数且最多两位小数——`50` 或 `12.34`。更高精度会被拒绝。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要更新的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--yes / -y" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+```shell
+pipecat cloud spend-limit set 250
+```
+
+### 何时要求确认
+
+调高上限、或首次设置上限时，无需提示直接生效。以下两种情况会要求确认，因为它们会立即阻止新会话：
+
+- **把上限设为 `0`**：在你调高之前阻止一切会话。
+- **把上限设到低于当前消费**：在账期剩余时间内阻止新会话。
+
+<Tip>CI 中只有这两种情况需要 `--yes`。调高上限的脚本不带它也能非交互运行。</Tip>
+
+## clear
+
+移除消费上限。
+
+**用法：**
+
+```shell
+pipecat cloud spend-limit clear [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要更新的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--yes / -y" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+新会话不再受上限约束。该操作总会要求确认，因此非交互运行必须带 `--yes`。
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    title="扩缩容与容量"
+    icon="chart-line"
+    href="/zh-CN/pipecat-cloud/fundamentals/scaling"
+  >
+    合理设置 `min-agents` 与 `max-agents`，让上限只作兜底
+  </Card>
+  <Card
+    title="输出模式与退出码"
+    icon="terminal"
+    href="/zh-CN/api-reference/cli/cloud/output"
+  >
+    用 `--output json` 以编程方式读取上限
+  </Card>
+</CardGroup>

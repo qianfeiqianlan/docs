@@ -1,0 +1,140 @@
+---
+title: "构建你的下一个机器人"
+sidebarTitle: "构建下一个机器人"
+description: "用 Pipecat CLI 从零搭建新项目：pipecat init 写入 AGENTS.md 并设置 Context Hub，可交给编码智能体自动构建，或用交互式向导配置传输、STT/LLM/TTS 与部署目标，经 evals 验证后部署。"
+---
+
+准备好构建自己的机器人了吗？无论你打算交给 AI 编码智能体，还是亲手生成脚手架，Pipecat CLI 都能带你从零走到一个可运行的项目。
+
+<Note>
+  **初次接触 Pipecat？**
+  建议先完成[快速开始](/zh-CN/pipecat/get-started/quickstart)，了解 Pipecat
+  基础知识，再开始搭建自己的项目。
+</Note>
+
+## 安装 Pipecat CLI
+
+使用 [uv](https://docs.astral.sh/uv/) 全局安装 CLI：
+
+```bash
+uv tool install "pipecat-ai[cli]"
+```
+
+验证安装是否成功：
+
+```bash
+pipecat --version
+```
+
+<Tip>
+  如果已经装过 CLI，再次运行 `uv tool install` 并不会升级它。请改用 `uv tool
+  upgrade pipecat-ai`，这样 `pipecat init`
+  才能使用最新模板。参见[升级](/zh-CN/api-reference/cli/overview)。
+</Tip>
+
+## 从 `pipecat init` 开始
+
+`pipecat init` 是一切的起点。它会写入 Pipecat 编码智能体指南（`AGENTS.md`），让你的编码智能体与 Pipecat 配合顺畅，然后询问你想采用哪种构建方式：
+
+```bash
+pipecat init
+```
+
+- **使用编码智能体构建（推荐）。** 让 AI 编码助手（Claude Code、Codex 等）替你完成构建。继续阅读下文的[使用编码智能体构建](#使用编码智能体构建)。
+- **立即生成可运行的机器人。** 更想自己驱动 CLI？直接跳到[自己动手搭建](#自己动手搭建)。
+
+## 使用编码智能体构建
+
+Claude Code 和 Codex 这类 AI 编码工具会替你编写智能体代码。由于智能体遵循 `init` 写入的 `AGENTS.md` 指南，它会按照 Pipecat 的约定行事，替你搭建应用脚手架并自行验证成果。这条路径还会写入 `GETTING_STARTED.md`，一份教你如何用好编码智能体的简短指南。
+
+### Pipecat Context Hub
+
+Context Hub 会把 Pipecat 文档、示例和 API 源码索引进一个本地数据库，让你的智能体查询实时上下文，而不是依赖过时的训练数据。它随 CLI 一同提供，`init` 会替你完成设置：把 MCP 服务器注册到它发现的各个编码智能体上，然后询问你是否构建索引。
+
+构建索引至少需要三分钟，并占用约 900 MB 磁盘空间，因此 `init` 会先询问你，而不是擅自执行。如果你当时跳过了，可以运行：
+
+```bash
+pipecat context-hub refresh
+```
+
+如果 `init` 没有找到可注册的编码智能体 CLI——像 Cursor、VS Code、Zed 这类手动配置的编辑器就是这种情况——请改用 `pipecat context-hub install`，它会打印出待粘贴的配置块并构建索引。
+
+请务必在开启编码会话之前完成这一步——MCP 服务器在会话启动时加载，而空索引会让服务器无法启动。
+
+<Card
+  title="Pipecat Context Hub 参考"
+  icon="database"
+  href="/zh-CN/api-reference/context-hub/overview"
+>
+  完整设置步骤、工具列表、CLI 查询命令，以及 Cursor 和 VS Code 的 MCP 配置
+</Card>
+
+### 开始编码会话
+
+在你的项目里打开 Claude Code 或 Codex，用提示词让它开始构建。智能体会遵循 `AGENTS.md`，向 Context Hub 查询准确的 API，并为你的机器人搭建脚手架、持续迭代。
+
+<Note>
+  更愿意手动提供上下文？Pipecat 文档支持 [llms.txt 标准](https://llmstxt.org/)：
+  [`llms.txt`](https://docs.pipecat.ai/llms.txt) 是全部页面的结构化索引，
+  [`llms-full.txt`](https://docs.pipecat.ai/llms-full.txt)
+  则是把完整文档放进单个文件，适合需要批量摄取文档的工具。
+</Note>
+
+## 自己动手搭建
+
+更想直接操作 CLI？当你选择**立即生成可运行的机器人**时，`init` 会启动一个交互式设置向导，依次引导你确认平台（电话或 Web/移动端）、传输提供商、AI 服务（STT、LLM、TTS）和部署目标，然后在当前目录生成项目脚手架，与 `AGENTS.md` 并列。生成的 README 里包含 Pipecat Context Hub 的设置说明，因此项目同样可以直接交给编码智能体使用。
+
+脚手架生成完成后，CLI 会针对你生成的项目给出具体的后续步骤：
+
+- 如何配置 API 密钥
+- 安装依赖
+- 在本地运行机器人
+- 自定义机器人的逻辑和行为
+
+## 用 evals 测试
+
+部署之前，先用一个 eval（评估）把智能体应该做到的事固定下来：一段脚本化的对话，跑在真实的管道上，根据机器人实际说了什么来评分。在上面那条编码智能体路径上，这一步很快就能回本——编码助手可以自己运行 eval，并不断迭代直到全部通过。
+
+<Card
+  title="Evals 快速开始"
+  icon="circle-check"
+  href="/zh-CN/pipecat/evals/quickstart"
+>
+  编写一个场景，并针对你的智能体运行
+</Card>
+
+## 部署到生产环境
+
+准备好部署你的机器人了吗？可以在托管云端与自托管基础设施之间做选择。
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat Cloud"
+    icon="cloud"
+    href="/zh-CN/pipecat-cloud/introduction"
+  >
+    使用 CLI 部署并管理你的智能体——专为 Pipecat 而建
+  </Card>
+  <Card
+    title="自托管选项"
+    icon="server"
+    href="/zh-CN/pipecat/deployment/overview"
+  >
+    部署到 Fly.io、Modal、AWS 或你自己的基础设施
+  </Card>
+</CardGroup>
+
+## 了解更多
+
+<CardGroup cols={2}>
+  <Card title="核心概念" icon="book-open" href="/zh-CN/pipecat/learn/overview">
+    理解管道、处理器与传输
+  </Card>
+  <Card
+    title="浏览示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat-examples"
+  >
+    30+ 生产级示例，供你参考借鉴
+  </Card>
+</CardGroup>

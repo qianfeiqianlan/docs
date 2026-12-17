@@ -1,0 +1,225 @@
+---
+title: "SILMA 语音合成（TTS）"
+sidebarTitle: "SILMA AI"
+description: "SilmaTTSService 语音合成（TTS）：通过 SILMA AI 低延迟 WebSocket API 流式合成阿拉伯语与英语语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="silma-ai"
+  maintainerUrl="https://github.com/silma-ai"
+  repo="https://github.com/silma-ai/pipecat-silma"
+/>
+
+## 概述
+
+`SilmaTTSService` 通过 WebSocket API 提供低延迟实时语音合成的 Pipecat
+集成。它通过 WebSocket 从 [SILMA TTS](https://silma.ai/)
+流式获取音频，可用任意 Pipecat 传输播放。
+
+SILMA 通过**模型**而非语言参数选择语言：
+
+- `silma-tts-v2-english` — 英语
+- `silma-tts-v2-msa` — 现代标准阿拉伯语
+- `silma-tts-v2-ksa` — 沙特（纳季迪）方言阿拉伯语
+
+最新语言列表请访问 [SILMA AI Products](https://silma.ai/products)。
+
+选择一个预设音色，或你在 SILMA 账号中克隆的音色。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/silma-ai/pipecat-silma"
+  >
+    包源代码、基础示例与 issue 跟踪
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-silma/"
+  >
+    PyPI 上的 `pipecat-silma` 包
+  </Card>
+  <Card title="SILMA AI" icon="book" href="https://silma.ai/">
+    产品概览、音色与 TTS 体验场
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://app.silma.ai/api-keys">
+    创建并管理你的 SILMA API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+安装社区包。它独立于 `pipecat-ai` 发布：
+
+```bash
+uv add pipecat-silma
+```
+
+## 前置条件
+
+### 账号与 API 密钥
+
+1. 在 [SILMA App](https://app.silma.ai/) 创建账号
+2. 从 [API Keys](https://app.silma.ai/api-keys) 复制一个 API 密钥
+
+将其设置到环境变量：
+
+```bash
+export SILMA_API_KEY="..."
+```
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  SILMA API 密钥。省略时服务读取 `SILMA_API_KEY`。
+</ParamField>
+
+<ParamField path="settings" type="SilmaTTSService.Settings" default="None">
+  模型、音色与韵律。参见 [Settings](#settings)。
+  每个字段也可以作为直接的构造参数传入。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.silma.ai/tts/v2">
+  仅在指向非生产 SILMA 端点时覆盖。WebSocket URL 由它派生，因此本地 mock
+  服务器的 `http://` 会变成 `ws://`。
+</ParamField>
+
+<ParamField path="keepalive_interval_s" type="float" default="20.0">
+  对空闲连接发送 ping 的间隔（秒）。该值必须留有充分余量地小于 API
+  前置代理的读超时——如果你的代理超时比默认值假设的更短，就调低它。
+  设置不当并不致命：下一句话会重新打开 socket，代价是它的第一个词要等一次重连。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  SILMA 渲染 24 kHz 音频，且不接受采样率参数，因此服务把采样率固定在
+  `24000`。不要设置此项；传入 `24000` 以外的值会抛出
+  `ValueError`，而不是错误标注音频。若输出传输需要其他采样率，让它自行重采样。
+</ParamField>
+
+### Settings
+
+通过 `SilmaTTSService.Settings(...)`
+传入。也可以在管道运行期间用 `TTSUpdateSettingsFrame` 更新。
+
+| 参数                                    | 类型       | 默认值               | 说明                                                                      |
+| --------------------------------------- | ---------- | -------------------- | ------------------------------------------------------------------------- |
+| `model`                                 | `str`      | `"silma-tts-v2-msa"` | 模型 ID，同时决定语言。                                                   |
+| `voice`                                 | `str`      | `"sarah"`            | 预设音色 ID。参见下表。                                                   |
+| `language`                              | `Language` | `None`               | 便捷方式：把 `model` 设为会说该语言的模型。映射了 `EN`、`AR` 与 `AR_SA`。 |
+| `creativity`                            | `float`    | `None`               | 语音韵律的变化幅度，0-1。未设置时交由 SILMA 默认值。                      |
+| `speed`                                 | `float`    | `None`               | 语速，0-1。未设置时交由 SILMA 默认值。                                    |
+| `user_id`                               | `str`      | `None`               | 你的 SILMA 用户 ID。使用克隆音色与发音覆盖时必填。                        |
+| `custom_audio_id`                       | `str`      | `None`               | 克隆音色 ID，如 `voice_1769817467123`。需要 `user_id`。                   |
+| `enable_server_pronunciation_overrides` | `bool`     | `False`              | 应用你账号上配置的发音覆盖。需要 `user_id`。                              |
+
+除非你设置了 `creativity` 与 `speed`，否则请求中会完全省略这两项，采用 SILMA
+自己的默认值。
+
+### 模型与音色
+
+| 模型                   | 语言                         | 音色                                                                       |
+| ---------------------- | ---------------------------- | -------------------------------------------------------------------------- |
+| `silma-tts-v2-english` | 英语                         | `james`, `emma`                                                            |
+| `silma-tts-v2-msa`     | 现代标准阿拉伯语             | `sarah`, `salma`, `salwa`, `saja`, `sultan`, `salman`, `sulaiman`, `salim` |
+| `silma-tts-v2-ksa`     | 阿拉伯语，沙特（纳季迪）方言 | 同 MSA                                                                     |
+
+<Note>
+  音色目录与模型覆盖范围可能变化。当前列表见
+  [app.silma.ai](https://app.silma.ai) 或 [API 规范](https://dev.silma.ai/)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat_silma import SilmaTTSService
+
+tts = SilmaTTSService(
+    api_key=os.getenv("SILMA_API_KEY"),
+    settings=SilmaTTSService.Settings(
+        model="silma-tts-v2-msa",
+        voice="sarah",
+    ),
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+)
+```
+
+要改说英语而不是阿拉伯语，更换模型并选择英语音色：
+
+```python
+tts = SilmaTTSService(
+    settings=SilmaTTSService.Settings(
+        model="silma-tts-v2-english",
+        voice="emma",
+    ),
+)
+```
+
+## 发音提示
+
+电话号码、电子邮箱与链接在文本中加上标签后，SILMA 能正确朗读：
+
+```
+You can reach us on <STAG_PN>92005455</STAG_PN> or at <STAG_EMAIL>hi@silma.ai</STAG_EMAIL>.
+```
+
+API 把单个请求限制在 250 字符以内，因此服务会在单词边界处切分更长的文本，
+并通过同一 socket 依次发送多个请求。切分器会保持这些标签完整，标签不会被拦腰
+切成两半跨两个请求。让 LLM 生成这些标签即可——
+[基础示例](https://github.com/silma-ai/pipecat-silma/blob/main/examples/foundational.py)
+展示了做法。
+
+在 [app.silma.ai/control](https://app.silma.ai/control)
+配置的账号级发音覆盖，需要同时传入 `user_id` 与
+`enable_server_pronunciation_overrides=True` 才会生效。
+
+## 克隆音色
+
+在 [app.silma.ai/voices](https://app.silma.ai/voices) 的 **Custom Voices**
+下上传音色，然后连同你的用户 ID 一起传入其 ID：
+
+```python
+tts = SilmaTTSService(
+    settings=SilmaTTSService.Settings(
+        model="silma-tts-v2-ksa",
+        voice="sarah",
+        user_id="...",
+        custom_audio_id="voice_1769817467123",
+    ),
+)
+```
+
+克隆音色会覆盖预设音色，因此与它搭配的 `voice` 无关紧要。
+
+## 打断处理
+
+`SilmaTTSService` 继承自 `InterruptibleTTSService`。SILMA
+的协议没有取消消息，因此停止语音的方式是丢弃 socket 并重连——服务在做这件事时不会阻塞清除缓冲音频的帧，
+因此插话立即生效，而不必等拆链完成。
+
+## 兼容性
+
+已用 Pipecat 1.8.1（`pipecat-ai>=1.8.1`）测试，Python 3.11 至 3.14。

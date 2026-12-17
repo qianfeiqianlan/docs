@@ -1,0 +1,495 @@
+---
+title: "轮次事件"
+description: "Pipecat 轮次事件参考：on_user_turn_started、on_user_turn_stopped、on_assistant_turn_stopped 等用户与助手轮次生命周期事件的参数、消息类型与转写收集。"
+---
+
+## 概述
+
+轮次事件提供了介入对话轮次生命周期的钩子，让你知道用户与助手何时开始或停止说话。这些事件由上下文聚合器（`LLMUserAggregator` 与 `LLMAssistantAggregator`）发出，特别适用于：
+
+- **收集转写** - 在轮次结束时获取完整的用户与助手转写
+- **轮次跟踪** - 监控对话流程与时序
+- **分析** - 测量轮次时长、检测超时并跟踪对话模式
+
+## 事件摘要
+
+| 事件                               | 发出者                 | 说明                             |
+| ---------------------------------- | ---------------------- | -------------------------------- |
+| `on_user_turn_started`             | `user_aggregator`      | 用户开始说话                     |
+| `on_user_turn_inference_triggered` | `user_aggregator`      | 已有足够信号开始 LLM 推理        |
+| `on_user_turn_stopped`             | `user_aggregator`      | 用户说完（含转写）               |
+| `on_user_turn_message_added`       | `user_aggregator`      | 一条用户消息已写入 LLM 上下文    |
+| `on_user_turn_stop_timeout`        | `user_aggregator`      | 用户轮次因超时而结束             |
+| `on_user_turn_idle`                | `user_aggregator`      | 用户已空闲（未说话）达到超时时长 |
+| `on_user_waiting`                  | `user_aggregator`      | 后台工作运行期间用户一直安静     |
+| `on_user_mute_started`             | `user_aggregator`      | 用户输入已被静音                 |
+| `on_user_mute_stopped`             | `user_aggregator`      | 用户输入已解除静音               |
+| `on_user_backchannel`              | `user_aggregator`      | 用户附和了机器人而未打断         |
+| `on_assistant_turn_started`        | `assistant_aggregator` | 助手开始回复                     |
+| `on_assistant_turn_stopped`        | `assistant_aggregator` | 助手回复结束（含转写）           |
+| `on_assistant_thought`             | `assistant_aggregator` | 助手产生了思考（推理模型）       |
+| `on_assistant_backchannel`         | `assistant_aggregator` | 助手说了简短的附和               |
+| `on_summary_applied`               | `assistant_aggregator` | 已应用上下文摘要                 |
+
+## 用户轮次事件
+
+用户轮次事件注册在 `LLMContextAggregatorPair` 的 `user_aggregator` 上。
+
+### on_user_turn_started
+
+当根据配置的[轮次开始策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#start-strategies)检测到用户轮次已开始时触发。
+
+```python
+@user_aggregator.event_handler("on_user_turn_started")
+async def on_user_turn_started(aggregator, strategy):
+    print(f"User started speaking (detected by {strategy})")
+```
+
+**参数：**
+
+| 参数         | 类型                        | 说明               |
+| ------------ | --------------------------- | ------------------ |
+| `aggregator` | `LLMUserAggregator`         | 用户聚合器实例     |
+| `strategy`   | `BaseUserTurnStartStrategy` | 触发轮次开始的策略 |
+
+### on_user_turn_inference_triggered
+
+当前轮次的 LLM 推理开始时触发。对默认策略而言，它与 `on_user_turn_stopped` 同时触发。当结束策略要等待推理——例如 [`FilterIncompleteUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)，其公开的结束事件要等 LLM 的 `●` 裁决——该事件先触发（一个轮次内可能触发多次），`on_user_turn_stopped` 随裁决而至。
+
+使用 [`EagerUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies) 时，在轮次尚未结束的情况下，该事件可能因预测的轮次结束而推测性地触发。`UserTurnController` 增加了第三个参数 `speculation`，在轮次仍处于开启状态时携带服务预测的文本，覆盖自上次提交转写以来的语音。注册在 `LLMUserAggregator` 或 `UserTurnProcessor` 上的处理器保持不变，不会收到该参数。
+
+```python
+@user_aggregator.event_handler("on_user_turn_inference_triggered")
+async def on_user_turn_inference_triggered(aggregator, strategy):
+    print(f"Inference triggered by {strategy}")
+```
+
+对 `UserTurnController`，处理器签名是：
+
+```python
+@controller.event_handler("on_user_turn_inference_triggered")
+async def on_user_turn_inference_triggered(controller, strategy, speculation):
+    if speculation:
+        print(f"Speculative inference from predicted turn: {speculation.text}")
+    else:
+        print(f"Confirmed inference triggered by {strategy}")
+```
+
+**参数：**
+
+| 参数          | 类型                          | 说明                                                           |
+| ------------- | ----------------------------- | -------------------------------------------------------------- |
+| `aggregator`  | `LLMUserAggregator`           | 用户聚合器实例（注册在聚合器上的处理器）                       |
+| `controller`  | `UserTurnController`          | 轮次控制器实例（注册在控制器上的处理器）                       |
+| `strategy`    | `BaseUserTurnStopStrategy`    | 启动推理的策略                                                 |
+| `speculation` | `UserTurnSpeculation \| None` | 当推理回答的是尚未结束的轮次时设置，携带预测的文本（仅控制器） |
+
+<Note>
+  把 `on_user_turn_inference_triggered` 用于在推理开始时作出反应，把
+  `on_user_turn_stopped`
+  用于在轮次语义上最终确定时作出反应。默认策略下两者同时触发，因此大多数应用只需要
+  `on_user_turn_stopped`。
+</Note>
+
+### on_user_turn_stopped
+
+当根据配置的[轮次结束策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)检测到用户轮次已结束时触发。该事件携带该轮次完整的用户转写。
+
+```python
+@user_aggregator.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(aggregator, strategy, message: UserTurnStoppedMessage):
+    print(f"User said: {message.content}")
+    print(f"Turn started at: {message.timestamp}")
+    if message.user_id:
+        print(f"User ID: {message.user_id}")
+```
+
+**参数：**
+
+| 参数         | 类型                       | 说明                 |
+| ------------ | -------------------------- | -------------------- |
+| `aggregator` | `LLMUserAggregator`        | 用户聚合器实例       |
+| `strategy`   | `BaseUserTurnStopStrategy` | 触发轮次结束的策略   |
+| `message`    | `UserTurnStoppedMessage`   | 包含用户转写与元数据 |
+
+<Note>
+  在[实时模式](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#realtime-speech-to-speech-services)下——`LLMContextAggregatorPair`
+  在使用语音到语音服务时会开启它——轮次结束时用户消息尚未最终确定，因此
+  `message.content` 为 `None`。请改订阅
+  [`on_user_turn_message_added`](#on_user_turn_message_added)
+  获取最终确定的用户文本。级联（STT → LLM → TTS）管道中的行为不变。
+</Note>
+
+### on_user_turn_message_added
+
+用户消息写入 LLM 上下文时触发，携带最终确定的轮次文本。在级联管道中，它与 `on_user_turn_stopped` 同时发生。在实时模式（使用语音到语音服务）下，写入由助手响应开始触发，而不是用户轮次结束帧，因此订阅"上下文刚更新、这是用户文本"的规范方式是这个事件，而不是 `on_user_turn_stopped`。
+
+```python
+@user_aggregator.event_handler("on_user_turn_message_added")
+async def on_user_turn_message_added(aggregator, message: UserTurnMessageAddedMessage):
+    print(f"User said: {message.content}")
+    print(f"Turn started at: {message.timestamp}")
+```
+
+**参数：**
+
+| 参数         | 类型                          | 说明                           |
+| ------------ | ----------------------------- | ------------------------------ |
+| `aggregator` | `LLMUserAggregator`           | 用户聚合器实例                 |
+| `message`    | `UserTurnMessageAddedMessage` | 包含最终确定的用户文本与元数据 |
+
+### on_user_turn_stop_timeout
+
+活跃用户轮次因无活动而结束时触发：用户未说话，且 `user_turn_stop_timeout` 秒（默认：5.0）内没有任何 VAD 事件或转写到来。
+
+```python
+@user_aggregator.event_handler("on_user_turn_stop_timeout")
+async def on_user_turn_stop_timeout(aggregator):
+    logger.info("User turn ended by the stop timeout")
+```
+
+<Tip>
+  超时的轮次常常完全没有转写，例如一声咳嗽、背景噪音，或 STT
+  无法识别的语音。要让机器人在这样的轮次之后作出回应，请使用
+  [`empty_user_turn`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#param-empty-user-turn)，而不是在该事件中运行
+  LLM。打断了机器人的轮次默认开启该功能，`idle_prompt`
+  把它扩展到机器人等待用户的轮次。
+</Tip>
+
+**参数：**
+
+| 参数         | 类型                | 说明           |
+| ------------ | ------------------- | -------------- |
+| `aggregator` | `LLMUserAggregator` | 用户聚合器实例 |
+
+<Note>
+  `on_user_turn_stop_timeout` 触发后，`on_user_turn_stopped`
+  也会被调用，并携带累积的转写。
+</Note>
+
+### on_user_turn_idle
+
+用户空闲（未说话）达到配置的超时时长时触发。该事件适合重新唤起可能已经离开、或需要提示才能继续对话的用户。空闲计时器在机器人说完话时启动，用户或机器人再次开口时取消。后台工作进行期间不运行；见 `on_user_waiting`。
+
+```python
+@user_aggregator.event_handler("on_user_turn_idle")
+async def on_user_turn_idle(aggregator):
+    # Re-engage the user with a contextual prompt
+    message = {
+        "role": "developer",
+        "content": "The user has been quiet. Politely and briefly ask if they're still there.",
+    }
+    await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+```
+
+**参数：**
+
+| 参数         | 类型                | 说明           |
+| ------------ | ------------------- | -------------- |
+| `aggregator` | `LLMUserAggregator` | 用户聚合器实例 |
+
+<Note>
+  空闲计时器在机器人停止说话时启动，用户或机器人开口时取消。函数调用和活跃用户轮次期间被抑制。如果用户持续空闲，该事件可能多次触发。
+</Note>
+
+### on_user_waiting
+
+机器人在执行异步后台工作（例如异步函数调用或 `LLMWithBackend` 后端任务）期间，对话保持安静达 `user_waiting_timeout` 秒时触发。用它让用户知道工作仍在进行。默认关闭（`user_waiting_timeout=0`）。聚合器还会以 `quiet_secs` 值广播一个 `UserWaitingFrame`。
+
+```python
+@user_aggregator.event_handler("on_user_waiting")
+async def on_user_waiting(aggregator):
+    message = {
+        "role": "developer",
+        "content": "You're still working on the user's request. Briefly let them know.",
+    }
+    await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+```
+
+**参数：**
+
+| 参数         | 类型                | 说明           |
+| ------------ | ------------------- | -------------- |
+| `aggregator` | `LLMUserAggregator` | 用户聚合器实例 |
+
+### on_user_mute_started
+
+用户输入被静音时触发。静音详情见[用户输入静音](/zh-CN/pipecat/fundamentals/user-input-muting)。
+
+```python
+@user_aggregator.event_handler("on_user_mute_started")
+async def on_user_mute_started(aggregator):
+    print("User input muted")
+```
+
+**参数：**
+
+| 参数         | 类型                | 说明           |
+| ------------ | ------------------- | -------------- |
+| `aggregator` | `LLMUserAggregator` | 用户聚合器实例 |
+
+### on_user_mute_stopped
+
+用户输入解除静音时触发。
+
+```python
+@user_aggregator.event_handler("on_user_mute_stopped")
+async def on_user_mute_stopped(aggregator):
+    print("User input unmuted")
+```
+
+**参数：**
+
+| 参数         | 类型                | 说明           |
+| ------------ | ------------------- | -------------- |
+| `aggregator` | `LLMUserAggregator` | 用户聚合器实例 |
+
+### on_user_backchannel
+
+机器人在说话时用户说出简短附和（如"嗯"）时触发。它由 `UserBackchannelFrame` 报告，该帧代替转写被推送：机器人继续说话，附和不进入 LLM 上下文，也不触发上述轮次事件。用户被静音时不触发。
+
+```python
+@user_aggregator.event_handler("on_user_backchannel")
+async def on_user_backchannel(aggregator, message: UserBackchannelMessage):
+    print(f"User backchannel: {message.content}")
+```
+
+**参数：**
+
+| 参数         | 类型                     | 说明                       |
+| ------------ | ------------------------ | -------------------------- |
+| `aggregator` | `LLMUserAggregator`      | 用户聚合器实例             |
+| `message`    | `UserBackchannelMessage` | 包含用户所说内容及其时间戳 |
+
+## 助手轮次事件
+
+助手轮次事件注册在 `LLMContextAggregatorPair` 的 `assistant_aggregator` 上。
+
+### on_assistant_turn_started
+
+助手开始生成回复时触发。
+
+```python
+@assistant_aggregator.event_handler("on_assistant_turn_started")
+async def on_assistant_turn_started(aggregator):
+    print("Assistant started responding")
+```
+
+**参数：**
+
+| 参数         | 类型                     | 说明           |
+| ------------ | ------------------------ | -------------- |
+| `aggregator` | `LLMAssistantAggregator` | 助手聚合器实例 |
+
+### on_assistant_turn_stopped
+
+助手完成回复或被打断时触发。该事件携带该轮次完整的助手转写。
+
+```python
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message: AssistantTurnStoppedMessage):
+    if message.content:
+        print(f"Assistant said: {message.content}")
+    print(f"Turn started at: {message.timestamp}")
+    print(f"Was interrupted: {message.interrupted}")
+```
+
+**参数：**
+
+| 参数         | 类型                          | 说明                 |
+| ------------ | ----------------------------- | -------------------- |
+| `aggregator` | `LLMAssistantAggregator`      | 助手聚合器实例       |
+| `message`    | `AssistantTurnStoppedMessage` | 包含助手转写与元数据 |
+
+<Note>
+  该事件在 LLM 响应完成、用户打断或管道结束时触发。轮次结束时事件总会触发，即使
+  `content` 为空（例如在任何 Token 生成之前轮次就被打断）。
+</Note>
+
+### on_assistant_thought
+
+助手从推理模型产生思考内容（例如 Claude 的扩展思考）时触发。该事件让你得以观察模型的推理过程。
+
+```python
+@assistant_aggregator.event_handler("on_assistant_thought")
+async def on_assistant_thought(aggregator, message: AssistantThoughtMessage):
+    print(f"Assistant thought: {message.content}")
+```
+
+**参数：**
+
+| 参数         | 类型                      | 说明                 |
+| ------------ | ------------------------- | -------------------- |
+| `aggregator` | `LLMAssistantAggregator`  | 助手聚合器实例       |
+| `message`    | `AssistantThoughtMessage` | 包含思考内容与时间戳 |
+
+### on_assistant_backchannel
+
+助手开始说 `backchannel` 类型的文本（例如 `BotBackchannelFrame`（"嗯哼。"））时触发。附和语不进入 LLM 上下文，也不触发助手轮次事件。
+
+```python
+@assistant_aggregator.event_handler("on_assistant_backchannel")
+async def on_assistant_backchannel(aggregator, message: AssistantBackchannelMessage):
+    print(f"Assistant backchannel: {message.content}")
+```
+
+**参数：**
+
+| 参数         | 类型                          | 说明                       |
+| ------------ | ----------------------------- | -------------------------- |
+| `aggregator` | `LLMAssistantAggregator`      | 助手聚合器实例             |
+| `message`    | `AssistantBackchannelMessage` | 包含助手所说内容及其时间戳 |
+
+### on_summary_applied
+
+上下文摘要成功应用时触发。该事件适合监控上下文管理与记录压缩指标。
+
+```python
+from pipecat.processors.aggregators.llm_context_summarizer import SummaryAppliedEvent
+
+@assistant_aggregator.event_handler("on_summary_applied")
+async def on_summary_applied(aggregator, summarizer, event: SummaryAppliedEvent):
+    print(
+        f"Context summarized: {event.original_message_count} -> "
+        f"{event.new_message_count} messages "
+        f"({event.summarized_message_count} summarized, "
+        f"{event.preserved_message_count} preserved)"
+    )
+```
+
+**参数：**
+
+| 参数         | 类型                     | 说明                 |
+| ------------ | ------------------------ | -------------------- |
+| `aggregator` | `LLMAssistantAggregator` | 助手聚合器实例       |
+| `summarizer` | `LLMContextSummarizer`   | 应用摘要的摘要器     |
+| `event`      | `SummaryAppliedEvent`    | 包含摘要指标与元数据 |
+
+<Note>
+  该事件需要在 `LLMAssistantAggregatorParams` 中设置
+  `enable_auto_context_summarization=True`，或通过 `LLMSummarizeContextFrame`
+  手动触发。详见[上下文摘要](/zh-CN/api-reference/server/utilities/context-summarization)。
+</Note>
+
+## 消息类型
+
+### UserTurnStoppedMessage
+
+用户轮次结束时包含其完整转写。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import UserTurnStoppedMessage
+```
+
+<ParamField path="content" type="str | None">
+  该用户轮次的完整转写文本。实时模式（使用语音到语音服务）下为
+  `None`——该模式下轮次结束时用户消息尚未最终确定，请改订阅
+  [`on_user_turn_message_added`](#on_user_turn_message_added) 获取最终文本。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示用户轮次何时开始。
+</ParamField>
+
+<ParamField path="user_id" type="str | None">
+  用户的可选标识符（如果传输提供了）。
+</ParamField>
+
+### UserTurnMessageAddedMessage
+
+伴随 `on_user_turn_message_added` 出现，携带写入 LLM 上下文的最终用户文本。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import UserTurnMessageAddedMessage
+```
+
+<ParamField path="content" type="str">
+  该轮次聚合后的最终用户转写。始终有值。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示用户轮次何时开始。
+</ParamField>
+
+<ParamField path="user_id" type="str | None">
+  用户的可选标识符（如果传输提供了）。
+</ParamField>
+
+### UserBackchannelMessage
+
+伴随 `on_user_backchannel` 出现，携带用户在机器人说话时说出的简短附和。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import UserBackchannelMessage
+```
+
+<ParamField path="content" type="str">
+  用户所说的内容。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示用户何时说的。
+</ParamField>
+
+<ParamField path="user_id" type="str | None">
+  用户的可选标识符（如果传输提供了）。
+</ParamField>
+
+### AssistantTurnStoppedMessage
+
+助手轮次结束时包含其完整转写。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import AssistantTurnStoppedMessage
+```
+
+<ParamField path="content" type="str">
+  助手轮次的完整文本内容。LLM 返回零 Token 时可能为空（例如在收到或推送任何
+  Token 之前轮次就被打断）。
+</ParamField>
+
+<ParamField path="interrupted" type="bool">
+  助手轮次是否被打断。因用户打断或取消而结束为 True，正常完成为 False。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示助手轮次何时开始。
+</ParamField>
+
+### AssistantThoughtMessage
+
+包含推理模型产生的助手思考内容。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import AssistantThoughtMessage
+```
+
+<ParamField path="content" type="str">
+  助手的思考/推理文本。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示思考何时开始。
+</ParamField>
+
+### AssistantBackchannelMessage
+
+伴随 `on_assistant_backchannel` 出现，携带助手在用户说话时说出的简短附和。
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import AssistantBackchannelMessage
+```
+
+<ParamField path="content" type="str">
+  助手所说的内容。
+</ParamField>
+
+<ParamField path="timestamp" type="str">
+  ISO 8601 时间戳，指示助手何时开始说。
+</ParamField>
+
+## 相关内容
+
+- [转写文本](/zh-CN/api-reference/server/utilities/turn-management/transcriptions) - 用轮次事件收集对话转写
+- [用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies) - 配置轮次检测行为
+- [轮次跟踪观察器](/zh-CN/api-reference/server/utilities/observers/turn-tracking-observer) - 带时序地跟踪完整轮次周期

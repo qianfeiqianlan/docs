@@ -1,0 +1,244 @@
+---
+title: "Zoom AI Voice Agent"
+sidebarTitle: "Zoom AI"
+"og:title": "Zoom AI Voice Agent - 语音到语音（S2S）服务"
+description: "ZoomAIRealtimeLLMService 基于 Zoom AI 服务的 Voice Agent（Live 模式）提供语音到语音（S2S）对话：函数调用、打断与转写。"
+---
+
+## 概述
+
+`ZoomAIRealtimeLLMService` 通过 Zoom AI Services 的 [Voice Agent](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/)（Live 模式）提供语音到语音对话。Voice Agent 在 Zoom 侧运行整个语音环节：轮次检测、语音识别、模型与语音合成。该服务替代管道中的 STT、LLM 与 TTS，并像 [OpenAI Realtime](/zh-CN/api-reference/server/services/s2s/openai) 一样支持函数调用、打断与转写。Voice Agent 自己检测轮次并处理打断，因此管道不需要 VAD 分析器。
+
+<CardGroup cols={2}>
+  <Card
+    title="Zoom AI Voice Agent API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.zoom_ai.realtime.llm.html"
+  >
+    Pipecat 的 Zoom AI Voice Agent 集成 API 方法
+  </Card>
+  <Card
+    title="完整示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-zoom-ai.py"
+  >
+    完整的 Zoom AI Voice Agent 对话示例
+  </Card>
+  <Card
+    title="Voice Agent 文档"
+    icon="book"
+    href="https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/"
+  >
+    Zoom Voice Agent 官方 API 文档
+  </Card>
+  <Card title="Zoom AI Services" icon="microphone" href="https://www.zoom.ai/">
+    获取凭据并管理你的 Zoom AI Services 套餐
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[zoom-ai]"
+```
+
+## 前置条件
+
+### Zoom AI 账号设置
+
+1. **Zoom AI Services 访问**：通过 [Zoom AI Services](https://www.zoom.ai/) 注册。
+2. **API 密钥**：创建 Zoom AI Services API 密钥。参见[获取凭据](https://developers.zoom.us/docs/ai-services/auth/)。
+
+### 必需的环境变量
+
+- `ZOOM_AI_API_KEY`：你的 Zoom AI Services API 密钥
+
+## 配置
+
+### ZoomAIRealtimeLLMService
+
+<ParamField path="api_key" type="str" required>
+  Zoom AI Services API
+  密钥。每次连接与重连都会发送，因此在服务运行的整个期间都必须保持有效。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.zoom.us/v2/ws/aiservices/voice-agent/live"
+>
+  Voice Agent 的 WebSocket URL。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="ZoomAIRealtimeLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以音频输入暂停的状态启动。
+</ParamField>
+
+### Settings
+
+通过 `ZoomAIRealtimeLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。它们映射到 Voice Agent 的[会话设置](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/#configure-the-session)，可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值                | 说明                                                                                                                                                                                                              |
+| -------------------- | ------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`              | `str`               | `"gemma-4"`           | 模型标识：Zoom 模型，或 `provider` 指定了自有模型时该服务商的模型。会话配置后即固定。参见 [Think 设置](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/#think-settings)。_（继承自基础设置。）_ |
+| `system_instruction` | `str \| None`       | `None`                | 系统指令/提示词。_（继承自基础设置。）_                                                                                                                                                                           |
+| `session_properties` | `SessionProperties` | `SessionProperties()` | OpenAI Realtime 会话属性。服务使用 `instructions`、`tools`、`tool_choice`、`max_output_tokens`、`reasoning` 与 `audio.output.voice`（当 `speak` 未设置语音时）。                                                  |
+| `provider`           | `Provider \| None`  | `None`                | 模型在哪里运行：Zoom 自有模型（`None`），或你自己的 OpenAI 或 Anthropic 账号。会话配置后即固定。参见 [Provider](#provider)。                                                                                      |
+| `listen`             | `Listen \| None`    | `None`                | 智能体如何聆听：来电者的语言与自定义词表。`None` 使用服务端默认值。会话配置后即固定。参见 [Listen](#listen)。                                                                                                     |
+| `speak`              | `Speak \| None`     | `None`                | 智能体如何说话：其语音。`None` 使用服务端默认语音。参见 [Speak](#speak)。                                                                                                                                         |
+| `extra`              | `dict[str, Any]`    | `{}`                  | 服务没有对应设置项的 Voice Agent 会话字段，形状与 `session.update` 的 `session` 相同。在上述设置之上合并进每次会话更新。                                                                                          |
+
+`provider`、`listen` 与 `speak` 也接受相同形状的普通字典，例如 `{"voice": "ava"}`。
+
+### Provider
+
+```python
+from pipecat.services.zoom_ai.realtime.events import Provider
+```
+
+| 参数       | 类型                                     | 默认值   | 说明                                                                                                                                                    |
+| ---------- | ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`     | `Literal["zoom", "openai", "anthropic"]` | `"zoom"` | `"zoom"` 使用 Zoom 托管的模型；`"openai"` / `"anthropic"` 用你自己的密钥使用对应服务商的模型。                                                          |
+| `model`    | `str \| None`                            | `None`   | 服务商的模型 ID。`None` 使用服务的 `model` 设置。                                                                                                       |
+| `headers`  | `dict[str, str] \| None`                 | `None`   | 你的服务商 API 密钥，形如 `{"X-Api-Key": "..."}`。`"openai"` 与 `"anthropic"` 必填。这是你的 OpenAI 或 Anthropic 密钥，不是你的 Zoom AI Services 密钥。 |
+| `metadata` | `dict[str, Any] \| None`                 | `None`   | 服务商模型的限制信息，例如 `context_window` 与 `max_output_tokens`。                                                                                    |
+
+Voice Agent 支持的服务商与模型参见 [Bring your own key](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/#bring-your-own-key)。
+
+### Listen
+
+```python
+from pipecat.services.zoom_ai.realtime.events import Listen, Transcription, Vocabulary
+```
+
+| 参数                       | 类型                 | 默认值 | 说明                                                                                                                                          |
+| -------------------------- | -------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transcription.language`   | `str \| None`        | `None` | 来电者的语言，例如 `"en"`。支持的语言参见 [Listen 设置](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/#listen-settings)。 |
+| `transcription.vocabulary` | `Vocabulary \| None` | `None` | 自定义词表：`Vocabulary(phrases=[...])`，需要识别的名称与术语，例如产品名。                                                                   |
+
+### Speak
+
+```python
+from pipecat.services.zoom_ai.realtime.events import Speak
+```
+
+| 参数    | 类型          | 默认值 | 说明                                                                                                                                                 |
+| ------- | ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `voice` | `str \| None` | `None` | 语音 ID，例如 `"jenna"`（服务端默认）。可用语音参见[可用语音](https://developers.zoom.us/docs/ai-services/voice-agent/live-mode/#available-voices)。 |
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.zoom_ai.realtime.llm import ZoomAIRealtimeLLMService
+
+llm = ZoomAIRealtimeLLMService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    settings=ZoomAIRealtimeLLMService.Settings(
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+在 `LLMContext` 上注册工具，与其他 LLM 服务一致。参见[函数调用](/zh-CN/pipecat/learn/function-calling)。
+
+### 选择语音与自定义词表
+
+```python
+from pipecat.services.zoom_ai.realtime.events import (
+    Listen,
+    Speak,
+    Transcription,
+    Vocabulary,
+)
+
+llm = ZoomAIRealtimeLLMService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    settings=ZoomAIRealtimeLLMService.Settings(
+        system_instruction="You are a helpful assistant.",
+        speak=Speak(voice="jenna"),
+        listen=Listen(
+            transcription=Transcription(
+                language="en",
+                vocabulary=Vocabulary(phrases=["Pipecat"]),
+            )
+        ),
+    ),
+)
+```
+
+### 使用自己的 OpenAI 或 Anthropic 模型
+
+```python
+from pipecat.services.zoom_ai.realtime.events import Provider
+
+llm = ZoomAIRealtimeLLMService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    settings=ZoomAIRealtimeLLMService.Settings(
+        model="gpt-4o",
+        provider=Provider(
+            type="openai",
+            headers={"X-Api-Key": os.getenv("OPENAI_API_KEY")},
+        ),
+    ),
+)
+```
+
+Voice Agent 仍会转写来电者并说出回复；只有模型的轮次使用你的服务商账号。
+
+### 在对话中途更新设置
+
+发送 `LLMUpdateSettingsFrame` 可以在对话中更改指令、工具或语音：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.zoom_ai.realtime.events import Speak
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=ZoomAIRealtimeLLMService.Settings(
+            system_instruction="You are now a shipping assistant.",
+            speak=Speak(voice="ava"),
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **轮次检测**：Voice Agent 自己检测轮次、噪声与打断。这些均不可配置。
+- **连接时固定的设置**：`model`、`provider` 与 `listen` 在会话配置后即固定。对话中途更新它们会记录一条警告，并在下一个会话生效。对指令、工具与语音的更新立即生效。
+- **音频**：输入音频按管道的输入采样率发送。智能体说出 16 kHz 音频，按 24 kHz 播放。会话连接或重连期间到达的音频会被暂存（最多保留最近三秒），会话就绪后发送。
+- **转写**：来电者的语音以 `TranscriptionFrame` 向上游推送，智能体的语音以 `TTSTextFrame` 向下游推送。
+- **纯文本回复**：音频输出模态被禁用时，智能体只用文本回复。
+- **重连**：一个会话最长 60 分钟。会话意外结束（连接断开，或会话到达时长上限）时，服务会重连，最多连续 3 次，并恢复对话。重连失败则推送一个永久错误。
+- **错误**：Zoom 拒绝连接时（例如 API 密钥无效），错误中包含 Zoom 给出的原因。Voice Agent 报告但不结束会话的错误，会作为非致命错误推送。它拒绝会话设置（比如未知语音），或服务商拒绝你的服务商密钥时，错误是永久的。Voice Agent 的错误包含会话的跟踪 ID（`x-zm-trackingid`），Zoom 支持用它定位会话。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+- **函数调用输出**：函数调用的输出会紧接着该调用创建在对话中，Voice Agent 的模型在那里读取它。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中的初始系统消息。两者同时设置时会记录警告。
+
+## Event Handlers
+
+| 事件                           | 说明                                                            |
+| ------------------------------ | --------------------------------------------------------------- |
+| `on_conversation_item_created` | 会话中创建新对话项时调用                                        |
+| `on_conversation_item_updated` | 对话项被更新或完成时调用。用户音频转写完成时 `item` 为 `None`。 |
+
+```python
+@llm.event_handler("on_conversation_item_created")
+async def on_item_created(service, item_id, item):
+    print(f"New conversation item: {item_id}")
+
+@llm.event_handler("on_conversation_item_updated")
+async def on_item_updated(service, item_id, item):
+    print(f"Conversation item updated: {item_id}")
+```

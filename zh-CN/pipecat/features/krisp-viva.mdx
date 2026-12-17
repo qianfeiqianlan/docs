@@ -1,0 +1,252 @@
+---
+title: "Krisp VIVA 集成"
+description: "将 Krisp VIVA SDK 接入 Pipecat：语音隔离降噪、流式轮次检测与打断预测，以及基于 Krisp 模型的语音活动检测（VAD），涉及 KrispVivaFilter、KrispVivaTurn、KrispVivaIPUserTurnStartStrategy 与 KrispVivaVadAnalyzer。"
+---
+
+## 概述
+
+Krisp 的 VIVA SDK 为 Pipecat 应用提供四项能力：
+
+- **语音隔离（Voice Isolation）**——从用户的音频输入流中滤除背景噪声与他人人声，得到更干净的音频，从而减少误打断、提升转写质量。
+- **轮次检测（Turn Detection）**——用 Krisp 的流式轮次检测模型判断用户何时说完，可作为 [Smart Turn 模型](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview) 的替代方案。
+- **打断预测（Interruption Prediction）**——区分真实的用户打断与附和语（如“嗯哼”“好的”），避免机器人被简短的应答打断。
+- **语音活动检测（VAD）**——用 Krisp 的 VAD 模型检测音频流中的语音，支持 8kHz 到 48kHz 的采样率。
+
+这些功能可以任意组合使用。
+
+<CardGroup cols={2}>
+  <Card
+    title="KrispVivaFilter 参考"
+    icon="code"
+    href="/zh-CN/api-reference/server/services/audio-filters/krisp-viva-filter"
+  >
+    语音隔离的 API 参考
+  </Card>
+  <Card
+    title="KrispVivaTurn 参考"
+    icon="code"
+    href="/zh-CN/api-reference/server/utilities/turn-detection/krisp-viva-turn"
+  >
+    轮次检测的 API 参考
+  </Card>
+  <Card
+    title="KrispVivaIPUserTurnStartStrategy"
+    icon="code"
+    href="/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#krispvivaipuserturnstartstrategy"
+  >
+    打断预测的 API 参考
+  </Card>
+  <Card
+    title="KrispVivaVadAnalyzer 参考"
+    icon="code"
+    href="/zh-CN/api-reference/server/services/vad/krisp-viva-vad-analyzer"
+  >
+    语音活动检测（VAD）的 API 参考
+  </Card>
+  <Card
+    title="Krisp VIVA 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-krisp-viva.py"
+  >
+    包含 Krisp 各项功能的完整示例
+  </Card>
+  <Card
+    title="Krisp Developers"
+    icon="globe"
+    href="https://krisp.ai/developers"
+  >
+    获取 Krisp SDK 与 API 密钥
+  </Card>
+</CardGroup>
+
+## 前提条件
+
+要完成本配置，你需要能访问一个 Krisp 开发者账号，用它下载 Python SDK 与模型，并生成 API 密钥。
+
+<Tip>前往 [Krisp 开发者网站](https://krisp.ai/developers) 开始使用。</Tip>
+
+## 安装配置
+
+### 下载 Python SDK 与模型
+
+1. 登录 [Krisp 开发者门户](https://sdk.krisp.ai/)
+2. 进入 `Server SDK Version` 标签页
+3. 找到最新版本的 Python SDK：
+   - 下载 SDK
+   - 下载语音隔离模型（用于语音隔离）
+   - 下载轮次检测模型（用于轮次检测）
+
+### 安装 Python wheel 文件
+
+1. 先解压上一步下载的 SDK 文件。解压后的文件夹里有一个 `dist` 文件夹，其中包含你要安装的 Python wheel 文件。
+2. 安装与你平台对应的 Python wheel 文件。例如，运行 Python 3.12 的 macOS ARM64 平台应安装：
+
+   ```bash
+   uv pip install /PATH_TO_DOWNLOADED_SDK/krisp-viva-uar-python-sdk-1.8.0/dist/krisp_audio-1.8.0-cp312-cp312-macosx_12_0_arm64.whl
+   ```
+
+### 生成 API 密钥
+
+1. 在 [Krisp 开发者门户](https://sdk.krisp.ai/) 中为你的应用生成 API 密钥。
+
+<Note>
+  Krisp SDK v1.6.1 及更高版本需要 `KRISP_VIVA_API_KEY`，更早的 SDK
+  版本则不需要。 Krisp SDK
+  在每个进程中只于首次使用时初始化一次，因此如果在同一进程中使用 多个 Krisp
+  组件（过滤器、VAD、轮次检测），只有最先初始化的组件所用的 API 密钥会生效。
+</Note>
+
+### 设置环境变量
+
+1. 解压第一步下载的模型文件。
+
+2. 语音隔离需要在下面两个模型中选一个：
+   - `krisp-viva-pro`：移动端、桌面端、浏览器（WebRTC，最高 32kHz）
+   - `krisp-viva-tel`：电话、蜂窝网络、固话、移动端、桌面端、浏览器（最高 16kHz）
+
+   注意：完整的模型文件名形如 `krisp-viva-tel-v2.kef`。
+
+3. 在你的 .env 文件中，为所用功能添加相应的环境变量：
+
+```bash
+# Krisp SDK API key (required for SDK v1.6.1+)
+KRISP_VIVA_API_KEY=your_api_key_here
+
+# Voice isolation model path
+KRISP_VIVA_FILTER_MODEL_PATH=/PATH_TO_UNZIPPED_MODELS/krisp-viva-vi-tel-v2.kef
+
+# Turn detection model path
+KRISP_VIVA_TURN_MODEL_PATH=/PATH_TO_UNZIPPED_MODELS/krisp-viva-tp-v3.kef
+
+# Interruption prediction model path
+KRISP_VIVA_IP_MODEL_PATH=/PATH_TO_UNZIPPED_MODELS/krisp-viva-ip-v1.kef
+
+# Voice activity detection model path (optional)
+KRISP_VIVA_VAD_MODEL_PATH=/PATH_TO_UNZIPPED_MODELS/krisp-viva-vad-v2.kef
+```
+
+<Note>
+  每项功能使用**不同的模型**：语音隔离设置 `KRISP_VIVA_FILTER_MODEL_PATH`，
+  轮次检测设置 `KRISP_VIVA_TURN_MODEL_PATH`，打断预测设置
+  `KRISP_VIVA_IP_MODEL_PATH`，语音活动检测（VAD）设置
+  `KRISP_VIVA_VAD_MODEL_PATH`。
+</Note>
+
+## 测试集成
+
+现在可以测试集成了！试着运行 [Krisp VIVA 基础示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-krisp-viva.py)，它同时演示了语音隔离与轮次检测。
+
+<Tip>
+  了解如何在 Pipecat 中[运行基础
+  示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/README.md)。
+</Tip>
+
+## 语音隔离
+
+`KrispVivaFilter` 通过滤除实时音频流中的背景噪声与他人人声来分离用户语音。通过 `audio_in_filter` 参数把它加到任意传输（Transport）上。
+
+```python
+from pipecat.audio.filters.krisp_viva_filter import KrispVivaFilter
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+transport = SmallWebRTCTransport(
+    webrtc_connection=webrtc_connection,
+    params=TransportParams(
+        audio_in_enabled=True,
+        audio_in_filter=KrispVivaFilter(),  # Enable Krisp voice isolation
+        audio_out_enabled=True,
+    ),
+)
+```
+
+配置选项详见 [KrispVivaFilter 参考](/zh-CN/api-reference/server/services/audio-filters/krisp-viva-filter)。
+
+## 轮次检测
+
+`KrispVivaTurn` 使用 Krisp 的流式轮次检测模型判断用户何时说完。[Smart Turn 模型](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview) 按批次分析音频，而 `KrispVivaTurn` 实时处理每一段音频帧。
+
+把它配置为用户轮次停止策略：
+
+```python
+from pipecat.audio.turn.krisp_viva_turn import KrispVivaTurn
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(
+                turn_analyzer=KrispVivaTurn()
+            )]
+        ),
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+配置选项详见 [KrispVivaTurn 参考](/zh-CN/api-reference/server/utilities/turn-detection/krisp-viva-turn)。
+
+## 打断预测
+
+`KrispVivaIPUserTurnStartStrategy` 使用 Krisp 的打断预测（Interruption Prediction，IP）模型区分真实的用户打断与附和语。机器人说话期间，每当 VAD 检测到用户语音，IP 模型就会分析音频并输出一个概率，表示这段语音是真实打断还是简短的应答（如“嗯哼”“好的”）。
+
+这能避免机器人被简短语句不必要地打断。把它配置为用户轮次开始策略：
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_start import (
+    KrispVivaIPUserTurnStartStrategy,
+    TranscriptionUserTurnStartStrategy,
+)
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[
+                KrispVivaIPUserTurnStartStrategy(threshold=0.5),
+                TranscriptionUserTurnStartStrategy(),  # Fallback
+            ],
+        ),
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+配置选项详见 [KrispVivaIPUserTurnStartStrategy 参考](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#krispvivaipuserturnstartstrategy)。
+
+## 语音活动检测（VAD）
+
+`KrispVivaVadAnalyzer` 使用 Krisp 的 VAD 模型检测音频流中的语音。它支持 8kHz 到 48kHz 的采样率，从电话到高质量音频的多种应用场景都适用。
+
+把它配置为 VAD 分析器：
+
+```python
+from pipecat.audio.vad.krisp_viva_vad import KrispVivaVadAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=KrispVivaVadAnalyzer(params=VADParams(stop_secs=0.2)),
+    ),
+)
+```
+
+配置选项详见 [KrispVivaVadAnalyzer 参考](/zh-CN/api-reference/server/services/vad/krisp-viva-vad-analyzer)。

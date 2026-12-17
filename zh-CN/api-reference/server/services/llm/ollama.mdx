@@ -1,0 +1,146 @@
+---
+title: "Ollama 大语言模型（LLM）"
+sidebarTitle: "Ollama"
+description: "OLLamaLLMService 经由 BaseOpenAILLMService 的 OpenAI 兼容接口在本地运行 Ollama 模型（LLM），无需云端 API。"
+---
+
+## 概述
+
+`OLLamaLLMService` 经由 OpenAI 兼容接口提供本地运行的 Ollama 模型的访问。它继承
+自 `BaseOpenAILLMService`，让你能在本地运行各种开源模型，同时保持与 OpenAI API
+格式的兼容，兼顾隐私与成本控制。
+
+<CardGroup cols={2}>
+  <Card
+    title="Ollama LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.ollama.llm.html"
+  >
+    Ollama 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples"
+  >
+    浏览使用 Ollama 模型的示例
+  </Card>
+  <Card title="Ollama 文档" icon="book" href="https://ollama.com/library">
+    Ollama 官方文档与模型库
+  </Card>
+  <Card
+    title="下载 Ollama"
+    icon="microphone"
+    href="https://ollama.com/download"
+  >
+    Ollama 的下载与安装说明
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Ollama 服务，需要同时安装 Ollama 本体和 Pipecat 依赖：
+
+1. **安装 Ollama**：从 [ollama.com/download](https://ollama.com/download) 安装到系统
+2. **安装 Pipecat 依赖**：
+
+```bash
+uv add pipecat-ai
+```
+
+3. **拉取模型**（仅首次需要）：
+
+```bash
+ollama pull llama2
+```
+
+## 前置条件
+
+### Ollama 本地设置
+
+使用 Ollama LLM 服务之前，需要：
+
+1. **Ollama 安装**：从 [ollama.com](https://ollama.com/download) 下载并安装 Ollama
+2. **模型选择**：拉取所需模型（llama2、mistral、codellama 等）
+3. **本地服务**：确保 Ollama 服务正在运行（默认端口 11434）
+4. **硬件**：为所选模型准备足够的内存与存储
+
+### 配置
+
+- **无需 API 密钥**：Ollama 完全在本地运行
+- **模型管理**：用 `ollama pull <model>` 下载模型
+- **服务 URL**：默认 `http://localhost:11434`（可配置）
+
+<Tip>Ollama 作为本地服务运行在 11434 端口。完全保护隐私，无需 API 密钥！</Tip>
+
+## 配置
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OLLamaLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="OLLamaLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="http://localhost:11434/v1">
+  Ollama API 端点的 base URL。
+</ParamField>
+
+<ParamField path="api_key" type="str" default='"ollama"'>
+  需要密钥的 Ollama 服务器（例如位于身份验证代理之后的服务器）所用的 API 密钥。
+  本地 Ollama 会忽略它。
+</ParamField>
+
+### Settings
+
+通过 `OLLamaLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。`model` 默认为
+`"llama2"`。
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.services.ollama.llm import OLLamaLLMService
+
+llm = OLLamaLLMService(
+    settings=OLLamaLLMService.Settings(model="llama2"),
+)
+```
+
+### 使用自定义模型与 URL
+
+```python
+from pipecat.services.ollama.llm import OLLamaLLMService
+
+llm = OLLamaLLMService(
+    settings=OLLamaLLMService.Settings(model="mistral"),
+    base_url="http://localhost:11434/v1",
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.ollama.llm import OLLamaLLMService
+
+llm = OLLamaLLMService(
+    base_url="http://localhost:11434/v1",
+    settings=OLLamaLLMService.Settings(
+        model="mistral",
+        temperature=0.7,
+    ),
+)
+```
+
+## 注意事项
+
+- 本地 Ollama 无需 API 密钥。服务会传递占位密钥 `"ollama"`，除非你设置
+  `api_key`——只有位于身份验证代理之后的服务器才需要它。
+- 启动管道之前，Ollama 服务必须已在本地运行。尚未运行时用 `ollama serve` 启动。
+- 模型能力（函数调用、视觉等）取决于你拉取的具体模型。详情查看 [Ollama 模型库](https://ollama.com/library)。

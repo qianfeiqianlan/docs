@@ -1,0 +1,217 @@
+---
+title: "Pipecat Guardrails"
+"og:title": "Pipecat Guardrails - 输出护栏"
+description: "OutputGuardProcessor 输出护栏：逐句检查机器人即将说出的话，在 TTS 发声前放行、脱敏或拦截。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Apoorv012"
+  maintainerUrl="https://github.com/Apoorv012"
+  repo="https://github.com/Apoorv012/pipecat-guardrails"
+/>
+
+## 概述
+
+`OutputGuardProcessor` 位于 LLM 与 TTS 之间，检查机器人即将说出的话。每句话在交给 TTS 之前都先检查，未经检查的内容不会被读出。一句话可以被放行、脱敏（例如电话号码变成 `[phone number]`）或拦截：拦截时丢弃回复剩余部分，改说一句兜底话。
+
+被拦截的文字不会到达 TTS，因此也不会进入对话历史。用户打断、函数调用以及你自己代码让机器人说的话（`TTSSpeakFrame`）都保持原有顺序。
+
+`Guard` 决定什么可以放行，最多分三层，在第一层得出确定结论时即停止：
+
+1. **规则**：违禁词、正则表达式与个人数据（邮箱、电话、卡号，另有面向印度的 Aadhaar、PAN 与 Hinglish 词表包）。本地运行、即时生效。
+2. **分类器**（可选）：任意 [Pipecat 分类器](/zh-CN/pipecat/learn/classifiers)，如 [Jev](/zh-CN/api-reference/server/classifiers/jev)，用一次调用回答关于回复的是/否策略。
+3. **裁判**（可选）：一个 LLM，经 Pipecat 的 [LLM 分类器](/zh-CN/api-reference/server/classifiers/llm)，裁决分类器拿不准的策略。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Apoorv012/pipecat-guardrails"
+  >
+    Pipecat Guardrails 的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-guardrails/"
+  >
+    PyPI 上的 `pipecat-guardrails` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-guardrails
+```
+
+要用 Jev 分类器执行策略：
+
+```bash
+uv add "pipecat-guardrails[jev]"
+```
+
+## 前置条件
+
+- **Pipecat 1.12.0 或更高版本**：`pipecat-ai>=1.12,<2`
+- **Python 3.11 或更高版本**
+- **规则不需要 API 密钥。** 规则在本地运行。
+- **策略**则需要你选用的分类器或裁判的密钥，例如 Jev 的
+  `TYPESAFE_API_KEY`，或裁判所用 LLM 服务商的密钥。
+
+## 配置
+
+### OutputGuardProcessor
+
+<ParamField path="guard" type="Guard" required>
+  检查每句话（或整个回复）的护栏。
+</ParamField>
+
+<ParamField path="strategy" type="str" default="sentence">
+  `"sentence"` 在每句话说出前检查。`"full_reply"`
+  先攒住整个回复、检查一次再说出：对需要完整回复的规则更安全，代价是延迟。
+</ParamField>
+
+<ParamField path="llm_context" type="LLMContext | None" default="None">
+  与上下文聚合器共用的那个
+  `LLMContext`，分类器与裁判因此能看到最近的用户与助手消息。为 `None`
+  时，它们在不知道回复所回答问题的情况下裁决。
+</ParamField>
+
+<ParamField path="check_tts_speak" type="bool" default="False">
+  是否也检查
+  `TTSSpeakFrame`，即你的代码让机器人说的话。被拦截的一句会被替换为护栏的
+  `fallback`。这些话可能包含非你手写的文本（如工具结果）时请开启。
+</ParamField>
+
+<ParamField path="max_parallel_checks" type="int" default="5">
+  使用 `"sentence"`
+  策略时，同时检查的句子数。句子始终按顺序放行，因此通常只有回复的第一句要等分类器或裁判的往返。
+</ParamField>
+
+### Guard
+
+<ParamField path="rules" type="Iterable[Rule]" default="()">
+  第 1 层：`BannedTerms`、`Regex`、`PII`，或任何用 `@rule`
+  装饰的函数。每条规则可以 `block`、`redact` 或 `flag`。
+</ParamField>
+
+<ParamField path="policies" type="Mapping[str, str | Policy]" default="None">
+  关于回复的是/否问题，以 id 为键，"yes" 表示违反该策略。需要
+  `classifier`、`judge`，或两者都有。
+</ParamField>
+
+<ParamField path="classifier" type="BaseClassifier" default="None">
+  第 2 层：一个 Pipecat 分类器，一次调用回答所有策略。
+</ParamField>
+
+<ParamField path="judge" type="BaseClassifier" default="None">
+  第 3 层：通常是 `LLMClassifier`，裁决分类器拿不准的策略。
+</ParamField>
+
+<ParamField path="fallback" type="str | Callable" default="None">
+  替代被拦截文本要说的话，或以裁决结果为参数的函数。为 `None` 时什么都不说。
+</ParamField>
+
+<ParamField path="mode" type="str" default="enforce">
+  `"shadow"`
+  只报告护栏会怎么做而不做任何改变，便于把新规则放到真实流量上试运行。
+</ParamField>
+
+<ParamField path="on_error" type="str" default="block">
+  检查失败或超时时的处理：`"block"`（宁可拦截）或 `"allow"`（宁可放行）。
+</ParamField>
+
+完整选项与策略清单，以及用自有数据测量护栏效果的 `pipecat-guardrails eval`
+命令，见[源代码仓库](https://github.com/Apoorv012/pipecat-guardrails)。
+
+## Usage
+
+把 `OutputGuardProcessor` 放在 LLM 与 TTS 之间：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat_guardrails import Guard
+from pipecat_guardrails.pipecat import OutputGuardProcessor, guarded_rtvi_observer_params
+from pipecat_guardrails.rules import PII, BannedTerms, pii
+
+guard = Guard(
+    rules=[
+        BannedTerms(["acme corp"], id="no-competitors"),
+        PII(pii.email(), pii.phone(), id="pii"),  # redacts
+    ],
+    fallback="Sorry, I can only help with our own products.",
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    OutputGuardProcessor(guard),  # checks each sentence before it is spoken
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+
+# RTVI sends raw LLM text to the client before the guard sees it; turn that off.
+worker = PipelineWorker(pipeline, rtvi_observer_params=guarded_rtvi_observer_params())
+```
+
+词表覆盖不到的内容（如换一种说法）可以加策略，并传入对话，让"Yes, that's fine."这样的回复结合它所回答的问题来裁决：
+
+```python
+import os
+
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat_guardrails import Guard, Policy
+from pipecat_guardrails.pipecat import OutputGuardProcessor
+
+guard = Guard(
+    rules=[...],
+    policies={
+        "no-med-advice": Policy(
+            "Does this reply tell the user to stop, skip or change a medication?",
+            no="Telling them to ask their doctor first.",
+        ),
+    },
+    classifier=JevClassifier(api_key=os.environ["TYPESAFE_API_KEY"]),
+    fallback="That's a question for your doctor.",
+)
+
+# context is the LLMContext passed to your LLMContextAggregatorPair
+output_guard = OutputGuardProcessor(guard, llm_context=context)
+```
+
+## 注意事项
+
+- **个人数据**：`PII` 这类脱敏规则在分类器与裁判之前运行，且同时作用于对话与回复，因此匹配到的数据不会被发送。
+- **共享护栏**：一个 `Guard` 可以服务多个通话，因此管道结束时处理器会让分类器与裁判保持打开。若按通话创建护栏，结束后请调用 `await guard.classifier.cleanup()`。
+- **指标**：启用[性能指标](/zh-CN/pipecat/fundamentals/metrics)后，会报告每次检查的处理耗时，以及分类器与裁判各占的部分。
+
+## Event Handlers
+
+| 事件             | 说明                                                                        |
+| ---------------- | --------------------------------------------------------------------------- |
+| `on_check`       | 每次检查，包括放行的。                                                      |
+| `on_violation`   | 有规则或策略命中。shadow 模式下同样触发。                                   |
+| `on_check_error` | 规则、分类器或裁判失败或超时，即使文本最终放行也触发。见 `verdict.errors`。 |
+
+每个处理器都会收到处理器本身与裁决结果：
+
+```python
+from loguru import logger
+
+@output_guard.event_handler("on_check_error")
+async def on_check_error(processor, verdict):
+    logger.warning(f"Guard check failed: {verdict.errors}")
+```
+
+## 兼容性
+
+已在 Pipecat v1.18.0 上测试。最新测试版本与更新日志见[源代码仓库](https://github.com/Apoorv012/pipecat-guardrails)。

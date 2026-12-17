@@ -1,0 +1,59 @@
+---
+title: "AWS EKS 上的 Pipecat Enterprise"
+sidebarTitle: "AWS (EKS)"
+description: "Amazon EKS（AWS Elastic Kubernetes Service）自托管区域的参考架构：VPC 与节点池、ElastiCache broker 与 OpenSearch 日志存储、WebSocket 入口、监控与冷启动容量规划。"
+---
+
+import { productNameSingular } from "/snippets/self-hosted-vars.mdx";
+
+本页描述 Daily 为做验证而运行的、Amazon EKS（AWS Elastic Kubernetes Service）上的生产形态 {productNameSingular}（自托管区域）。它是一种经过验证的布局，而非硬性要求——任何满足[环境要求](/zh-CN/pipecat-cloud/enterprise/requirements)的集群都可以——但它回答了每个区域都必须在某处回答的问题：智能体运行在哪里，broker 与日志存储放在哪里，WebSocket 流量如何进入，以及要关注什么。
+
+## 整体布局
+
+- **VPC 与 EKS**：私有节点位于 NAT 网关之后——区域只需要出站访问。VPC CNI 以 prefix-delegation 模式运行，让每个节点可以承载 110 个 Pod，而不是 ENI 限制下的 29 个——后者是会话形态的工作负载最先撞上的天花板。
+- **一个固定的系统节点组**（amd64），承载平台组件与集群附加组件。
+- **由 [Karpenter](https://karpenter.sh/) 管理的智能体节点池**：打上污点（taint）使只有智能体 Pod 落在上面，按会话需求从零扩容，并按 Pod 启动 amd64 或 arm64 实例——因此按部署[指定架构](/zh-CN/pipecat-cloud/enterprise/sizing)无需为每种架构单设节点组。智能体 Pod 通过一个匹配该池污点的调度 overlay 被引导到这个池。
+- 以 **ElastiCache for Valkey** 作为 broker（启用 TLS 与密码认证），启用日志采集时以 **Amazon OpenSearch Service** 作为日志存储。两者都只能从 VPC 内部访问；日志 schema 由平台从集群内部应用。
+- **集群内平台**，按顺序安装：cert-manager 与 trust-manager（区域前置组件）、Karpenter、AWS Load Balancer Controller、external-dns，以及 CoreDNS 自动扩缩容与 metrics-server 的托管附加组件。
+
+## WebSocket 入口
+
+仅 WebSocket 与电话传输需要；只运行 Daily WebRTC 智能体的区域可以完全省略本节。
+
+- 一张用于 WebSocket 主机名的 **ACM 证书**，通过本账号内的 Route 53 zone 做 DNS 验证（如果你的域名托管在别处，把一个子域委派进本账号）。
+- 一个由 AWS Load Balancer Controller 依据区域安装包的 `Ingress` 创建的 **Application Load Balancer**（`wsExposure.mode: ingress`、`className: alb`），面向互联网、IP 目标组、443 端口 HTTPS 并挂载 ACM 证书，且**空闲超时从 60 秒默认值调高**——语音会话是长连接。
+- **external-dns** 发布 `Ingress` 中的主机名，同一主机名被注册为区域的 WebSocket 端点。
+
+对主机名执行 `curl -I` 并在有效 TLS 下返回 `404`，即可端到端确认链路可用。
+
+## values 文件
+
+区域的 values 文件只包含安装包无法得知的集群专属信息：broker 端点及其密码 Secret、日志存储 URL 与凭据 Secret（如启用）、WebSocket 主机名与证书 ARN，以及把智能体安置到 Karpenter 池的调度 overlay。在 Daily 的参考技术栈中，它由基础设施自身的输出生成，因此没有任何内容需要手工复制；无论你使用什么工具，都请把镜像引用和版本排除在该文件之外，这样[升级就只涉及版本](/zh-CN/pipecat-cloud/enterprise/operations)。
+
+无论使用哪家云商，本布局中都有两项智能体 Pod 设置值得照搬：[智能体 Pod DNS 配置](/zh-CN/pipecat-cloud/enterprise/configuration)中的 `ndots: 2`——它避免每次外部查询都遍历集群搜索列表，是高 Pod 数量下 CoreDNS 保持健康的关键——以及 CoreDNS 自动扩缩容。
+
+## 监控
+
+可选地部署一套 kube-prometheus-stack（Prometheus、Grafana、kube-state-metrics、node-exporter），并打开[平台组件的抓取配置](/zh-CN/pipecat-cloud/enterprise/logs)。在会话规模下，重要的信号是：Karpenter 的节点启动与 Pod 启动耗时、CoreDNS 请求速率与会话数之比、region agent 的遥测积压、激活服务的 CPU（它转发每一条 WebSocket 帧），以及自动扩缩器延迟。
+
+## 容量与冷启动
+
+在本布局上实测：新会话附加到已在运行的智能体 Pod 远不到一秒；在热节点上从零启动一个 Pod 约需 10–15 秒；而还要等待**新节点**的会话会额外增加约一分钟的实例启动与镜像拉取。两个调节手段，按优先级：
+
+1. **热 Pod**——为需要即时应答的服务设置 `min_agents`，并依靠自动扩缩器的备用容量留出增长余量。这与 Daily 托管区域中的控制手段相同。
+2. **热节点**——保留少量已供给但空闲的智能体池容量，使扩容不必等待实例。Karpenter 的容量缓冲（capacity buffer）无需运行占位 Pod 即可实现这一点。
+
+智能体池的中断（disruption）设置应贴合语音形态：节点只在清空后才离开，终止宽限期至少等于你的最长会话时长，这样节点整理或节点刷新绝不会切断通话。
+
+## 规格预设
+
+该技术栈四种形态的近似闲置成本（us-west-2，按需刊例价，未含智能体节点与负载均衡器）：
+
+| 形态         | 系统节点              | 托管存储                                                                      | 闲置成本   | 适用场景                       |
+| ------------ | --------------------- | ----------------------------------------------------------------------------- | ---------- | ------------------------------ |
+| `dev`        | 1 × 4 vCPU            | 安装包自带的 broker 与日志存储（仅用于评估）                                  | ~$275/mo   | 一两个机器人                   |
+| `small`      | 2 × 4 vCPU            | `cache.t4g.micro`、`t3.small.search`                                          | ~$480/mo   | 在托管存储上验证一个区域的运行 |
+| `load`       | 3–6 × 4 vCPU          | `cache.m7g.large`、`m7g.large.search`（100 GB）                               | ~$825/mo   | 真实会话负载                   |
+| `production` | 3–8 × 4 vCPU，3 个 AZ | 带故障转移的 `cache.m7g.large`，3 个感知可用区的 `m7g.large.search`（200 GB） | ~$1,250/mo | 生产环境（按实测调优前）       |
+
+`production` 形态的结构是正确的；其实例规格应按你自己的实测负载调整。

@@ -1,0 +1,166 @@
+---
+title: "总线代理智能体"
+sidebarTitle: "Proxy Agents"
+description: "WebSocketProxyClient 与总线代理 API：把 Pipecat 总线消息经 WebSocket 转发给远端智能体，用于分布式部署。"
+---
+
+<Note>需要安装 websocket extra：`uv add "pipecat-ai[websocket]"`</Note>
+
+## WebSocketProxyClient
+
+经 WebSocket 把总线消息转发到远端智能体。连接到一个 WebSocket
+URL，并在本地智能体与远端智能体之间转发消息。
+
+代理的构造函数不接受 `bus`。它在经 `add_workers()`
+注册到 Runner 时获得共享总线。
+
+```python
+from pipecat.workers.proxy.websocket.client import WebSocketProxyClient
+```
+
+```python
+proxy = WebSocketProxyClient(
+    "proxy",
+    url="ws://remote-server:8765/ws",
+    remote_worker_name="worker",
+    local_worker_name="voice",
+)
+
+@proxy.event_handler("on_connected")
+async def on_connected(worker, websocket):
+    logger.info("Connected to remote server")
+
+@proxy.event_handler("on_disconnected")
+async def on_disconnected(worker, websocket):
+    logger.info("Disconnected from remote server")
+
+await runner.add_workers(proxy)
+```
+
+### 配置
+
+<ParamField path="name" type="str" required>
+  该智能体的唯一名称。
+</ParamField>
+
+<ParamField path="url" type="str" required>
+  要连接的 WebSocket URL。
+</ParamField>
+
+<ParamField path="remote_worker_name" type="str" required>
+  远端服务器上智能体的名称。只有以该智能体为目标的消息会被转发。
+</ParamField>
+
+<ParamField path="local_worker_name" type="str" required>
+  应接收响应的本地智能体名称。只有以该智能体为目标的入站消息才会被接受。
+</ParamField>
+
+<ParamField
+  path="forward_messages"
+  type="tuple[type[BusMessage], ...]"
+  default="()"
+>
+  要从本地智能体额外转发的消息类型（如帧路由用
+  `(BusFrameMessage,)`）。转发只依据源智能体名称，不看目标。
+</ParamField>
+
+<ParamField path="headers" type="dict[str, str] | None" default="None">
+  WebSocket 握手时附带的可选 HTTP 头（如用于身份验证）。
+</ParamField>
+
+<ParamField path="serializer" type="MessageSerializer | None" default="None">
+  总线消息的序列化器。默认为
+  [`JSONMessageSerializer`](/zh-CN/api-reference/server/bus/serializers#jsonmessageserializer)。
+</ParamField>
+
+<ParamField path="active" type="bool" default="False">
+  该智能体是否以激活状态启动。默认为 `False`，因为 `on_activated` 会打开
+  WebSocket 连接，这通常是由上游事件（如本地客户端接入）触发的主动动作。传
+  `True` 则智能体一启动就连接。
+</ParamField>
+
+### Event Handlers
+
+| 事件              | 参数                  | 说明                     |
+| ----------------- | --------------------- | ------------------------ |
+| `on_connected`    | `(worker, websocket)` | WebSocket 连接建立时触发 |
+| `on_disconnected` | `(worker, websocket)` | WebSocket 连接关闭时触发 |
+
+## WebSocketProxyServer
+
+经 WebSocket 接收来自远端客户端的总线消息。接受 FastAPI/Starlette WebSocket
+连接，并在远端客户端与本地智能体之间转发消息。
+
+与客户端一样，服务端的构造函数不接受 `bus`；它在经 `add_workers()`
+注册到 Runner 时获得共享总线。
+
+端点函数返回时 WebSocket 即关闭，因此端点要在整个会话期间保持运行，例如每个连接运行一个
+`WorkerRunner`。
+
+```python
+from pipecat.workers.proxy.websocket.server import WebSocketProxyServer
+```
+
+```python
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    runner = WorkerRunner(handle_sigint=False)
+    proxy = WebSocketProxyServer(
+        "gateway",
+        websocket=websocket,
+        worker_name="worker",
+        remote_worker_name="voice",
+    )
+
+    @proxy.event_handler("on_client_connected")
+    async def on_client_connected(worker, websocket):
+        logger.info("Client connected")
+
+    @proxy.event_handler("on_client_disconnected")
+    async def on_client_disconnected(worker, websocket):
+        logger.info("Client disconnected")
+        await runner.cancel()
+
+    await runner.add_workers(proxy, local_worker)  # local_worker is named "worker"
+    await runner.run()
+```
+
+### 配置
+
+<ParamField path="name" type="str" required>
+  该智能体的唯一名称。
+</ParamField>
+
+<ParamField path="websocket" type="WebSocket" required>
+  一个已接受的 FastAPI/Starlette WebSocket 连接。
+</ParamField>
+
+<ParamField path="worker_name" type="str" required>
+  消息路由所针对的本地智能体名称。只有来自该智能体的消息会转发给客户端。
+</ParamField>
+
+<ParamField path="remote_worker_name" type="str" required>
+  远端客户端上智能体的名称。只有以该智能体为目标的出站消息才会发送；只有以本地智能体为目标的入站消息才会接受。
+</ParamField>
+
+<ParamField
+  path="forward_messages"
+  type="tuple[type[BusMessage], ...]"
+  default="()"
+>
+  要从本地智能体额外转发的消息类型（如帧路由用
+  `(BusFrameMessage,)`）。转发只依据源智能体名称，不看目标。
+</ParamField>
+
+<ParamField path="serializer" type="MessageSerializer | None" default="None">
+  总线消息的序列化器。默认为
+  [`JSONMessageSerializer`](/zh-CN/api-reference/server/bus/serializers#jsonmessageserializer)。
+</ParamField>
+
+### Event Handlers
+
+| 事件                     | 参数                  | 说明                                 |
+| ------------------------ | --------------------- | ------------------------------------ |
+| `on_client_connected`    | `(worker, websocket)` | WebSocket 客户端接入且代理就绪时触发 |
+| `on_client_disconnected` | `(worker, websocket)` | WebSocket 客户端断开时触发           |

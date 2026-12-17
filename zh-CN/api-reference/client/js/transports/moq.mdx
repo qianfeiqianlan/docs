@@ -1,0 +1,170 @@
+---
+title: "MoQ 传输"
+"og:title": "MoQ 传输 - JavaScript SDK"
+sidebarTitle: "MoQ"
+description: "JavaScript SDK 的 MoqTransport：基于 WebTransport 的 Media over QUIC 音频与到 Pipecat 机器人的 RTVI 消息。"
+---
+
+`MoqTransport` 通过 [Media over QUIC](https://quic.video) 把 `PipecatClient` 连接到 Pipecat 机器人，既可以经过双方都拨入的 relay，也可以直连一个自带 socket 的机器人。
+
+它把麦克风发布为 Opus 广播，并消费机器人的音频；编解码器和采样率在连接时从机器人的 catalog 中发现，而不是在代码里写死。RTVI 消息经由一条专用的 JSON 流 track 双向传输，因此这是一个完整的 RTVI 传输，而不仅是音频通道。传输会自动跨重连去重消息，避免任何一方重放日志时重复投递 `client-ready` 之类的消息。
+
+连接使用 WebTransport，并以 WebSocket 作为回退（由 `@moq/net` 竞速），且自动重连。会话达到 `ready` 后，relay 的重连在后台进行，不改变状态：重连期间发送的消息会排队，并在机器人重新订阅时重放给它。
+
+## 安装
+
+```bash
+npm install @pipecat-ai/client-js @pipecat-ai/moq-transport
+```
+
+## Usage
+
+### 基本设置
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { MoqTransport } from "@pipecat-ai/moq-transport";
+
+const transport = new MoqTransport({
+  relayUrl: "https://relay.example.com:4080/moq",
+  clientId: "request",
+  botId: "response",
+});
+
+const pcClient = new PipecatClient({ transport });
+
+await pcClient.connect();
+```
+
+### 配合开发 Runner
+
+Pipecat 开发 runner 在 `POST /start` 的响应中以 `moq` 键返回传输所需的全部信息：relay URL、serve 模式下的证书哈希、命名空间、参与者 ID，以及转写 track。把响应直接传给 `connect()` 即可——`startBotAndConnect()` 就是这么做的：
+
+```javascript
+const pcClient = new PipecatClient({
+  // relayUrl is required by the type; the /start response replaces it
+  transport: new MoqTransport({ relayUrl: "" }),
+});
+
+await pcClient.startBotAndConnect({ endpoint: "/start" });
+```
+
+<Warning>
+  手工构造传输时，注意 `clientId` 和 `botId`。这里的默认值是 `client0` 和
+  `bot0`，而 Pipecat 机器人以 `response` 发布、监听
+  `request`。两边都用默认值时， 两者永远找不到对方，因此请设置 `clientId:
+  "request"` 和 `botId: "response"`，或像上面那样从 `/start` 取值。
+</Warning>
+
+### 自签名开发 Relay
+
+serve 模式下的机器人会自行生成证书并报告指纹。应固定（pin）该指纹，而不是关闭校验：
+
+```javascript
+const transport = new MoqTransport({
+  relayUrl: "https://localhost:4080/moq",
+  serverCertificateHashes: [{ algorithm: "sha-256", value: certHashBytes }],
+});
+```
+
+## API 参考
+
+### 构造函数选项
+
+<ParamField path="relayUrl" type="string" required>
+  MoQ 对端的完整 URL，例如 `https://relay.example.com:4080/moq`。
+</ParamField>
+
+<ParamField path="clientId" type="string" default="client0">
+  本客户端的参与者 ID。客户端以 `<namespace>/<clientId>` 发布。
+</ParamField>
+
+<ParamField path="botId" type="string" default="bot0">
+  机器人的参与者 ID。客户端订阅 `<namespace>/<botId>`。
+</ParamField>
+
+<ParamField path="namespace" type="string" default="pipecat">
+  顶层命名空间，类似于房间名。
+</ParamField>
+
+<ParamField path="serverCertificateHashes" type="WebTransportHash[]">
+  要固定的证书哈希，用于自签名的开发 relay。结构与 WebTransport 自身的
+  `serverCertificateHashes` 相同。
+</ParamField>
+
+<ParamField path="transcriptTrack" type="string" default="transcript.json.z">
+  双向 RTVI 消息通道的 track 名。按约定发现而非通过 catalog
+  发现，因此必须与机器人的取值一致。
+</ParamField>
+
+<ParamField path="audioLatencyMs" type="number" default="80">
+  抖动缓冲下限，单位毫秒。越低交互性越强，但差网络下丢得越多；越高越平滑，代价是延迟。
+</ParamField>
+
+<ParamField path="audioBufferMaxMs" type="number | 'real-time'" default="30000">
+  缓冲播放的上限。机器人会以未来时间戳、快于实时的速度写入 TTS
+  音频，播放器会缓冲它而不是跳过；本项限制最多可积压多少。打断会提前清空缓冲。传
+  `"real-time"` 则改为压缩缓冲，这只对真正的实时发布者有意义。
+</ParamField>
+
+<ParamField path="audioSampleRate" type="number" default="48000">
+  客户端发布麦克风的采样率。必须是 Opus
+  支持的采样率之一：8000、12000、16000、24000 或 48000。机器人会从 catalog
+  读取该值并重采样，因此不要求双方完全一致。
+</ParamField>
+
+<ParamField path="relayRetryTimeoutMs" type="number" default="60000">
+  传输在放弃前持续尝试连接 relay 的时长（毫秒）。它既适用于首次连接，也适用于
+  relay 失联后的每次重连。超时后，传输进入 `error` 状态并通过 `onError`
+  报告致命错误。必须是有限的正数。在具有源 IP
+  粘性的四层负载均衡之后，该窗口必须长于负载均衡器把失联 relay
+  移出轮换所需的时间。
+</ParamField>
+
+### TransportConnectionParams
+
+`connect()` 接受 `Partial<MoqTransportOptions>`（与构造函数选项合并），或机器人 `/start` 响应中的 `{ moq: {...} }`。对 `/start` 响应，传输会从 `moq` 读取 `relayUrl`、`namespace`、`clientId`、`botId` 和 `transcriptTrack`，并把 base64 的 `certHash` 解码为 `serverCertificateHashes`。不带参数时，`connect()` 使用构造函数选项。
+
+### 广播路径
+
+每一侧都在一个路径上发布，并订阅对方的路径：
+
+```
+client publishes   <namespace>/<clientId>
+client subscribes  <namespace>/<botId>
+```
+
+广播内的音频 track 名来自机器人的 catalog，因此不在这里配置。转写 track 是例外：它是 JSON 流而非媒体 rendition，catalog 不描述它，双方按约定使用相同的名字。
+
+### 转写记录
+
+每条转写 track 是单个 group，订阅者从其第一条记录开始读取，因此任何一侧重连（包括 `@moq/net` 的自动重连）都会重放整个日志。传输发送的每条记录都是 RTVI 消息加上 `seq`（它在本次连接日志中的位置）和 `epoch`（每次连接生成的一个 ID）。对机器人当前 `epoch`，收到的记录中不大于最后已接受 `seq` 的会被丢弃；不同的 `epoch` 表示新机器人，计数重新开始；这两个字段在消息到达 `PipecatClient` 之前会被移除。没有 `seq` 的记录原样投递，因此早于这些字段的机器人仍能正常工作。同一格式的机器人端描述见[服务端传输](/zh-CN/api-reference/server/services/transport/moq)；`acceptTranscriptRecord(watermark, record)` 以及 `TranscriptRecord` 和 `TranscriptWatermark` 类型已导出，供该流的其他实现使用。
+
+每一侧在离开前还会在其转写 track 上发送一个 `session-ending` 标记。机器人的 track 在标记之后结束属于挂断，传输会断开连接。没有标记就结束则可能是双方之间的 relay 出现故障——在线路上表现相同——因此来源请求会保持打开，并在机器人重新发布时重新解析。`disconnect()` 会从本侧发送该标记，因此机器人会立即结束通话。
+
+## 媒体支持
+
+`MoqTransport` 仅承载麦克风和机器人音频。`cam`、`screenShare` 和 `botVideo` 为 `false`。见 [`mediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)。
+
+## 事件
+
+`MoqTransport` 通过标准的 [`PipecatClient` 回调](/zh-CN/api-reference/client/js/callbacks)报告连接状态。没有 MoQ 专属事件。
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    title="服务端 MoQ 传输"
+    icon="server"
+    href="/zh-CN/api-reference/server/services/transport/moq"
+  >
+    配对的机器人一侧，包括 serve 与 relay 模式
+  </Card>
+  <Card
+    title="选择传输"
+    icon="shuffle"
+    href="/zh-CN/client/concepts/choosing-a-transport"
+  >
+    MoQ 与其他客户端传输的对比
+  </Card>
+</CardGroup>

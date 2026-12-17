@@ -1,0 +1,320 @@
+---
+title: "Worker 总线"
+sidebarTitle: "Bus"
+description: "WorkerBus 是 Pipecat 多智能体框架中智能体间与 Runner 间发布/订阅通信的抽象基类，含 AsyncQueueBus、RedisBus、PgmqBus 与 BusBridgeProcessor。"
+---
+
+## WorkerBus
+
+智能体之间及 Runner 与智能体之间通信的抽象基类。提供发布/订阅消息机制，每个订阅者通过自己的优先级队列独立接收消息。系统消息（如取消）先于普通数据消息送达。
+
+```python
+from pipecat.bus import WorkerBus
+```
+
+### 方法
+
+#### start
+
+```python
+async def start(self) -> None
+```
+
+为所有已注册的订阅者启动分发任务。
+
+#### stop
+
+```python
+async def stop(self) -> None
+```
+
+停止所有分发任务。
+
+#### subscribe
+
+```python
+async def subscribe(self, subscriber: BusSubscriber) -> None
+```
+
+注册一个订阅者以从总线接收消息。
+
+| 参数         | 类型            | 说明           |
+| ------------ | --------------- | -------------- |
+| `subscriber` | `BusSubscriber` | 要注册的订阅者 |
+
+#### unsubscribe
+
+```python
+async def unsubscribe(self, subscriber: BusSubscriber) -> None
+```
+
+移除一个订阅者并取消其分发任务。
+
+| 参数         | 类型            | 说明           |
+| ------------ | --------------- | -------------- |
+| `subscriber` | `BusSubscriber` | 要移除的订阅者 |
+
+#### send
+
+```python
+async def send(self, message: BusMessage) -> None
+```
+
+经总线发送一条消息。仅限本地的消息直接投递给订阅者；其他所有消息交给
+`publish()` 传输。
+
+| 参数      | 类型                                                     | 说明             |
+| --------- | -------------------------------------------------------- | ---------------- |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 要发送的总线消息 |
+
+#### publish
+
+```python
+@abstractmethod
+async def publish(self, message: BusMessage) -> None
+```
+
+把消息发布到传输层。子类针对具体传输实现该方法（如进程内队列、Redis pub/sub）。
+
+| 参数      | 类型                                                     | 说明             |
+| --------- | -------------------------------------------------------- | ---------------- |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 要发布的总线消息 |
+
+#### on_message_received
+
+```python
+def on_message_received(self, message: BusMessage) -> None
+```
+
+经各自的优先级队列把消息投递给所有本地订阅者。消息到达时（来自本地 `send()`
+或网络传输）由总线实现调用。
+
+## AsyncQueueBus
+
+进程内总线，通过优先级队列投递消息。未提供总线时，[`WorkerRunner`](/zh-CN/api-reference/server/workers/runner)
+默认使用它。
+
+```python
+from pipecat.bus import AsyncQueueBus
+
+bus = AsyncQueueBus()
+runner = WorkerRunner(bus=bus)
+```
+
+适合所有智能体运行在同一 Python 进程中的单进程部署。
+
+## RedisBus
+
+以 Redis pub/sub 为底层的分布式智能体总线，用于跨进程通信。
+
+<Note>需要安装 redis extra：`uv add "pipecat-ai[redis]"`</Note>
+
+```python
+from redis.asyncio import Redis
+from pipecat.bus.network.redis import RedisBus
+
+redis = Redis.from_url("redis://localhost:6379")
+bus = RedisBus(redis=redis, channel="my-session")
+runner = WorkerRunner(bus=bus)
+```
+
+### 配置
+
+<ParamField path="redis" type="Redis" required>
+  `redis.asyncio.Redis` 客户端实例。
+</ParamField>
+
+<ParamField path="serializer" type="MessageSerializer | None" default="None">
+  用于编码/解码消息的
+  [`MessageSerializer`](/zh-CN/api-reference/server/bus/serializers#messageserializer)。默认为
+  [`JSONMessageSerializer`](/zh-CN/api-reference/server/bus/serializers#jsonmessageserializer)。
+</ParamField>
+
+<ParamField path="channel" type="str" default="pipecat:bus">
+  Redis pub/sub 通道名称。
+</ParamField>
+
+## PgmqBus
+
+以 PGMQ（PostgreSQL 消息队列）为底层的分布式智能体总线。通过为每个总线实例分配自己的队列、并在发布时广播，在 PGMQ
+的点对点队列语义之上实现了发布/订阅扇出。
+
+<Note>需要安装 pgmq extra：`uv add "pipecat-ai[pgmq]"`</Note>
+
+PgmqBus 支持两种后端模式：
+
+- **DirectPgmqBackend**：直接调用 `pgmq.*`，以队列名前缀发现对端。适合总线对端彼此信任的场景（单租户部署、内部服务）。
+- **IsolatedPgmqBackend**：使用 SECURITY DEFINER 的 Postgres
+  包装函数实现隔离。适合总线对端需要相互隔离、且通道名即总线能力凭证的场景。Pipecat
+  不负责创建这些包装函数：总线启动前，数据库必须先定义 `public.bus_join`、`public.bus_publish`、`public.bus_subscribe`、`public.bus_archive`
+  和 `public.bus_leave` 函数。
+
+### DirectPgmqBackend 示例
+
+```python
+from pgmq.async_queue import PGMQueue
+from pipecat.bus.network.pgmq import PgmqBus
+
+pgmq = PGMQueue(
+    host="localhost",
+    port="5432",
+    database="postgres",
+    username="postgres",
+    password="...",
+    pool_size=4,
+)
+await pgmq.init()
+bus = PgmqBus(pgmq=pgmq, channel="pipecat_acme")
+```
+
+### IsolatedPgmqBackend 示例
+
+```python
+import asyncpg
+from pipecat.bus.network.pgmq import PgmqBus
+from pipecat.bus.network.pgmq_backends import IsolatedPgmqBackend
+
+pool = await asyncpg.create_pool(
+    host="localhost",
+    port=5432,
+    database="postgres",
+    user="postgres",
+    password="...",
+    min_size=2,
+    max_size=4,
+)
+backend = IsolatedPgmqBackend(pool=pool)
+bus = PgmqBus(backend=backend, channel="pipecat_acme")
+```
+
+### 配置
+
+<ParamField path="pgmq" type="PGMQueue | None" default="None">
+  已初始化的 `PGMQueue` 客户端（传入前先调用 `await pgmq.init()`）。选择
+  DirectPgmqBackend。`pgmq` 与 `backend` 必须恰好二选一；否则构造函数抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="backend" type="PgmqBackend | None" default="None">
+  后端实例（如 `IsolatedPgmqBackend` 或自定义后端）。与 `pgmq` 互斥。
+</ParamField>
+
+<ParamField path="serializer" type="MessageSerializer | None" default="None">
+  用于编码/解码消息的
+  [`MessageSerializer`](/zh-CN/api-reference/server/bus/serializers#messageserializer)。默认为
+  [`JSONMessageSerializer`](/zh-CN/api-reference/server/bus/serializers#jsonmessageserializer)。
+</ParamField>
+
+<ParamField path="channel" type="str" default="pipecat_bus">
+  通道名称。DirectPgmqBackend 下会被净化为队列名前缀；IsolatedPgmqBackend
+  下则是传给每次包装函数调用的总线能力凭证。
+</ParamField>
+
+<ParamField path="visibility_timeout" type="int" default="30">
+  已读取的消息在重新投递前保持不可见的秒数。
+</ParamField>
+
+<ParamField path="batch_size" type="int" default="10">
+  每次读取最多获取的消息数。
+</ParamField>
+
+<ParamField path="poll_interval_ms" type="int" default="100">
+  长轮询检查间隔（毫秒）。后端未提供该调节项时可能忽略。
+</ParamField>
+
+<ParamField path="max_poll_seconds" type="int" default="5">
+  每个轮询周期读取器最多阻塞的秒数。
+</ParamField>
+
+<Note>
+有会话模式连接池时优先使用。事务模式连接池对直接的 `pgmq.*`
+调用可用，但在 IsolatedPgmqBackend 所用 SECURITY DEFINER `bus_subscribe`
+包装函数内的长轮询上较为脆弱。
+
+底层连接池必须允许至少两个并发连接（一个用于读取器的长轮询，一个用于发布）。
+
+</Note>
+
+## BusBridgeProcessor
+
+Pipecat 管道与总线之间的双向管道中段桥接器。放在传输或会话智能体的管道中，经
+`WorkerBus` 与其他智能体交换帧。
+
+```python
+from pipecat.bus import BusBridgeProcessor
+
+bridge = BusBridgeProcessor(
+    bus=runner.bus,
+    worker_name="session",
+    bridge="voice",
+)
+
+pipeline = Pipeline([transport.input(), bridge, transport.output()])
+```
+
+### 配置
+
+<ParamField path="bus" type="WorkerBus | None" default="None">
+  用于交换帧的 `WorkerBus`。省略时，桥接器使用运行其管道的 Worker
+  的总线，因此可以在 Worker 加入 Runner 之前构建。
+</ParamField>
+
+<ParamField path="worker_name" type="str | None" default="None">
+  所属 Worker 的名称，用作消息来源。省略时，桥接器使用运行其管道的 Worker
+  的名称。
+</ParamField>
+
+<ParamField path="target_worker" type="str | None" default="None">
+  设置后只与该 Worker 交换帧。
+</ParamField>
+
+<ParamField path="target_task" type="str | None" default="None">
+  **已弃用。**改用 `target_worker`。设置后只与该 Worker 交换帧。
+
+  <Warning>
+    自 1.8.0 起弃用。改用 `target_worker`。将在 2.0.0 移除。
+  </Warning>
+</ParamField>
+
+<ParamField path="bridge" type="str | None" default="None">
+  可选的桥接器名称，用于路由。设置后，发出的帧会打上该名称标记，并且只接受带相同桥接器名称的传入帧。
+</ParamField>
+
+<ParamField
+  path="exclude_frames"
+  type="tuple[type[Frame], ...] | None"
+  default="None"
+>
+  绝不应跨总线传输的额外帧类型（生命周期帧始终被排除，此项是其之外的补充）。
+</ParamField>
+
+## BusSubscriber
+
+从 `WorkerBus` 接收消息的对象的 Mixin。实现者重写 `on_bus_message()`
+来处理传入消息。具体订阅者必须提供 `name`
+属性（通常继承自 `BaseObject`），在总线上唯一标识该订阅者。
+
+```python
+from pipecat.bus.subscriber import BusSubscriber
+
+class MySubscriber(BusSubscriber):
+    @property
+    def name(self) -> str:
+        return "my_subscriber"
+
+    async def on_bus_message(self, message: BusMessage) -> None:
+        ...
+```
+
+### 属性
+
+<ParamField path="name" type="str" required>
+  在总线上唯一标识该订阅者的名称。内置订阅者从 `BaseObject` 继承；直接扩展
+  `BusSubscriber` 的自定义实现必须自行提供。
+</ParamField>
+
+### 方法
+
+<ParamField path="on_bus_message" type="async (message: BusMessage) -> None">
+  重写以处理传入的总线消息。
+</ParamField>

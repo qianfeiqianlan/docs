@@ -1,0 +1,247 @@
+---
+title: "RTVIProcessor"
+"og:title": "RTVIProcessor - RTVI 处理器"
+description: "RTVIProcessor 在 Pipecat 管道与已连接客户端之间协调 RTVI 协议通信：处理客户端消息与 client-ready 握手，并支持服务器消息、文件发送、DTMF 与 UI 消息。"
+---
+
+`RTVIProcessor` 管理客户端与你的 Pipecat 应用之间的双向通信。它处理客户端消息，并负责 client-ready 握手。
+
+## 初始化
+
+创建 `PipelineWorker` 时，`RTVIProcessor` 会自动加入你的管道。通过 `worker.rtvi` 访问它：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    # ... other processors ...
+    transport.output()
+])
+
+worker = PipelineWorker(pipeline)
+
+# Access the processor
+rtvi = worker.rtvi
+```
+
+要提供自定义处理器（例如用于 [Google RTVI](./google-rtvi-observer)）：
+
+```python
+from pipecat.services.google.rtvi import GoogleRTVIProcessor
+
+worker = PipelineWorker(pipeline, rtvi_processor=GoogleRTVIProcessor())
+```
+
+要完全禁用 RTVI，设置 `enable_rtvi=False`。
+
+## 属性
+
+### client_version
+
+返回协商出的客户端协议版本，形如 `[major, minor, patch]`。在客户端发送 `client-ready` 消息之前，默认为 `[0, 0, 0]`。
+
+```python
+version = rtvi.client_version
+if version[0] == 2:
+    # Client is using protocol v2
+    pass
+```
+
+### client_ready
+
+客户端发送 `client-ready` 消息后为 `True`。在此之前，观察器会像对服务器自身协议版本的客户端那样发送消息，因为尚不知道客户端的版本。
+
+```python
+if rtvi.client_ready:
+    version = rtvi.client_version
+```
+
+## 就绪协议
+
+### 客户端就绪状态
+
+客户端通过发送 `client-ready` 消息表明就绪，这会触发处理器的 `on_client_ready` 事件：
+
+```python
+@rtvi.event_handler("on_client_ready")
+async def on_client_ready(rtvi):
+    # PipelineWorker calls set_bot_ready() for you
+    # Initialize conversation
+    await worker.queue_frames([...])
+```
+
+<Note>
+  处理器在握手期间校验客户端的 RTVI 协议版本。服务器协议版本为 2.2.0。主版本为 2
+  的客户端完全兼容。主版本为 1 的客户端（已弃用）仍受支持，使用旧式 `bot-output`
+  格式。若客户端的主版本与
+  服务器协议版本不匹配，会发送错误应答，但连接继续。版本兼容性警告请查看服务器日志。
+</Note>
+
+### 机器人就绪状态
+
+客户端发送 `client-ready` 时，`PipelineWorker` 会调用 `set_bot_ready()`，向客户端发送一条 `bot-ready` 消息，其中包含：
+
+- RTVI 协议版本
+- `about` 信息（默认为 Pipecat 库及其版本）
+- 机器人的 `capabilities`
+
+## 函数调用
+
+`RTVIObserver` 以 `llm-function-call-started`、`llm-function-call-in-progress` 与 `llm-function-call-stopped` 消息向客户端报告 LLM 的函数调用；参见 [RTVIObserver](/zh-CN/api-reference/server/rtvi/rtvi-observer)。客户端发送 `llm-function-call-result` 消息时，处理器会把它作为 `FunctionCallResultFrame` 推入下游。
+
+## 帧
+
+**发送给 RTVI：**
+
+| 帧                                                                                                    | 字段                          | 效果                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`ErrorFrame`](/zh-CN/api-reference/server/frames/system-frames#errorframe)                           | `error`                       | 以 `error` 消息发送给客户端。处理器用 `await self.push_error("...")` 报告一个错误，错误帧会向上游推送给位于管道开头的 `RTVIProcessor`。                                                          |
+| [`RTVIServerResponseFrame`](/zh-CN/api-reference/server/frames/system-frames#rtviserverresponseframe) | `client_msg`、`data`、`error` | 应答一个客户端请求。客户端发送 `client-message` 时，处理器会把一个 `RTVIClientMessageFrame` 推入下游；推送一个以该帧作为 `client_msg` 的应答即可。设置 `error` 时，客户端收到 `error-response`。 |
+
+用 [`InterruptionWorkerFrame`](/zh-CN/api-reference/server/frames/system-frames#interruptionworkerframe) 打断机器人。
+
+## 方法
+
+`on_client_message` 处理器收到的请求是 `RTVI.ClientMessage`，而不是 `RTVIServerResponseFrame` 所接受的 `RTVIClientMessageFrame`，因此它用以下方法应答（参见[向服务端请求数据](/zh-CN/client/guides/custom-messaging)）。
+
+### send_server_response()
+
+```python
+async def send_server_response(client_msg: RTVI.ClientMessage, data: Any)
+```
+
+向客户端发送对请求 `client_msg` 的 `server-response`，携带 `data`。
+
+### send_error_response()
+
+```python
+async def send_error_response(client_msg: RTVI.ClientMessage, error: str)
+```
+
+向客户端发送对请求 `client_msg` 的 `error-response`，携带 `error`。
+
+## 自定义消息
+
+服务器消息让你可以在任意时刻把数据从服务器主动推送给客户端——通知、状态更新、实时结果等。它们不同于**服务器响应**（server response），后者是对某个特定客户端请求的应答（参见[向服务端请求数据](/zh-CN/client/guides/custom-messaging)）。
+
+### 发送服务器消息
+
+管道中的任何 `FrameProcessor` 都可以推送一个 `RTVIServerMessageFrame`。`RTVIObserver` 会接住它并投递给客户端：
+
+```python
+from pipecat.processors.frameworks.rtvi import RTVIServerMessageFrame
+
+class MyProcessor(FrameProcessor):
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, SomeEventFrame):
+            await self.push_frame(
+                RTVIServerMessageFrame(
+                    data={"type": "event", "value": frame.value}
+                )
+            )
+        await self.push_frame(frame, direction)
+```
+
+<Note>
+  `RTVIServerMessageFrame` 是一个 `SystemFrame`，因此走高优先级的 SystemFrame
+  通道，与其他 SystemFrame 保持有序，且不会因打断而被丢弃。
+</Note>
+
+### 客户端侧处理
+
+消息以线上格式 `{ label: "rtvi-ai", type: "server-message", data: ... }` 到达客户端。用 `onServerMessage` 回调处理它：
+
+```javascript
+pcClient.onServerMessage((message) => {
+  console.log("Server message:", message);
+  // message.data contains whatever you passed on the server
+});
+```
+
+更多细节与示例参见[接收来自服务端的消息](/zh-CN/client/guides/custom-messaging)。
+
+## DTMF 输入
+
+处理器处理用于按键输入的 `dtmf` 客户端消息（例如电话菜单导航）。每条 `dtmf` 消息以列表形式携带一个或多个按键（`0`-`9`、`*`、`#`）。处理器按键序为每个按键向下游推送一个 `InputDTMFFrame`，交给机器人的 DTMF 处理逻辑（例如 `DTMFAggregator`），与电话传输的快速按键到达方式完全一致。
+
+```python
+# Client message format (JSON) — protocol 2.2.0
+{
+  "label": "rtvi-ai",
+  "type": "dtmf",
+  "id": "msg-123",
+  "data": {
+    "buttons": ["1", "2", "#"]
+  }
+}
+```
+
+机器人使用 `DTMFAggregator` 时，聚合器会累积按键，并在（收到 `#` 或空闲超时）时把它们刷成一条类似 `"DTMF: 123#"` 的转写，供 LLM 作出反应。
+
+## 发送文件
+
+处理器处理 `send-file` 客户端消息（协议 2.2.0），把文件连同随附文本一起发送给 LLM。客户端会以机器人宣告协议 2.2.0 及以上为前提才开放 `sendFile()`。
+
+```python
+# Client message format (JSON)
+{
+  "label": "rtvi-ai",
+  "type": "send-file",
+  "id": "msg-123",
+  "data": {
+    "content": "Summarize this document",
+    "file": {
+      "format": "application/pdf",
+      "name": "report.pdf",
+      "source": {"type": "url", "url": "https://example.com/report.pdf"}
+    },
+    "options": {
+      "run_immediately": true,
+      "audio_response": true,
+      "custom_options": {}
+    }
+  }
+}
+```
+
+| 字段                      | 说明                                                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `content`                 | 随文件一起发送的文本。                                                                                         |
+| `file.format`             | 文件的 MIME 类型，例如 `application/pdf`。                                                                     |
+| `file.name`               | 可选的文件名。                                                                                                 |
+| `file.source`             | `{"type": "bytes", "bytes": "<base64>"}`（图片还可带 `width` 与 `height`）或 `{"type": "url", "url": "..."}`。 |
+| `options.run_immediately` | 打断机器人并立即运行 LLM。默认为 `true`。                                                                      |
+| `options.audio_response`  | 播报该响应。为 `false` 时，此响应跳过 TTS。默认为 `true`。                                                     |
+| `options.custom_options`  | 服务商特定选项，例如 OpenAI 的 `detail` 或 Bedrock 的 `citations`。不会传给 LLM 服务，因此不产生效果。         |
+
+以字节形式发送的图片文件会作为 `UserImageRawFrame` 推入下游；其余文件作为 [`UserFileRawFrame`](/zh-CN/api-reference/server/frames/system-frames#userfilerawframe) 推入下游，两者都会追加到上下文中。
+
+### URL 来源
+
+URL 会原样带在帧上，并在每次 LLM 补全前才解析，处理方式取决于服务商：
+
+- LLM 服务商能直接消费的 URL 会原样交给服务商自行获取：可公网路由的 `http://` 与 `https://` URL（按支持的 MIME 类型）、AWS Bedrock 上的 `s3://` URI、Google Vertex 上的 `gs://` URI，各自用服务商自己的云 IAM 解析。
+- 其余一切——包括[开发 runner 的上传端点](/zh-CN/api-reference/server/utilities/runner/guide)生成的 `pipecat:<id>` URL，以及非公开的 `http(s)` URL——由 LLM 服务的 [`FileResolver`](/zh-CN/api-reference/server/utilities/file-handling) 下载并以 base64 内联；其 CIDR 允许列表决定哪些私有网络 URL 可以获取。
+
+## UI 消息
+
+处理器处理让服务器侧智能体观察并驱动客户端 GUI 的[用户界面](/api-reference/standards/rtvi/latest#user-interface)消息。来自客户端的入站 UI 消息会被转换为管道帧，并通过 `on_ui_message` 事件处理器呈现：
+
+| 线上消息              | 推入下游的帧                | `on_ui_message` 载荷      |
+| --------------------- | --------------------------- | ------------------------- |
+| `ui-event`            | `RTVIUIEventFrame`          | `UIEventMessage`          |
+| `ui-snapshot`         | `RTVIUISnapshotFrame`       | `UISnapshotMessage`       |
+| `ui-cancel-job-group` | `RTVIUICancelJobGroupFrame` | `UICancelJobGroupMessage` |
+
+```python
+@rtvi.event_handler("on_ui_message")
+async def on_ui_message(processor, message):
+    # message is a UIEventMessage / UISnapshotMessage / UICancelJobGroupMessage
+    ...
+```
+
+使用 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker) 时，`PipelineWorker` 会自动接好这些（RTVI 默认启用）：入站 UI 消息会重新发布到总线上供 worker 使用，出站 `ui-command` / `ui-job-group` 帧由 [RTVI 观察器](/zh-CN/api-reference/server/rtvi/rtvi-observer)转换。只有在没有 `UIWorker` 的单 LLM 应用中直接面向线上格式开发时，才需要自己处理 `on_ui_message`。

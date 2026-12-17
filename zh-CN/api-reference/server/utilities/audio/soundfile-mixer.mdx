@@ -1,0 +1,136 @@
+---
+title: "SoundfileMixer 音频混音器"
+description: "SoundfileMixer 将实时 Pipecat 音频与声音文件混合，用于背景音与音效：采样率要求、音量调节、运行时切换与 MixerEnableFrame 控制帧。"
+---
+
+## 概述
+
+`SoundfileMixer` 是一个音频混音器，将输入音频与文件中的音频混合。它通过
+soundfile 库支持多种音频文件格式，并支持运行时音量调节与声音切换。
+
+<Warning>
+  `SoundfileMixer` 不会对声音文件重采样。每个文件必须已经与输出传输的采样率
+  一致。
+</Warning>
+
+## 安装
+
+无需额外依赖——`soundfile` 已包含在 Pipecat 基础安装中。
+
+## 采样率要求
+
+声音文件必须与输出传输的采样率一致，且为单声道（单通道）。如果文件的采样率
+不匹配，混音器会在加载时跳过它并记录一条警告：
+
+```
+Sound file office_ambience.wav has incorrect sample rate 44100 (should be 24000)
+```
+
+除此之外机器人照常运行，因此唯一的症状就是背景音永远不会播放。遇到这种情况
+时，请在日志中查找 `has incorrect sample rate`，并把文件转换为传输的采样率。
+
+## 构造函数参数
+
+<ParamField path="sound_files" type="Mapping[str, str]" required>
+
+将声音名称映射到文件路径的字典。文件必须为单声道（单通道），且每个文件的
+采样率必须与输出传输的采样率一致。
+
+</ParamField>
+
+<ParamField path="default_sound" type="str" required>
+
+默认播放的声音名称（必须是 `sound_files` 中的键）。
+
+</ParamField>
+
+<ParamField path="volume" type="float" default="0.4">
+
+混音声音的初始音量。取值通常在 0.0 到 1.0 之间，也可以更高。
+
+</ParamField>
+
+<ParamField path="mixing" type="bool" default="true">
+
+混音是否初始启用。可在运行时用 `MixerEnableFrame` 切换。
+
+</ParamField>
+
+<ParamField path="loop" type="bool" default="true">
+
+声音文件播放到末尾时是否循环。
+
+</ParamField>
+
+## 控制帧
+
+输出传输会把混音器控制帧应用在它之前排队的音频之后，然后继续传递该帧。要
+立即更改混音器，请直接调用它的 `process_frame()`。
+
+<ParamField path="MixerUpdateSettingsFrame" type="Frame">
+
+在运行时更新混音器设置
+
+<Expandable title="properties">
+<ParamField path="sound" type="str">
+更改当前播放的声音（必须是 `sound_files` 中的键）
+</ParamField>
+<ParamField path="volume" type="float">
+更新混音音量
+</ParamField>
+
+<ParamField path="loop" type="bool">
+更新声音是否循环
+</ParamField>
+</Expandable>
+</ParamField>
+
+<ParamField path="MixerEnableFrame" type="Frame">
+启用或禁用混音器
+
+<Expandable title="properties">
+<ParamField path="enable" type="bool">
+是否应启用混音
+</ParamField>
+</Expandable>
+</ParamField>
+
+## 使用示例
+
+```python
+# Initialize mixer with sound files
+from pipecat.audio.mixers.soundfile_mixer import SoundfileMixer
+from pipecat.frames.frames import MixerEnableFrame, MixerUpdateSettingsFrame
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+mixer = SoundfileMixer(
+    sound_files={"office": "office_ambience.wav"},
+    default_sound="office",
+    volume=2.0,
+)
+
+# Add to transport
+transport = DailyTransport(
+    room_url,
+    token,
+    "Audio Bot",
+    DailyParams(
+        audio_out_enabled=True,
+        audio_out_mixer=mixer,
+    ),
+)
+
+# Control mixer at runtime
+await worker.queue_frame(MixerUpdateSettingsFrame({"volume": 0.5}))
+await worker.queue_frame(MixerEnableFrame(False))  # Disable mixing
+await worker.queue_frame(MixerEnableFrame(True))   # Enable mixing
+```
+
+## 注意事项
+
+- 支持 soundfile 能读取的任何音频格式
+- 声音文件必须为单声道且与输出传输的采样率一致——不会被重采样（参见[采样率要求](#采样率要求)）
+- 管道处理线程安全
+- 可在多个声音文件之间动态切换
+- 音量可实时调节
+- 混音可按需启用/禁用

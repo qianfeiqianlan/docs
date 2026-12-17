@@ -1,0 +1,153 @@
+---
+title: "Pipecat 框架简介"
+sidebarTitle: "Pipecat"
+description: "Pipecat 框架起点页：介绍这个语音与多模态 AI 智能体框架是什么，管道如何以超低延迟编排 STT/LLM/TTS 等 AI 服务，以及安装方法与后续学习路径。"
+---
+
+Pipecat 是一个用于构建语音和多模态 AI 智能体的开源 Python 框架。它负责编排 AI 服务、网络传输（Transport）与音频处理，让对话达到自然流畅、响应灵敏的超低延迟。框架遵循 BSD-2 许可证免费使用，技术栈完全由你决定：语音转文本（STT）、LLM、文本转语音（TTS）服务商任意选择，托管在自己的基础设施或 [Pipecat Cloud](https://www.daily.co/pricing/pipecat-cloud) 上——你只需为自己选用的服务商付费。
+
+<Card
+  title="快速开始"
+  icon="rocket"
+  href="/zh-CN/pipecat/get-started/quickstart"
+>
+  想立刻上手？构建并运行你的第一个 Pipecat 应用
+</Card>
+
+## 你可以构建什么
+
+<CardGroup cols={3}>
+  <Card
+    title="语音助手"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot">
+    借助语音识别与语音合成，实现自然流畅的实时 AI 对话
+  </Card>
+
+<Card
+  title="电话智能体"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot"
+>
+  通过电话接入你的智能体，覆盖客服支持、信息登记与客户服务场景
+</Card>
+
+<Card
+  title="多模态应用"
+  icon="layer-group"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/vision/vision-openai.py"
+>
+  融合语音、视频、图像与文本的富交互应用
+</Card>
+
+<Card
+  title="创意体验"
+  icon="wand-magic-sparkles"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/storytelling-chatbot"
+>
+  吸引用户的互动叙事体验与社交陪伴应用
+</Card>
+
+<Card
+  title="互动游戏"
+  icon="gamepad"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/word-wrangler-gemini-live"
+>
+  语音操控的游戏和具备实时 AI 响应的互动体验
+</Card>
+
+  <Card
+    title="多智能体系统"
+    icon="users"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker">
+    多个智能体协作完成同一场对话，并同步驱动实时界面
+  </Card>
+</CardGroup>
+
+## 工作原理
+
+Pipecat 在一条**管道**（Pipeline）中编排各类 AI 服务。管道由一串处理器（Processor）组成，以超低延迟处理实时的音频、文本和视频帧。
+
+一次典型的语音对话会经历以下流程：
+
+1. **传输（Transport）** 接收用户的音频（浏览器、电话等）
+2. **语音识别（STT）** 实时把语音转成文本
+3. **LLM** 根据上下文生成智能回复
+4. **语音合成（TTS）** 把回复转回自然语音
+5. **传输（Transport）** 把音频流式回传给用户
+
+大多数情况下，整个往返交互在 500-800ms 内完成，给用户带来自然的对话体验。
+
+<img
+  src="/images/pipecat-overview.png"
+  alt="Pipecat 总览"
+  className="rounded-lg"
+/>
+
+## 多智能体系统
+
+上面的机器人只是单个智能体。Pipecat 同时也是一个多智能体系统：同一个 `WorkerRunner` 可以协调多个智能体，让它们通过共享的消息**总线**（Bus）通信。大多数智能体各自运行自己的管道（`PipelineWorker`、`LLMWorker`），而协调者可以是一个完全不带管道的普通 `BaseWorker`。普通机器人只是多智能体形态下的单智能体特例，因此每个 Pipecat 应用天生就为多智能体做好了准备。
+
+<CardGroup cols={3}>
+  <Card
+    title="智能体交接"
+    icon="arrows-repeat"
+    href="/zh-CN/pipecat/learn/agent-handoff"
+  >
+    专业化智能体在对话中无缝移交控制权。
+  </Card>
+  <Card
+    title="任务协同"
+    icon="users"
+    href="/zh-CN/pipecat/learn/job-coordination"
+  >
+    把工作并行分派给多个智能体，并收集它们的结果。
+  </Card>
+  <Card
+    title="分布式智能体"
+    icon="server"
+    href="/zh-CN/pipecat/learn/distributed-agents"
+  >
+    在共享总线上跨不同进程或机器运行智能体。
+  </Card>
+</CardGroup>
+
+## 安装
+
+Pipecat 需要 Python 3.11 至 3.14，在 PyPI 上以 [`pipecat-ai`](https://pypi.org/project/pipecat-ai/) 发布。安装基础包，再按需为所需的传输、AI 服务和工具添加可选 **extras**：
+
+```bash
+uv add "pipecat-ai[daily,deepgram,openai,cartesia,silero]"
+```
+
+每个[服务页面](/zh-CN/api-reference/server/services/supported-services)都列出了应安装的准确 extra。升级到最新版本：
+
+```bash
+uv lock --upgrade-package pipecat-ai
+uv sync
+```
+
+## 准备好开发了吗？
+
+<CardGroup cols={2}>
+  <Card
+    title="快速开始"
+    icon="rocket"
+    href="/zh-CN/pipecat/get-started/quickstart"
+  >
+    构建并运行你的第一个 Pipecat 应用
+  </Card>
+  <Card title="核心概念" icon="book-open" href="/zh-CN/pipecat/learn/overview">
+    了解管道、处理器、传输与上下文管理
+  </Card>
+  <Card
+    title="支持的服务"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/server/services/supported-services"
+  >
+    浏览 150+ AI 服务集成的完整列表
+  </Card>
+  <Card title="部署" icon="cloud" href="/zh-CN/pipecat/deployment/overview">
+    部署到 Pipecat Cloud，或在自己的基础设施上自托管
+  </Card>
+</CardGroup>

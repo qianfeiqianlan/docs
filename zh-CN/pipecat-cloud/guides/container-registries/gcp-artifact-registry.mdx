@@ -1,0 +1,76 @@
+---
+title: "从 GCP Artifact Registry 部署"
+sidebarTitle: "GCP Artifact Registry"
+description: "从 Google Cloud Artifact Registry 部署 Pipecat Cloud 智能体：服务账号 JSON 密钥认证 Docker、创建镜像拉取密钥与 pcc-deploy.toml 配置。"
+---
+
+对于 GCP Artifact Registry，你可以使用服务账号 JSON 密钥向私有镜像仓库认证。
+
+## 认证 Docker
+
+首先，使用你的服务账号密钥认证 Docker：
+
+```bash
+# Authenticate Docker with your service account key
+cat key-file.json | docker login -u _json_key --password-stdin https://<location>-docker.pkg.dev
+```
+
+## 配置镜像拉取密钥
+
+在 Pipecat Cloud 中使用同一个服务账号创建镜像凭据：
+
+```bash
+pipecat cloud secrets image-pull-secret my-gcp-credentials https://<location>-docker.pkg.dev
+```
+
+在提示时输入：
+
+- Username：`_json_key`
+- Password：服务账号 JSON 密钥文件的内容
+
+## 配置部署
+
+创建包含 Artifact Registry 镜像配置的 `pcc-deploy.toml` 文件：
+
+```toml
+agent_name = "my-gcp-agent"
+image = "<location>-docker.pkg.dev/<project-id>/<repo-name>/my-agent:0.1"
+secret_set = "my-agent-secrets"
+image_credentials = "my-gcp-credentials"
+
+[scaling]
+    min_agents = 0
+```
+
+## 构建并推送到 Artifact Registry
+
+使用 Pipecat Cloud CLI 构建并推送你的智能体镜像：
+
+```bash
+# Build and push using your pcc-deploy.toml configuration
+pipecat cloud docker build-push
+```
+
+该命令会自动为正确的平台（`linux/arm64`）构建，并推送到你配置的 Artifact Registry 仓库。
+
+## 部署你的智能体
+
+使用配置好的 `pcc-deploy.toml` 部署：
+
+```bash
+pipecat cloud deploy
+```
+
+## 配置参考
+
+将以下占位符替换为你的实际值：
+
+- `<location>`：你的 Artifact Registry 位置（例如 `us-central1`、`asia-east1`）
+- `<project-id>`：你的 Google Cloud 项目 ID
+- `<repo-name>`：你的 Artifact Registry 仓库名称
+- `key-file.json`：服务账号 JSON 密钥文件的路径
+
+<Note>
+  用于镜像凭据的服务账号应具有 `Artifact Registry Reader`
+  角色或同等权限，才能从你的私有仓库拉取镜像。
+</Note>

@@ -1,0 +1,591 @@
+---
+title: "脚本化场景"
+description: "脚本化场景（scripted scenario）的完整格式：用户轮次、期望事件、eval 与 text_contains 断言、函数调用匹配、llm_marker 标记与 within_ms 延迟预算。"
+---
+
+脚本化场景把用户的每一轮预先写好，每轮列出你期望智能体随之发出的事件。它位于[场景文件](/zh-CN/pipecat/evals/scenario-configuration)的 `scenarios:` 列表中。带 `turns:` 键的场景是脚本化场景；带 `persona:` 键的场景是[模拟场景](/zh-CN/pipecat/evals/simulated-scenarios)，由 LLM 扮演用户。本页覆盖完整的脚本化格式。如果你还没运行过场景，先从[快速开始](/zh-CN/pipecat/evals/quickstart)入手。
+
+当你需要对用户一侧做精确控制时，用脚本化场景。你清楚用户每一轮说什么，因此可以精确断言智能体必须做什么：带这些参数调用这个工具、说出这句话、在这个预算内作答、从这次打断中恢复。输入每次运行都相同，因此失败容易复现和修复。当你要检查的是一个目标、并让来电者去适应智能体时，用模拟。
+
+## 场景的构成
+
+```yaml
+name: multi_turn # required: the file's name
+
+judge: # optional: judge modality and LLM (defaults shown below)
+  eval:
+    service: ollama
+    model: gemma4:12b
+    extra: { reasoning_effort: none }
+
+scenarios: # required: the scenarios the file holds
+  - name: multi_turn # required: this scenario's name
+    turns: # required: the conversation, in order
+      - user: "My name is Alex, and I'm planning a trip to Italy."
+        expect:
+          - event: response
+            eval: "acknowledges the user's message (the name Alex and/or the trip to Italy)"
+
+      - user: "Remind me, what's my name and where am I going?"
+        expect:
+          - event: response
+            eval: "recalls that the user's name is Alex and the destination is Italy"
+```
+
+每一轮可以选择发送一句用户话术（`user:`），并列出期望随之到来的事件（`expect:`）。期望事件必须按列出的顺序到达，但智能体可以在其间发出其他事件，所以你不必枚举它做的每一件事。
+
+场景以 `multi_turn/multi_turn` 的形式运行——先取其文件名，再取其自身名。一个文件可以容纳多个场景，文件顶部的任何场景键（如上面的 `judge:`）都是所有场景的默认值。参见[一个文件中的多个场景](#一个文件中的多个场景)。
+
+本页其余部分分为四个部分：
+
+<CardGroup cols={2}>
+  <Card title="配置" icon="sliders" href="#配置">
+    共享的 `user:` 与 `judge:` 块，加上脚本化独有的 `context:` 和
+    `stop_on_failure:`。
+  </Card>
+  <Card title="用户轮次" icon="comments" href="#用户轮次">
+    用一句话术、按键、一张图片或时间来驱动每一轮。
+  </Card>
+  <Card title="事件" icon="bolt" href="#事件">
+    智能体发出的语义事件，以及每个事件的含义。
+  </Card>
+  <Card title="断言" icon="circle-check" href="#断言">
+    用 `eval:`、`text_contains:` 等检查事件的内容或时序。
+  </Card>
+</CardGroup>
+
+## 配置
+
+文件格式、`user:` 与 `judge:` 块、`factory:`、`!include`、背靠背运行场景以及断开路径，这些与[模拟场景](/zh-CN/pipecat/evals/simulated-scenarios)共享，只在[场景配置](/zh-CN/pipecat/evals/scenario-configuration)说明一次。一个不带这些块的场景会完全以[文本模式](/zh-CN/pipecat/evals/scenario-configuration)用默认评审模型运行，这是最快的起步方式。
+
+有两个字段是脚本化独有的，因为模拟没有可供预置或逐轮打分的脚本化轮次。与任何场景键一样，两者既可以放在单个场景上，也可以放在文件顶部作为[其中每个场景](#一个文件中的多个场景)的默认值：
+
+### 用 `context:` 预置上下文
+
+默认情况下，harness 不会碰机器人的 LLM 上下文：机器人自己设置的任何内容（例如在其连接处理函数中添加的系统提示词）就是场景运行所面对的上下文。提供 `context:` 可以用你自己的消息替换它，让场景从对话中间开始：
+
+```yaml
+context:
+  - role: developer
+    content: "The user has already introduced themselves as Alex."
+  - role: assistant
+    content: "Nice to meet you, Alex! How can I help?"
+```
+
+harness 会在机器人-ready 握手之后立即把这些消息作为一条 `LLMMessagesUpdateFrame` 发出，整体替换机器人的上下文。省略 `context:`，harness 就什么都不发，保留机器人自己的上下文。
+
+### 逐轮打分
+
+默认情况下，第一轮出现失败的断言就会结束场景，因为一场已经跑偏的对话，很少还能告诉你后面轮次有什么有用信息。当各轮相互独立、且你想要横跨所有轮次的分数时，设 `stop_on_failure: false`，例如在一份话术列表上做意图分类基准测试时：
+
+```yaml
+name: intent_benchmark
+stop_on_failure: false
+
+scenarios:
+  - name: intent_benchmark
+    turns:
+      - user: "Book me a flight to Tokyo."
+        expect:
+          - event: function_call
+            within_ms: 15000
+            calls: [{ name: book_flight }]
+```
+
+<Warning>
+  给这些轮次显式指定 `within_ms`。在 60 秒的默认预算下，一台已停止
+  回答的机器人会在每个剩余轮次上耗尽整个预算。
+</Warning>
+
+它控制的是轮次之间的推进。在单轮之内，一条超时的期望仍会结束该轮的匹配，因为一轮的所有期望共享同一个截止期限，锚定在该轮输入发出那一刻。
+
+## 用户轮次
+
+每一轮通过说话（`user:` 话术）或按键（`dtmf:` 序列）驱动智能体；两者互斥。一轮还可以注册一张 `image:`，或者不带任何输入、只做观察。`send_after:` 控制输入何时发出。
+
+### 用 `user:` 发话
+
+每轮的 `user:` 字段是该轮的用户话术，是一个字符串（或一个列表，用于[中途停顿](#在话语中途停顿)）。两种模式下你写它的方式相同；它作为文本送达、还是被合成为真实语音，由 [`user:` 块](/zh-CN/pipecat/evals/scenario-configuration)一次性设定，而不是逐轮设定。
+
+没有 `user:` 字段的轮次是纯观察轮：harness 只等待期望的事件。这就是测试“智能体先行”行为（如接通问候）的方式：
+
+```yaml
+turns:
+  # No user input: just wait for the agent to speak first.
+  - expect:
+      - event: response
+        eval: "the bot opens the conversation with a greeting or an offer to help"
+```
+
+### 在话语中途停顿
+
+在音频模式下，`user:` 可以是文本与 `pause_ms:` 静音组成的列表，像真人那样把一句话说到一半停顿。列表作为一段连续音频播放给智能体，每个停顿处是真实的静音：
+
+```yaml
+turns:
+  - user:
+      - "So last week I went to"
+      - pause_ms: 2000
+      - "Spain with my family."
+```
+
+每个 `pause_ms:` 都是正整数毫秒数，且列表至少要有一段文本。评审模型和 `text_contains` 只看到文本本身，按顺序拼接。带停顿的轮次要求 `user.modality: audio`，且不能再同时指定 `audio:` 文件。一轮的停顿总计最多 60 秒；含停顿超限轮次的场景文件会加载失败，错误信息会指名该轮次及其总时长。
+
+### 用 `audio:` 播放音频文件
+
+在音频模式下，一轮可以播放一段录音，而不是合成它的 `user:` 文本。`audio:` 字段（相对于场景文件的路径）指定要流式送给智能体的音频文件：
+
+```yaml
+turns:
+  - user: "What is the capital of Germany?"
+    audio: ../assets/capital_question.wav
+    expect:
+      - event: user_transcription
+        text_contains: "capital of Germany"
+      - event: response
+        eval: "the response says the capital of Germany is Berlin"
+```
+
+文件按它自身的采样率发送（不必与智能体的输入采样率一致），任何 `soundfile` 能读的格式都可以：WAV、MP3、FLAC、OGG。多声道音频会被混缩为单声道。`user:` 与 `audio:` 必须同时给出，它写明录音所说的话，因为评审模型和 `text_contains` 把它当作该轮的输入。
+
+一个所有发声轮次都指定了 `audio:` 文件的场景，不需要 [`user.speech:` 块](/zh-CN/pipecat/evals/scenario-configuration)，因为没有任何内容需要合成。
+
+### 用 `dtmf:` 发送按键
+
+一轮可以不说话术，而用 `dtmf:` 按下电话键盘按键。两者互斥：一轮要么说话、要么按键。这可以驱动按键菜单（IVR），以及任何对电话音调有反应的智能体：
+
+```yaml
+turns:
+  - dtmf: "123#"
+    expect:
+      - event: user_transcription
+        text_contains: "DTMF: 123#"
+      - event: response
+        eval: "confirms the entered digits"
+```
+
+每个字符作为一个 `InputDTMFFrame` 发送，走与电话传输的按键相同的路径，与场景的 `user:`/`judge:` 模态无关。合法字符是键盘上的 `0`-`9`、`*` 和 `#`；任何其他字符都是解析错误。
+
+<Warning>
+  在 YAML 中给值加引号（`dtmf: "123#"`）。不带引号的 `#` 会开启一条 YAML
+  注释，`dtmf: 123#` 会静默丢掉 `#`。不带引号的纯数字序列 （`dtmf:
+  123`）会被自动转成字符串，但加引号是更安全的习惯。
+</Warning>
+
+运行 [`DTMFAggregator`](/zh-CN/api-reference/server/utilities/dtmf-aggregator) 的机器人会把按键累积起来，刷出一条 `DTMF: ...` 转写，它（在默认的基于转写的轮次启动策略下）会驱动一个完整的用户轮次：`user_started_speaking`、`user_transcription`、`user_stopped_speaking`，以及智能体的回复。因此 `dtmf:` 轮次可以像说话轮次一样，对 `user_transcription` 和 `response` 做断言。
+
+聚合器要么在 `#` 结束符处刷出，要么在其空闲超时处刷出。要测试空闲超时路径，省略 `#`，并用基于时间的 [`send_after:`](#用-send_after-排程)控制按键节奏：
+
+```yaml
+turns:
+  # Flushes immediately on the '#' terminator.
+  - dtmf: "1#"
+    expect:
+      - event: response
+        eval: "states the business hours"
+
+  # No terminator: the aggregator flushes on its idle timeout instead.
+  - dtmf: "2"
+    expect:
+      - event: response
+        eval: "gives the office location"
+```
+
+与任何输入轮次一样，`dtmf:` 轮次的 `expect:` 是可选的：可以省略它，让该轮只负责按键，把断言放到后面的轮次上。
+
+### 用 `image:` 做视觉
+
+一轮可以用 `image:`（相对于场景文件的路径）注册一张图片。当视觉智能体在该轮期间请求用户图片时，评估传输会把图片提供给它：
+
+```yaml
+turns:
+  - user: "What do you see in this image?"
+    image: assets/cat.jpg
+    expect:
+      - event: response
+        eval: "the response describes a cat"
+```
+
+如果智能体在任何轮次注册图片之前就请求图片，评估传输会以错误回应请求，让智能体的函数调用正常结束、对话继续进行。
+
+### 用 `send_after:` 排程
+
+默认情况下，一轮要等智能体说完才发送，就像一位等对方句子说完的来电者。这保证上一轮期望提前满足的那条回复，永远不会被后续输入抢话。一轮可以用 `send_after:` 覆盖这个默认，它控制输入（其 `user:` 话术或 [`dtmf:`](#用-dtmf-发送按键) 按键）相对某个先前事件或纯延时的发送时机。把它锚定到事件上，正是脚本化插话测试的方式：
+
+```yaml
+turns:
+  - user: "Tell me a long, detailed story about the history of Paris."
+    expect:
+      - event: llm_started
+
+  # Interrupt 2 seconds after the agent starts its long answer.
+  - user: "Actually, never mind that. What's the capital of Japan?"
+    send_after:
+      event: llm_started
+      delay_ms: 2000
+    expect:
+      - event: response
+        eval: "the response says the capital of Japan is Tokyo, instead of continuing the Paris story"
+```
+
+`event:` 锚点是可选的。单独的 `send_after: { delay_ms: 500 }` 是从上一轮发送时刻起算的纯时间延迟，不等待任何事件。这适合按时间而非按机器人事件来控制轮次节奏（例如拉开 [DTMF 按键](#用-dtmf-发送按键)的间隔，触发聚合器的空闲超时刷出）：
+
+```yaml
+turns:
+  - dtmf: "1"
+  # Wait 1.5s after the first keypress before sending the next.
+  - dtmf: "2"
+    send_after:
+      delay_ms: 1500
+```
+
+没有 `event:` 且 `delay_ms` 为零的 `send_after:` 会被当作空操作拒绝：给它 `event:`、正的 `delay_ms`，或两者都给。
+
+## 事件
+
+场景对一小集语义事件做断言，它们从智能体发出的 RTVI 消息映射而来：
+
+| 事件                        | 含义                                                                                                                                                                                                                                                            |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `response`                  | 智能体的回复。音频模式下是智能体实际合成语音的转写；文本模式下解析为 `llm_response`。内容检查优先用它。                                                                                                                                                         |
+| `llm_response`              | 该轮 LLM 的文本输出。两种模式都可用。                                                                                                                                                                                                                           |
+| `tts_response`              | TTS 报告朗读出的文本，每次一段。仅音频模式。                                                                                                                                                                                                                    |
+| `expression`                | 智能体的 TTS 在[富表达对话](/zh-CN/pipecat/features/expressive-conversation)中表演的表达，以 LLM 写出的标签呈现：语气变化处为 `<<excited>>`（回到基线为 `<<neutral>>`），声音为 `[[laugh]]`，停顿为 `[[pause 600]]`。TTS 无法表演的标签不会被报告。仅音频模式。 |
+| `llm_started`               | LLM 开始生成回复。                                                                                                                                                                                                                                              |
+| `llm_marker`                | 智能体的 LLM 产出的标记，是轮次完成标记或丢弃回复时的静默标记，在回复结束时报告。仅在场景要求时发送。参见[轮次完成标记与 `llm_marker`](#轮次完成标记与-llm_marker)。                                                                                            |
+| `bot_started_speaking`      | 智能体报告自己开始说话（由管道发出）。                                                                                                                                                                                                                          |
+| `bot_stopped_speaking`      | 智能体报告自己安静下来（由管道发出）。                                                                                                                                                                                                                          |
+| `bot_interrupted`           | 智能体的回复被用户切断，作为插话测试的锚点。                                                                                                                                                                                                                    |
+| `function_call`             | LLM 调用了一个函数。在智能体管道之外发起、再报告进管道的调用（例如后端发起的）同样计入。                                                                                                                                                                        |
+| `function_call_stopped`     | 一次函数调用结束。其 `args` 携带 `tool_call_id` 与 `cancelled`，场景因此能区分被停止的工作与自行完成的工作。                                                                                                                                                    |
+| `image`                     | 机器人输出的一张图片（例如生成的图片），携带 `width`、`height` 与 `format`。仅在场景期望它时发送。                                                                                                                                                              |
+| `metrics`                   | 智能体处理器测量结果的报告，例如某个服务的 TTFB、处理时间或用量。智能体管道开启 `enable_metrics` 时发送。参见[指标与服务器消息](#指标与服务器消息)。                                                                                                            |
+| `server_message`            | 智能体自己构造的一条消息：它在 `RTVIServerMessageFrame` 中推送的数据。其文本是该数据的 JSON 形式。参见[指标与服务器消息](#指标与服务器消息)。                                                                                                                   |
+| `flow_node`                 | 一个 Pipecat Flows 机器人进入了某个节点：即 `flow-node-entered` 消息。其文本是节点名，其数据是该消息的数据。子流的节点命名为 `<parent>.<node>`。                                                                                                                |
+| `user_transcription`        | 智能体的 STT 对用户话语的最终转写。仅音频模式，但 [DTMF 轮次](#用-dtmf-发送按键)除外——聚合后的按键在两种模式下都会成为一条转写。                                                                                                                                |
+| `bot_backchannel`           | 用户说话期间智能体说的简短应答，如 “Mm-hmm.”，在其完整说出后报告。                                                                                                                                                                                              |
+| `user_backchannel`          | 智能体说话期间用户说的简短应答，它既没有打断智能体，也没有进入智能体的 LLM。                                                                                                                                                                                    |
+| `user_started_speaking`     | 智能体的轮次检测报告用户轮次开始。音频模式，或两种模式下的 [DTMF 轮次](#用-dtmf-发送按键)。                                                                                                                                                                     |
+| `user_stopped_speaking`     | 智能体的轮次检测报告用户轮次结束。音频模式，或两种模式下的 [DTMF 轮次](#用-dtmf-发送按键)。                                                                                                                                                                     |
+| `vad_user_started_speaking` | 用户开始说话的原始 VAD 信号，不经轮次检测过滤。仅音频模式。                                                                                                                                                                                                     |
+| `vad_user_stopped_speaking` | 用户停止说话的原始 VAD 信号，不经轮次检测过滤。当轮次检测策略推迟 `user_stopped_speaking` 时——例如[过滤不完整轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)所做的那样——它可以作为时序锚点。仅音频模式。                   |
+
+<Tip>
+  除非有特殊理由，对智能体的回复一律用 `response`。它与模态无关：
+  同一个场景在文本模式下评审 LLM 文本、在音频模式下评审真实语音的转写，
+  因此一个文件覆盖两种模式。
+</Tip>
+
+## 断言
+
+`expect:` 中的每一项指名一个事件，并可选地对它的内容或时序做断言。
+
+### 用 `eval:` 做语义评审
+
+`eval:` 字段是一条自然语言标准，事件文本必须满足它，由[评审模型](/zh-CN/pipecat/evals/scenario-configuration)裁定：
+
+```yaml
+- user: "What's 2 plus 2?"
+  expect:
+    - event: response
+      eval: "the response says the answer is four"
+```
+
+评审模型能看到目前为止的整段对话，因此它能理解简短或依赖上下文的回复（比如“那就是四”）。它也理解音频模式下的回复来自一次语音转文字的过程，因此评审的是意图含义而非精确拼写，把 “four” 转写成了 “for” 也照样通过。
+
+评审模型能得体地处理中间回复：如果智能体在真正回答前先说“让我查一下”，评审模型会回答 `continue` 而不是是或否，harness 会继续累积回复文本并重新评审，直到标准满足或时间预算耗尽。以这种方式耗尽预算的轮次，以 `judge_continue` 类型失败。当你评审的每条回复都是最终回答时，在 `judge.eval:` 块中设 [`allow_continue: false`](/zh-CN/pipecat/evals/scenario-configuration)，把评审模型限定为只有是或否。也可以在单条期望上设 `allow_continue: false`，只对那一条回复限定是或否——这会迫使评审模型把该回复当作最终回答来评，而不是跳过它，比如等待安抚（“还在处理中……”）：
+
+```yaml
+- event: response
+  eval: "says it is still working on the task, reporting no result"
+  allow_continue: false
+```
+
+对一条完整回复判 `no` 会使该轮以 `judge_no` 类型失败（对仍在到达中的回复判 `no`，会在更多内容到来时重新评审），其原因是[解释器](/zh-CN/pipecat/evals/scenario-configuration)给出的理由，后跟分类器的概率。
+
+一次评审调用失败两次（例如服务商额度用尽）会让该轮以 `judge_no_verdict` 类型失败，而不是被读成机器人答错了。原因里携带服务商自己的错误文本，凭据已脱敏。
+
+`eval:` 只对智能体的文本输出（`response`、`llm_response`、`tts_response`）以及其 TTS 表演的 `expression` 有意义。
+
+### 用 `text_contains:` 做子串检查
+
+对精确内容，`text_contains:` 做子串检查，忽略空白差异：
+
+```yaml
+- user: "What is the capital of France?"
+  expect:
+    - event: response
+      text_contains: "Paris"
+```
+
+在 `response`、`llm_response` 和 `tts_response` 上，harness 会累积相继的片段，并在每个新片段上重新检查，直到检查通过。在 `expression` 上，它以同样方式累积该轮迄今表演过的标签。在 `user_transcription` 上，它累积该轮内 STT 的最终转写片段，因此把一句话分几段定稿的 STT，仍能满足一条横跨这些片段的短语。
+
+`text_excludes:` 是其镜像：事件文本不得包含该子串。它以 `text_present` 类型失败。它的用途是检查 LLM 漏进回复的标记字符——那会直接到达用户：
+
+```yaml
+- user: "What is the capital of Germany?"
+  expect:
+    - event: llm_response
+      text_contains: "Berlin"
+      text_excludes: "●"
+```
+
+`text_matches:` 接受一个正则表达式或其列表，事件文本必须逐个匹配它们（`re.search`，因此未锚定的模式可以匹配任意位置）。用它检查回复必须遵循的格式，比如以数字开头。它与 `text_excludes:` 在同一段文本上检查，不匹配则以 `text_unmatched` 类型失败，并指名第一个未匹配的模式。不是合法正则表达式的模式，会在场景加载时被拒绝：
+
+```yaml
+- user: "How many days are in a week?"
+  expect:
+    - event: response
+      text_matches:
+        - "^\\s*\\d+"
+        - "(?i)days?"
+```
+
+### 用 `absent:` 断言什么都不来
+
+`absent: true` 反转一条期望：在该轮的 `within_ms` 预算耗尽之前，不得有该类型的事件到达。它只按事件类型匹配，因此不能与 `text_contains:`、`text_matches:`、`eval:` 或 `calls:` 组合。要显式设 `within_ms`，因为默认预算会让安静窗口长达整整一分钟。一条继续了先前期望所匹配回复的 `response` 不算新回复；只有智能体在该匹配之后开始的回复才计入。如果机器人结束了通话，`absent:` 期望也会通过，因为事件不可能再到来。这是检查重复回复、或检查应当守住轮次不抢话的智能体的方式：
+
+```yaml
+- user: "I'd go to Japan because"
+  expect:
+    - event: response
+      absent: true # the agent waits for the user to finish
+      within_ms: 3000
+```
+
+### 用 `check_from:` 回看本轮
+
+期望按顺序满足：只有上面那条满足之后才会寻找下一条，其间到达的其他类型事件会被跳过。`check_from: turn_start` 让一条期望回看本轮开始以来的事件，包括上面那些期望没有用掉的。默认值 `previous` 只从上一条期望被满足的位置往后看。`check_from` 不能与 `absent:` 组合。
+
+它用于时序不受智能体控制的事件，比如后端按自己的节奏发起的一次调用，或某些模型在工具调用之前给出、另一些在其之后给出的回复：
+
+```yaml
+- user: "Tell me a joke while you check CI."
+  expect:
+    - event: function_call
+      calls:
+        - name: delegate
+    - event: response
+      eval: "tells a joke"
+      check_from: turn_start # a model may say it before it delegates
+    - event: function_call
+      calls:
+        - name: check_ci_status
+      check_from: turn_start # the backend makes it in its own time
+```
+
+### 用 `within_ms:` 设延迟预算
+
+`within_ms:` 限定事件可以在该轮用户输入发出后多久到达。一轮的所有期望共享同一个锚点：
+
+```yaml
+- user: "What is the capital of France?"
+  expect:
+    - event: llm_started
+      within_ms: 2000 # the LLM must start responding within 2s
+    - event: response
+      text_contains: "Paris"
+```
+
+省略时，一条期望默认有宽松的 60 秒预算（可用 `--timeout` 配置），所以只有你要求时才会对时序做断言。
+
+由于每个截止期限都从发送时刻起算，匹配先前期望所花的时间会挤占后面期望的预算。在上面的例子里，如果 `llm_started` 在 1.5 秒到达，`response`（默认 60 秒预算）就只剩 58.5 秒，于是完全卡住的一轮会在单个预算内失败，而不是每条期望各耗一个预算。
+
+如果机器人在某条期望满足之前结束了通话，例如其 LLM 拒绝了 API key，该轮不会等满预算，而是在机器人最后说的话转写完成之后，立即以 `bot_ended` 类型失败。
+
+如果 harness 自己的服务在运行中失败，例如为用户发声的 TTS 或为机器人转写的 STT，该轮会立即以 `error` 类型失败，原因就是该服务的错误，而不是以 `timeout` 或函数调用缺失来怪罪机器人。
+
+harness 服务在最后一轮之后才失败的情况——例如在一个不期望任何内容的轮次上为来电者发声的服务失败——会让整个运行以 `error` 失败，而不是让它通过。
+
+### 函数调用
+
+`function_call` 期望断言该轮调用了一个或多个工具。把期望的调用列在 `calls:` 下；它们按名称匹配、不拘顺序，全部找到后期望即通过：
+
+```yaml
+- user: "What's the weather in San Francisco? And recommend a restaurant."
+  expect:
+    - event: function_call
+      calls:
+        - name: get_current_weather
+          args: { location: "San Francisco" }
+        - name: get_restaurant_recommendation
+    - event: response
+      eval: "describes the weather and recommends a restaurant"
+```
+
+`args` 是子集检查：列出的每个键值都必须出现在调用的参数中，多余的参数被忽略。单个期望调用可以直接在期望上使用 `name:`/`args:` 简写；而一个既不带名称也不带参数的裸 `function_call`，只断言发生过某次调用。
+
+参数参与匹配，因此任何同时匹配名称与参数的调用都能让该轮满足。模型先调错、随即又正确重调的调用仍然通过。没有匹配时，失败信息会指名实际到达的参数。
+
+#### 用 `eval:` 评审一次调用
+
+`args:` 是逐字匹配，对模型用自己的话表述的参数没有用。`function_call` 期望可以改用、也可以同时携带 `eval:`：期望匹配到的每次调用，会连同名称与参数、放在目前为止的对话之上，交给[评审模型](/zh-CN/pipecat/evals/scenario-configuration)作为一个独立的是否问题来裁断。被拒绝的调用让该轮以 `judge_no` 类型失败：
+
+```yaml
+- user: "I'd like to propose a talk on OpenTelemetry tracing. I'm Jennifer Smith."
+  expect:
+    - event: function_call
+      calls:
+        - name: submit_session_suggestion
+      eval: "a session about OpenTelemetry tracing, submitted for Jennifer Smith"
+```
+
+`function_call_stopped` 不携带参数，只带调用如何结束，因此不接受 `eval:`。
+
+`function_call_stopped` 使用同样的 `calls:` 形状，报告一次调用的结束——这就是场景断言一个[可取消工具](/zh-CN/pipecat/learn/function-calling)确实被停止的方式：
+
+```yaml
+- user: "Actually, cancel that report."
+  expect:
+    - event: function_call_stopped
+      calls:
+        - name: write_report
+          args: { cancelled: true }
+```
+
+### 指标与服务器消息
+
+`metrics` 期望匹配一份智能体处理器测量结果的报告。`metric:` 指名报告必须包含的度量种类（`ttfb`、`processing`、`tokens` 等等），`processor:` 是测量处理器名称必须包含的文本。裸 `metrics` 接受任何报告。管道启动时为每个处理器上报的零值不是测量，永不匹配。一条在先前期望还在等待自己事件时到达的报告，出现在这条期望的起点之前，因此要用 [`check_from:`](#用-check_from-回看本轮) 回看它：
+
+```yaml
+- user: "What is the capital of Germany?"
+  expect:
+    - event: user_transcription
+    - event: metrics
+      metric: ttfb
+      processor: STT
+      check_from: turn_start
+```
+
+一次运行中每份报告都连同其结果被保存，无论是否被期望，所以期望的作用只是让一轮保持打开，直到某份报告到来。
+
+`server_message` 期望匹配智能体在 `RTVIServerMessageFrame` 中推送的数据。它让一个为评估而构建的智能体报告只有它自己知道的东西，例如它算出的某个结果。事件的文本是该数据的 JSON 形式（数据本身是字符串时则是原样），因此 `text_contains:` 与其他内容检查都能读取它；匹配的期望会把数据记入运行结果：
+
+```yaml
+- user: "What is the capital of Germany?"
+  expect:
+    - event: server_message
+      text_contains: '"done": true'
+```
+
+`flow_node` 期望匹配智能体的 [Pipecat Flows](/zh-CN/api-reference/pipecat-flows/flow-manager) 对话进入了某个节点。事件的文本是节点名，因此 `text_matches:` 可以锁定该轮通往的节点；其数据则是 [`flow-node-entered`](/api-reference/standards/rtvi/latest#flow-node-entered) 消息的数据：
+
+```yaml
+- user: "I'd like to book an appointment."
+  expect:
+    - event: flow_node
+      text_matches: ["^verify_to_book[.]"]
+```
+
+### 轮次完成标记与 `llm_marker`
+
+一个[过滤不完整用户轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)的智能体，会让其 LLM 以一个标记开头每条回复，标记说明用户的轮次是否完整。`llm_marker` 事件在回复结束时报告 LLM 产出的标记，`marker:` 指名它的含义：`complete`（轮次已说完，智能体回答）、`short`（用户被截断，智能体等待）、`long`（用户请求时间）、`incomplete` 涵盖后两者，或 `silent`（LLM 以静默标记回答，智能体丢弃了未说出口的回复，如[等待安抚](/zh-CN/api-reference/server/utilities/turn-management/wait-reassurance)）。它检查标记的含义而非标记文本，因此无论智能体配置了什么标记字符，场景都能照常工作。裸 `llm_marker` 只断言智能体读取了一个标记：
+
+```yaml
+turns:
+  - user: "Let me think about it, hmmm"
+    expect:
+      - event: llm_marker
+        marker: incomplete # the agent held the turn open
+
+  - user: "I think I'd go to Japan."
+    expect:
+      - event: llm_marker
+        marker: complete # ... and answered this one
+      - event: response
+        eval: "engages with the user's answer about Japan"
+```
+
+标记默认不会到达客户端。对它做断言的场景会请求智能体报告它们，因此其他客户端永远不会看到它们。不使用轮次完成标记的智能体从不发出该事件，期望会超时。
+
+事件还携带回复的原始文本——即 LLM 产出、智能体尚未据此扣留任何内容之前的文本——因此场景可以检查 LLM 对标记协议的遵守程度。`marker_first:` 断言标记之前没有任何内容，`markers:` 断言文本包含多少个标记，`text_after:` 断言第一个标记之后是否还有文本——完整的轮次应当有，不完整的轮次不应当有：
+
+```yaml
+- user: "I'd go to Japan because"
+  expect:
+    - event: llm_marker
+      marker: short
+      marker_first: true
+      markers: 1
+      text_after: false
+```
+
+LLM 漏进回复的标记会到达用户，因此要给回复配一条 [`text_excludes:`](#用-text_contains-做子串检查)。在音频模式下，把后续轮次锚定在 `vad_user_stopped_speaking` 而不是 `user_stopped_speaking` 上，因为在该轮被保持打开期间，轮次检测会推迟后者。
+
+一次运行的结果会记录每条期望匹配到了什么——包括 `llm_marker` 看到的标记——因此通过的运行会保留它读到的标记。参见 [`results.jsonl`](/zh-CN/pipecat/evals/suites)。
+
+## 一个文件中的多个场景
+
+文件的 `scenarios:` 列表可以容纳多个脚本化场景，文件顶部的任何键都是它们的默认值。这适合用许多短对话测试同一个行为：文件一次性设置 `judge:` 和 `context:`，每个场景就是几轮的一小段对话。每个场景各自独立、面对自己的机器人运行，这里是 `turn_completion/short_answer` 和 `turn_completion/cutoff`，套件的 `-s turn_completion` 会运行全部：
+
+```yaml turn_completion.yaml
+name: turn_completion
+judge: !include ../judge_text.yaml
+context:
+  - role: system
+    content: "You are a travel assistant."
+
+scenarios:
+  - name: short_answer
+    turns:
+      - user: "Japan."
+        expect:
+          - event: llm_marker
+            marker: complete
+  - name: cutoff
+    turns:
+      - user: "I'd go to Japan because"
+        expect:
+          - event: llm_marker
+            marker: short
+```
+
+每个脚本化键都可以这样放在文件顶部：`turns:`、`context:`、`stop_on_failure:`，以及共享的 `user:`、`judge:` 和 `trigger_disconnect:`。设置同一个键的场景会整体替换该值，因此场景自己的 `context:` 必须完整写出，绝不会追加到文件的值上。
+
+共享 `turns:` 适用于各场景包含同一段对话、只在一点上不同的文件。`turns:` 放在顶部、每个评审模型或模态各配一个场景时，每个评审模型看到的对话完全相同——这就是 Pipecat 的 `interruption` 场景如何同时以文本和音频运行：
+
+```yaml interruption.yaml
+name: interruption
+
+turns:
+  - user: "Tell me a long, detailed story about the history of Paris."
+    expect:
+      - event: llm_started
+  - user: "Actually, never mind that. What's the capital of Japan?"
+    send_after: { event: llm_started, delay_ms: 2000 }
+    expect:
+      - event: bot_interrupted
+      - event: response
+        eval: "says Tokyo instead of continuing the Paris story"
+
+scenarios:
+  - name: text
+    judge: !include ../judge_text.yaml
+  - name: audio
+    user: !include ../user_audio.yaml
+    judge: !include ../judge_audio.yaml
+```
+
+完整的规则，以及模拟一侧的规则，见[场景文件](/zh-CN/pipecat/evals/scenario-configuration)。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="模拟场景"
+    icon="user-headset"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/simulated-scenarios"
+  >
+    把用户一侧交给一个带人设与目标的 LLM，并评审整段对话。
+  </Card>
+
+  <Card
+    title="评估闭环"
+    icon="arrows-rotate"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/the-eval-loop"
+  >
+    让编码助手编写智能体代码、运行评估并自动迭代，直到智能体变得更好。
+  </Card>
+</CardGroup>

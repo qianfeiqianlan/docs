@@ -1,0 +1,202 @@
+---
+title: "GoogleDecisionsClassifier"
+sidebarTitle: "Google Decisions"
+"og:title": "GoogleDecisionsClassifier - Google Decisions 分类器"
+description: "GoogleDecisionsClassifier 与 GoogleDecisionsClient 通过 Google 的 Decisions API 回答分类器问题，还支持图像、音频与文件输入。"
+---
+
+## 概述
+
+`GoogleDecisionsClassifier` 通过 Google 的 Decisions API 回答[分类器问题](/zh-CN/api-reference/server/classifiers/overview)。关于同一状态的全部问题会用一次请求发给 Google。结构化状态、指令和描述都以 JSON 发送。除文本之外，它还能看图像、听音频片段，以及读取 PDF、视频等文件。
+
+`GoogleDecisionsClassifier` 通过一个 `GoogleDecisionsClient` 提问，该客户端负责持有 HTTP/2 连接、在 Google 忙碌时重试并统计 token。用 API 密钥构建分类器，可让它拥有自己的客户端；也可以传入一个 `GoogleDecisionsClient`，让多个分类器共享一条连接。
+
+<CardGroup cols={2}>
+  <Card
+    title="分类器问题示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers.py"
+  >
+    对通话转写提出是非、选择与评分问题。使用 `--google` 运行。
+  </Card>
+  <Card
+    title="针对图像的提问"
+    icon="image"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers-images.py"
+  >
+    对图像提问，例如来自摄像头的帧。使用 `--google` 运行。
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+需要一个 Gemini API 密钥，通常设置为环境变量：
+
+```bash
+GOOGLE_API_KEY=...
+```
+
+## 配置
+
+### GoogleDecisionsClassifier
+
+```python
+from pipecat.classifiers.google.decisions.classifier import GoogleDecisionsClassifier
+```
+
+<ParamField path="api_key" type="str | None" default="None">
+  Gemini API 密钥，用于让分类器拥有自己的客户端。`api_key` 与 `client`
+  必填其一。
+</ParamField>
+
+<ParamField path="client" type="GoogleDecisionsClient | None" default="None">
+  与其他分类器共享的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="model" type="str" default="gemini-decision-1">
+  自有客户端使用的决策模型。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  自有客户端等待答案的秒数（含重试），超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  分类器名称，出现在日志与指标中。
+</ParamField>
+
+### GoogleDecisionsClient
+
+```python
+from pipecat.classifiers.google.decisions.client import GoogleDecisionsClient
+```
+
+<ParamField path="api_key" type="str" required>
+  Gemini API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="gemini-decision-1">
+  要使用的决策模型。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  等待答案的秒数（含重试），超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="max_retries" type="int" default="3">
+  对可能自行恢复的失败请求（如 Google 忙碌）的重试次数，采用退避策略。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import YesNoQuestion
+from pipecat.classifiers.google.decisions.classifier import GoogleDecisionsClassifier
+
+classifier = GoogleDecisionsClassifier(api_key=os.getenv("GOOGLE_API_KEY"))
+
+results = await classifier.yes_no(
+    "Hi, you've reached Dana. Leave a message.",
+    {"voicemail": YesNoQuestion(instructions="is this a voicemail?")},
+)
+results["voicemail"].is_yes
+results["voicemail"].probability
+```
+
+多数时候你不必亲自调用分类器：把它交给会提问的组件即可，例如 [`VoicemailDetector`](/zh-CN/api-reference/server/extensions/voicemail) 或 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)。
+
+### 共享客户端
+
+多个分类器可以共享一个 `GoogleDecisionsClient`，从而共享同一个连接池和同一份 token 统计：
+
+```python
+from pipecat.classifiers.google.decisions.classifier import GoogleDecisionsClassifier
+from pipecat.classifiers.google.decisions.client import GoogleDecisionsClient
+
+client = GoogleDecisionsClient(api_key=os.getenv("GOOGLE_API_KEY"))
+
+voicemail = VoicemailDetector(classifier=GoogleDecisionsClassifier(client=client))
+ui_worker = MyUIWorker("ui", llm=ui_llm, classifier=GoogleDecisionsClassifier(client=client))
+```
+
+分类器自行创建的客户端会在分类器的 `cleanup()` 中关闭。共享客户端则保持打开，因此当所有使用它的分类器都完成之后，请自行调用 `await client.close()` 关闭。
+
+### 针对图像、音频与文件提问
+
+把图像、音频片段和文件作为 [`ClassifierImage`](/zh-CN/api-reference/server/classifiers/overview#classifierimage)、[`ClassifierAudio`](/zh-CN/api-reference/server/classifiers/overview#classifieraudio) 和 [`ClassifierFile`](/zh-CN/api-reference/server/classifiers/overview#classifierfile) 对象，通过 `inputs=` 传给 `ask()`、`yes_no()`、`choice()` 或 `score()`：
+
+```python
+from pipecat.classifiers.base_classifier import ClassifierImage
+
+image = await ClassifierImage.from_frame(frame)  # e.g. a frame from the user's camera
+results = await classifier.yes_no(
+    "A frame from the user's camera.",
+    {"person": YesNoQuestion(instructions="Is there a person in the frame?")},
+    inputs=[image],
+)
+```
+
+输入会以 base64 数据跟在状态之后按给定顺序发送。音频片段以 16 kHz WAV 发送，因此 `audio_sample_rate` 为 16000。文件以字节发送；带 `url` 的 `ClassifierFile` 则通过 URL 发送。
+
+### 提前建立连接
+
+`setup()` 会在第一个问题之前建立与 Google 的连接，因此第一个答案不必承担 TLS 握手开销。拥有分类器的组件（如 `VoicemailDetector`）会替你调用它。如果 setup 时无法建立连接，会记录一条警告，改由第一个问题来建立。
+
+## GoogleDecisionsClassifier 属性
+
+| 属性                | 类型                    | 说明                                                            |
+| ------------------- | ----------------------- | --------------------------------------------------------------- |
+| `client`            | `GoogleDecisionsClient` | 该分类器提问所经过的客户端。                                    |
+| `model`             | `str`                   | 问题发往的决策模型。                                            |
+| `supports_images`   | `bool`                  | 始终为 `True`：Decisions API 能看图像。                         |
+| `supports_audio`    | `bool`                  | 始终为 `True`：Decisions API 能听音频。                         |
+| `audio_sample_rate` | `int`                   | 始终为 `16000`：片段会重采样到 16 kHz。                         |
+| `file_types`        | `frozenset[str]`        | 它读取的文件的 MIME 类型：PDF、视频，以及多种格式的图像与音频。 |
+
+## GoogleDecisionsClient 参考
+
+### 属性
+
+| 属性    | 类型                   | 说明                                                                    |
+| ------- | ---------------------- | ----------------------------------------------------------------------- |
+| `model` | `str`                  | 问题发往的决策模型。                                                    |
+| `usage` | `GoogleDecisionsUsage` | 迄今所有请求累计消耗的 token，以 `input_tokens` 和 `output_tokens` 计。 |
+
+### 方法
+
+#### connect
+
+```python
+await client.connect()
+```
+
+通过查询模型建立与 Google 的连接，这是一个开销很小的请求，同时校验密钥及其对该模型的访问权限。它只连接一次：被多个分类器共享的客户端会被每个分类器各自连接，但只有第一次调用会真正发送请求。Google 不可达或拒绝请求时抛出 `ClassifierError`。
+
+#### close
+
+```python
+await client.close()
+```
+
+关闭连接池。
+
+## 指标
+
+每次调用后，`GoogleDecisionsClassifier` 都会通过 [`on_metrics`](/zh-CN/api-reference/server/classifiers/overview#on_metrics) 事件报告调用耗时（`ProcessingMetricsData`）和消耗的 token（`LLMUsageMetricsData`）。
+
+## 注意事项
+
+- **限制**：选择题最多接受 255 个选项，对应 `pipecat.classifiers.google.decisions.classifier` 中的 `GOOGLE_DECISIONS_MAX_CHOICE_OPTIONS`。超出限制的问题在发送任何内容之前就会抛出 `ClassifierError`。
+- **文件类型**：它读取的文件的 MIME 类型列于同一模块的 `GOOGLE_DECISIONS_FILE_TYPES`。其他类型的文件会抛出 `ClassifierError`。
+- **错误**：请求被拒绝、Google 重试后仍然忙碌、服务器不可达、输入被 Google 的过滤器拦截，或回复缺少某个问题的答案，都会抛出 `ClassifierError`。
+- **空闲连接**会保持打开 240 秒，因此两次提问之间的间隔不会带来新的 TLS 握手开销。

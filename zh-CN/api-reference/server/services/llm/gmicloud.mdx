@@ -1,0 +1,159 @@
+---
+title: "GMI Cloud 大语言模型（LLM）"
+sidebarTitle: "GMI Cloud"
+description: "GmicloudLLMService 经 GMI Cloud 的 OpenAI 兼容推理 API 在 Pipecat 管道中运行任意 GMI Cloud 文本模型，推理内容以思考帧呈现。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Jayanng"
+  maintainerUrl="https://github.com/Jayanng"
+  repo="https://github.com/Jayanng/pipecat-gmicloud-llm"
+/>
+
+## 概述
+
+`GmicloudLLMService` 在 GMI Cloud 的 OpenAI 兼容聊天补全端点之后，运行
+[GMI Cloud](https://www.gmicloud.ai) 目录中的任意文本模型——GLM、DeepSeek、
+Gemini、Qwen 等。它扩展了 Pipecat 的 `OpenAILLMService`，因此支持流式响应与
+函数调用。
+
+默认模型 `zai-org/GLM-5.3-Flash` 会先推理再回答，其推理 Token 也计入补全
+预算。因此服务把 `max_completion_tokens` 默认为 1000，并把模型的推理作为
+Pipecat 思考帧（`LLMThoughtStartFrame` / `LLMThoughtTextFrame` /
+`LLMThoughtEndFrame`）呈现，而不是悄悄丢弃。
+
+完整模型列表见源代码仓库中的
+[MODELS.md](https://github.com/Jayanng/pipecat-gmicloud-llm/blob/Master/MODELS.md)。它是
+2026-11-26 的快照，共 71 个模型，且目录会变化，因此依赖某个具体模型 id
+之前请先核对在线列表。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Jayanng/pipecat-gmicloud-llm"
+  >
+    GMI Cloud 集成的源代码、示例与 issue
+  </Card>
+
+<Card
+  title="PyPI 包"
+  icon="cube"
+  href="https://pypi.org/project/pipecat-gmicloud-llm/"
+>
+  PyPI 上的 `pipecat-gmicloud-llm` 包
+</Card>
+
+<Card title="GMI Cloud 控制台" icon="gauge" href="https://console.gmicloud.ai/">
+  创建 API 密钥并浏览 GMI Cloud 的文本模型
+</Card>
+
+  <Card
+    title="演示视频"
+    icon="circle-play"
+    href="https://github.com/Jayanng/pipecat-gmicloud-llm/blob/Master/assets/demo.mp4"
+  >
+    屏幕录制：管道实跑、思考帧与一次工具调用
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-gmicloud-llm
+```
+
+## 前置条件
+
+### GMI Cloud 账号设置
+
+1. **GMI Cloud 账号**：在 [GMI Cloud](https://www.gmicloud.ai/) 注册
+2. **API 密钥**：在 [GMI Cloud 控制台](https://console.gmicloud.ai/) 创建密钥
+
+### 必需的环境变量
+
+- `GMI_CLOUD_API_KEY`：你的 GMI Cloud API 密钥，传给 `api_key` 构造参数。
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 GMI Cloud API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.gmi-serving.com/v1">
+  GMI Cloud 的 OpenAI 兼容 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="zai-org/GLM-5.3-Flash">
+  要使用的模型标识符。GMI Cloud `/v1/models` 列表中的任意模型 id。建议改用
+  `settings` 设置，而不是这个直接参数。
+</ParamField>
+
+<ParamField path="settings" type="GmicloudLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `GmicloudLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。
+
+| 设置                    | 默认值                    | 说明                                                       |
+| ----------------------- | ------------------------- | ---------------------------------------------------------- |
+| `model`                 | `"zai-org/GLM-5.3-Flash"` | GMI Cloud 的任意文本模型 id。                              |
+| `temperature`           | 模型默认值                | 采样温度。                                                 |
+| `top_p`                 | 模型默认值                | 核采样概率。                                               |
+| `max_tokens`            | 未设置                    | 最大 Token 数。设置了 `max_completion_tokens` 时会被丢弃。 |
+| `max_completion_tokens` | `1000`                    | 最大补全 Token 数，含推理 Token。                          |
+| `emit_thought_frames`   | `True`                    | 把推理作为 Pipecat 思考帧发出。设为 `False` 则丢弃。       |
+
+<Note>
+  GMI 对 `developer` 消息角色与严格 JSON-schema 响应的支持尚未验证，因此服务
+  会把 `developer` 消息转换为 `user` 消息，并且不声明支持 response-schema。
+  哪些已验证、哪些未验证的完整清单见
+  [源代码仓库](https://github.com/Jayanng/pipecat-gmicloud-llm)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat_gmicloud_llm import GmicloudLLMService
+
+llm = GmicloudLLMService(
+    api_key=os.getenv("GMI_CLOUD_API_KEY"),
+    settings=GmicloudLLMService.Settings(
+        model="zai-org/GLM-5.3-Flash",
+    ),
+)
+
+# Drop into any Pipecat pipeline:
+# Pipeline([llm, transport.output()])
+```
+
+完整可运行版本见源代码仓库中的
+[`examples/ask-one-question-gmicloud.py`](https://github.com/Jayanng/pipecat-gmicloud-llm/blob/Master/examples/ask-one-question-gmicloud.py)，它会打印流式回复与思考帧。在语音智能体中，把该服务放进管道，与你的 STT 和
+TTS 服务并列。
+
+切换模型只需改一项设置：
+
+```python
+settings=GmicloudLLMService.Settings(
+    model="deepseek-ai/deepseek-v4.1-flash-1017",
+)
+```
+
+函数调用经由 Pipecat 的 OpenAI 适配器工作。在 `LLMContext` 中把工具注册为带
+处理器的 `FunctionSchema` 对象，或用 `llm.register_function(...)` 注册，与任何
+OpenAI 兼容的 Pipecat LLM 服务完全一致。完整函数调用示例见
+[源代码仓库](https://github.com/Jayanng/pipecat-gmicloud-llm)。
+
+## 兼容性
+
+已用 Pipecat v1.17.0（`pipecat-ai`）测试。最新测试版本与变更日志请查看
+[源代码仓库](https://github.com/Jayanng/pipecat-gmicloud-llm)。

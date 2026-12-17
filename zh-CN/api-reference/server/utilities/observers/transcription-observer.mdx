@@ -1,0 +1,35 @@
+---
+title: "转写日志观察器"
+sidebarTitle: "Transcription Observer"
+description: "TranscriptionLogObserver 记录 Pipecat 管道中的 STT 转写活动，便于调试语音识别。"
+---
+
+`TranscriptionLogObserver` 记录 Pipecat 管道中的所有 STT 转写活动，让你同时看到最终和中间转写结果。
+
+## 监听的帧类型
+
+观察器跟踪以下帧类型（仅限来自 STT 服务）：
+
+- **TranscriptionFrame**: 最终转写结果
+- **InterimTranscriptionFrame**: 进行中的转写结果
+
+## Usage
+
+```python
+from pipecat.observers.loggers.transcription_log_observer import TranscriptionLogObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[TranscriptionLogObserver()],
+)
+```
+
+## 日志输出格式
+
+观察器使用一致的格式和 emoji 指示：
+
+- 💬 [Source] → TRANSCRIPTION: [text] from [user_id]
+- 💬 [Source] → INTERIM TRANSCRIPTION: [text] from [user_id]
+
+所有日志条目都带时间戳，便于精确的时序分析。

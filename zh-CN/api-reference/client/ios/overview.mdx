@@ -1,0 +1,94 @@
+---
+title: "iOS SDK 概述"
+sidebarTitle: "Overview"
+description: "Pipecat iOS SDK：一个 Swift 客户端库，用于在 iOS 上构建语音与多模态 AI 应用。"
+---
+
+Pipecat iOS SDK 提供一套 Swift 实现，用于在 iOS 上构建语音与多模态 AI 应用。它负责处理：
+
+- 实时音频流
+- 机器人通信与状态管理
+- 媒体设备管理
+- 配置管理
+- 事件处理
+
+## 安装
+
+使用 Swift Package Manager 将 SDK 添加到你的项目：
+
+```swift
+// Core SDK
+.package(url: "https://github.com/pipecat-ai/pipecat-client-ios.git", from: "1.0.0"),
+
+// Daily transport implementation
+.package(url: "https://github.com/pipecat-ai/pipecat-client-ios-daily.git", from: "1.0.0"),
+```
+
+然后将依赖添加到你的 target：
+
+```swift
+.target(name: "YourApp", dependencies: [
+    .product(name: "PipecatClientIOS", package: "pipecat-client-ios")
+    .product(name: "PipecatClientIOSDaily", package: "pipecat-client-ios-daily")
+]),
+```
+
+## 示例
+
+下面是一个以 Daily 作为传输层的简单示例：
+
+```swift
+import PipecatClientIOS
+import PipecatClientIOSDaily
+
+let pipecatClientOptions = PipecatClientOptions.init(
+    transport: DailyTransport.init(),
+    enableMic: currentSettings.enableMic,
+    enableCam: false,
+)
+self.pipecatClientIOS = PipecatClient.init(
+    options: pipecatClientOptions
+)
+let startBotParams = APIRequest.init(endpoint: URL(string: $PIPECAT_API_URL + "/connect")!)
+self.pipecatClientIOS?.startBotAndConnect(startBotParams: startBotParams) { (result: Result<DailyTransportConnectionParams, AsyncExecutionError>) in
+    switch result {
+    case .failure(let error):
+        // handle error
+    case .success(_):
+        // handle success
+    }
+}
+```
+
+## 文档
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/ios/api-reference"
+  >
+    SDK API 文档
+  </Card>
+  <Card
+    title="传输包"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/ios/transports/daily"
+  >
+    Daily、Gemini、OpenAI WebRTC 与 SmallWebRTC 传输
+  </Card>
+  <Card
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-ios/"
+  >
+    GitHub 上的 Pipecat Client iOS
+  </Card>
+  <Card
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot/client/ios"
+  >
+    Simple Chatbot 演示
+  </Card>
+</CardGroup>

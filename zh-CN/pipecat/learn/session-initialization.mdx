@@ -1,0 +1,234 @@
+---
+title: "会话初始化"
+sidebarTitle: "会话初始化"
+description: "了解如何在用户与 Pipecat 语音 AI 机器人之间建立连接：开发版 Runner 的用法、P2P WebRTC、房间式 WebRTC 与 WebSocket 电话三种连接类型、会话启动握手与按会话隔离的进程模型。"
+---
+
+在语音 AI 机器人开始处理音频并生成回复之前，你需要先在用户与机器人之间建立连接。这个过程称为**会话初始化**（session initialization）——用户与机器人借此相互找到对方，并建立起实时音频交换的通信通道。
+
+## 理解架构
+
+会话初始化涉及多个组件协同工作：
+
+- **Runner**：一个 FastAPI 服务器，负责处理传入的连接请求并管理会话建立
+- **Pipecat 机器人**：作为独立服务端服务运行的语音 AI 应用
+- **客户端应用**：面向用户的应用（Web 浏览器、移动应用等）
+
+Runner 充当协调者，负责准备必要的资源并启动机器人实例；Pipecat 机器人则负责实际的语音 AI 处理。
+
+## 开发版 Runner
+
+对于大多数开发场景和许多生产用例，Pipecat 提供了一个**开发版 Runner**（development runner），替你处理会话初始化的全部复杂度。你无需自己搭建 FastAPI 服务器、管理 WebRTC 连接，只需专注于机器人逻辑，基础设施交给 Runner 处理。
+
+### 使用开发版 Runner
+
+你的机器人只需要一个入口函数，由 Runner 调用：
+
+```python
+from pipecat.runner.types import RunnerArguments
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+async def bot(runner_args: RunnerArguments):
+    """Main bot entry point called by the development runner."""
+
+    # Create your transport based on the runner arguments
+    transport = SmallWebRTCTransport(
+        params=TransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+        webrtc_connection=runner_args.webrtc_connection,
+    )
+
+    # Run your bot logic
+    await run_bot(transport)
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+然后用不同的连接类型启动机器人：
+
+```bash
+# P2P WebRTC (opens browser interface)
+python bot.py -t webrtc
+
+# Daily room-based WebRTC
+python bot.py -t daily
+
+# Telephony (requires ngrok or similar)
+python bot.py -t twilio -x your_domain.ngrok.io
+```
+
+其中 `-t` 指定传输类型（如 `webrtc`、`daily`、`twilio`），`-x` 是电话场景可选的代理域名。`-t` 是可选的——省略它可以让同一个服务器同时提供所有传输，由客户端通过 `/start` 请求选择；传入它则把 Runner 限制为单一传输。
+
+开发版 Runner 会自动：
+
+- 创建 FastAPI 服务器
+- 配置相应的端点
+- 处理连接管理
+- 启动你的机器人实例
+- 提供 Web 界面（针对 WebRTC）
+
+<Tip>
+  更多关于使用开发版 Runner 构建的内容，请参阅 [Runner
+  指南](/zh-CN/api-reference/server/utilities/runner/guide)。
+</Tip>
+
+## 连接类型的底层机制
+
+虽然开发版 Runner 替你处理了这些复杂度，但理解三种连接模式有助于你选择合适的方案并排查问题：
+
+### 1. P2P WebRTC 连接
+
+**具体过程：**
+
+1. Runner 在 `http://localhost:7860/client` 提供 Web 界面
+2. 你打开页面并连接时，浏览器创建 WebRTC offer
+3. Runner 收到 offer，建立连接并启动你的机器人
+4. 浏览器与机器人通过 WebRTC 直接通信
+
+**适用场景：** 直连客户端、嵌入式应用、本地开发
+
+### 2. 基于房间的 WebRTC（Daily）
+
+**具体过程：**
+
+<Steps>
+  <Step title="房间请求">用户访问客户端应用，点击开始会话</Step>
+  <Step title="创建房间">
+    Runner 通过 `pipecat.runner.daily.configure()` 调用 Daily 的 API 创建房间
+    和令牌
+  </Step>
+  <Step title="并行加入">用户浏览器和你的机器人加入同一个 Daily 房间</Step>
+  <Step title="媒体握手">媒体流建立后，浏览器发送 `client_ready` 消息</Step>
+  <Step title="激活机器人">你的机器人收到该事件并开始对话</Step>
+</Steps>
+
+**适用场景：** 视频通话、群组会话、生产部署
+
+<Note>
+  基于房间的 WebRTC 也可用于 SIP 或 PSTN 连接，它们需要不同的连接模式。详见
+  [电话接入指南](/zh-CN/pipecat/telephony/overview)。
+</Note>
+
+### 3. WebSocket 连接（电话）
+
+**具体过程：**
+
+1. 电话服务商（Twilio 等）接到来电
+2. 服务商连接到你 Runner 的 webhook 端点
+3. Runner 接受 WebSocket 连接并解析电话特有的消息
+4. 你的机器人带着解析出的连接数据立即启动
+
+**适用场景：** 电话机器人、电话集成
+
+## 开始对话
+
+机器人何时、如何开始说话取决于连接类型：
+
+### 立即开始（P2P WebRTC、WebSocket）
+
+这类连接立即可用，因此可以在连接建立后立即开始对话：
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    logger.info("Client connected - starting conversation")
+    messages.append({
+        "role": "developer",
+        "content": "Say hello and introduce yourself."
+    })
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+### 需要握手（客户端/服务器房间式 WebRTC）
+
+对使用房间式 WebRTC 的客户端/服务器应用，握手能确保双方都就绪，客户端不会错过开场消息：
+
+```python
+@rtvi.event_handler("on_client_ready")
+async def on_client_ready(rtvi):
+    # PipelineWorker sends bot-ready for you; start the conversation
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+<Note>
+  对客户端/服务器房间式连接，等待 `on_client_ready` 至关重要——开始得太早
+  会导致客户端错过初始消息的一部分。
+</Note>
+
+## 进程隔离
+
+每个会话都运行自己专属的机器人实例，目的是：
+
+- **资源管理**：每个会话拥有专属的 CPU 和内存
+- **错误隔离**：一个会话崩溃不影响其他会话
+- **干净清理**：会话结束时自动释放资源
+
+开发版 Runner 会自动处理这些进程管理工作。
+
+## 自定义 Runner：需要更多控制权时
+
+开发版 Runner 适用于大多数情况，但有时你需要自定义行为——特定的鉴权、自定义端点，或与现有系统的集成。这些情况下，你可以创建自己的 FastAPI Runner。
+
+开发版 Runner 的源代码（[GitHub 上可查阅](https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/runner/run.py)）为以下场景提供了绝佳示例：
+
+**Daily 集成示例：**
+
+```python
+from pipecat.runner.daily import configure
+
+@app.post("/start")
+async def start_bot(background_tasks: BackgroundTasks):
+    async with aiohttp.ClientSession() as session:
+        room_url, token = await configure(session)
+
+        # Start bot instance
+        background_tasks.add_task(run_bot, room_url, token)
+
+        return {"room_url": room_url, "token": token}
+```
+
+**WebSocket 电话示例：**
+
+```python
+from pipecat.runner.utils import parse_telephony_websocket
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+
+    # Parse provider-specific messages
+    transport_type, call_data = await parse_telephony_websocket(websocket)
+
+    # Start bot with parsed data
+    await run_telephony_bot(websocket, transport_type, call_data)
+```
+
+<Tip>
+  构建自定义 Runner 之前，请先阅读开发版 Runner 的源代码来理解这些模式。它处理了
+  许多边界情况，实现久经考验。
+</Tip>
+
+## 要点回顾
+
+- **从开发版 Runner 开始**，开发和学习最快
+- **理解连接类型**，为你的用例选择合适的方案
+- **正确处理启动时机**——立即开始与握手模式的区别很关键
+- **规划进程隔离**——每个会话一个机器人实例是推荐模式
+- 构建生产用自定义 Runner 时**参考源代码**
+
+## 下一步
+
+了解了会话初始化之后，接下来探索不同的传输（Transport）选项，以及如何按你的具体需求配置它们。
+
+<Card
+  title="管道与帧处理"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/pipeline"
+>
+  了解 Pipecat 的管道架构如何为语音 AI 应用编排帧处理
+</Card>

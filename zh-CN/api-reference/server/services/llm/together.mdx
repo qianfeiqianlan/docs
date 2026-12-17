@@ -1,0 +1,152 @@
+---
+title: "Together AI 大语言模型（LLM）"
+sidebarTitle: "Together AI"
+description: "TogetherLLMService 经 OpenAI 兼容接口访问 Together AI 的模型目录，包括 Meta Llama 3.1 与 3.2，支持流式响应与函数调用。"
+---
+
+## 概述
+
+`TogetherLLMService` 通过 OpenAI 兼容接口访问 Together AI 的语言模型，包括
+Meta 的 Llama 3.1 与 3.2 模型。它继承自 `OpenAILLMService`，在针对开源模型
+优化的托管之上支持流式响应、函数调用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Together AI LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.together.llm.html"
+  >
+    Together AI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-together.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Together AI 文档"
+    icon="book"
+    href="https://docs.together.ai/reference/chat-completions-1"
+  >
+    Together AI API 官方文档与功能说明
+  </Card>
+  <Card title="Together AI 平台" icon="microphone" href="https://together.ai/">
+    访问开源模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Together AI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[together]"
+```
+
+## 前置条件
+
+### Together AI 账号设置
+
+使用 Together AI LLM 服务之前，需要：
+
+1. **Together AI 账号**：在 [Together AI](https://together.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：从可用的开源模型中选择（Llama、Mistral 等）
+
+### 必需的环境变量
+
+- `TOGETHER_API_KEY`：用于身份验证的 Together AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Together AI API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.together.xyz/v1">
+  Together AI API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=TogetherLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="TogetherLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `TogetherLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+<ParamField path="reasoning" type="dict[str, Any] | None" default="None">
+  Together 的推理开关，适用于支持该开关的模型，例如 `{"enabled": False}`。
+  GLM 这类推理模型会在每次回答前先运行一轮推理，这会延迟首个语音 Token。
+  `None` 表示交由模型自身的默认值决定。
+</ParamField>
+
+<ParamField path="reasoning_effort" type="str | None" default="None">
+  模型在回答前的思考量。取值因模型而异：`"low"`、`"medium"`、`"high"` 较为
+  常见，`zai-org/GLM-5.3` 还接受 `"max"`，有些模型会把不支持的值映射到自己
+  支持的值。其他字符串原样透传。`zai-org/GLM-5.3` 会忽略 `reasoning`，但 `"low"`
+  仍能缩短它的推理过程。`None` 表示交由 Together 的按模型默认值决定。
+</ParamField>
+
+本服务还继承 `OpenAILLMService` 的设置。完整参数参考见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+默认 `model` 为 `"zai-org/GLM-5.2"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.together.llm import TogetherLLMService
+
+llm = TogetherLLMService(
+    api_key=os.getenv("TOGETHER_API_KEY"),
+    settings=TogetherLLMService.Settings(model="zai-org/GLM-5.2"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.together.llm import TogetherLLMService
+
+llm = TogetherLLMService(
+    api_key=os.getenv("TOGETHER_API_KEY"),
+    settings=TogetherLLMService.Settings(
+        model="zai-org/GLM-5.2",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+### 禁用推理
+
+对 GLM 这类推理模型，禁用推理过程可以降低实时语音应用的延迟：
+
+```python
+from pipecat.services.together.llm import TogetherLLMService
+
+llm = TogetherLLMService(
+    api_key=os.getenv("TOGETHER_API_KEY"),
+    settings=TogetherLLMService.Settings(
+        model="zai-org/GLM-5.2",
+        reasoning={"enabled": False},
+    ),
+)
+```
+
+## 注意事项
+
+- Together AI 托管大量开源模型。模型标识符采用 `organization/model-name` 格式。
+- Together AI 完整支持继承自 `OpenAILLMService` 的 OpenAI 兼容参数集。

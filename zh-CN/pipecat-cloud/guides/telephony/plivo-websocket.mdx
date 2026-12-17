@@ -1,0 +1,153 @@
+---
+title: "Pipecat Cloud 上的 Plivo WebSocket"
+sidebarTitle: "Plivo WebSocket 传输"
+description: "在 Pipecat Cloud 智能体中通过 Plivo 的 WebSocket 传输接听来电：XML 服务器搭建、序列化器与配置。"
+---
+
+<Note>
+  本指南介绍 Plivo WebSocket 集成中 Pipecat Cloud 侧的专属配置。包含呼入
+  （dial-in）、呼出（dial-out）与高级功能的完整指南，参见 [Plivo WebSocket
+  集成指南](/zh-CN/pipecat/telephony/plivo-websockets)。
+</Note>
+
+Pipecat Cloud 对 Plivo 的 WebSocket 传输（Transport）的原生支持，让你能把 AI 智能体接入 Plivo 的语音基础设施。借助该集成，你的 Pipecat 机器人可以使用 Plivo 的 WebSocket 流处理真实的电话呼叫。
+
+## 工作原理
+
+Pipecat Cloud 实现了 Plivo 的双向 [Media Streaming 协议](https://www.plivo.com/docs/voice/audio-streaming/overview)。音频流经 WebSocket 传输的同时，通话会话由告知 Plivo 如何处理每通电话的 XML 响应控制。
+
+当 Pipecat Cloud 收到来自 Plivo 的 WebSocket 连接时，会处理 `start` 消息来初始化一个新的机器人实例。所有 WebSocket 消息都会转发给你的机器人，包括主叫方号码与通话 UUID 等通话信息。这让你的机器人可以利用 Plivo 的 Voice API 实现高级呼叫控制——例如录制通话、转接人工坐席，或实现复杂的呼叫流程。
+
+## 前提条件
+
+在搭建该集成之前，请确保你已具备：
+
+- 一个具备语音能力的 Plivo 账户
+- 一个 Pipecat Cloud 账户，以及一个兼容 Plivo WebSocket 的机器人
+- 一台用于托管 XML 响应的 Web 服务器（我们会演示如何搭建）
+
+[pipecat-examples 仓库](https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot)中提供了一个开箱即建的 Plivo WebSocket 机器人示例，附带完整源代码。
+
+## Pipecat Cloud 配置
+
+### 1. 获取你的组织名称
+
+使用 Pipecat CLI 查询你的 Pipecat Cloud 组织名称：
+
+```bash
+$ pipecat cloud organizations list
+```
+
+该命令会输出与你的账户关联的组织列表。例如：
+
+```bash
+Organization Name   Organization ID                  Active
+───────────────────────────────────────────────────────────
+Default Workspace   three-random-words-randomnumber  active
+```
+
+你需要的值位于 **Organization ID** 列——本指南后文所称的“组织名称”就是它。
+
+### 2. 搭建 XML 服务器
+
+与 Twilio 的 TwiML Bin 不同，Plivo 需要一台 Web 服务器来托管你的 XML 响应。创建一个名为 `server.py` 的文件：
+
+```python
+from fastapi import FastAPI, Query, HTTPException
+from starlette.responses import Response
+import uvicorn
+
+app = FastAPI(title="Plivo XML Server")
+
+@app.get("/plivo-xml")
+async def plivo_xml(
+    agent: str = Query(..., description="Agent name"),
+    org: str = Query(..., description="Organization name"),
+):
+    """
+    Returns XML for Plivo to start WebSocket streaming to Pipecat Cloud
+    Example: /plivo-xml?agent=my-bot&org=my-org-123
+    """
+    if not agent or not org:
+        raise HTTPException(status_code=400, detail="Both 'agent' and 'org' parameters are required")
+
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">
+    wss://api.pipecat.daily.co/ws/plivo?serviceHost={agent}.{org}
+  </Stream>
+</Response>"""
+
+    return Response(content=xml, media_type="application/xml")
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=7860)
+```
+
+<Note>
+**使用区域端点**
+
+如果你把智能体部署到了特定区域，请使用该区域的 WebSocket 端点：
+
+`wss://{region}.api.pipecat.daily.co/ws/plivo?serviceHost=AGENT_NAME.ORGANIZATION_NAME`
+
+例如欧洲区域：`wss://eu-central.api.pipecat.daily.co/ws/plivo?serviceHost=my-agent.my-org`
+
+进一步了解[区域端点](/zh-CN/pipecat-cloud/guides/regions)。
+
+</Note>
+
+### 3. 部署你的 XML 服务器
+
+安装依赖并运行服务器：
+
+```bash
+uv add fastapi uvicorn
+python server.py
+```
+
+本地测试时，使用 ngrok 把你的服务器暴露到公网：
+
+```bash
+ngrok http 7860
+```
+
+你会得到一个形如 `https://abc123.ngrok.io` 的公开 URL。
+
+<Tip>在 ngrok 上使用 `--subdomain` 参数，让 URL 在多次重启之间保持不变。</Tip>
+
+生产环境请把你的 XML 服务器部署到可靠的主机平台。
+
+### 4. 配置 Plivo
+
+如果还没有电话号码，先[从 Plivo 购买一个号码](https://www.plivo.com/docs/numbers)，然后：
+
+1. 在 Plivo 控制台中进入 Voice → XML
+2. 选择 Add New Application
+3. 为应用输入名称（例如 "Pipecat WebSocket"）
+4. 将 **Answer URL** 设为你的服务器 URL，并附带智能体与组织参数：
+
+   ```
+   https://your-server.com/plivo-xml?agent=AGENT_NAME&org=ORGANIZATION_NAME
+   ```
+
+   - `AGENT_NAME` 换成你已部署机器人的名称（例如 `my-first-agent`）
+   - `ORGANIZATION_NAME` 换成第 1 步得到的组织名称（例如 `three-random-words-randomnumber`）
+
+5. 将 **HTTP Method** 设为 `GET`
+6. 点击 Create Application
+
+### 5. 分配给你的电话号码
+
+1. 进入 Phone Numbers 并选择你的电话号码
+2. 将 Application Type 设为 XML Application
+3. 在 Plivo Application 下拉框中选择你的 XML Application
+4. 点击 Update 保存更改
+
+## 测试集成
+
+要测试集成，只需用任意电话拨打你的 Plivo 号码。呼叫会接入你的 Pipecat Cloud 机器人，机器人会按照自身配置进行应答。
+
+## 后续步骤
+
+有关呼出与高级呼叫控制功能的完整实现细节，参见 [Plivo WebSocket 集成指南](/zh-CN/pipecat/telephony/plivo-websockets)。

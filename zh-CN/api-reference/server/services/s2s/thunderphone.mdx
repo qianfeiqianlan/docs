@@ -1,0 +1,172 @@
+---
+title: "ThunderPhone"
+sidebarTitle: "ThunderPhone"
+"og:title": "ThunderPhone - 语音到语音（S2S）服务"
+description: "在 Pipecat 管道中运行 ThunderPhone 语音智能体的语音到语音（S2S）服务：语音识别、LLM、语音、轮次交互、62 种语言与工具。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="ThunderPhone"
+  maintainerUrl="https://github.com/autophonix"
+  repo="https://github.com/autophonix/pipecat-thunderphone"
+/>
+
+## 概述
+
+`ThunderPhoneRealtimeLLMService` 把 Pipecat 管道连接到 [ThunderPhone](https://thunderphone.com)——一个 AI 电话智能体平台。它是语音到语音服务：Pipecat 发出来电者音频，ThunderPhone 返回智能体的语音、转写与函数调用。语音识别、语言模型、语音、轮次交互、62 种语言和内置工具都在 ThunderPhone 上运行；管道只提供传输（Daily、LiveKit、Twilio、WebRTC、本地麦克风）。
+
+两种用法：
+
+- **已保存智能体** — 传入 `agent_id`。智能体的提示词、语音、引擎、语言、工具、欢迎语与静音处理都在 ThunderPhone 上配置——在其 dashboard 里，或由 Zeus（ThunderPhone 用来构建、测试与调优语音智能体的智能体）完成。
+- **内联** — 指令与工具来自 Pipecat 上下文，与 OpenAI Realtime 服务一样。`product` 选择引擎（`bolt`；较旧的 `spark` 与 `storm` 仍可接受），`voice` 选择 ThunderPhone 语音。函数调用在你的 Pipecat 处理器中运行。
+
+该集成支持服务端轮次检测、打断处理、用户转写、函数调用（内联会话），以及 ThunderPhone 的 `call.*` 平台事件（挂断、转接、按键）。
+
+## 安装
+
+从 PyPI 安装社区维护的包：
+
+```bash
+uv add pipecat-thunderphone
+```
+
+## 前置条件
+
+- 一个 ThunderPhone 账号和一个私密 API 密钥（`sk_live_...`），在 dashboard 的 **Developer → API keys** 下创建。
+- 可选：一个已保存的智能体 id，如果你想让智能体配置在 ThunderPhone 上而不是管道里。
+
+定价为 cost-plus、按量付费，每分钟约 2¢ 起；没有订阅费。
+
+## 配置
+
+在服务器环境中设置你的 ThunderPhone API 密钥：
+
+```bash
+export THUNDERPHONE_API_KEY=sk_live_...
+```
+
+创建服务并放进管道，替代独立的 STT、LLM 和 TTS 服务：
+
+```python
+from pipecat_thunderphone import ThunderPhoneRealtimeLLMService
+
+# Run a saved ThunderPhone agent
+llm = ThunderPhoneRealtimeLLMService(agent_id=12)
+
+# ...or configure the session inline
+llm = ThunderPhoneRealtimeLLMService(product="bolt", voice="olivia", language="es")
+```
+
+### 常用参数
+
+<ParamField path="api_key" type="str">
+  ThunderPhone 私密密钥（`sk_live_...`）。默认读取 `THUNDERPHONE_API_KEY`
+  环境变量。
+</ParamField>
+
+<ParamField path="agent_id" type="int | str">
+  已保存 ThunderPhone 智能体的 id。与 `product` 和 `voice` 互斥。
+</ParamField>
+
+<ParamField path="product" type="str">
+  内联会话的引擎：`"bolt"`（较旧的 `"spark"` 与 `"storm"` 仍可接受）。
+</ParamField>
+
+<ParamField path="voice" type="str">
+  内联会话使用的 ThunderPhone 语音名称。
+</ParamField>
+
+<ParamField path="language" type="str">
+  内联会话的主要语言提示，例如 `"es"`。
+</ParamField>
+
+<ParamField path="live_transcripts" type="bool" default="False">
+  在来电者仍在说话时流式传输其转写片段（额外计费）。默认关闭：每个轮次一条转写。
+</ParamField>
+
+<ParamField path="greet_on_connect" type="bool">
+  会话就绪后立即请求首次响应。内联会话默认 `True`；已保存智能体默认
+  `False`，它们会自己打招呼。
+</ParamField>
+
+<ParamField path="end_task_on_call_ended" type="bool" default="True">
+  ThunderPhone 结束通话时向上游推送 `EndWorkerFrame`，让管道干净收尾。
+</ParamField>
+
+内联会话的函数工具在 `LLMContext` 上声明，并用 `llm.register_function(...)` 注册，与 OpenAI Realtime 服务完全一致。
+
+### 最小管道
+
+以下示例假设 `transport` 是一个已有的 Pipecat 音频传输：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+)
+
+context = LLMContext(
+    messages=[{"role": "system", "content": "You are Acme Dental's receptionist."}]
+)
+aggregators = LLMContextAggregatorPair(context)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        aggregators.user(),
+        llm,
+        aggregators.assistant(),
+        transport.output(),
+    ]
+)
+```
+
+### 事件
+
+ThunderPhone 在实时协议之上叠加了平台事件。服务会把它们交给事件处理器，`llm.call_id` 标识该通话，便于之后取回录音、转写与评分：
+
+```python
+@llm.event_handler("on_call_ended")
+async def on_call_ended(service, event):
+    print("call ended:", event["reason"], "call id:", service.call_id)
+```
+
+## 兼容性
+
+该包要求 `pipecat-ai>=1.8,<2`，在 Python 3.11 到 3.13 上用 Pipecat v1.8.1 至 v1.13.0 测试。轮次检测在服务端且始终开启；不支持 Pipecat 驱动的轮次（`turn_detection=False`）。双向音频均为 24 kHz 16 位单声道 PCM。
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    title="集成指南"
+    icon="github"
+    href="https://github.com/autophonix/pipecat-thunderphone#readme"
+  >
+    搭建说明、示例机器人、配置选项与限制
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-thunderphone/"
+  >
+    包的发布版本与安装元数据
+  </Card>
+  <Card
+    title="ThunderPhone 文档"
+    icon="book"
+    href="https://thunderphone.com/docs/guides/use-with-pipecat"
+  >
+    从 Pipecat 使用 ThunderPhone，以及 Realtime WebSocket API 参考
+  </Card>
+  <Card
+    title="ThunderPhone API 密钥"
+    icon="key"
+    href="https://thunderphone.com/docs/guides/api-keys"
+  >
+    创建私密 API 密钥
+  </Card>
+</CardGroup>

@@ -1,0 +1,75 @@
+---
+title: "Small WebRTC 传输"
+"og:title": "Small WebRTC 传输 - React Native SDK"
+sidebarTitle: "Small WebRTC"
+description: "React Native SDK 的 SmallWebRTCTransport：无需第三方 WebRTC 服务商，以点对点 WebRTC 直连 Pipecat 机器人。"
+---
+
+`SmallWebRTCTransport` 在客户端与你的 Pipecat 应用之间建立点对点 WebRTC
+连接，通过 WebRTC 实现双向音频与视频流传输。
+
+该传输面向轻量级实现设计，尤其适合本地开发与测试。它要求你的 Pipecat
+服务器包含对应的 [`SmallWebRTCTransport`
+服务端实现](/zh-CN/api-reference/server/services/transport/small-webrtc)。
+
+## Usage
+
+### 基本设置
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import {
+  RNSmallWebRTCTransport,
+  SmallWebRTCTransportConstructorOptions,
+} from '@pipecat-ai/react-native-small-webrtc-transport';
+import { DailyMediaManager } from '@pipecat-ai/react-native-daily-media-manager/src';
+
+const options: SmallWebRTCTransportConstructorOptions = {
+  mediaManager: new DailyMediaManager()
+};
+const pcClient = new PipecatClient({
+  transport: new RNSmallWebRTCTransport(options),
+  enableCam: false, // Default camera off
+  enableMic: true, // Default microphone on
+  callbacks: {
+    // Event handlers
+  },
+});
+
+const connectParams: APIRequest = {
+  endpoint: baseUrl + '/start'
+};
+await client?.startBotAndConnect(connectParams);
+```
+
+## API 参考
+
+<Note>
+  Pipecat React Native SDK 借助 Pipecat JavaScript SDK 与 React Native
+  应用无缝集成。详细信息参见 [JavaScript SDK
+  文档](/zh-CN/api-reference/client/js/transports/small-webrtc)。
+
+**请确保使用适用于 React Native 的传输层。**
+
+</Note>
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="视频变换演示"
+    icon="video"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/video-transform"
+  >
+    实时视频变换示例
+  </Card>
+  <Card
+    horizontal
+    title="软件包"
+    icon="browser"
+    href="https://www.npmjs.com/package/@pipecat-ai/react-native-small-webrtc-transport"
+  >
+    `@pipecat-ai/small-webrtc-transport`
+  </Card>
+</CardGroup>

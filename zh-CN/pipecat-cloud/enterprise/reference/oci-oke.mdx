@@ -1,0 +1,55 @@
+---
+title: "Oracle OKE 上的 Pipecat Enterprise"
+sidebarTitle: "Oracle Cloud (OKE)"
+description: "Oracle Cloud Infrastructure Kubernetes Engine（OKE）自托管区域的参考架构：独立 VCN、Karpenter 节点池、OCI 托管存储与 Gateway API WebSocket 入口。"
+---
+
+import { productNameSingular } from "/snippets/self-hosted-vars.mdx";
+
+本页描述由 Daily 构建并验证的、Oracle Cloud Infrastructure Kubernetes Engine（OKE）上的 {productNameSingular}（自托管区域）。与 [AWS EKS 布局](/zh-CN/pipecat-cloud/enterprise/reference/aws-eks)一样，它是一种经过验证的形态，而非硬性要求；即使你不在 OCI 上也值得一读，因为它是用上了安装包 release 自有的 Gateway 模式、并把 Karpenter 同时用于平台节点与智能体节点的布局。
+
+## 整体布局
+
+- **独立的 VCN**：没有对等连接，也没有来自任何其他网络的入站路径。region agent（区域代理）主动拨出到 Pipecat Cloud；无需任何东西从外部进入。公网暴露的只有 WebSocket 入口和集群的 API 端点。
+- **OKE 增强型集群**（VCN 原生 Pod 网络、用于工作负载身份的 OIDC discovery），使用 OKE 标准 arm64 镜像，配一个小型静态**引导节点池（bootstrap pool）**，为其打上污点专用于关键附加组件——Karpenter、CoreDNS 和 DaemonSet，仅此而已。
+- **Karpenter**（Oracle 提供的 provider）带两个基于 Ampere 规格的节点池：`platform` 承载平台组件、cert-manager 与监控，`bots` 打上污点使只有智能体 Pod 落在上面。规格选项遵循语音智能体 1:2 的 CPU:内存比例；中断是优雅的——节点只在清空后才离开。
+- `dev` 以上档位使用**托管存储**：以 **OCI Cache**（Valkey）作为 broker、**OCI Search with OpenSearch** 作为日志存储，两者都启用 TLS 与密码，通过 `externalBroker.*` 和 `logging.external.*` 接入。注意 OCI 对 OpenSearch 的下限是三个节点。`dev` 运行安装包自带的存储。
+- **平台前置组件** cert-manager 与 trust-manager，以及可选的本地 kube-prometheus-stack。
+
+## WebSocket 入口
+
+OKE 原生 ingress 控制器只实现 Ingress API，且无法更改其负载均衡器 60 秒的空闲超时——这会让 WebSocket 会话在空闲 60 秒时被结束。因此本布局使用 **Gateway API**，以 **Envoy Gateway** 为实现（Oracle 自己的 OKE 文档为 Gateway API 安装的也是它），前面通过一条注解挂一个 **OCI 网络负载均衡器**，TLS 在 Envoy 上终结、证书来自 cert-manager（Let's Encrypt，HTTP-01），并由 **external-dns** 把主机名写入 OCI DNS zone。全部认证都由工作负载身份完成；任何地方都不存放密钥材料。
+
+入口本身属于区域安装包的 `gateway` 暴露模式，因此在 `helm install` 时创建、卸载时移除：
+
+```yaml
+wsExposure:
+  mode: gateway
+  gateway:
+    host: ws.acme-oci.example.com
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt
+    infrastructureAnnotations:
+      oci.oraclecloud.com/load-balancer-type: nlb
+      oci-network-load-balancer.oraclecloud.com/security-list-management-mode: "None"
+    tls:
+      secretName: pipecat-ws-tls
+envoy-gateway:
+  enabled: true
+```
+
+注册区域时会从集群读取架构、从技术栈的输出读取 WebSocket 端点，因此区域记录声明的就是实际构建的内容。对主机名执行 `dig` 解析到负载均衡器、`curl -I https://<hostname>/` 以有效证书应答，即可确认链路可用。
+
+## values 文件
+
+与 EKS 上一样，区域的 values 文件由基础设施的输出生成——入口、智能体安置、监控——你自己的调优叠加在其后。它不包含任何镜像引用或版本，因此[升级只涉及版本](/zh-CN/pipecat-cloud/enterprise/operations)。
+
+## 规格档位
+
+`dev`（一个引导节点、自带存储、无监控）、`small`（两个引导节点、托管存储、有监控）、`load` 和 `production`。引导节点池从不扩缩；一切随负载扩缩的都是 Karpenter 节点池。
+
+## 云商注意事项
+
+- **容器运行时。**OKE 的 Oracle Linux 节点运行 CRI-O，并启用严格的短名称解析，会拒绝 `curlimages/curl` 这类不带完整限定名的镜像。区域安装包会把它引用的每个第三方镜像都写成完整限定名（0.1.11 及以上版本的安装包）；如果你镜像（mirror）镜像，请保持完整限定名。
+- **compartment 隔离。**使用一个不放任何其他资源的 compartment：节点动态组匹配 compartment 中的每个实例，因此共享 compartment 意味着共享节点身份。
+- **Kubernetes 版本。**首次 apply 之后固定 OKE 版本；若不设置，最新的 OKE 版本会在下一次 apply 时变成一次计划外的控制平面升级。

@@ -1,0 +1,274 @@
+---
+title: "Ultravox Realtime"
+"og:title": "Ultravox Realtime - 语音到语音（S2S）服务"
+description: "UltravoxRealtimeLLMService 使用 Ultravox Realtime 提供实时语音到语音（S2S）对话式 AI：Agent、One-Shot 与 Join URL 三种输入模式、语音转写与函数调用。"
+---
+
+## 概述
+
+`UltravoxRealtimeLLMService` 使用 Ultravox 的 Realtime API 提供实时对话式 AI 能力。它同时支持文本与音频两种模态，具备语音转写、流式响应与工具调用，可用于构建交互式 AI 体验。
+
+<CardGroup cols={2}>
+  <Card
+    title="Ultravox Realtime API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.ultravox.llm.html"
+  >
+    Pipecat 的 Ultravox Realtime 集成 API 方法
+  </Card>
+  <Card
+    title="完整示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-ultravox.py"
+  >
+    完整的 Ultravox Realtime 对话示例
+  </Card>
+  <Card
+    title="异步工具示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-ultravox-async-tool.py"
+  >
+    Ultravox 异步函数调用示例（cancel_on_interruption=False）
+  </Card>
+  <Card
+    title="Ultravox 文档"
+    icon="book"
+    href="https://docs.ultravox.ai/overview"
+  >
+    Ultravox 官方 API 文档
+  </Card>
+  <Card
+    title="Ultravox 控制台"
+    icon="external-link"
+    href="https://app.ultravox.ai/"
+  >
+    访问 Ultravox 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Ultravox Realtime 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[ultravox]"
+```
+
+## 前置条件
+
+### Ultravox 账号设置
+
+使用 Ultravox Realtime 服务前，需要：
+
+1. **Ultravox 账号**：在 [Ultravox 控制台](https://app.ultravox.ai/) 注册
+2. **API 密钥**：在账号 dashboard 生成 Ultravox API 密钥
+3. **模型访问**：确保能访问 Ultravox Realtime 模型
+4. **用量限制**：配置合适的用量限制与计费
+
+### 必需的环境变量
+
+- `ULTRAVOX_API_KEY`：用于认证的 Ultravox API 密钥
+
+### 核心特性
+
+- **音频原生模型**：Ultravox 是面向自然语音交互的音频原生模型
+- **实时流式传输**：低延迟音频处理与流式响应
+- **多种输入模式**：支持 Agent、One-Shot 与 Join URL 输入参数
+- **语音转写**：内置转写与流式输出
+- **函数调用**：支持工具集成与 API 调用
+- **可配置时长**：可设置最大通话时长
+
+## 配置
+
+### UltravoxRealtimeLLMService
+
+<ParamField
+  path="params"
+  type="AgentInputParams | OneShotInputParams | JoinUrlInputParams"
+  required
+>
+  连接 Ultravox
+  的配置参数。三种输入参数类型必须提供其一。参见下文[输入参数类型](#输入参数类型)。
+</ParamField>
+
+<ParamField
+  path="one_shot_selected_tools"
+  type="ToolsSchema | List[FunctionSchema | DirectFunction]"
+  default="None"
+>
+  一次性通话（one-shot）使用的工具：一个 `ToolsSchema`，或由直接函数和/或
+  `FunctionSchema` 对象组成的普通列表。仅在使用 `OneShotInputParams` 时可设置。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="UltravoxRealtimeLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `UltravoxRealtimeLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型  | 默认值 | 说明                                                                                                                   |
+| --------------- | ----- | ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `model`         | `str` | `None` | 不使用：模型通过 `OneShotInputParams.model` 设置。_（继承自基础设置。）_                                               |
+| `output_medium` | `str` | `None` | 输出媒介：`"voice"` 为音频输出，`"text"` 为文本输出。仅由运行时更新生效；初始媒介用输入参数中的 `output_medium` 设置。 |
+
+<Note>
+  `NOT_GIVEN` 与 `None`
+  值会被省略，让服务使用自己的默认值。只包含显式设置的参数。
+</Note>
+
+### 输入参数类型
+
+Ultravox 支持三种创建或加入通话的方式：
+
+#### AgentInputParams
+
+使用预先配置好的 Ultravox Agent 一致地处理通话。
+
+| 参数               | 类型                       | 默认值   | 说明                                                                                              |
+| ------------------ | -------------------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `api_key`          | `str`                      | required | 用于认证的 Ultravox API 密钥。                                                                    |
+| `agent_id`         | `UUID`                     | required | Ultravox 智能体的 ID。在 [Ultravox 控制台](https://app.ultravox.ai/agents) 创建和编辑智能体。     |
+| `template_context` | `Dict[str, Any]`           | `{}`     | 智能体模板实例化所用的上下文变量。                                                                |
+| `metadata`         | `Dict[str, str]`           | `{}`     | 附加到通话的元数据。                                                                              |
+| `output_medium`    | `Literal["text", "voice"]` | `None`   | 初始输出媒介。`None` 使用智能体的默认值。                                                         |
+| `max_duration`     | `timedelta`                | `None`   | 最大通话时长（10 秒到 1 小时）。`None` 使用智能体的默认值。                                       |
+| `extra`            | `Dict[str, Any]`           | `{}`     | [智能体通话创建请求](https://docs.ultravox.ai/api-reference/agents/agents-calls-post)的额外参数。 |
+
+#### OneShotInputParams
+
+用内联配置创建一次性通话。
+
+| 参数            | 类型                       | 默认值   | 说明                                                                                |
+| --------------- | -------------------------- | -------- | ----------------------------------------------------------------------------------- |
+| `api_key`       | `str`                      | required | 用于认证的 Ultravox API 密钥。                                                      |
+| `system_prompt` | `str`                      | `None`   | 指导模型行为的系统提示词。                                                          |
+| `temperature`   | `float`                    | `0.0`    | 响应生成的采样温度（0.0-1.0）。                                                     |
+| `model`         | `str`                      | `None`   | 要使用的模型标识（如 `"ultravox-v0.7"`）。`None` 让 Ultravox 选择其当前默认模型。   |
+| `voice`         | `UUID`                     | `None`   | 用于语音生成的语音标识。                                                            |
+| `metadata`      | `Dict[str, str]`           | `{}`     | 附加到通话的元数据。                                                                |
+| `output_medium` | `Literal["text", "voice"]` | `None`   | 初始输出媒介。`None` 使用 Ultravox 的默认值。                                       |
+| `max_duration`  | `timedelta`                | `1 hour` | 最大通话时长（10 秒到 1 小时）。                                                    |
+| `extra`         | `Dict[str, Any]`           | `{}`     | [通话创建请求](https://docs.ultravox.ai/api-reference/calls/calls-post)的额外参数。 |
+
+#### JoinUrlInputParams
+
+使用 join URL 加入已有的 Ultravox 通话。
+
+| 参数       | 类型  | 默认值   | 说明                                     |
+| ---------- | ----- | -------- | ---------------------------------------- |
+| `join_url` | `str` | required | 已有 Ultravox Realtime 通话的 join URL。 |
+
+## Usage
+
+### 使用 Agent 的基本用法
+
+```python
+import os
+import uuid
+from pipecat.services.ultravox.llm import UltravoxRealtimeLLMService, AgentInputParams
+
+llm = UltravoxRealtimeLLMService(
+    params=AgentInputParams(
+        api_key=os.getenv("ULTRAVOX_API_KEY"),
+        agent_id=uuid.UUID("your-agent-id-here"),
+    ),
+)
+```
+
+### 一次性通话
+
+```python
+from pipecat.services.ultravox.llm import UltravoxRealtimeLLMService, OneShotInputParams
+
+llm = UltravoxRealtimeLLMService(
+    params=OneShotInputParams(
+        api_key=os.getenv("ULTRAVOX_API_KEY"),
+        system_prompt="You are a helpful assistant.",
+        temperature=0.3,
+        model="ultravox-v0.7",
+    ),
+)
+```
+
+### 带工具的一次性通话
+
+```python
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.services.ultravox.llm import UltravoxRealtimeLLMService, OneShotInputParams
+
+async def get_weather(params: FunctionCallParams):
+    location = params.arguments.get("location", "unknown")
+    await params.result_callback({"temperature": 72, "condition": "sunny", "location": location})
+
+weather_function = FunctionSchema(
+    name="get_weather",
+    description="Get the current weather for a location",
+    properties={"location": {"type": "string", "description": "City name"}},
+    required=["location"],
+    handler=get_weather,
+)
+
+llm = UltravoxRealtimeLLMService(
+    params=OneShotInputParams(
+        api_key=os.getenv("ULTRAVOX_API_KEY"),
+        system_prompt="You are a helpful assistant that can check the weather.",
+    ),
+    one_shot_selected_tools=[weather_function],
+)
+```
+
+### 加入已有通话
+
+```python
+from pipecat.services.ultravox.llm import UltravoxRealtimeLLMService, JoinUrlInputParams
+
+llm = UltravoxRealtimeLLMService(
+    params=JoinUrlInputParams(
+        join_url="wss://your-ultravox-join-url",
+    ),
+)
+```
+
+### 运行时切换输出媒介
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.ultravox.llm import UltravoxRealtimeLLMService
+
+# Switch to text-only output
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=UltravoxRealtimeLLMService.Settings(
+            output_medium="text",
+        )
+    )
+)
+
+# Switch back to voice output
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=UltravoxRealtimeLLMService.Settings(
+            output_medium="voice",
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **连接失败**：连接失败会让服务无法继续工作，而不是直接取消整个管道。后续行为遵循管道的 [`processor_unusable_policy`](/zh-CN/pipecat/fundamentals/error-handling)；传入 `ProcessorUnusablePolicy.CANCEL` 可保持管道因它而停止。
+- **音频原生模型**：Ultravox 直接处理音频，不依赖独立的 STT 步骤。语音转写仅供参考，未必总是与模型对用户输入的理解一致。
+- **服务端上下文管理**：Ultravox 在服务端管理对话上下文。Pipecat 中的 LLM 上下文只用于把函数调用结果传回服务。
+- **音频采样率**：服务使用 48kHz 采样率。不同采样率的输入音频会自动重采样。
+- **输出媒介**：服务同时支持 `"voice"` 与 `"text"` 输出模式，可用 `LLMUpdateSettingsFrame` 在运行时切换。
+- **通话时长限制**：使用 `AgentInputParams` 或 `OneShotInputParams` 时，可以设置 10 秒到 1 小时之间的最大通话时长。
+- **配合 Agent 的工具**：使用 `AgentInputParams` 时，工具配置在智能体本身上。`one_shot_selected_tools` 只配合 `OneShotInputParams` 使用。
+- **异步工具支持**：支持以 `cancel_on_interruption=False` 注册的函数。异步函数被调用时，Ultravox 会立即发送一个占位 `client_tool_result`，避免对话冻结（因为 Ultravox 的 API 在工具调用与结果之间会冻结）。实际结果在工具完成后作为用户侧文本注入。中间结果（`is_final=False`）也作为用户侧文本注入。
+- **无用户轮次帧**：服务不发出 `UserStartedSpeakingFrame` 或 `UserStoppedSpeakingFrame`，因此依赖它们的处理器（RTVI 用户说话事件、`UserIdleController`、用户静音策略）不会激活，除非你向 `LLMUserAggregatorParams` 添加 `vad_analyzer`。

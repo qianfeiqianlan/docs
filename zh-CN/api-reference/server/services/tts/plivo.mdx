@@ -1,0 +1,217 @@
+---
+title: "Plivo 语音合成（TTS）"
+sidebarTitle: "Plivo"
+description: "使用 Plivo Koyal 模型的语音合成（TTS）：PlivoTTSService（经 WebSocket 的 Realtime API，带词级时间戳）与 PlivoHttpTTSService（Batch API）。"
+---
+
+## 概述
+
+Plivo 通过两种服务实现提供基于其 TTS 模型
+[Koyal](https://www.plivo.com/docs/models/text-to-speech/overview)
+的语音合成：`PlivoTTSService` 经 Plivo 的 Realtime API 在一条 WebSocket
+上流式合成，每个轮次一个上下文并带词级时间戳；`PlivoHttpTTSService`
+每个句子发送一次 Batch API 请求。需要低延迟的交互式应用推荐使用
+`PlivoTTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Plivo TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.plivo.tts.html"
+  >
+    Plivo TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-plivo.py"
+  >
+    WebSocket 流式的完整示例
+  </Card>
+  <Card
+    title="Plivo 文档"
+    icon="book"
+    href="https://www.plivo.com/docs/models/text-to-speech/overview"
+  >
+    Plivo 语音合成官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[plivo]"
+```
+
+## 前置条件
+
+### Plivo 账号设置
+
+使用 Plivo TTS 服务前，需要：
+
+1. **Plivo 账号**：在 [Plivo](https://www.plivo.com/) 注册
+2. **Auth ID 与 Auth Token**：从 Plivo 控制台获取
+3. **音色选择**（可选）：为 Koyal 模型选择一个音色 ID。不选时服务使用默认音色 Hailey（美式英语）
+
+### 必需的环境变量
+
+- `PLIVO_AUTH_ID`：你的 Plivo auth ID
+- `PLIVO_AUTH_TOKEN`：你的 Plivo auth token
+
+## 配置
+
+### PlivoTTSService
+
+<ParamField path="auth_id" type="str" required>
+  Plivo auth ID。
+</ParamField>
+
+<ParamField path="auth_token" type="str" required>
+  Plivo auth token。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.plivo.com">
+  Realtime API 的 base URL。
+</ParamField>
+
+<ParamField path="client_ref" type="str" default="None">
+  由 1 到 64 个字母、数字、`_` 或 `-` 组成的标签。每个请求的 API ID 都以它开头。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）：8000、16000、22050、24000、32000、44100 或 48000。为
+  `None` 时使用管道默认值。
+</ParamField>
+
+<ParamField path="settings" type="PlivoTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="TextAggregationMode.TOKEN"
+>
+  合成前聚合传入文本的方式。`TOKEN` 把文本随到随发，由模型切分句子。`SENTENCE`
+  由 Pipecat 切分句子，模型随到随读。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+### PlivoHttpTTSService
+
+<ParamField path="auth_id" type="str" required>
+  Plivo auth ID。
+</ParamField>
+
+<ParamField path="auth_token" type="str" required>
+  Plivo auth token。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。其超时设置作用于每个请求。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.plivo.com">
+  Batch API 的 base URL。
+</ParamField>
+
+<ParamField path="client_ref" type="str" default="None">
+  由 1 到 64 个字母、数字、`_` 或 `-` 组成的标签。每个请求的 API ID 都以它开头。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）：8000、16000、22050、24000、32000、44100 或 48000。为
+  `None` 时使用管道默认值。
+</ParamField>
+
+<ParamField path="settings" type="PlivoHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `PlivoTTSService.Settings(...)`（或
+`PlivoHttpTTSService.Settings(...)`）经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                          | 类型              | 默认值                   | 说明                                                                                                                                                        |
+| ----------------------------- | ----------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                       | `str`             | `None`                   | TTS 模型。未设置时使用 `"koyal-v1"`。_（继承自基础 TTS 设置。）_                                                                                            |
+| `voice`                       | `str`             | `"lC7qzMoRE7SSjaNCVeff"` | 音色 ID。默认为 Hailey（美式英语音色）。_（继承自基础 TTS 设置。）_                                                                                         |
+| `language`                    | `Language \| str` | `None`                   | 文本语言。英语的地区变体（`EN_IN`、`EN_US`、`EN_GB` 或 `EN_AU`）决定数字与日期的归一化方式。未设置时模型自行判断每个句子的语言。_（继承自基础 TTS 设置。）_ |
+| `speed`                       | `float`           | `None`                   | 语速，0.7 到 1.2。Plivo 默认 `1.0`。                                                                                                                        |
+| `volume`                      | `float`           | `None`                   | 语音音量，0.5 到 2.0。Plivo 默认 `1.0`。                                                                                                                    |
+| `pronunciation_dictionary_id` | `str`             | `None`                   | 发音词典 ID，其规则以 IPA、ARPAbet 或重拼方式设定单词发音。                                                                                                 |
+| `seed`                        | `int`             | `None`                   | 语音的随机种子，0 到 2\*\*53 - 1。默认使用音色的默认种子。                                                                                                  |
+| `continuation`                | `bool`            | `None`                   | 当前上下文的语音是否承接上一个上下文。仅 Realtime API。Plivo 默认 `True`。                                                                                  |
+| `text_normalization`          | `bool`            | `None`                   | 模型在合成前是否把数字、日期及类似文本拼读出来。Plivo 默认 `True`。                                                                                         |
+
+在 `PlivoTTSService`
+上，轮次中途更改模型、音色或语言会作用于该轮次的剩余部分，其他设置的更改从下一个上下文起生效。在
+`PlivoHttpTTSService` 上，更新从下一个请求起生效。
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.plivo.tts import PlivoTTSService
+
+tts = PlivoTTSService(
+    auth_id=os.environ["PLIVO_AUTH_ID"],
+    auth_token=os.environ["PLIVO_AUTH_TOKEN"],
+    settings=PlivoTTSService.Settings(
+        voice="lC7qzMoRE7SSjaNCVeff",
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+
+from pipecat.services.plivo.tts import PlivoHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = PlivoHttpTTSService(
+        auth_id=os.environ["PLIVO_AUTH_ID"],
+        auth_token=os.environ["PLIVO_AUTH_TOKEN"],
+        aiohttp_session=session,
+        settings=PlivoHttpTTSService.Settings(
+            voice="lC7qzMoRE7SSjaNCVeff",
+        ),
+    )
+```
+
+## 注意事项
+
+- **词级时间戳**：`PlivoTTSService`
+  根据 Realtime API 返回的逐字符时间戳构建文本帧，因此词跟踪与音频保持同步。
+- **发音**：花括号中的音素片段（如 `{ˈpliːvoʊ}`）接受 IPA 或
+  ARPAbet。Pipecat 会按发音规则渲染它们。也可以在文本送达 Plivo
+  之前应用 `text_transforms` 查找替换规则。
+- **连接被拒**：连续两次连接失败后，服务会等待一段时间再重试。如果 Plivo 返回
+  `Retry-After`
+  头，任何失败后至少等待该时长（最多 30 秒）。连续失败四次后服务停止连接并不可用，
+  因此可以用
+  [`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher)
+  切换到其他服务。
+
+## Event Handlers
+
+`PlivoTTSService` 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                      |
+| --------------------- | ------------------------- |
+| `on_connected`        | 已连接到 Plivo WebSocket  |
+| `on_disconnected`     | 已从 Plivo WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误   |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Plivo")
+```

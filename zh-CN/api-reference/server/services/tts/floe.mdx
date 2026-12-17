@@ -1,0 +1,134 @@
+---
+title: "Floe 语音合成（TTS）"
+sidebarTitle: "Floe"
+description: "面向 Pipecat 的 BYOK 优先语音合成（TTS）——用自己的 OpenAI 密钥经 Floe 路由，按通话计量并设支出上限，也可免密钥运行。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Floe Labs"
+  maintainerUrl="https://github.com/Floe-Labs"
+  repo="https://github.com/Floe-Labs/pipecat-floe"
+/>
+
+## 概述
+
+`FloeTTSService` 提供一个 OpenAI 兼容接口，用于经 [Floe](https://floelabs.xyz)
+进行文本转语音——Floe 是面向语音 AI 的统一计费台账，一把密钥即可覆盖智能体的
+LLM、STT 与 TTS 三个环节，按通话计量并以通话前支出上限封顶。它扩展了 Pipecat 的
+`OpenAITTSService`，因此流式音频、指标与追踪都原样可用。
+
+**BYOK 优先。** 传入 `provider_key=` 与你自己的厂商密钥，Floe 就用你的密钥路由这次调用，只收取自己的服务费，同时照常计量通话并执行你的支出上限。省略该参数即走**免密钥**路径，由 Floe 管理密钥。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Floe-Labs/pipecat-floe"
+  >
+    Floe 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-floe/"
+  >
+    PyPI 上的 `pipecat-floe` 包
+  </Card>
+  <Card title="Floe" icon="book" href="https://floe-labs.gitbook.io/docs">
+    Floe 的文档与受支持的模型
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://dev-dashboard.floelabs.xyz">
+    创建并管理你的 Floe 智能体密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-floe
+```
+
+## 前置条件
+
+### Floe 账号设置
+
+使用 Floe TTS 服务之前，需要：
+
+1. **Floe 账号**：在 [Floe 控制台](https://dev-dashboard.floelabs.xyz) 注册
+2. **API 密钥**：在控制台面板创建智能体密钥。新密钥自带欢迎额度，足以覆盖最初几次调用。
+
+### 必需的环境变量
+
+- `FLOE_API_KEY`：用于身份验证的 Floe 智能体密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Floe 智能体密钥。未提供时回落到 `FLOE_API_KEY` 环境变量。两者都未设置时抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="model" type="str" default="openai/tts-1">
+  完整的 `provider/model` 标识符（例如
+  `"openai/tts-1"`）。不带厂商前缀的裸模型名会被 Floe 拒绝。
+</ParamField>
+
+<ParamField path="voice" type="str" default="alloy">
+  用于合成的音色标识符。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://credit-api.floelabs.xyz/v1"
+>
+  Floe 的 OpenAI 兼容 base URL。
+</ParamField>
+
+<ParamField path="task_id" type="str" default="None">
+  可选的 Floe 任务 ID，以 `X-Floe-Task-Id`
+  头发送，使单次对话的预算可以按任务封顶。通过自定义 `httpx`
+  客户端附加；如果你传入自己的 `http_client`，请自行添加该头。
+</ParamField>
+
+<ParamField path="provider_key" type="str" default="None">
+  **BYOK。** 你的上游厂商密钥，以 `X-Floe-Provider-Key` 头发送。Floe
+  用你的密钥路由这次调用，只收取自己的服务费，同时照常计量通话并执行你的支出上限。省略即走免密钥路径。与
+  `task_id` 一样，它通过自定义 `httpx` 客户端附加；如果你传入自己的
+  `http_client`，请自行添加该头。
+</ParamField>
+
+<ParamField path="kwargs">
+  透传给底层 `OpenAITTSService` 的其他关键字参数。
+</ParamField>
+
+## Usage
+
+```python
+import os
+from pipecat_floe import FloeLLMService, FloeSTTService, FloeTTSService
+from pipecat.pipeline.pipeline import Pipeline
+
+# One Floe key powers all three legs, on a single budget.
+# BYOK — set OPENAI_API_KEY to run on your own vendor key (Floe meters + caps,
+# fee-only); leave it unset to run keyless.
+oai = os.getenv("OPENAI_API_KEY")
+stt = FloeSTTService()                                              # keyless streaming STT
+llm = FloeLLMService(model="openai/gpt-4o-mini", provider_key=oai)  # BYOK if set, else keyless
+tts = FloeTTSService(model="openai/tts-1", voice="alloy", provider_key=oai)
+
+# ...or omit provider_key to run keyless (Floe manages the vendor keys).
+pipeline = Pipeline([stt, llm, tts])
+```
+
+完整可运行示例（连接 WebSocket 传输 → STT → LLM → TTS）参见
+[源代码仓库](https://github.com/Floe-Labs/pipecat-floe)。
+
+## 兼容性
+
+基于 Pipecat v1.7.0+ 构建并验证。最新测试版本与变更日志请查看
+[源代码仓库](https://github.com/Floe-Labs/pipecat-floe)。

@@ -1,0 +1,321 @@
+---
+title: "AWS Nova Sonic"
+"og:title": "AWS Nova Sonic - 语音到语音（S2S）服务"
+description: "AWSNovaSonicLLMService 基于 AWS 的 Nova Sonic 模型提供实时语音到语音（S2S）对话，内置转写、语音活动检测（VAD）与函数调用。"
+---
+
+## 概述
+
+`AWSNovaSonicLLMService` 支持与 AWS Nova Sonic 进行自然的实时对话。它内置
+音频转写、语音活动检测（VAD）与上下文管理，配合双向音频流、文本生成与
+函数调用能力，可用于构建交互式 AI 体验。
+
+<CardGroup cols={2}>
+  <Card
+    title="AWS Nova Sonic API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.aws.nova_sonic.llm.html"
+  >
+    AWS Nova Sonic 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-aws-nova-sonic.py"
+  >
+    完整的 AWS Nova Sonic 对话示例
+  </Card>
+  <Card
+    title="AWS Bedrock 文档"
+    icon="book"
+    href="https://docs.aws.amazon.com/bedrock/"
+  >
+    AWS Bedrock 与 Nova Sonic 官方文档
+  </Card>
+  <Card
+    title="AWS 控制台"
+    icon="external-link"
+    href="https://console.aws.amazon.com/bedrock/"
+  >
+    访问 AWS Bedrock 并管理 Nova Sonic 模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 AWS Nova Sonic 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[aws-nova-sonic]"
+```
+
+## 前置条件
+
+### AWS 账号设置
+
+使用 AWS Nova Sonic 服务之前，需要：
+
+1. **AWS 账号**：在 [AWS 控制台](https://console.aws.amazon.com/) 设置
+2. **Bedrock 访问权限**：在你所在的区域启用 AWS Bedrock 服务
+3. **模型访问权限**：在 Bedrock 中申请 Nova Sonic 模型的访问权限
+4. **IAM 凭据**：配置具有 Bedrock 权限的 AWS 访问密钥
+
+### 必需的环境变量
+
+- `AWS_SECRET_ACCESS_KEY`：你的 AWS secret access key
+- `AWS_ACCESS_KEY_ID`：你的 AWS access key ID
+- `AWS_REGION`：Bedrock 可用的 AWS 区域
+
+### 关键特性
+
+- **实时语音到语音**：音频输入直接到音频输出的处理
+- **内置转写**：实时流式的自动语音转文本
+- **语音活动检测**：自动检测语音的开始与停止
+- **函数调用**：支持集成外部函数与 API
+- **多种音色**：可用音色见 [AWS Nova 2 Sonic 音色支持](https://docs.aws.amazon.com/nova/latest/nova2-userguide/sonic-language-support.html)
+
+## 配置
+
+### AWSNovaSonicLLMService
+
+<ParamField path="secret_access_key" type="str" required>
+  用于身份验证的 AWS secret access key。
+</ParamField>
+
+<ParamField path="access_key_id" type="str" required>
+  用于身份验证的 AWS access key ID。
+</ParamField>
+
+<ParamField path="session_token" type="str" default="None">
+  临时凭据使用的 AWS 会话 token（例如使用 AWS STS 时）。
+</ParamField>
+
+<ParamField path="region" type="str" required>
+  服务所在的 AWS 区域。支持的区域：`"us-east-1"`、`"us-west-2"`、
+  `"eu-north-1"`、`"ap-northeast-1"`。
+</ParamField>
+
+<ParamField path="model" type="str" default="amazon.nova-2-5-sonic" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AWSNovaSonicLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="matthew" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AWSNovaSonicLLMService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="params" type="Params" default="Params()" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_推理设置改用
+  `settings=AWSNovaSonicLLMService.Settings(...)`，音频配置改用
+  `audio_config=AudioConfig(...)`。
+</ParamField>
+
+<ParamField path="audio_config" type="AudioConfig" default="None">
+  音频配置（采样率、采样位深、声道数）。未提供时使用默认值（输入 16kHz、 输出
+  24kHz、16 位、单声道）。参见下文 [AudioConfig](#audioconfig)。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="AWSNovaSonicLLMService.Settings"
+  default="None"
+>
+  推理与语音设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="system_instruction" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AWSNovaSonicLLMService.Settings(system_instruction=...)`。
+</ParamField>
+
+<ParamField
+  path="tools"
+  type="ToolsSchema | List[FunctionSchema | DirectFunction]"
+  default="None"
+>
+  模型可用的工具：一个 `ToolsSchema`，或由直接函数和/或 `FunctionSchema`
+  对象组成的普通列表。
+</ParamField>
+
+<ParamField
+  path="session_continuation"
+  type="SessionContinuationParams"
+  default="None"
+>
+  自动会话延续的配置。启用时（默认），会话会在 AWS 时限（约 8 分钟）之前
+  无缝轮换，用户无感知。参见下文
+  [SessionContinuationParams](#sessioncontinuationparams)。
+</ParamField>
+
+### Settings
+
+通过 `AWSNovaSonicLLMService.Settings(...)` 经 `settings` 构造参数传入的
+设置。不支持在对话中途用 `LLMUpdateSettingsFrame` 修改：服务会保存更改并
+记录警告，但不会应用到进行中的会话。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                      | 类型          | 默认值                    | 说明                                                                                                                                                                                                             |
+| ------------------------- | ------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                   | `str`         | `"amazon.nova-2-5-sonic"` | 模型标识符。_（继承自基础设置。）_                                                                                                                                                                               |
+| `system_instruction`      | `str`         | `None`                    | 系统指令/提示词。_（继承自基础设置。）_                                                                                                                                                                          |
+| `temperature`             | `float`       | `0.7`                     | 文本生成的采样温度。_（继承自基础设置。）_                                                                                                                                                                       |
+| `max_tokens`              | `int`         | `1024`                    | 生成的最大 Token 数。_（继承自基础设置。）_                                                                                                                                                                      |
+| `top_p`                   | `float`       | `0.9`                     | Nucleus 采样参数。_（继承自基础设置。）_                                                                                                                                                                         |
+| `voice`                   | `str`         | `"matthew"`               | 语音合成使用的音色 ID。                                                                                                                                                                                          |
+| `endpointing_sensitivity` | `str \| None` | `None`                    | 控制 Nova Sonic 判定用户停止说话的快慢。取值：`"LOW"`、`"MEDIUM"` 或 `"HIGH"`（`"HIGH"` 响应最快）。Nova 2 Sonic 及之后的模型支持（包括默认的 Nova 2.5 Sonic）；在 `amazon.nova-sonic-v1:0` 上被忽略并给出警告。 |
+
+<Note>
+  `endpointing_sensitivity` 为 `None` 时会被省略，适用模型默认值。
+  `temperature`、`max_tokens` 与 `top_p` 总是发送，且不能为 `None`。
+</Note>
+
+### AudioConfig
+
+通过 `audio_config` 构造参数传入的音频配置。
+
+| 参数                   | 类型  | 默认值  | 说明                     |
+| ---------------------- | ----- | ------- | ------------------------ |
+| `input_sample_rate`    | `int` | `16000` | 音频输入采样率（Hz）。   |
+| `input_sample_size`    | `int` | `16`    | 音频输入采样位深（位）。 |
+| `input_channel_count`  | `int` | `1`     | 输入音频声道数。         |
+| `output_sample_rate`   | `int` | `24000` | 音频输出采样率（Hz）。   |
+| `output_sample_size`   | `int` | `16`    | 音频输出采样位深（位）。 |
+| `output_channel_count` | `int` | `1`     | 输出音频声道数。         |
+
+### SessionContinuationParams
+
+自动会话延续的配置，通过 `session_continuation` 构造参数传入。Nova Sonic
+会话有 AWS 施加的时限（约 8 分钟）。启用后，会话延续会在时限到来之前于后台
+主动创建新会话，在切换期间缓冲用户音频，并交接给新会话。新会话以转写文本的
+形式获得对话内容（初始上下文加上此后用户与助手说过的内容，最多保留最近的
+200 KB），因此函数调用结果与通过 `LLMMessagesAppendFrame` 添加的消息不会
+带入。
+
+| 参数                            | 类型    | 默认值  | 说明                                                                                                            |
+| ------------------------------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `enabled`                       | `bool`  | `True`  | 是否启用自动会话延续。                                                                                          |
+| `transition_threshold_seconds`  | `float` | `360.0` | 进入会话多少秒后开始监测切换时机。服务会在该阈值之后助手的下一次回复结束时切换到新会话。                        |
+| `audio_buffer_duration_seconds` | `float` | `3.0`   | 切换窗口内捕获用户音频的滚动音频缓冲时长（秒）。这段音频会重放进新会话，因此不会丢失任何用户输入。              |
+| `audio_start_timeout_seconds`   | `float` | `80.0`  | 到达阈值后等待助手开始说话的时长。超时后服务不切换会话：留在当前会话并继续等待助手说话。设为 `0` 可禁用该超时。 |
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.aws.nova_sonic.llm import AWSNovaSonicLLMService
+
+llm = AWSNovaSonicLLMService(
+    secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    region=os.getenv("AWS_REGION"),
+    settings=AWSNovaSonicLLMService.Settings(
+        voice="matthew",
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 使用设置
+
+```python
+from pipecat.services.aws.nova_sonic.llm import AWSNovaSonicLLMService, AudioConfig
+
+llm = AWSNovaSonicLLMService(
+    secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    region="us-east-1",
+    audio_config=AudioConfig(
+        input_sample_rate=16000,
+        output_sample_rate=24000,
+    ),
+    settings=AWSNovaSonicLLMService.Settings(
+        model="amazon.nova-2-5-sonic",
+        voice="tiffany",
+        system_instruction="You are a helpful assistant.",
+        temperature=0.5,
+        max_tokens=2048,
+        endpointing_sensitivity="MEDIUM",
+    ),
+)
+```
+
+### 使用函数调用
+
+```python
+from pipecat.services.aws.nova_sonic.llm import AWSNovaSonicLLMService
+from pipecat.services.llm_service import FunctionCallParams
+
+llm = AWSNovaSonicLLMService(
+    secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    region="us-east-1",
+    settings=AWSNovaSonicLLMService.Settings(
+        voice="matthew",
+        system_instruction="You are a helpful assistant that can check the weather.",
+    ),
+    tools=tools,  # ToolsSchema instance
+)
+
+async def get_weather(params: FunctionCallParams):
+    location = params.arguments.get("location", "unknown")
+    await params.result_callback({"temperature": 72, "condition": "sunny", "location": location})
+
+llm.register_function("get_weather", get_weather)
+```
+
+### 使用会话延续
+
+```python
+from pipecat.services.aws.nova_sonic.llm import AWSNovaSonicLLMService
+from pipecat.services.aws.nova_sonic.session_continuation import SessionContinuationParams
+
+llm = AWSNovaSonicLLMService(
+    secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+    access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
+    region="us-east-1",
+    settings=AWSNovaSonicLLMService.Settings(
+        voice="tiffany",
+        system_instruction="You are a helpful assistant.",
+    ),
+    # Session continuation is enabled by default. You can customize the behavior:
+    session_continuation=SessionContinuationParams(
+        enabled=True,
+        transition_threshold_seconds=360,  # Start transition after 6 minutes
+        audio_buffer_duration_seconds=3.0,  # Buffer 3 seconds of audio during transition
+        audio_start_timeout_seconds=80.0,  # Wait up to 80s for the assistant to speak
+    ),
+)
+
+# To disable session continuation:
+# session_continuation=SessionContinuationParams(enabled=False)
+```
+
+## 方法
+
+### reset_conversation()
+
+```python
+async def reset_conversation()
+```
+
+断开并重新连接，用上下文中的消息为新会话做初始化。会追加一条用户消息供模型
+回答。在服务收到第一个上下文之前，只会记录警告。
+
+## 注意事项
+
+- **转写帧**：用户语音转写帧总是向上游发出。助手文本转写通过推测性文本事件
+  实时送达，文本与音频输出同步，便于构建响应及时的客户端 UI。
+- **连接韧性**：当服务希望保持连接时发生连接错误，它会自动重置对话并重连。
+  模型调用了没有注册处理器的函数时也一样。
+- **没有用户轮次帧**：服务不会发出 `UserStartedSpeakingFrame` 或
+  `UserStoppedSpeakingFrame`，因此依赖这些帧的处理器（RTVI 用户说话事件、
+  用户空闲与静音处理、轮次录制）在 `LLMUserAggregatorParams` 没有
+  `vad_analyzer` 时不会做任何事。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中
+  的初始 system 消息。两者同时设置时记录警告。LLM 上下文中提供的工具优先于
+  初始化时提供的工具。
+- **音频格式**：输入与输出都使用 LPCM（Linear PCM）音频格式。输入默认
+  16kHz，输出默认 24kHz。管道输入速率不同时，输入音频会被重采样到
+  `input_sample_rate`。

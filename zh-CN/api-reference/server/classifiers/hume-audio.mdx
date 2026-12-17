@@ -1,0 +1,177 @@
+---
+title: "HumeAudioClassifier"
+sidebarTitle: "Hume Audio"
+"og:title": "HumeAudioClassifier - Hume 音频分类器"
+description: "HumeAudioClassifier 与 HumeAudioDecisionsClient 通过 Hume 的 Audio Decisions API 对一段音频片段回答分类器问题。"
+---
+
+## 概述
+
+`HumeAudioClassifier` 通过 Hume 的 Audio Decisions API 对一段音频片段回答[分类器问题](/zh-CN/api-reference/server/classifiers/overview)。Hume 会"听"这段片段，大多数问题在片段达到 5 秒或更长时效果最好。状态会作为片段的上下文提供，例如谁在说话、说了什么。关于同一段片段的全部问题会用一次请求发给 Hume。它的概率估计的是会给每个答案的人工评分者的比例。
+
+`HumeAudioClassifier` 通过一个 `HumeAudioDecisionsClient` 提问，该客户端负责持有 HTTP/2 连接、添加身份验证头、在 Hume 忙碌时重试并统计 token。用 API 密钥构建分类器，可让它拥有自己的客户端；也可以传入一个 `HumeAudioDecisionsClient`，让多个分类器共享一条连接。
+
+<Card
+  title="富表现力对话示例"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/expressive-conversation/expressive-conversation-hume-audio-decisions.py"
+>
+  一个用 Hume 感知用户听感并相应调整回复的语音机器人。
+</Card>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[hume]"
+```
+
+## 前置条件
+
+需要一个 Hume API 密钥，通常设置为环境变量：
+
+```bash
+HUME_API_KEY=...
+```
+
+## 配置
+
+### HumeAudioClassifier
+
+```python
+from pipecat.classifiers.hume.audio_decisions.classifier import HumeAudioClassifier
+```
+
+<ParamField path="api_key" type="str | None" default="None">
+  Hume API 密钥，用于让分类器拥有自己的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="client" type="HumeAudioDecisionsClient | None" default="None">
+  与其他分类器共享的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.cloud.hume.ai">
+  自有客户端发送问题的地址。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  自有客户端等待答案的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  分类器名称，出现在日志与指标中。
+</ParamField>
+
+### HumeAudioDecisionsClient
+
+```python
+from pipecat.classifiers.hume.audio_decisions.client import HumeAudioDecisionsClient
+```
+
+<ParamField path="api_key" type="str" required>
+  Hume API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.cloud.hume.ai">
+  API 的服务地址。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  等待回复的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="max_retries" type="int" default="2">
+  Hume 因忙碌而无法回答请求（HTTP 429、500 或 503）时的重试次数。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+每次调用在 `inputs` 中都必须恰好有一个片段。缺少片段的调用会抛出 `ClassifierError`。
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import ClassifierAudio, YesNoQuestion
+from pipecat.classifiers.hume.audio_decisions.classifier import HumeAudioClassifier
+
+classifier = HumeAudioClassifier(api_key=os.getenv("HUME_API_KEY"))
+
+clip = ClassifierAudio(audio=pcm_bytes, sample_rate=16000)  # 1 second to 5 minutes
+results = await classifier.yes_no(
+    "A caller on the phone.",
+    {"angry": YesNoQuestion(instructions="Does the caller sound angry?")},
+    inputs=[clip],
+)
+results["angry"].probability
+```
+
+### 读取用户的语音表现
+
+把分类器连同它的问题一起交给 [`PerceptionReader`](/zh-CN/api-reference/server/expressive/overview#perceptionreader) 的 [`PerceptionSource`](/zh-CN/api-reference/server/expressive/overview#perceptionsource)：它会在用户每次停止说话时裁出一段语音片段，并把答案附加到转写的 `perception` 上。
+
+### 共享客户端
+
+多个分类器可以共享一个 `HumeAudioDecisionsClient`，从而共享同一个连接池和同一份 token 统计：
+
+```python
+from pipecat.classifiers.hume.audio_decisions.client import HumeAudioDecisionsClient
+
+client = HumeAudioDecisionsClient(api_key=os.getenv("HUME_API_KEY"))
+first = HumeAudioClassifier(client=client)
+second = HumeAudioClassifier(client=client)
+```
+
+分类器自行创建的客户端会在分类器的 `cleanup()` 中关闭。共享客户端则保持打开，因此当所有使用它的分类器都完成之后，请自行调用 `await client.close()` 关闭。
+
+### 提前建立连接
+
+`setup()` 会在第一个问题之前建立与 Hume 的连接。拥有分类器的组件（如 `PerceptionReader`）会替你调用它。如果 setup 时无法建立连接，会记录一条警告，改由第一个问题来建立。
+
+## HumeAudioClassifier 属性
+
+| 属性                   | 类型                       | 说明                                     |
+| ---------------------- | -------------------------- | ---------------------------------------- |
+| `client`               | `HumeAudioDecisionsClient` | 该分类器提问所经过的客户端。             |
+| `supports_audio`       | `bool`                     | 始终为 `True`：Hume 能听音频。           |
+| `min_audio_secs`       | `float`                    | `1.0`：Hume 能"听"的最短片段。           |
+| `preferred_audio_secs` | `float`                    | `5.0`：Hume 回答效果最好的片段时长。     |
+| `max_audio_secs`       | `float`                    | `300.0`：Hume 能"听"的最长片段。         |
+| `audio_sample_rate`    | `int`                      | `16000`：片段在发送前会重采样到 16 kHz。 |
+
+## HumeAudioDecisionsClient 参考
+
+### 属性
+
+| 属性    | 类型                      | 说明                                                     |
+| ------- | ------------------------- | -------------------------------------------------------- |
+| `usage` | `HumeAudioDecisionsUsage` | 迄今所有请求累计计费的输入 token，以 `input_tokens` 计。 |
+
+### 方法
+
+#### connect
+
+```python
+await client.connect()
+```
+
+用一个轻量请求建立与 Hume 的连接，同时校验密钥。它和任何请求一样计入速率限制。它只连接一次：被多个分类器共享的客户端会被每个分类器各自连接，但只有第一次调用会真正发送请求。Hume 不可达或拒绝请求时抛出 `ClassifierError`。
+
+#### close
+
+```python
+await client.close()
+```
+
+关闭连接池。
+
+## 指标
+
+每次调用后，`HumeAudioClassifier` 都会通过 [`on_metrics`](/zh-CN/api-reference/server/classifiers/overview#on_metrics) 事件报告调用耗时（`ProcessingMetricsData`）和消耗的输入 token（`LLMUsageMetricsData`）。
+
+## 注意事项
+
+- **上下文**：状态会作为片段的上下文发送给 Hume，文本或结构化状态对应的 JSON 均可。Hume 最多读取其中 1000 个字符，因此过长的状态会保留其最后 1000 个字符。该上限对应 `pipecat.classifiers.hume.audio_decisions.classifier` 中的 `HUME_MAX_CONTEXT`。
+- **音频**：一次调用在 `inputs` 中必须恰好有一个片段，数量不符会抛出 `ClassifierError`。片段以 16 kHz 单声道 WAV 发送，模型正是以这种方式"听"它们。
+- **图像**：`HumeAudioClassifier` 不能看图像。传入图像会抛出 `ClassifierError`。
+- **错误**：请求被拒绝、Hume 重试后仍然忙碌、服务器不可达，或回复缺少某个问题的答案，都会抛出 `ClassifierError`。

@@ -1,0 +1,132 @@
+---
+title: "Pipecat 电话语音概述"
+sidebarTitle: "概述"
+description: "通过 PSTN 与 SIP 为 Pipecat 机器人提供电话呼入与呼出能力：连接方式选型与供应商选项，覆盖 Daily、Twilio、Telnyx、Plivo、Exotel。"
+---
+
+## 简介
+
+你可以向 Pipecat 机器人呼入，也可以让机器人向外呼出，PSTN 与 SIP 两种网络都支持。具体的技术实现取决于你选择的传输（Transport）方式和电话号码供应商；每家都可能有自己的方法与事件需要处理。
+
+## 关键术语
+
+**PSTN（公共交换电话网络）**：由物理电话线路、线缆和传输链路组成的传统电话网络。PSTN 按“一线一用户”的方式运行。
+
+**SIP（会话发起协议）**：一种用于在 IP 网络上承载语音与视频通话的信令协议。SIP 允许一线多用户，并提供转接、呼叫前转、多方通话等高级呼叫控制功能。
+
+## 电话语音连接方式
+
+### WebSocket 连接
+
+**最适合：** 简单的电话语音工作流与快速原型
+
+- **工作原理：** 通过 WebSocket 连接实时传输音频流
+- **呼叫控制：** 基础级别，由电话服务供应商管理
+- **支持的供应商：** Twilio、Telnyx、Plivo、Exotel
+- **局限性：** 不支持转接、重连等高级呼叫中心功能
+
+**适用场景：**
+
+- 简单的呼入/呼出通话
+- 与现有 Twilio Studio 或 Flex 工作流集成
+- 配置极少，可快速搭建
+
+### WebRTC 连接
+
+**最适合：** 将 Web 客户端接入电话系统，或较复杂的转接场景
+
+- **工作原理：** 点对点实时通信，针对多变的网络状况做了优化
+- **呼叫控制：** 高级，包含轨道（track）级控制
+- **支持的供应商：** Daily（配合 PSTN 集成）
+- **优势：** 为规模化而设计，能从容应对网络变化
+
+**适用场景：**
+
+- 将 Web 或移动客户端接入电话系统
+- 需要高质量音频/视频的应用
+- 用户设备网络状况多变的场景
+
+### SIP 连接
+
+**最适合：** 企业级电话语音与高级呼叫控制场景
+
+- **工作原理：** 在 IP 网络上承载语音/视频通话的行业标准协议
+- **呼叫控制：** 完全掌控，包括转接、呼叫前转、多方通话等
+- **集成：** 可与既有呼叫中心及电话系统对接
+- **供应商灵活性：** 无需平台专属代码即可支持多家电话服务供应商
+
+**适用场景：**
+
+- 多坐席或多参与方通话
+- 与既有呼叫中心集成
+- 高级功能：暖转接、坐席辅助、呼叫前转
+- 企业级电话语音需求
+
+<Note>
+  **多家供应商并用：** 你可以把 Pipecat 机器人配置成同时处理多家
+  供应商。例如，同时使用 Daily 和 Twilio 作为电话号码供应商。
+</Note>
+
+## 电话语音供应商选项
+
+### Daily PSTN（WebRTC）
+
+通过 Daily 平台直接接入 PSTN，使用 WebRTC 传输。
+
+- **搭建：** 直接向 Daily 购买电话号码
+- **传输：** WebRTC，可获得最佳音质
+- **使用场景：** 从简单到复杂的各类场景，包括冷转接与暖转接
+
+[**Daily PSTN 指南 →**](./daily-pstn)
+
+### Daily + SIP 集成
+
+将 Daily 的 WebRTC 传输与基于 SIP 的电话服务供应商组合起来。
+
+- **搭建：** 将现有 Twilio 号码与 Daily 传输配合使用
+- **传输：** WebRTC，配合 SIP 转发
+- **使用场景：** 既沿用现有 Twilio 工作流，又获得 Daily 传输的优势
+
+[**Daily + Twilio SIP 指南 →**](./twilio-daily-sip)
+
+### WebSocket 供应商
+
+使用 WebSocket 连接与电话服务供应商直接集成。
+
+<CardGroup cols={2}>
+  <Card title="Twilio WebSocket" icon="phone" href="./twilio-websockets">
+    与 Twilio 电话平台的 Media Streams 集成
+  </Card>
+
+{" "}
+
+<Card
+  title="Telnyx WebSocket"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot"
+>
+  与 Telnyx 服务进行实时媒体流传输
+</Card>
+
+{" "}
+
+<Card
+  title="Plivo WebSocket"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot"
+>
+  与 Plivo 的语音流式 API 集成
+</Card>
+
+  <Card
+    title="Exotel WebSocket"
+    icon="phone"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot"
+  >
+    与 Exotel 电话平台的 WebSocket 集成
+  </Card>
+</CardGroup>
+
+## 后续步骤
+
+选择最契合你使用场景的电话语音方案，并按照对应指南操作。每种方案都提供完整的搭建说明和示例代码，帮助你快速上手。

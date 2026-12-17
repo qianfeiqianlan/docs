@@ -1,0 +1,135 @@
+---
+title: "Daily 电话号码管理"
+description: "通过 Daily 的 REST API 查找、购买、列出并释放电话号码，为 Pipecat 机器人提供 PSTN 呼入与呼出能力，并介绍 CNAM 注册流程。"
+---
+
+使用 Daily 的 [REST API](https://docs.daily.co/reference/rest-api/phone-numbers)，以编程方式查找、购买、列出并释放电话号码。
+
+<Tip>
+  你也可以在 Pipecat Cloud 控制台的 **Phone numbers** 页面购买电话号码，或使用
+  [`pipecat cloud telephony numbers
+  buy`](/zh-CN/api-reference/cli/cloud/telephony#numbers-buy)。凡是使用你组织的
+  Daily API 密钥（`pipecat cloud auth whoami` 可查看）、经由 Daily 的 REST API
+  或控制台购买的号码，都会出现在 `pipecat cloud telephony numbers list`
+  的结果中；在另一个 Daily 账号下购买的号码则不会。
+</Tip>
+
+### 搜索可用的电话号码
+
+我们提供多种[搜索过滤器](https://docs.daily.co/reference/rest-api/phone-numbers/list-available-numbers)，例如 `region`、`city`、`areacode` 等，可帮助你缩小电话号码的搜索范围。响应中包含符合所选条件的电话号码。为简单起见，下面的示例统一用 `+12125550101` 作为示例 `phone_number`。
+
+<CodeGroup>
+```bash Request
+curl --request GET \
+  --url 'https://api.daily.co/v1/list-available-numbers?region=NY' \
+  --header 'Authorization: Bearer $DAILY_API_KEY'
+```
+```js Success
+{
+    "total_count": 1,
+    "data": [{
+        "number": "+12125550101",
+        "region": "NY"
+    }]
+}
+```
+</CodeGroup>
+
+### 购买电话号码
+
+要购买选定的号码，向 [buy-phone-number](https://docs.daily.co/reference/rest-api/phone-numbers/buy-phone-number) 发送 POST 请求，并在 data 字段中传入所选电话号码。响应会返回该电话号码和一个唯一 id。例如释放所选号码时，就需要用到这个唯一 id。
+
+<CodeGroup>
+```bash Request
+curl --request POST \
+  --url 'https://api.daily.co/v1/buy-phone-number' \
+  --header 'Authorization: Bearer $DAILY_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data '{
+        "number": "+12125550101"
+}'
+```
+```js Success
+{
+    "id": "5ccc01ca-f448-4f17-b7b4-cf354b7b8256",
+    "number": "+12125550101"
+}
+```
+</CodeGroup>
+
+<Info>
+  呼出时可以用这个 id 来指定要使用的电话号码：在 `start_dialout` API 中作为
+  `callerId` 传入，或把它写进 `dialout_settings` JSON。
+</Info>
+
+### 释放电话号码
+
+释放与你的账号关联的电话号码。删除成功后，该电话号码即停止服务。
+
+以这种方式释放号码，其呼入配置仍会保留。请再[删除该配置](https://docs.daily.co/reference/rest-api/dial-in/delete-config)，或者改用 [`pipecat cloud telephony numbers release`](/zh-CN/api-reference/cli/cloud/telephony#numbers-release) 来释放号码——它会两者一并移除。
+
+<Warning>
+  出于合规原因，电话号码在购买后 14 天内不能释放。释放操作一旦成功便无法撤销，
+  该电话号码将停止服务。
+</Warning>
+
+<CodeGroup>
+```bash Request
+curl -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $DAILY_API_KEY" \
+  -XDELETE \
+  https://api.daily.co/v1/release-phone-number/5ccc01ca-f448-4f17-b7b4-cf354b7b8256
+```
+```js Success
+{
+  "deleted": true,
+  "id": "0cb313e1-211f-4be0-833d-8c7305b19902",
+}
+```
+```js Failure
+{
+  ("Failed to release new number, try again in 14 days");
+}
+```
+</CodeGroup>
+
+### 列出所有已购买的电话号码
+
+你还可以用下面的 [API](https://docs.daily.co/reference/rest-api/phone-numbers/purchased-phone-numbers) 列出所有已购买的电话号码
+
+<CodeGroup>
+```bash Request
+curl --request GET \
+  --url 'https://api.daily.co/v1/purchased-phone-numbers' \
+  --header 'Authorization: Bearer $DAILY_API_KEY'
+```
+```js Success
+{
+    "total_count": 1,
+    "data": [{
+        "name": null,
+        "id": "5ccc01ca-f448-4f17-b7b4-cf354b7b8256",
+        "created_date": "Mon, 19 Aug 2024 18:50:34 +0000",
+        "type": "purchased_phone_number",
+        "number": "+12125550101",
+        "status": "verified",
+        "verified": true
+    }]
+}
+```
+</CodeGroup>
+
+### CNAM 注册
+
+如需为已购买的电话号码添加主叫名称（CNAM），请联系 `help@daily.co`。Daily 需要你的姓名或公司名称，才能在美国 CNAM 注册库完成注册。注册完成后，主叫方设备上的来电 ID 将显示相应的名称。
+
+我们需要以下信息：
+
+- 所有电话号码及对应的 CNAM 条目。CNAM 条目（含空格）最长只能 14 个字母。
+- 公司证明文件
+- 某位员工的身份证件/驾照
+
+<Info>
+  CNAM 要反映到全国来电 ID 名称数据库，最多可能需要 48 小时；大型运营商会定期
+  查询全国数据库，其更新可能更慢。
+</Info>

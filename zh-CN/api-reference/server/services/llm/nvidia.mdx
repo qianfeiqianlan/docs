@@ -1,0 +1,145 @@
+---
+title: "NVIDIA NIM 大语言模型（LLM）"
+sidebarTitle: "NVIDIA NIM"
+description: "NvidiaLLMService 经由 OpenAI 兼容接口访问 NVIDIA NIM（NVIDIA Inference Microservice）模型（LLM）。"
+---
+
+## 概述
+
+`NvidiaLLMService` 经由 OpenAI 兼容接口提供 NVIDIA NIM 语言模型的访问。它继承自
+`OpenAILLMService`，支持流式响应、函数调用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="NVIDIA NIM LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.nvidia.llm.html"
+  >
+    NVIDIA NIM 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-nvidia.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="NVIDIA NIM 文档" icon="book" href="https://docs.nvidia.com/nim/">
+    NVIDIA NIM 官方文档与设置说明
+  </Card>
+  <Card
+    title="NVIDIA 开发者门户"
+    icon="microphone"
+    href="https://developer.nvidia.com/"
+  >
+    访问 NIM 服务并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 NVIDIA NIM 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[nvidia]"
+```
+
+## 前置条件
+
+### NVIDIA NIM 设置
+
+使用 NVIDIA NIM LLM 服务之前，需要：
+
+1. **NVIDIA 开发者账号**（仅云端点需要）：在 [NVIDIA 开发者门户](https://developer.nvidia.com/) 注册
+2. **API 密钥**（仅云端点需要）：生成用于 NIM 云服务的 NVIDIA API 密钥
+3. **模型选择**：从可用的 NIM 托管模型中选择
+4. **本地 NIM 部署**（可选）：本地部署时，配置本地 NIM，并把 `base_url` 指向你的本地端点
+
+### 环境变量
+
+- `NVIDIA_API_KEY`：用于身份验证的 NVIDIA API 密钥（云端点必需）
+
+## 配置
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于身份验证的 NVIDIA API 密钥。使用云端点
+  （`https://integrate.api.nvidia.com/v1`）时必需。不校验密钥的本地 NIM 部署可
+  省略。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://integrate.api.nvidia.com/v1"
+>
+  NIM API 端点的 base URL。默认为 NVIDIA 云端点。本地部署时传入本地地址（如
+  `http://localhost:8000/v1`）。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NvidiaLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="NvidiaLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+构造函数还接受 `default_headers`、`service_tier`、`retry_on_timeout` 和
+`retry_timeout_secs`，见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai) 的说明。
+
+### Settings
+
+通过 `NvidiaLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+默认模型为 `"nvidia/nemotron-3.5-super-vl-120b-a12b"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.nvidia.llm import NvidiaLLMService
+
+llm = NvidiaLLMService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+    settings=NvidiaLLMService.Settings(
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.nvidia.llm import NvidiaLLMService
+
+llm = NvidiaLLMService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+    settings=NvidiaLLMService.Settings(
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- **Token 用量上报**：每次请求结束时按次上报该补全的 Token 用量。
+- **云端与本地部署**：NIM 同时支持云托管与本地部署。本地部署时，覆盖 `base_url`
+  指向你的本地 NIM 端点。
+- **推理内容**：服务会自动检测并过滤模型响应中的推理内容，以 `LLMThought*Frame`
+  对象发出。适用于：
+  - 带 API 级推理分离（含 `reasoning_content` 或 `reasoning` 字段）的模型（如
+    Nemotron Nano 系列）
+  - 以 `<think>...</think>` 块开头的模型（如 DeepSeek-R1、部分 Nemotron 模型）
+
+  推理帧对观察器和日志可见，但不会发送给 TTS，从而保持语音输出干净，同时保留对
+  模型思考过程的可见性。

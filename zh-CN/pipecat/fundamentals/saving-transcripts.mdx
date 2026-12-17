@@ -1,0 +1,111 @@
+---
+title: "保存对话转写文本"
+sidebarTitle: "保存转写文本"
+description: "了解如何收集并保存用户与机器人之间的对话转写文本：借助 LLMContextAggregatorPair 创建的上下文聚合器监听 on_user_turn_stopped 与 on_assistant_turn_stopped 轮次事件，留存完整对话记录。"
+---
+
+## 概述
+
+记录用户与机器人之间的对话转写文本，对调试、分析以及留存交互记录都很有用。Pipecat 的轮次事件（turn events）让你可以在用户与助手消息产生时轻松收集它们。
+
+## 工作原理
+
+转写文本通过上下文聚合器（context aggregator）上的轮次事件来收集：
+
+1. 通过 `on_user_turn_stopped` 捕获用户所说的内容
+2. 通过 `on_assistant_turn_stopped` 捕获助手所说的内容
+3. 每个事件都会提供该轮次的完整转写文本
+4. 你可以用自定义逻辑来处理这些事件
+
+<Note>
+  轮次事件由上下文聚合器（`LLMUserAggregator` 与
+  `LLMAssistantAggregator`）发出，它们作为 `LLMContextAggregatorPair`
+  的一部分被创建。
+</Note>
+
+## 基本实现
+
+### 第 1 步：创建上下文聚合器
+
+首先，创建上下文聚合器对（pair），并拿到两个聚合器的引用：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    UserTurnStoppedMessage,
+    AssistantTurnStoppedMessage,
+)
+
+# Create context aggregator pair
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+```
+
+### 第 2 步：添加到管道
+
+将聚合器加入你的管道：
+
+```python
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,                              # Speech-to-text
+        user_aggregator,
+        llm,
+        tts,                              # Text-to-speech
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+### 第 3 步：处理轮次事件
+
+注册事件处理器，在轮次结束时捕获转写文本：
+
+```python
+@user_aggregator.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(aggregator, strategy, message: UserTurnStoppedMessage):
+    print(f"[{message.timestamp}] user: {message.content}")
+
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message: AssistantTurnStoppedMessage):
+    if message.content:
+        print(f"[{message.timestamp}] assistant: {message.content}")
+    if message.interrupted:
+        print(f"[{message.timestamp}] (assistant was interrupted)")
+```
+
+<Tip>
+  除了输出到控制台日志，你还可以把转写文本保存到数据库或文件中，以便后续分析。
+</Tip>
+
+<Note>
+  使用实时（语音到语音）服务时，请改从
+  [`on_user_turn_message_added`](/zh-CN/api-reference/server/utilities/turn-management/turn-events#on_user_turn_message_added)
+  捕获用户转写文本，而不是 `on_user_turn_stopped`——在该模式下后者的
+  `message.content` 为 `None`。
+</Note>
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="轮次事件参考"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/turn-management/turn-events"
+  >
+    了解所有可用的轮次事件及其参数。
+  </Card>
+
+  <Card
+    title="转写参考"
+    icon="scroll"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/turn-management/transcriptions"
+  >
+    查看更多收集与处理转写文本的示例。
+  </Card>
+</CardGroup>
+
+建议在你的应用中实现转写文本记录：开发阶段用于调试，生产环境用于保存重要对话。这些转写数据还可以用来分析对话模式，持续改进机器人的回复质量。

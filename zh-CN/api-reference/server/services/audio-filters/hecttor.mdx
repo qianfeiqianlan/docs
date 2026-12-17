@@ -1,0 +1,212 @@
+---
+title: "Hecttor"
+"og:title": "Hecttor - 语音增强滤镜"
+description: "用 Hecttor SDK 实时增强语音、滤除背景噪声：HecttorFilter 挂在 audio_in_filter 上，HecttorAudioProcessor 为 STT 与 VAD 分别提供调优的混合比例。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Saima AI"
+  maintainerUrl="https://github.com/Saima-AI"
+  repo="https://github.com/Saima-AI/pipecat-hecttor"
+/>
+
+## 概述
+
+`HecttorFilter` 是一个 `BaseAudioFilter` 实现，底层是
+[Hecttor](https://hecttor.ai)——一个为 ASR/STT 准确率调优的实时语音增强器。把它挂到传输的
+`audio_in_filter` 上，它会在音频到达 VAD 与你的 STT 服务之前，滤除用户输入音频中的背景噪声。有多种增强模型可选，你还可以把增强后的输出与原始音频混合。
+
+该包还提供 `HecttorAudioProcessor`——一个两阶段帧处理器，可同时用两个不同的混合比例增强音频：一个为 STT 调优，另一个为 VAD 与轮次切换模型调优。参见下文
+[HecttorAudioProcessor](#hecttoraudioprocessor-per-consumer-blends)。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Saima-AI/pipecat-hecttor"
+  >
+    Hecttor 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-hecttor/"
+  >
+    PyPI 上的 `pipecat-hecttor` 包
+  </Card>
+  <Card title="Hecttor" icon="globe" href="https://hecttor.ai">
+    了解更多 Hecttor 相关信息
+  </Card>
+  <Card title="申请访问权限" icon="key" href="https://hecttor.ai">
+    联系 Hecttor 获取 SDK 访问权限与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-hecttor
+```
+
+该滤镜还需要 `hecttor_sdk` 包，它**未发布到 PyPI**。联系
+[Hecttor](https://hecttor.ai) 获取 SDK 访问权限与 API 密钥——你会收到与你的平台和 Python 版本对应的 wheel 文件：
+
+```bash
+pip install hecttor_sdk-<version>-<python>-<platform>.whl
+```
+
+需要 Python 3.11 到 3.14。
+
+## 前置条件
+
+- **API 密钥**：联系 [Hecttor](https://hecttor.ai) 获取 SDK 访问权限与 API
+  密钥。
+- **网络访问**：智能体进程必须能访问 Hecttor 的服务器，以便在初始化时验证 API 密钥。
+
+### 必需的环境变量
+
+- `HECTTOR_API_KEY`：你的 Hecttor API 密钥
+
+```bash
+export HECTTOR_API_KEY="your_api_key_here"
+```
+
+<Warning>不要把 API 密钥或 `.env` 文件提交到源码管理。</Warning>
+
+## 配置
+
+<ParamField path="api_key" type="str | None" default="None">
+  Hecttor API 密钥。未提供时回退到 `HECTTOR_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="model_name" type="str" default='"coda-vi-1.0"'>
+  要使用的 ASR 增强模型。取值为
+  `"crest-1.0"`、`"crest-2.0"`、`"mist-1.0"`、`"coda-1.0"` 或 `"coda-vi-1.0"`
+  之一。
+</ParamField>
+
+<ParamField path="chunk_size_ms" type="int" default="20">
+  块大小（毫秒），取 `16` 或 `20`。`"crest-2.0"`、`"coda-1.0"` 与
+  `"coda-vi-1.0"` 模型要求 `20`。
+</ParamField>
+
+<ParamField path="enhancer_weight" type="float | None" default="None">
+  原始音频与增强音频之间的混合比例，范围 `[0.0, 1.0]`。`1.0` 表示完全增强，`0.0`
+  表示原始音频。未设置时使用模型默认权重。
+</ParamField>
+
+## Usage
+
+创建一个滤镜实例，作为 `audio_in_filter` 传给你的传输：
+
+```python
+from pipecat_hecttor import HecttorFilter
+from pipecat.transports.base_transport import TransportParams
+
+audio_filter = HecttorFilter()
+
+transport_params = TransportParams(
+    audio_in_enabled=True,
+    audio_out_enabled=True,
+    audio_in_filter=audio_filter,
+)
+```
+
+传输驱动滤镜的生命周期——`start(sample_rate)`、`filter(audio)`、`process_frame(frame)` 与 `stop()`——因此无需额外接线。
+
+### 调整增强效果
+
+```python
+audio_filter = HecttorFilter(
+    model_name="coda-vi-1.0",
+    enhancer_weight=0.8,  # 80% enhanced, 20% original
+)
+```
+
+## HecttorAudioProcessor: per-consumer blends
+
+转写的最优增强权重并不总是端点检测的最优权重：STT 通常希望音频完全增强，而 VAD 与轮次切换模型在混回部分原始信号时表现可能更好。`HecttorAudioProcessor`（需要
+`pipecat-hecttor` >= 0.2.0）从同一份输入同时产出两种混合。
+
+它不是传输滤镜，而是一对围绕 Pipecat 处理顺序构建的管道阶段——STT 在用户上下文聚合器之前消费音频，而 VAD 与轮次分析器正挂在用户上下文聚合器上：
+
+```python
+from pipecat_hecttor import HecttorAudioProcessor
+
+hecttor = HecttorAudioProcessor(
+    asr_weight=1.0,     # blend for the STT/agent path
+    vad_tt_weight=0.3,  # blend for VAD and turn-taking models
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),       # no audio_in_filter
+        hecttor,                 # stage 1: frames now carry the ASR blend
+        stt,                     # hears the ASR blend
+        hecttor.vad_tt_stage(),  # stage 2: swaps in the VAD/TT blend
+        user_aggregator,         # VAD + turn analyzers hear the VAD/TT blend
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+### 配置
+
+该处理器接受与 `HecttorFilter` 相同的 `api_key`、`model_name` 与
+`chunk_size_ms` 参数，外加两个混合权重：
+
+<ParamField path="asr_weight" type="float | None" default="None">
+  传给 STT/智能体路径音频的混合比例，范围 `[0.0, 1.0]`。`1.0`
+  表示完全增强，`0.0` 表示原始音频。未设置时使用模型默认权重。
+</ParamField>
+
+<ParamField path="vad_tt_weight" type="float | None" default="None">
+  经 `vad_tt_stage()` 传给 VAD 与轮次切换模型音频的混合比例，范围 `[0.0,
+  1.0]`。未设置时使用模型默认权重。
+</ParamField>
+
+<Warning>
+  请**用 `HecttorAudioProcessor` 替代**
+  `audio_in_filter`——两者叠加会把音频增强两次。
+</Warning>
+
+注意事项：
+
+- 当前实现会运行两个增强会话，每个权重一个，增强算力因此翻倍。
+- 位于 `vad_tt_stage()` 下游的任何处理器（例如音频录制器）收到的都是 VAD/TT 混合。
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  在运行时开关增强的控制帧（仅 `HecttorFilter`）。把该帧排入管道，即可切换用作
+  `audio_in_filter` 的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Bypass enhancement — audio passes through unchanged
+await worker.queue_frame(FilterEnableFrame(enable=False))
+
+# Resume enhancement
+await worker.queue_frame(FilterEnableFrame(enable=True))
+```
+
+</ParamField>
+
+## 音频要求
+
+- 输入必须是有符号 16 位 PCM（int16）字节。
+- 支持的采样率：4000、8000、16000、24000、32000、44100 与 48000 Hz（SDK 会在内部重采样）。
+- 任意块大小均可接受——滤镜会在内部缓冲不完整的数据，凑齐完整块后再输出音频。
+
+## 兼容性
+
+已在 Pipecat v1.7.0 上测试。最新测试版本与变更日志见[源代码
+仓库](https://github.com/Saima-AI/pipecat-hecttor)。

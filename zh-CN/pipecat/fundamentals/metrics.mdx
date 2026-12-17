@@ -1,0 +1,388 @@
+---
+title: "性能与用量指标"
+sidebarTitle: "指标"
+description: "监控 Pipecat 性能（延迟）与用量指标：TTFB、TTFA、TTFAT、处理时间与文本聚合，STT 音频秒数、LLM token 与 TTS 字符用量，以及通过 MetricsFrame 与 MetricsLogObserver 等观察器捕获指标。"
+---
+
+开发实时多模态 AI 应用时，监控两个关键因素至关重要：性能（延迟）和 LLM/TTS 用量。性能影响用户体验，用量则关系到运营成本。Pipecat 为两者都提供了内置指标，只需简单的配置选项即可开启。
+
+## 开启性能指标
+
+性能指标默认开启（`PipelineParams` 中的 `enable_metrics=True`），用量指标默认关闭。若要在创建 Worker 时显式设置它们，或用 `enable_metrics=False` 关闭性能指标：
+
+```python Example config
+worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(
+                ...
+                enable_metrics=True,
+                ...
+            ),
+        )
+```
+
+开启后，Pipecat 会记录以下指标：
+
+| 指标     | 说明                                                                       |
+| -------- | -------------------------------------------------------------------------- |
+| TTFB     | 首字节时间（Time To First Byte），单位为秒                                 |
+| TTFA     | 首个音频时间（Time To First Audio），单位为秒（仅 TTS 服务）               |
+| TTFAT    | 首个回答 token 时间（Time To First Answer Token），单位为秒（仅 LLM 服务） |
+| 处理时间 | 服务完成响应所耗的时间，单位为秒                                           |
+| 文本聚合 | 从第一个 LLM token 到第一个完整句子的时间（仅 TTS 服务）                   |
+
+```console Sample output
+AnthropicLLMService#0 TTFB: 0.8378312587738037
+CartesiaTTSService#0 text aggregation time: 0.2134
+CartesiaTTSService#0 TTFB: 0.17177796363830566
+AnthropicLLMService#0 processing time: 2.4927797317504883
+```
+
+### 仅上报首次 TTFB
+
+如果你只想要每个服务的**首次** TTFB 测量值，可以在 `PipelineParams` 中传入 `report_only_initial_ttfb=True`：
+
+```python Example config
+worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(
+                ...
+                enable_metrics=True,
+                report_only_initial_ttfb=True,
+                ...
+            ),
+        )
+```
+
+> **注意：**必须设置 `enable_metrics=True`，该配置才会生效。
+
+### 关闭初始空指标
+
+默认情况下，管道启动时 Pipecat 会发送一个初始 `MetricsFrame`，其中所有服务的值都是零。要禁用该行为：
+
+```python Example config
+worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(
+                ...
+                enable_metrics=True,
+                send_initial_empty_metrics=False,
+                ...
+            ),
+        )
+```
+
+## 开启 LLM/TTS 用量指标
+
+创建 Worker 时在 PipelineParams 中设置 `enable_usage_metrics=True`：
+
+```python Example config
+worker = PipelineWorker(
+            pipeline,
+            params=PipelineParams(
+                ...
+                enable_usage_metrics=True,
+                ...
+            ),
+        )
+```
+
+Pipecat 会视情况记录以下内容：
+
+| 指标     | 说明                                   |
+| -------- | -------------------------------------- |
+| LLM 用量 | 使用的 prompt 与 completion token 数量 |
+| TTS 用量 | 处理的字符数量                         |
+
+```console Sample output
+CartesiaTTSService#0 usage characters: 65
+AnthropicLLMService#0 prompt tokens: 104, completion tokens: 53
+```
+
+> **注意：**用量指标按每次交互记录，并非累计总数。
+
+## 捕获指标数据
+
+开启指标后，Pipecat 会为每次交互发出一个 `MetricsFrame`。`MetricsFrame` 包含一组指标数据对象，可能是：
+
+- `TTFBMetricsData` — 首字节时间（Time To First Byte）
+- `TTFAMetricsData` — 首个音频时间（Time To First Audio，TTS）
+- `TTFATMetricsData` — 首个回答 token 时间（Time To First Answer Token，LLM）
+- `ProcessingMetricsData` — 处理时间
+- `LLMUsageMetricsData` — LLM token 用量
+- `STTUsageMetricsData` — STT 音频秒数用量
+- `TTSUsageMetricsData` — TTS 字符用量
+- `TextAggregationMetricsData` — 句子聚合延迟（TTS）
+- `TurnMetricsData` — 轮次完成预测
+
+访问指标数据有两种方式：向管道添加自定义[帧处理器](/zh-CN/pipecat/fundamentals/custom-frame-processor)，或添加[观察器](/zh-CN/api-reference/server/utilities/observers/observer-pattern)（observer）来监听 `MetricsFrame`。
+
+### 示例：使用 MetricsLogObserver
+
+记录指标最简单的方式是使用内置的 `MetricsLogObserver`。创建 `PipelineWorker` 时把它作为观察器传入：
+
+```python
+from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
+
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+    observers=[MetricsLogObserver()],
+)
+```
+
+可以通过传入 `include_metrics` 过滤要记录的指标类型：
+
+```python
+from pipecat.metrics.metrics import LLMUsageMetricsData, TTSUsageMetricsData
+from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
+
+observers = [
+    MetricsLogObserver(
+        include_metrics={LLMUsageMetricsData, TTSUsageMetricsData}
+    )
+]
+```
+
+### 示例：使用自定义帧处理器
+
+创建一个自定义 FrameProcessor 来处理指标数据。下面是一个指标处理器的示例，可以把它添加到管道中 TTS 处理器之后。
+
+```python
+from pipecat.frames.frames import MetricsFrame
+from pipecat.metrics.metrics import (
+    LLMUsageMetricsData,
+    ProcessingMetricsData,
+    TextAggregationMetricsData,
+    TTFAMetricsData,
+    TTFATMetricsData,
+    TTFBMetricsData,
+    TTSUsageMetricsData,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+class MetricsLogger(FrameProcessor):
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, MetricsFrame):
+            for d in frame.data:
+                if isinstance(d, TTFBMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, ttfb: {d.value}")
+                elif isinstance(d, TTFAMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, ttfa: {d.ttfa}, ttfb: {d.ttfb}, leading_silence: {d.leading_silence}")
+                elif isinstance(d, TTFATMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, ttfat: {d.ttfat}, ttfb: {d.ttfb}, thinking_time: {d.thinking_time}")
+                elif isinstance(d, ProcessingMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, processing: {d.value}")
+                elif isinstance(d, LLMUsageMetricsData):
+                    tokens = d.value
+                    print(
+                        f"!!! MetricsFrame: {frame}, prompt_tokens: {tokens.prompt_tokens}, completion_tokens: {tokens.completion_tokens}"
+                    )
+                elif isinstance(d, TextAggregationMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, text aggregation: {d.value}")
+                elif isinstance(d, TTSUsageMetricsData):
+                    print(f"!!! MetricsFrame: {frame}, characters: {d.value}")
+        await self.push_frame(frame, direction)
+```
+
+## 指标数据参考
+
+所有指标数据类都继承自 `MetricsData`，后者包含 `processor`（产生该指标的处理器名称）和一个可选的 `model` 字段。
+
+### TTFBMetricsData
+
+首字节时间（Time To First Byte）——衡量从服务收到响应第一个字节所需的时间。
+
+| 字段    | 类型    | 说明                  |
+| ------- | ------- | --------------------- |
+| `value` | `float` | TTFB 测量值，单位为秒 |
+
+### TTFAMetricsData
+
+首个音频时间（Time To First Audio）——衡量从发起 TTS 请求到第一个可听见音频样本的时间。它等于首字节时间加上服务添加的前导静音填充。`TTFAMetricsData` 直接给出延迟分解，展示感知延迟中有多少来自静音填充。
+
+| 字段              | 类型    | 说明                                                                              |
+| ----------------- | ------- | --------------------------------------------------------------------------------- |
+| `ttfa`            | `float` | TTFA 测量值，单位为秒（`ttfb` 加 `leading_silence`）                              |
+| `ttfb`            | `float` | 首字节时间，单位为秒。为方便起见与独立的 `TTFBMetricsData` 数值一致，并非单独测量 |
+| `leading_silence` | `float` | 第一个可听见样本之前的静音填充，单位为秒（`ttfa` 减 `ttfb`）                      |
+
+### TTFATMetricsData
+
+首个回答 token 时间（Time To First Answer Token）——衡量从发起 LLM 请求到调用方看到的答案第一个 token 的时间。它等于首字节时间加上模型先流式输出的推理内容所耗的时间。`TTFATMetricsData` 给出延迟分解，展示感知延迟中有多少是模型在“思考”而非作答。
+
+以工具调用（而非文本）作答的轮次会在调用处结束测量。基于工具结果再作答需要第二次推理，因此这类轮次会上报两次——一次针对调用本身，一次针对由结果生成的回答。
+
+只有以文本作答的 LLM 服务会上报该指标。语音到语音（speech-to-speech）服务以音频作答，不存在可度量的回答 token。
+
+| 字段            | 类型    | 说明                                                                              |
+| --------------- | ------- | --------------------------------------------------------------------------------- |
+| `ttfat`         | `float` | TTFAT 测量值，单位为秒（`ttfb` 加 `thinking_time`）                               |
+| `ttfb`          | `float` | 首字节时间，单位为秒。为方便起见与独立的 `TTFBMetricsData` 数值一致，并非单独测量 |
+| `thinking_time` | `float` | 从模型首个输出到首个回答 token 之间的时间，单位为秒（`ttfat` 减 `ttfb`）          |
+
+### ProcessingMetricsData
+
+衡量服务处理一个请求所花的总时间。
+
+| 字段    | 类型    | 说明                     |
+| ------- | ------- | ------------------------ |
+| `value` | `float` | 处理时间测量值，单位为秒 |
+
+<Note>
+  基于 WebSocket 的 TTS 服务（Cartesia、Deepgram、ElevenLabs 的 WebSocket
+  变体）与 `DeepgramSageMakerTTSService` 不上报处理指标；对这类服务，TTFB 与
+  TTFA 才是更有意义的延迟数据。流式 STT 服务（`STTService`
+  的子类）同样不上报，因为音频持续到达，不存在可用于计量处理时长的离散请求；此时
+  TTFB 才是有意义的测量。`SegmentedSTTService`
+  的子类每段话语都会发起一次请求，因此两者都会上报。
+</Note>
+
+### TextAggregationMetricsData
+
+衡量从第一个 LLM token 到第一个完整句子的时间，代表 TTS 管道中句子聚合带来的延迟成本。
+
+| 字段    | 类型    | 说明               |
+| ------- | ------- | ------------------ |
+| `value` | `float` | 聚合时间，单位为秒 |
+
+### LLMUsageMetricsData
+
+一次 LLM 交互的 token 用量。`value` 字段是一个 `LLMTokenUsage` 对象，包含：
+
+| 字段                            | 类型            | 说明                                                       |
+| ------------------------------- | --------------- | ---------------------------------------------------------- |
+| `prompt_tokens`                 | `int`           | 输入 prompt 中的 token 数，包括回传给模型的工具结果        |
+| `completion_tokens`             | `int`           | 生成的 completion 中的 token 数                            |
+| `total_tokens`                  | `int`           | 使用的 token 总数（prompt + completion）                   |
+| `cache_read_input_tokens`       | `Optional[int]` | 从缓存读取的 token（如适用）                               |
+| `cache_creation_input_tokens`   | `Optional[int]` | 用于创建缓存条目的 token                                   |
+| `reasoning_tokens`              | `Optional[int]` | 先思考后作答模型的推理 token（已计入 `completion_tokens`） |
+| `input_audio_tokens`            | `Optional[int]` | 属于音频的 prompt token（实时模型）                        |
+| `output_audio_tokens`           | `Optional[int]` | 属于音频的 completion token（实时模型）                    |
+| `cache_read_input_audio_tokens` | `Optional[int]` | 属于音频的缓存读取 token（实时模型）                       |
+
+### STTUsageMetricsData
+
+一次 STT 交互的音频用量，在客户端按提交给服务的音频秒数计量。流式服务增量上报：每次产出最终转写文本时上报一次，在停止或取消时再上报一次；分段服务每转写一段上报一次。
+
+| 字段    | 类型       | 说明                                   |
+| ------- | ---------- | -------------------------------------- |
+| `value` | `STTUsage` | 包含 `audio_seconds`，即提交的音频秒数 |
+
+用量数据以 `stt_usage` 的形式送达 RTVI 客户端，由 `MetricsLogObserver` 记录日志，并作为 `metrics.audio_seconds` 附加到 OpenTelemetry 的 `stt` span 上。
+
+### TTSUsageMetricsData
+
+一次 TTS 交互的字符用量。
+
+| 字段    | 类型  | 说明             |
+| ------- | ----- | ---------------- |
+| `value` | `int` | TTS 处理的字符数 |
+
+### TurnMetricsData
+
+来自轮次完成预测的指标，由 Krisp Viva Turn、Smart Turn 等轮次分析器发出。
+
+| 字段                     | 类型    | 说明                                                                |
+| ------------------------ | ------- | ------------------------------------------------------------------- |
+| `is_complete`            | `bool`  | 预测轮次是否已完成                                                  |
+| `probability`            | `float` | 预测的置信概率                                                      |
+| `e2e_processing_time_ms` | `float` | 端到端处理时间（毫秒），从 VAD 检测到语音转静音起，到轮次判定完成止 |
+
+## 相关观察器
+
+除 `MetricsLogObserver` 外，Pipecat 还提供用于跟踪更高层对话指标的观察器（observer）。
+
+### ServiceMetricsObserver
+
+把每条服务指标以结构化记录（而非日志行）的形式报告。对延迟测量（TTFB、TTFA、TTFAT）和用量报告（STT 音频秒数、TTS 字符数、LLM token 数）分别发出独立事件。
+
+```python
+from pipecat.observers.service_metrics_observer import ServiceMetricsObserver
+
+observer = ServiceMetricsObserver()
+
+@observer.event_handler("on_service_latency")
+async def on_service_latency(observer, record):
+    print(f"{record.kind}: {record.seconds:.3f}s from {record.processor}")
+
+@observer.event_handler("on_service_usage")
+async def on_service_usage(observer, record):
+    if record.kind == "llm":
+        print(f"LLM: {record.total_tokens} tokens")
+
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+    observers=[observer],
+)
+```
+
+记录按每项工作逐条到达（不做汇总），便于按轮次、会话或模型灵活分组。完整细节参见 [Service Metrics Observer](/zh-CN/api-reference/server/utilities/observers/service-metrics-observer) 参考。
+
+### StartupTimingObserver
+
+衡量每个处理器启动所耗的时间。
+
+```python
+from pipecat.observers.startup_timing_observer import StartupTimingObserver
+
+startup_observer = StartupTimingObserver()
+
+@startup_observer.event_handler("on_startup_timing_report")
+async def on_startup_timing_report(observer, report):
+    print(f"Total startup: {report.total_duration_secs:.3f}s")
+    for timing in report.processor_timings:
+        print(f"  {timing.processor_name}: {timing.duration_secs:.3f}s")
+```
+
+此外，它还跟踪连接到传输（Transport）所耗的时间，以及连接到客户端所耗的时间。
+
+```python
+@startup_observer.event_handler("on_transport_timing_report")
+async def on_transport_timing_report(observer, report):
+    if report.bot_connected_secs is not None:
+        print(f"Bot connected: {report.bot_connected_secs:.3f}s")
+    if report.client_connected_secs is not None:
+        print(f"Client connected: {report.client_connected_secs:.3f}s")
+```
+
+### UserBotLatencyObserver
+
+衡量从用户停止说话到机器人开始说话之间的时间。
+
+```python
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+
+latency_observer = UserBotLatencyObserver()
+
+@latency_observer.event_handler("on_latency_measured")
+async def on_latency_measured(observer, latency_seconds):
+    print(f"User-to-bot latency: {latency_seconds:.3f}s")
+
+worker = PipelineWorker(pipeline, observers=[latency_observer])
+```
+
+### TurnTrackingObserver
+
+跟踪对话轮次，在轮次开始与结束时发出事件。支持处理打断（interruption）和可配置的超时。
+
+```python
+from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
+
+turn_observer = TurnTrackingObserver(turn_end_timeout_secs=2.5)
+
+@turn_observer.event_handler("on_turn_started")
+async def on_turn_started(observer, turn_count):
+    print(f"Turn {turn_count} started")
+
+@turn_observer.event_handler("on_turn_ended")
+async def on_turn_ended(observer, turn_count, duration, was_interrupted):
+    status = "interrupted" if was_interrupted else "completed"
+    print(f"Turn {turn_count} {status} after {duration:.2f}s")
+
+worker = PipelineWorker(pipeline, observers=[turn_observer])
+```

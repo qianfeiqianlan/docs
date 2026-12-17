@@ -1,0 +1,165 @@
+---
+title: "Boson Higgs Realtime"
+sidebarTitle: "Boson Higgs Realtime"
+"og:title": "Boson Higgs Realtime - 语音到语音（S2S）服务"
+description: "BosonRealtimeLLMService 由 Boson AI 的 Higgs Realtime API 驱动，无需独立的 STT、LLM 与 TTS 服务即可实时语音到语音对话。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Boson AI"
+  maintainerUrl="https://github.com/boson-ai"
+  repo="https://github.com/boson-ai/pipecat-boson"
+/>
+
+## 概述
+
+`BosonRealtimeLLMService` 把 Pipecat 管道连接到 Boson AI 的 Higgs Realtime
+API。它接受实时音频或文本，流式返回音频或文本响应，无需单独的 STT、LLM 与
+TTS 服务。
+
+该社区集成支持语音活动检测（VAD）、打断处理、用户转写、函数调用与纯文本
+响应。
+
+## 安装
+
+从 PyPI 安装这个社区维护的包：
+
+```bash
+uv add pipecat-boson
+```
+
+## 配置
+
+在服务器环境中设置你的 Boson API 密钥与 Higgs Realtime 端点：
+
+```bash
+export BOSON_API_KEY=bai-xxxx
+export BOSON_REALTIME_URL=wss://api.boson.ai/v1/realtime/
+export BOSON_REALTIME_MODEL=higgs-realtime
+```
+
+创建服务并加入 Pipecat 管道，替代单独的 STT、LLM 与 TTS 服务：
+
+```python
+import os
+
+from pipecat_boson.realtime import BosonRealtimeLLMService
+
+
+llm = BosonRealtimeLLMService(
+    url=os.environ["BOSON_REALTIME_URL"],
+    api_key=os.environ["BOSON_API_KEY"],
+    model=os.getenv("BOSON_REALTIME_MODEL", "higgs-realtime"),
+    voice="default",
+    instructions="You are a concise and helpful voice assistant.",
+)
+```
+
+### 常用参数
+
+<ParamField path="url" type="str" required>
+  Higgs Realtime WebSocket 端点。
+</ParamField>
+
+<ParamField path="api_key" type="str" required>
+  Boson API 密钥。使用托管 API 时必填。
+</ParamField>
+
+<ParamField path="model" type="str" default="higgs-realtime">
+  Higgs Realtime 模型 ID。
+</ParamField>
+
+<ParamField path="voice" type="str" default="default">
+  音频响应使用的音色预设或音色 ID。
+</ParamField>
+
+<ParamField path="instructions" type="str">
+  用于初始化实时会话的系统指令。
+</ParamField>
+
+<ParamField
+  path="output_modalities"
+  type="List[Literal['audio', 'text']]"
+  default="['audio']"
+>
+  响应模态。音频或文本恰好选其一。
+</ParamField>
+
+<ParamField path="turn_detection" type="Dict" default="server_vad">
+  OpenAI 兼容的服务端或语义 VAD 配置。
+</ParamField>
+
+<ParamField path="input_audio_transcription" type="Dict">
+  可选的输入转写配置。model 非空时启用用户转写帧。
+</ParamField>
+
+<ParamField path="tools" type="Any">
+  模型可用的 Python 函数或 Pipecat 兼容工具定义。
+</ParamField>
+
+完整的构造函数与会话配置参考见集成 README。
+
+### 最小管道
+
+下面的示例假定 `transport` 是一个已有的 Pipecat 音频传输：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+)
+
+
+context = LLMContext()
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    realtime_service_mode=True,
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        user_aggregator,
+        llm,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+## 兼容性
+
+当前包支持 `pipecat-ai>=1.4.0,<2`，并已在 Pipecat v1.6.0 上测试。最新兼容性
+信息见集成仓库。
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    title="集成指南"
+    icon="github"
+    href="https://github.com/boson-ai/pipecat-boson#readme"
+  >
+    设置说明、完整示例、配置选项与故障排查
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-boson/"
+  >
+    包的发布版本与安装元数据
+  </Card>
+  <Card title="Boson 文档" icon="book" href="https://docs.boson.ai/">
+    Higgs Realtime API 文档
+  </Card>
+  <Card
+    title="Boson API 密钥"
+    icon="key"
+    href="https://docs.boson.ai/authentication"
+  >
+    创建并配置 Boson API 密钥
+  </Card>
+</CardGroup>

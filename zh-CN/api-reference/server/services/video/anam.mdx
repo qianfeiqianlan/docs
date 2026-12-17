@@ -1,0 +1,146 @@
+---
+title: "Anam 数字人视频"
+sidebarTitle: "Anam"
+description: "AnamVideoService 使用 Anam Python SDK 生成实时交互式数字人视频，与 Pipecat 智能体的音频同步。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="anam-org"
+  maintainerUrl="https://github.com/anam-org"
+  repo="https://github.com/anam-org/pipecat-anam"
+/>
+
+## 概述
+
+`AnamVideoService` 使用 [Anam](https://anam.ai) 为你的 Pipecat
+智能体生成实时交互式数字人视频。它消费管道中的 TTS 音频，产出同步的音视频帧（`OutputImageRawFrame`
+视频与 `SpeechOutputAudioRawFrame` 音频），底层封装了 Anam 的 Python SDK。
+
+该包还附带一个实验性的 `AnamTransport`——Pipecat `DailyTransport`
+的直接替代品，可把数字人的音视频直接发布到 Daily 房间。详情参见[源代码仓库](https://github.com/anam-org/pipecat-anam)。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/anam-org/pipecat-anam"
+  >
+    Anam 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-anam/"
+  >
+    PyPI 上的 `pipecat-anam` 包
+  </Card>
+  <Card title="Anam Lab" icon="book" href="https://lab.anam.ai">
+    构建并测试你的 persona，获取你的 `avatar_id`
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://lab.anam.ai">
+    创建并管理你的 Anam API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-anam
+```
+
+你还需要带所用服务（STT、TTS、LLM、传输）的 Pipecat。
+
+## 前置条件
+
+### Anam 账号设置
+
+使用 Anam 视频服务前，你需要：
+
+1. **Anam API 密钥**：从 [Anam Lab](https://lab.anam.ai) 获取
+2. **Avatar ID**：在 [Anam Lab](https://lab.anam.ai)
+   中构建并测试你的 persona，以获得 `avatar_id`
+
+你还需要管道中所用 STT、TTS、LLM 服务（如 Deepgram、Cartesia、Google）的 API 密钥。
+
+### 必需的环境变量
+
+- `ANAM_API_KEY`：用于身份验证的 Anam API 密钥
+
+## 配置
+
+`AnamVideoService` 的构造函数参数：
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Anam API 密钥。
+</ParamField>
+
+<ParamField path="persona_config" type="anam.PersonaConfig" required>
+  完整的 persona 配置（如 `avatar_id`、`enable_audio_passthrough`）。设
+  `enable_audio_passthrough=True` 可直接用你的 TTS 音频渲染数字人。
+</ParamField>
+
+<ParamField path="ice_servers" type="list[dict]" default="None">
+  WebRTC 的自定义 ICE 服务器（可选）。
+</ParamField>
+
+<ParamField path="api_base_url" type="str" default="https://api.anam.ai">
+  Anam API 的 base URL。未设置时回落到 `https://api.anam.ai`。
+</ParamField>
+
+<ParamField path="api_version" type="str" default="None">
+  要使用的 Anam API 版本。
+</ParamField>
+
+<ParamField path="enable_session_replay" type="bool" default="True">
+  是否在 Anam 后端启用会话录制。
+</ParamField>
+
+<Note>
+  权威且最新的参数列表与实验性 `AnamTransport`
+  的选项，参见[源代码仓库](https://github.com/anam-org/pipecat-anam)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from anam import PersonaConfig
+from pipecat_anam import AnamVideoService
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+
+persona_config = PersonaConfig(
+    avatar_id="your-avatar-id",
+    enable_audio_passthrough=True,
+)
+
+anam = AnamVideoService(
+    api_key=os.environ["ANAM_API_KEY"],
+    persona_config=persona_config,
+    api_base_url="https://api.anam.ai",
+    api_version="v1",
+    enable_session_replay=False,
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    anam,  # Video avatar (returns synchronized audio/video)
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+完整可运行的管道参见源代码仓库中的[示例](https://github.com/anam-org/pipecat-anam/blob/main/examples/video-avatar-anam-video-service.py)。
+
+## 兼容性
+
+已在 Pipecat v0.0.100+（Python 3.10+）上测试。最新测试版本与变更日志请查看[源代码仓库](https://github.com/anam-org/pipecat-anam)。

@@ -1,0 +1,88 @@
+---
+title: "Daily WebRTC 传输"
+"og:title": "Daily WebRTC 传输 - React Native SDK"
+sidebarTitle: "Daily"
+description: "Pipecat React Native SDK 的 DailyTransport：在 Daily 基础设施上为原生移动应用提供 WebRTC 音频与视频。"
+---
+
+DailyTransport 类基于 [Daily.co](https://daily.co)
+的基础设施提供 WebRTC 传输层。它封装了 React-Native-Daily-JS
+通话客户端，负责音频/视频设备管理、WebRTC 连接以及客户端与机器人之间的实时通信。Daily
+API 的完整文档见 [Daily RN API 参考](https://docs.daily.co/reference/rn-daily-js)。
+
+该传输面向生产用例设计，借助 Daily 的全球基础设施实现低延迟、高质量的音视频流。它要求你的
+Pipecat 服务器包含对应的 [`DailyTransport`
+服务端实现](/zh-CN/api-reference/server/services/transport/daily)。
+
+## Usage
+
+### 基本设置
+
+```javascript
+import { RNDailyTransport } from "@pipecat-ai/react-native-daily-transport";
+import { PipecatClient } from "@pipecat-ai/client-js";
+
+// Create and configure the client
+let pipecatClient = new PipecatClient({
+  transport: new RNDailyTransport(),
+  enableMic: true,
+  enableCam: false,
+});
+
+// Connect to your bot
+await pipecatClient.startBotAndConnect({
+  endpoint: `${process.env.PIPECAT_API_URL || "/start"}`,
+});
+```
+
+## API 参考
+
+### 构造函数选项
+
+<ParamField path="DailyFactoryOptions">
+
+`DailyTransportConstructorOptions` 继承自底层 Daily 实例接受的
+`DailyFactoryOptions` 类型。这些选项会直接透传给 Daily
+构造函数。完整选项列表见 [Daily RN API
+参考](https://docs.daily.co/reference/rn-daily-js/daily-call-client/properties)。
+
+</ParamField>
+
+<Note>
+  Pipecat React Native SDK 借助 Pipecat JavaScript SDK 与 React Native
+  应用无缝集成。详细信息参见 [JavaScript SDK
+  文档](/zh-CN/api-reference/client/js/transports/daily)。
+
+**请确保使用适用于 React Native 的传输层。**
+
+</Note>
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot"
+  >
+    Simple Chatbot 演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-react-native-transports/tree/main/transports/daily"
+  >
+    `RNDailyTransport`
+  </Card>
+</CardGroup>
+<Card
+  horizontal
+  title="软件包"
+  icon="browser"
+  href="https://www.npmjs.com/package/@pipecat-ai/react-native-daily-transport"
+>
+  `@pipecat-ai/react-native-daily-transport`
+</Card>

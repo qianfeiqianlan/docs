@@ -1,0 +1,229 @@
+---
+title: "用户静音策略"
+description: "Pipecat 用户静音策略参考：用 MuteUntilFirstBotCompleteUserMuteStrategy、FunctionCallUserMuteStrategy 等在机器人说话或函数调用期间屏蔽用户输入。"
+---
+
+## 概述
+
+用户静音策略根据当前系统状态控制是否应屏蔽传入的用户输入。它们决定何时静音用户音频与转写，以防止在初始回复、函数调用等关键机器人操作期间被打断。
+
+默认情况下，用户输入从不被静音。你可以配置静音策略，在特定场景（例如机器人说话期间或函数执行期间）自动屏蔽用户输入。也可以针对特定用例实现自定义策略。
+
+## 配置
+
+创建 `LLMContextAggregatorPair` 时，通过 `LLMUserAggregatorParams` 配置用户静音策略：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_mute import (
+    MuteUntilFirstBotCompleteUserMuteStrategy,
+    FunctionCallUserMuteStrategy,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            MuteUntilFirstBotCompleteUserMuteStrategy(),
+            FunctionCallUserMuteStrategy(),
+        ],
+    ),
+)
+```
+
+## 可用策略
+
+### AlwaysUserMuteStrategy
+
+只要机器人在说话就静音用户输入。这可以防止机器人说话期间的任何打断。
+
+```python
+from pipecat.turns.user_mute import AlwaysUserMuteStrategy
+
+strategy = AlwaysUserMuteStrategy()
+```
+
+**行为：**
+
+- 收到 `BotStartedSpeakingFrame` 时静音
+- 收到 `BotStoppedSpeakingFrame` 时解除静音
+
+### FirstSpeechUserMuteStrategy
+
+仅在机器人第一段语音期间静音用户输入。初始回复完成后，即使机器人在说话也允许用户输入。
+
+```python
+from pipecat.turns.user_mute import FirstSpeechUserMuteStrategy
+
+strategy = FirstSpeechUserMuteStrategy()
+```
+
+**行为：**
+
+- 机器人说话前允许用户输入
+- 仅在机器人第一段语音期间静音
+- 第一段语音完成后永久解除静音
+
+<Note>
+  当你想确保机器人的问候语或初始回复不被打断、但之后允许正常打断时，使用该策略。
+</Note>
+
+### MuteUntilFirstBotCompleteUserMuteStrategy
+
+从交互开始就静音用户输入，直到机器人完成第一段语音。这确保机器人在对话开始时保持完全掌控。
+
+```python
+from pipecat.turns.user_mute import MuteUntilFirstBotCompleteUserMuteStrategy
+
+strategy = MuteUntilFirstBotCompleteUserMuteStrategy()
+```
+
+**行为：**
+
+- 管道启动时立即静音（机器人说话之前）
+- 保持静音，直到收到第一个 `BotStoppedSpeakingFrame`
+- 第一段语音完成后永久解除静音
+- 如果在 `BotStartedSpeakingFrame` 之前发生 `ErrorFrame`，也会解除静音，防止首轮失败让用户一直被静音
+
+<Note>
+  与 `FirstSpeechUserMuteStrategy`
+  不同，该策略在机器人开始说话之前就静音用户输入。当你不想在机器人发出初始消息之前处理任何用户输入时，使用该策略。
+</Note>
+
+### FunctionCallUserMuteStrategy
+
+函数调用执行期间静音用户输入。这可以防止用户在可能耗时的工具操作期间打断。
+
+```python
+from pipecat.turns.user_mute import FunctionCallUserMuteStrategy
+
+strategy = FunctionCallUserMuteStrategy()
+```
+
+**行为：**
+
+- 收到 `FunctionCallsStartedFrame` 时静音
+- 跟踪多个并发的函数调用
+- 所有函数调用完成（通过 `FunctionCallResultFrame` 或 `FunctionCallCancelFrame`）后解除静音
+
+<Tip>
+  当函数调用会触发可能耗时数秒的外部 API
+  请求或数据库操作、而你不想让用户打断输出时，该策略尤其有用。
+</Tip>
+
+## 组合多个策略
+
+多个策略可以组合在一个列表中。策略之间采用 OR 逻辑——只要**任意一个**策略判定应当静音用户，用户输入就会被屏蔽。
+
+```python
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            MuteUntilFirstBotCompleteUserMuteStrategy(),  # Mute until first response
+            FunctionCallUserMuteStrategy(),               # Mute during function calls
+        ],
+    ),
+)
+```
+
+在这个例子中，用户输入在以下情况被静音：
+
+- 从管道启动到机器人完成第一段语音
+- 函数调用执行期间（即使已过第一段语音）
+
+## 用法示例
+
+### 防止问候期间被打断
+
+确保机器人的问候语完整播放完再接受用户输入：
+
+```python
+from pipecat.turns.user_mute import MuteUntilFirstBotCompleteUserMuteStrategy
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            MuteUntilFirstBotCompleteUserMuteStrategy(),
+        ],
+    ),
+)
+```
+
+### 仅在函数调用期间静音
+
+允许正常打断，但在工具执行期间阻止打断：
+
+```python
+from pipecat.turns.user_mute import FunctionCallUserMuteStrategy
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            FunctionCallUserMuteStrategy(),
+        ],
+    ),
+)
+```
+
+### 从不允许打断
+
+机器人说话期间始终静音用户输入：
+
+```python
+from pipecat.turns.user_mute import AlwaysUserMuteStrategy
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[
+            AlwaysUserMuteStrategy(),
+        ],
+    ),
+)
+```
+
+## 构建自定义策略
+
+自定义静音策略参见[用户输入静音指南](/zh-CN/pipecat/fundamentals/user-input-muting)，其中涵盖
+`BaseUserMuteStrategy` 的约定、策略可见的帧以及完整示例。
+
+## Event Handlers
+
+你可以注册事件处理器，在用户静音开始或结束时收到通知。这对可观测性或向用户提供反馈很有用。
+
+### 可用事件
+
+#### on_user_mute_started
+
+任一激活的静音策略导致用户输入被静音时调用。
+
+```python
+@user_aggregator.event_handler("on_user_mute_started")
+async def on_user_mute_started(aggregator):
+    logger.info("User mute started")
+```
+
+#### on_user_mute_stopped
+
+用户输入解除静音（没有激活的静音策略）时调用。
+
+```python
+@user_aggregator.event_handler("on_user_mute_stopped")
+async def on_user_mute_stopped(aggregator):
+    logger.info("User mute stopped")
+```
+
+<Note>
+  只要静音状态变化，这些事件就会触发，无论变化由哪个策略引起。用它们可以在所有静音场景中提供一致的反馈。
+</Note>
+
+## 相关内容
+
+- [用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies) - 配置轮次检测行为
+- [用户输入静音指南](/zh-CN/pipecat/fundamentals/user-input-muting) - 控制用户输入的指南

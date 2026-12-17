@@ -1,0 +1,123 @@
+---
+title: "总线序列化器"
+sidebarTitle: "Serializers"
+description: "MessageSerializer 是 Pipecat 总线消息序列化的抽象基类，供网络总线实现使用；含 JSONMessageSerializer 与 TypeAdapter。"
+---
+
+## MessageSerializer
+
+总线消息序列化的抽象基类。网络总线实现用 `MessageSerializer`
+把消息转换为字节以便传输，并在接收端重建。
+
+```python
+from pipecat.bus.serializers.base import MessageSerializer
+```
+
+### 方法
+
+#### serialize
+
+```python
+@abstractmethod
+def serialize(self, message: BusMessage) -> bytes
+```
+
+把总线消息转换为字节。
+
+| 参数      | 类型                                                     | 说明               |
+| --------- | -------------------------------------------------------- | ------------------ |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 要序列化的总线消息 |
+
+**返回：**序列化后的字节。
+
+#### deserialize
+
+```python
+@abstractmethod
+def deserialize(self, data: bytes) -> BusMessage | None
+```
+
+从字节重建总线消息。
+
+| 参数   | 类型    | 说明                           |
+| ------ | ------- | ------------------------------ |
+| `data` | `bytes` | `serialize()` 产出的序列化字节 |
+
+**返回：**重建的 `BusMessage`；反序列化失败则为 `None`。
+
+## JSONMessageSerializer
+
+以 JSON 序列化总线消息，支持可插拔的类型适配器。处理 JSON
+原生类型、枚举、元组、字节、dataclass，以及任何注册了 `TypeAdapter` 的类型。
+
+常用 Pipecat 类型（`LLMContext`、`ToolsSchema`）的适配器默认已注册。
+
+```python
+from pipecat.bus.serializers import JSONMessageSerializer
+
+serializer = JSONMessageSerializer()
+
+data = serializer.serialize(message)
+restored = serializer.deserialize(data)
+```
+
+这是 [`RedisBus`](/zh-CN/api-reference/server/bus/bus#redisbus) 和[总线代理智能体](/zh-CN/api-reference/server/bus/proxy)默认使用的序列化器。
+
+### 方法
+
+#### register_adapter
+
+```python
+def register_adapter(self, type_: type, adapter: TypeAdapter) -> None
+```
+
+为默认不支持的类型注册自定义类型适配器。
+
+| 参数      | 类型          | 说明                        |
+| --------- | ------------- | --------------------------- |
+| `type_`   | `type`        | 要处理的类型                |
+| `adapter` | `TypeAdapter` | 序列化/反序列化实例的适配器 |
+
+## TypeAdapter
+
+类型专属序列化适配器的抽象基类。每个适配器处理一种或多种类型，在对象与 JSON 兼容 dict 之间相互转换。
+
+```python
+from pipecat.bus.adapters.base import TypeAdapter
+```
+
+### 方法
+
+#### serialize
+
+```python
+@abstractmethod
+def serialize(self, obj: Any, serialize_value: SerializeFunc) -> dict[str, Any]
+```
+
+把对象转换为 JSON 兼容 dict。
+
+| 参数              | 类型                   | 说明                   |
+| ----------------- | ---------------------- | ---------------------- |
+| `obj`             | `Any`                  | 要序列化的对象         |
+| `serialize_value` | `Callable[[Any], Any]` | 递归序列化嵌套值的回调 |
+
+#### deserialize
+
+```python
+@abstractmethod
+def deserialize(
+    self,
+    data: dict[str, Any],
+    deserialize_value: DeserializeFunc,
+    target_type: type | None = None,
+) -> Any
+```
+
+从 dict 重建对象。
+
+| 参数                | 类型                   | 默认值 | 说明                           |
+| ------------------- | ---------------------- | ------ | ------------------------------ |
+| `data`              | `dict[str, Any]`       |        | `serialize()` 产出的 dict 表示 |
+| `deserialize_value` | `Callable[[Any], Any]` |        | 递归反序列化嵌套值的回调       |
+| `target_type`       | `type \| None`         | `None` | 解析得到的目标类               |

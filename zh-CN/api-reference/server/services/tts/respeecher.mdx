@@ -1,0 +1,140 @@
+---
+title: "Respeecher 语音合成（TTS）"
+sidebarTitle: "Respeecher"
+description: "RespeecherTTSService 语音合成（TTS）：通过 WebSocket 连接流式传输实时 TTS 音频，接入 Respeecher 语音合成 API。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="respeecher"
+  maintainerUrl="https://github.com/respeecher"
+  repo="https://github.com/respeecher/pipecat-respeecher"
+/>
+
+## 概述
+
+`RespeecherTTSService` 使用 [Respeecher 的](https://www.respeecher.com/real-time-tts-api)
+实时 TTS API 从文本生成语音。它通过 WebSocket 连接流式传输音频，支持通过采样参数定制
+音色，并提供英语与乌克兰语两种语言模型。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/respeecher/pipecat-respeecher"
+  >
+    Respeecher 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-respeecher/"
+  >
+    PyPI 上的 `pipecat-respeecher` 包
+  </Card>
+  <Card
+    title="Respeecher TTS API"
+    icon="book"
+    href="https://www.respeecher.com/real-time-tts-api"
+  >
+    进一步了解 Respeecher 的实时 TTS API
+  </Card>
+  <Card
+    title="API 密钥"
+    icon="key"
+    href="https://space.respeecher.com/api-keys"
+  >
+    创建并管理你的 Respeecher Space API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-respeecher
+```
+
+## 前置条件
+
+### Respeecher 账号设置
+
+使用 Respeecher TTS 服务前，需要：
+
+1. **Respeecher 账号**：在 [Respeecher Space](https://space.respeecher.com/) 注册
+2. **API 密钥**：在 [API 密钥页面](https://space.respeecher.com/api-keys) 创建密钥
+
+### 必需的环境变量
+
+- `RESPEECHER_API_KEY`：用于身份验证的 Respeecher Space API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Respeecher API 密钥。
+</ParamField>
+
+<ParamField path="settings" type="RespeecherTTSService.Settings" required>
+  Respeecher TTS 设置（模型、音色、采样参数）。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.respeecher.com/v1">
+  Respeecher TTS API 的 WebSocket base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率。为 `None` 时使用默认采样率。
+</ParamField>
+
+### Settings
+
+通过 `RespeecherTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。服务要求必须设置 `model` 与 `voice`。
+
+| 参数              | 类型   | 默认值               | 说明                                              |
+| ----------------- | ------ | -------------------- | ------------------------------------------------- |
+| `voice`           | `str`  | (required)           | 用于合成的音色 ID。                               |
+| `model`           | `str`  | `"public/tts/en-rt"` | 模型路径。乌克兰语模型使用 `"public/tts/ua-rt"`。 |
+| `sampling_params` | `dict` | `{}`                 | 用于语音合成的采样参数。                          |
+
+<Note>
+  权威且最新的选项列表参见[源代码仓库](https://github.com/respeecher/pipecat-respeecher)
+  与 Respeecher
+  的[采样参数指南](https://space.respeecher.com/docs/api/tts/sampling-params-guide)。
+</Note>
+
+## Usage
+
+```python
+import os
+from pipecat_respeecher import RespeecherTTSService
+
+tts = RespeecherTTSService(
+    api_key=os.getenv("RESPEECHER_API_KEY"),
+    settings=RespeecherTTSService.Settings(
+        voice="samantha",
+    ),
+)
+```
+
+要使用乌克兰语模型，设置对应的 `model` 与 `voice`：
+
+```python
+import os
+from pipecat_respeecher import RespeecherTTSService
+
+tts = RespeecherTTSService(
+    api_key=os.getenv("RESPEECHER_API_KEY"),
+    settings=RespeecherTTSService.Settings(
+        voice="olesia-conversation",
+        model="public/tts/ua-rt",
+    ),
+)
+```
+
+## 兼容性
+
+需要 Pipecat v1.1.0 或更高版本，已用 v1.1.0 测试。最新测试版本与变更日志参见
+[源代码仓库](https://github.com/respeecher/pipecat-respeecher)。

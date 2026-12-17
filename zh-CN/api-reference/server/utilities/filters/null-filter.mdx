@@ -1,0 +1,65 @@
+---
+title: "空过滤器"
+description: "NullFilter 阻断除 SystemFrame 与 EndFrame 之外的所有帧，适合临时静音 Pipecat 管道分支：阻断规则、使用场景与条件管道示例。"
+---
+
+## 概述
+
+`NullFilter` 是一个过滤处理器，阻断所有帧的传递，唯独放行管道正常运行所需的系统帧和结束帧。
+
+## 构造函数参数
+
+`NullFilter` 的构造函数除继承自 `FrameProcessor` 的参数外，不接受任何特定参数。
+
+## 工作原理
+
+帧经过处理器时：
+
+- 如果帧是 `SystemFrame` 或 `EndFrame`，则放行
+- 所有其他类型的帧被阻断，不再继续通过管道
+
+这个过滤器实际上是一道屏障，只放行管道初始化、关闭和管理所必需的系统帧。
+
+## 使用场景
+
+`NullFilter` 在以下场景很有用：
+
+- 临时禁用管道的某些部分，而不移除组件
+- 在并行管道中创建死端分支
+- 在通信被阻断的情况下测试管道行为
+- 实现条件管道，让某些路径被阻断
+
+## 使用示例
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.filters.null_filter import NullFilter
+
+# Create a null filter that blocks all non-system frames
+blocker = NullFilter()
+
+# Add to pipeline
+pipeline = Pipeline([
+    source,
+    blocker,  # Blocks all regular frames
+    destination  # Will only receive system frames
+])
+```
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Input Frames] --> B[NullFilter]
+    B --> C{System/End Frame?}
+    C -->|Yes| D[Output Frame]
+    C -->|No| E[Blocked]
+```
+
+## 注意事项
+
+- 双向阻断所有常规帧
+- 只放行系统帧和结束帧
+- 适合测试、调试和构建条件管道
+- 只做简单的类型检查，开销极小
+- 可用于临时禁用管道的某些部分

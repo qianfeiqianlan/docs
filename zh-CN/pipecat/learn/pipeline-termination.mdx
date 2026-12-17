@@ -1,0 +1,350 @@
+---
+title: "管道终止"
+description: "正确终止 Pipecat 管道以实现干净关停与资源回收：EndFrame 与 CancelFrame 终止帧、优雅与立即两种终止方式、空闲检测与最大通话时长，以及 dangling tasks 警告的排查方法。"
+---
+
+**管道终止**确保你的语音 AI 应用干净关停，不留下资源泄漏或挂起的进程。理解不同的终止方式，能帮你从容应对从自然对话结束到意外断连等各种场景。
+
+## 管道集成
+
+管道终止与其他管道操作一样，通过同一套基于帧的系统实现：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+# EndFrame or CancelFrame flows through entire pipeline for shutdown
+```
+
+**终止帧：**
+
+- **`EndFrame`**：一个排队的 ControlFrame，会在处理完待处理帧之后触发优雅关停
+- **`CancelFrame`**：一个 SystemFrame，触发立即关停，并丢弃待处理帧
+
+两种帧都会沿管道向下游流动，让每个处理器妥善清理自己的资源。
+
+### 终止帧一览
+
+| 帧                  | 作用                       | 推送来源 / 方向                                                                              |
+| ------------------- | -------------------------- | -------------------------------------------------------------------------------------------- |
+| `EndFrame`          | 优雅关停（排空待处理帧）   | 从管道外部经 `worker.queue_frame(EndFrame())` 推送                                           |
+| `CancelFrame`       | 立即关停（丢弃待处理帧）   | 经 `worker.cancel()` 推送                                                                    |
+| `EndWorkerFrame`    | 来自管道内部的优雅关停信号 | `push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)`；由源头将其转换为 `EndFrame`       |
+| `CancelWorkerFrame` | 来自管道内部的立即关停信号 | `push_frame(CancelWorkerFrame(), FrameDirection.DOWNSTREAM)`；由源头将其转换为 `CancelFrame` |
+
+<Note>
+  如果你在旧代码或示例中看到 `EndTaskFrame`、`CancelTaskFrame`、 `PipelineTask`
+  或 `task.cancel()`，它们是 `EndWorkerFrame`、
+  `CancelWorkerFrame`、`PipelineWorker` 和 `worker.cancel()` 的**废弃别名** （自
+  1.3.0/1.4.0 起）。它们仍然可用，但将在 2.0.0 中移除。新代码请使用 `Worker`
+  名称。
+</Note>
+
+## 终止方式
+
+Pipecat 提供两种主要的管道终止方式，各自面向不同的场景：
+
+### 1. 优雅终止
+
+优雅终止允许机器人完成当前的处理后再关停。当你希望机器人妥善结束一段对话时，这种方式非常合适——例如完成某个特定任务之后，或对话到达自然结论之时。
+
+**适用场景：**
+
+- 自然结束的对话
+- 任务完成场景
+- 机器人应当说再见的时候
+
+**实现方式：**
+
+从管道外部推送一个 `EndFrame`：
+
+```python
+# From outside the pipeline
+from pipecat.frames.frames import EndFrame
+
+await worker.queue_frame(EndFrame())
+```
+
+从管道内部向下游推送一个 `EndWorkerFrame`。这里 `end_conversation` 是一个**直接函数**——首参数为 `params: FunctionCallParams` 的 `async` 函数，其 Google 风格的 docstring 会成为工具描述。把函数本身传入工具列表即可完成注册：
+
+```python
+from pipecat.frames.frames import EndWorkerFrame, TTSSpeakFrame
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.llm_service import FunctionCallParams
+
+
+async def end_conversation(params: FunctionCallParams):
+    """End the conversation and shut down the bot.
+
+    Call this when the user says goodbye or the task is complete.
+    """
+    await params.llm.push_frame(TTSSpeakFrame("Have a nice day!"))
+
+    # Resolve the function call so the LLM call doesn't hang
+    await params.result_callback({"status": "ended"})
+
+    # Signal that the worker should end after processing this frame
+    await params.llm.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+
+
+# Pass the function directly in the tools list; it's registered automatically
+context = LLMContext(tools=[end_conversation])
+```
+
+<Warning>
+  在推送终止帧之前，务必先在处理器中调用 `params.result_callback(...)`。
+  跳过它可能让 LLM 的函数调用一直悬而未决。如果你不希望 LLM 回应，可以把 `None`
+  作为结果传入。
+</Warning>
+
+**优雅终止的工作方式：**
+
+1. `EndFrame` 被排队，会在所有待处理帧（例如告别语）之后处理
+2. 所有处理器收到 `EndFrame` 后关停
+3. `EndFrame` 到达管道末端后，关停即告完成
+4. 资源得到清理，进程终止
+
+<Tip>优雅终止让机器人能够说再见，并在终止之前完成最后的收尾动作。</Tip>
+
+### 2. 立即终止
+
+立即终止会取消管道，不等待待处理帧完成。当用户已经不再参与对话时，这种方式是合适的。
+
+**适用场景：**
+
+- 用户断开连接（浏览器关闭、通话结束）
+- 需要立即关停的错误状况
+- 已无需完成对话的时候
+
+**实现方式：**
+
+用事件处理器检测断连并触发取消：
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, client):
+    logger.info("Client disconnected - terminating pipeline")
+    await runner.cancel()
+```
+
+**立即终止的工作方式：**
+
+1. 某个事件触发取消（例如客户端断开连接）
+2. `worker.cancel()` 从 PipelineWorker 向下游推送一个 `CancelFrame`
+3. `CancelFrame` 属于 `SystemFrame`，因此走高优先级输入队列，会先于排队中的非系统帧被处理
+4. 处理器处理 `CancelFrame` 并关停，不等待待处理的非系统工作排空
+5. 关停期间，所有待处理帧被丢弃
+
+<Warning>
+  立即终止会丢弃管道中所有待处理帧。只在已无需完成对话时使用这种方式。
+</Warning>
+
+## 自动终止
+
+### 管道空闲检测
+
+Pipecat 内置了自动空闲检测，防止管道挂起。该功能持续监控活动，在长时间没有有意义的机器人交互时自动取消任务。
+
+**工作方式：**
+
+- 监控管道中是否有有意义的机器人交互
+- 在配置的空闲超时之后自动触发终止
+- 为异常行为或被遗忘的会话充当安全网
+
+**配置：**
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    # Configure idle detection timeout
+    cancel_on_idle_timeout=True, # Default is True
+    idle_timeout_secs=600,  # Default is 300 seconds
+    idle_timeout_frames=(BotSpeakingFrame,), # Default is (BotSpeakingFrame, UserSpeakingFrame)
+)
+```
+
+你还可以进一步配置空闲检测的行为。要了解更多，请参阅管道空闲检测文档：
+
+<Card
+  title="管道空闲检测"
+  icon="clock"
+  href="/zh-CN/api-reference/server/pipeline/pipeline-idle-detection"
+>
+  了解如何为你的用例配置和定制空闲检测
+</Card>
+
+<Note>管道空闲检测默认启用，有助于避免资源浪费在不活跃的对话上。</Note>
+
+### 最大通话时长
+
+空闲检测会结束归于沉寂的通话，但不会限制活跃通话的总时长。要强制一个最大通话时长，可以运行一个 `asyncio` 定时器：先说一句告别，再排队一个 `EndFrame`，让机器人在关停前从容谢幕：
+
+```python
+import asyncio
+from pipecat.frames.frames import EndFrame, TTSSpeakFrame
+
+async def end_after(worker, timeout_secs: float):
+    await asyncio.sleep(timeout_secs)
+    await worker.queue_frame(TTSSpeakFrame("We've reached our time limit. Goodbye!"))
+    await worker.queue_frame(EndFrame())  # Graceful: plays the goodbye, then shuts down
+
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    asyncio.create_task(end_after(worker, timeout_secs=300))  # 5-minute cap
+```
+
+<Note>
+  在 Pipecat Cloud 上，还有一个平台级的硬性上限
+  [`maxSessionDuration`](/zh-CN/pipecat-cloud/fundamentals/active-sessions)
+  （默认 7200 秒）。该上限会直接取消机器人并关停管道，没有告别语。如果你
+  希望通话结束前让机器人开口说话，请使用上面的机器人级定时器。
+</Note>
+
+## 实现模式
+
+### 事件驱动的终止
+
+把终止接到 transport 事件上，实现自动清理：
+
+```python
+# Create a WorkerRunner to run the worker
+runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+
+# Add the worker and run it
+# This will start the pipeline and begin processing frames
+await runner.add_workers(worker)
+
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    logger.info("Client connected - starting conversation")
+    await worker.queue_frames([LLMRunFrame()])
+
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, client):
+    logger.info("Client disconnected - immediate termination")
+    await runner.cancel()
+
+# Run the pipeline
+await runner.run()
+```
+
+### 条件终止
+
+使用函数调用或其他逻辑判断对话何时应当结束：
+
+```python
+async def check_conversation_complete(params: FunctionCallParams):
+    # Your logic to determine if conversation should end
+    conversation_complete = await evaluate_completion_criteria()
+
+    if conversation_complete:
+        await params.llm.push_frame(TTSSpeakFrame("Thank you for using our service!"))
+        await params.llm.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+
+    await params.result_callback({"status": "complete" if conversation_complete else "continuing"})
+```
+
+### 错误处理
+
+确保管道即使发生异常也能正确终止：
+
+```python
+try:
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+    await runner.add_workers(worker)
+except Exception as e:
+    logger.error(f"Pipeline error: {e}")
+    # Ensure cleanup happens even on errors
+    await runner.cancel()
+```
+
+### 在关停时执行清理代码
+
+要在通话结束时运行清理逻辑或持久化数据，请使用 `on_pipeline_finished` 事件处理器。它在管道到达任意终止状态之后触发，因此**无论**是优雅关停（`EndFrame`）还是取消（`CancelFrame`）都会执行。这使它成为保存转写或录音等通话收尾工作的唯一写入点：
+
+```python
+@worker.event_handler("on_pipeline_finished")
+async def on_pipeline_finished(worker, frame):
+    # Runs for both graceful and cancelled shutdown
+    await save_transcript_to_db()
+```
+
+相比之下，`on_client_disconnected` 只在客户端断开连接时触发。可以用它来*标记关停原因*（例如“用户挂断了电话”），而把真正的持久化放在 `on_pipeline_finished` 中，这样无论通话如何结束，数据都只会写入一次。完整的事件签名见 [`PipelineWorker` 事件](/zh-CN/api-reference/server/pipeline/pipeline-worker)参考。
+
+## 故障排查
+
+如果管道无法正常关停，请检查以下常见问题：
+
+### 自定义处理器未传播帧
+
+**问题：** 不调用 `push_frame()` 的自定义处理器可能阻塞终止帧，使其无法到达管道末端。
+
+**解决方案：** 确保你的自定义处理器把所有帧向下游传播，包括 `EndFrame` 和 `CancelFrame`：
+
+```python
+async def process_frame(self, frame: Frame, direction: FrameDirection):
+    await super().process_frame(frame, direction)
+
+    # Your custom processing logic here
+
+    # Always push frames downstream (including termination frames)
+    await self.push_frame(frame, direction)
+```
+
+### 终止帧方向不正确
+
+**问题：** 从管道中间推送 `EndFrame` 或 `CancelFrame`，可能无法正确到达管道源头。
+
+**解决方案：** 使用正确的帧类型和方向：
+
+```python
+await self.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+await self.push_frame(CancelWorkerFrame(), FrameDirection.DOWNSTREAM)
+
+# The pipeline source will then convert these to proper termination frames
+# and push them downstream through the entire pipeline
+```
+
+下游是 `push_frame` 的默认方向，因此 `await self.push_frame(EndWorkerFrame())` 表达的是同一个意思。
+
+<Note>
+  管道源头会自动把 `EndWorkerFrame` 转换为 `EndFrame`、把 `CancelWorkerFrame`
+  转换为 `CancelFrame`，然后把转换后的帧向下游推送穿过
+  整条管道，确保终止得到正确处理。
+</Note>
+
+### “dangling tasks detected” 警告
+
+**问题：** 关停时你看到类似 `PipelineWorker#0 dangling tasks detected: [...]` 的日志警告。
+
+**解决方案：** 这意味着会话期间创建的 `asyncio` task 在管道关停前从未被取消或 await。常见原因就是上面两条：某个自定义处理器没有传播终止帧，或者某个处理器内部启动的后台 task（例如定时器或长时间运行的协程）没有被清理。请通过管道的 task manager 创建后台任务，使其被跟踪并在关停时取消，并确保你的处理器向下游推送 `EndFrame`/`CancelFrame`。
+
+## 核心要点
+
+- **基于帧的终止** - 关停使用与帧处理相同的帧系统
+- **选择正确的方式** - 自然结束用优雅终止，断连用立即终止
+- **事件处理器实现自动终止** - 干净地响应用户断开连接
+- **空闲检测充当安全网** - 防止进程挂起与资源浪费
+- **SystemFrame 有优先级** - CancelFrame 先于排队中的非系统帧处理，实现快速关停
+- **资源清理是自动的** - 正确终止确保资源被干净地释放
+
+## 下一步
+
+你已经了解如何构建、运行并正确终止语音 AI 管道了！在进入多智能体之前，先看看分类器——它们回答智能体那些无需对话 LLM 轮次的小决策。
+
+<Card
+  title="Pipecat 分类器"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/classifiers"
+>
+  提出是非题、选择题和评分题，并获得带概率的答案
+</Card>

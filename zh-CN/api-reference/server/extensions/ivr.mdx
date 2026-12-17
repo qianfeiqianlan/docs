@@ -1,0 +1,217 @@
+---
+title: "IVRNavigator"
+"og:title": "IVRNavigator - IVR 导航"
+description: "IVRNavigator 借助 LLM 自动导航 IVR 电话菜单：自动区分 IVR 系统与真人对话，按导航目标做出决策并发送按键。"
+---
+
+## 概述
+
+`IVRNavigator` 是一个管道组件，用于智能导航 IVR 电话系统。它把基于 LLM 的决策与 DTMF 按键生成结合起来，自动遍历电话菜单、达成指定目标。导航器内置 IVR 系统与真人对话的自动分类，支持灵活的通话处理场景。
+
+<CardGroup cols={1}>
+  <Card
+    title="IVR Navigator 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.extensions.ivr.ivr_navigator.html"
+  >
+    完整 API 文档与方法详情
+  </Card>
+</CardGroup>
+
+## 构造函数
+
+```python
+from pipecat.extensions.ivr.ivr_navigator import IVRNavigator, IVRStatus
+
+IVRNavigator(
+    llm=llm,
+    ivr_prompt=ivr_prompt,
+    ivr_vad_params=None
+)
+```
+
+### 参数
+
+<ParamField path="llm" type="LLMService" required>
+  用于文本生成与导航决策的 LLM 服务实例。
+</ParamField>
+
+<ParamField path="ivr_prompt" type="str" required>
+  导航目标，会与基础 IVR
+  导航指令整合。应清楚描述你想完成的事（例如\"转接到账单支持，讨论账户扣费\"）。
+</ParamField>
+
+<ParamField
+  path="ivr_vad_params"
+  type="VADParams | None"
+  default="VADParams(stop_secs=2.0)"
+>
+  针对 IVR 导航优化的 VAD 参数。默认 2.0
+  秒的停止时长让系统能听完整条菜单选项再响应，提高导航成功率。
+</ParamField>
+
+## 导航命令
+
+IVRNavigator 处理 LLM 回复中的几种 XML 标签命令：
+
+### DTMF 命令
+
+```xml
+<dtmf>1</dtmf>        <!-- Single keypress -->
+<dtmf>1</dtmf><dtmf>2</dtmf><dtmf>3</dtmf>  <!-- Sequence entry -->
+```
+
+有效的 DTMF 值：`0-9`、`*`、`#`
+
+### IVR 状态命令
+
+```xml
+<ivr>detected</ivr>   <!-- IVR system detected, switch to navigation mode -->
+<ivr>completed</ivr>  <!-- Navigation goal achieved -->
+<ivr>stuck</ivr>      <!-- Unable to proceed -->
+<ivr>wait</ivr>       <!-- Waiting for more complete information -->
+```
+
+### 模式分类
+
+```xml
+<mode>ivr</mode>          <!-- Classified as IVR system -->
+<mode>conversation</mode> <!-- Classified as human conversation -->
+```
+
+## Event Handlers
+
+导航器提供两个主要事件处理器，对应不同的交互场景。
+
+### on_conversation_detected
+
+系统把输入音频分类为真人对话（而非 IVR 系统）时触发。
+
+```python
+@ivr_navigator.event_handler("on_conversation_detected")
+async def on_conversation_detected(processor, conversation_history: List[dict]):
+    # Handle human conversation scenario
+    # conversation_history contains previous interaction context
+    pass
+```
+
+**参数：**
+
+- `processor`：IVRProcessor 实例
+- `conversation_history`：来自先前上下文的消息字典列表（不含系统消息）
+
+### on_ivr_status_changed
+
+导航过程中 IVR 导航状态变化时触发。
+
+```python
+@ivr_navigator.event_handler("on_ivr_status_changed")
+async def on_ivr_status_changed(processor, status: IVRStatus):
+    # Handle navigation status changes
+    if status == IVRStatus.COMPLETED:
+        # Navigation successful
+        pass
+    elif status == IVRStatus.STUCK:
+        # Navigation failed
+        pass
+```
+
+**参数：**
+
+- `processor`：IVRProcessor 实例
+- `status`：IVRStatus 枚举值（`DETECTED`、`COMPLETED`、`STUCK`）
+
+## IVRStatus 枚举
+
+```python
+from pipecat.extensions.ivr.ivr_navigator import IVRStatus
+
+class IVRStatus(Enum):
+    DETECTED = "detected"    # IVR system detected and navigation started
+    COMPLETED = "completed"  # Navigation goal successfully achieved
+    STUCK = "stuck"         # Navigation unable to proceed
+    WAIT = "wait"           # Waiting for more complete information
+```
+
+## 内置提示词
+
+IVRNavigator 内置完善的提示词，自动处理分类与导航逻辑。
+
+### 分类提示词
+
+导航器启动时使用自动分类系统，区分以下两类：
+
+**IVR 系统特征：**
+
+- 菜单选项（"Press 1 for billing"、"Press 2 for support"）
+- 自动指令（"Please enter your account number"）
+- 系统提示语（"Thank you for calling [company]"）
+- 等待提示（"Please continue to hold"）
+
+**真人对话特征：**
+
+- 个人问候（"Hello, this is Sarah"）
+- 互动式应答（"Who am I speaking with?"）
+- 自然的说话模式与对话流
+- 直接回应（"I can help with that"）
+
+### 导航提示词
+
+检测到 IVR 后，系统把你提供的目标与完整的导航指令结合使用，指令包括：
+
+- 菜单选项选择的**决策逻辑**
+- 数据输入（日期、账号、电话号码）的 **DTMF 序列处理**
+- 对话式提示的**口头应答生成**
+- 导航成功的**完成检测**
+- 错误场景的**卡住状态识别**
+- 转写不完整时的**等待状态管理**
+
+## 高级用法
+
+### 上下文保留
+
+真人接听时，上下文里仍是分类提示词，因此要处理 `on_conversation_detected` 来替换它。`conversation_history` 携带至今的对话：
+
+```python
+@ivr_navigator.event_handler("on_conversation_detected")
+async def handle_conversation(processor, conversation_history):
+    # conversation_history contains preserved context
+    # Add additional context as needed
+    enhanced_context = [
+        {"role": "developer", "content": "You are a customer service representative."},
+        *conversation_history,
+        {"role": "assistant", "content": "How can I help you today?"}
+    ]
+
+    await worker.queue_frame(LLMMessagesUpdateFrame(messages=enhanced_context, run_llm=True))
+```
+
+### VAD 参数管理
+
+```python
+# Switch to conversation-optimized timing
+@ivr_navigator.event_handler("on_conversation_detected")
+async def optimize_for_conversation(processor, conversation_history):
+    # Reduce response delay for natural conversation flow
+    conversation_vad = VADParams(stop_secs=0.8)
+    await worker.queue_frame(VADParamsUpdateFrame(params=conversation_vad))
+```
+
+## 集成示例
+
+### 基本管道集成
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.extensions.ivr.ivr_navigator import IVRNavigator
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    ivr_navigator,    # Add in place of LLM
+    tts,
+    transport.output(),
+    context_aggregator.assistant()
+])
+```

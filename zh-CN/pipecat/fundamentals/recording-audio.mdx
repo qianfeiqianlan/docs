@@ -1,0 +1,256 @@
+---
+title: "录制对话音频"
+sidebarTitle: "录制音频"
+description: "了解如何录制并保存用户与机器人对话的音频：使用传输服务商自带录音，或用 AudioBufferProcessor 捕获合成与分轨音频，长会话用 buffer_size 分块上传，避免内存压力与数据丢失。"
+---
+
+## 概述
+
+录制对话音频可以为分析、调试和质量控制提供宝贵数据。使用 Pipecat 录音有两种方式：
+
+### 方式 1：使用传输服务商录音
+
+无需编写自定义代码，直接使用[传输](/zh-CN/api-reference/server/services/supported-services)服务商自带的录音能力。这样不仅省去开发时间，部分服务商还提供独特的录音功能。
+
+<Info>详情请参阅你的服务商文档。</Info>
+
+例如，参见 `DailyTransport` 参考文档中的[录音](/zh-CN/api-reference/server/services/transport/daily)一节。
+
+### 方式 2：自建录音管道
+
+Pipecat 的 `AudioBufferProcessor` 可以轻松捕获交互过程中用户与机器人的高质量音频录音。如果你需要对录音有更多控制，请选择这种方式。
+
+<Note>
+  下文的 `AudioBufferStartRecordingFrame` 与 `AudioBufferStopRecordingFrame`
+  帧控制的是管道内的这个缓冲区，与传输服务商自身的录音相互独立。
+</Note>
+
+本指南重点介绍如何使用 `AudioBufferProcessor` 录音，并针对较长的录音提供后处理任务的高层指导。
+
+## AudioBufferProcessor 的工作方式
+
+`AudioBufferProcessor` 通过以下方式捕获音频：
+
+1. 收集用户（输入）与机器人（输出）两侧的音频帧
+2. 通过事件发出已录制的音频数据
+3. 提供合成录音或分轨录音选项
+
+<Note>
+  把该处理器添加到管道中 `transport.output()`
+  之后，即可在语音播放的同时捕获用户与机器人的音频。
+</Note>
+
+## 音频录音选项
+
+`AudioBufferProcessor` 提供多种配置选项：
+
+- **合成录音**：用户与机器人混合在一起的音频
+  - `on_audio_data` 事件处理器
+- **分轨录音**：用户与机器人各自独立的音频文件
+  - `on_track_audio_data` 事件处理器
+- **按轮次录音**：每个说话轮次单独一段音频
+  - `on_user_turn_audio_data` 与 `on_bot_turn_audio_data` 事件处理器
+- **单声道或立体声输出**：单声道混合或双声道分离
+  - 单声道用 `num_channels=1`；立体声用 `num_channels=2`
+
+## 基本实现
+
+### 第 1 步：创建音频缓冲处理器
+
+按所需配置初始化音频缓冲处理器：
+
+```python
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
+
+# Create audio buffer processor with default settings
+audiobuffer = AudioBufferProcessor(
+    num_channels=1,              # 1 for mono, 2 for stereo (user left, bot right)
+    enable_turn_audio=False,     # Enable per-turn audio recording
+    auto_start_recording=False,  # Start recording automatically when pipeline starts
+)
+```
+
+### 第 2 步：添加到管道
+
+将该处理器放在管道中所有产生音频的组件之后：
+
+```python
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        transport.output(),
+        audiobuffer,          # Add after all audio components
+        context_aggregator.assistant(),
+    ]
+)
+```
+
+### 第 3 步：开始录音
+
+开始录音有两种方式：
+
+**方式 A：自动录音**（推荐用于大多数场景）
+
+初始化处理器时设置 `auto_start_recording=True`，管道一启动就开始录音：
+
+```python
+audiobuffer = AudioBufferProcessor(
+    num_channels=1,
+    auto_start_recording=True,  # Recording starts automatically
+)
+```
+
+**方式 B：手动控制**
+
+在需要时显式开始录音，通常是在会话开始时：
+
+```python
+from pipecat.frames.frames import AudioBufferStartRecordingFrame
+
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    logger.info(f"Client connected")
+    # Start recording explicitly
+    await worker.queue_frame(AudioBufferStartRecordingFrame())
+    # Continue with session initialization...
+```
+
+<Note>
+  如果没有设置 `auto_start_recording=True`，必须推入一个
+  `AudioBufferStartRecordingFrame` 才会开始捕获音频；推入
+  `AudioBufferStopRecordingFrame` 则会停止录音并刷出缓冲的音频。
+</Note>
+
+### 第 4 步：处理音频数据
+
+注册事件处理器来处理音频数据：
+
+```python
+@audiobuffer.event_handler("on_audio_data")
+async def on_audio_data(buffer, audio, sample_rate, num_channels):
+    # Save or process the composite audio
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"recordings/conversation_{timestamp}.wav"
+
+    # Create the WAV file
+    with wave.open(filename, "wb") as wf:
+        wf.setnchannels(num_channels)
+        wf.setsampwidth(2)  # 16-bit audio
+        wf.setframerate(sample_rate)
+        wf.writeframes(audio)
+
+    logger.info(f"Saved recording to {filename}")
+```
+
+<Tip>
+  如果录制的是分轨音频，可以使用 `on_track_audio_data`
+  事件处理器分别保存用户与机器人的音频。
+</Tip>
+
+## 录制较长的对话
+
+对于只持续几分钟的对话，直接在内存中缓冲音频也许就够了。但对更长的会话，把音频存在内存里会带来两个挑战：
+
+1. **内存占用**：长时间录音可能消耗大量内存，导致崩溃或性能问题。
+2. **对话丢失**：如果应用崩溃或连接中断，已录制的音频可能全部丢失。
+
+正确做法是使用 `buffer_size` 参数把音频分成便于管理的片段来录制，这样就可以定期把音频数据保存到磁盘或上传到云存储，既降低内存占用，又保证数据持久化。如何把分块音频上传到 AWS 云存储的示例见[此处]()。
+
+### 分块录音
+
+设置合理的 `buffer_size` 以触发周期性上传：
+
+```python
+# 30-second chunks (recommended for most use cases)
+SAMPLE_RATE = 24000
+CHUNK_DURATION = 30  # seconds
+audiobuffer = AudioBufferProcessor(
+    sample_rate=SAMPLE_RATE,
+    buffer_size=SAMPLE_RATE * 2 * CHUNK_DURATION  # 2 bytes per sample (16-bit)
+)
+
+chunk_counter = 0
+
+@audiobuffer.event_handler("on_track_audio_data")
+async def on_chunk_ready(buffer, user_audio, bot_audio, sample_rate, num_channels):
+    global chunk_counter
+
+    # Upload or save individual chunks
+    await upload_audio_chunk(f"user_chunk_{chunk_counter:03d}.wav", user_audio, sample_rate, 1)
+    await upload_audio_chunk(f"bot_chunk_{chunk_counter:03d}.wav", bot_audio, sample_rate, 1)
+
+    chunk_counter += 1
+```
+
+### 分段上传策略
+
+对于云存储，可使用分段上传（multipart upload）来流式传输音频块。例如 AWS 云存储可使用 [S3 分段上传 API](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)。
+
+如果你要自己实现分段上传逻辑，请考虑以下几点：
+
+**总体思路：**
+
+1. 录音开始时**初始化分段上传**
+2. 缓冲区填满时（约每 30 秒）**将数据块作为分段上传**
+3. 录音结束时**完成分段上传**
+4. **后处理**：拼接音频块，生成最终 WAV 文件
+
+**优点：**
+
+- 长会话下内存占用低
+- 容错性好（连接中断也不会丢数据）
+- 支持实时处理与分析
+- 多轨可并行上传
+
+### （可选）后处理流水线
+
+如果没有使用 AWS S3 分段上传这类托管式分段上传框架，就需要把音频块拼接成最终的音频文件。可以用 FFmpeg 之类的工具完成：
+
+**拼接音频文件：**
+
+```bash
+# Method 1: Simple concatenation (same format)
+ffmpeg -i "concat:chunk_001.wav|chunk_002.wav|chunk_003.wav" -acodec copy final.wav
+
+# Method 2: Using file list (recommended for many chunks)
+# Create filelist.txt with format:
+# file 'chunk_001.wav'
+# file 'chunk_002.wav'
+# ...
+ffmpeg -f concat -safe 0 -i filelist.txt -c copy final_recording.wav
+```
+
+**自动化时的注意事项：**
+
+- 在分块文件名中使用序号，保证顺序正确
+- 每个分块附带元数据（采样率、声道数、时长）
+- 为上传失败实现重试逻辑
+- 考虑使用云函数/Lambda 做自动后处理
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="试一试音频录音示例"
+    icon="code"
+    iconType="duotone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/audio/audio-recording.py"
+  >
+    探索一个完整可运行的示例，演示如何用 Pipecat 录制并保存合成与分轨音频。
+  </Card>
+
+  <Card
+    title="AudioBufferProcessor 参考"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/audio/audio-buffer-processor"
+  >
+    查阅完整的 API 参考文档，了解高级配置选项与事件处理器。
+  </Card>
+</CardGroup>
+
+建议在你的应用中实现音频录音，用于质量保障、训练数据收集或建立对话存档。录制的音频可以存储在本地、上传到云存储，或进行实时处理以供进一步分析。

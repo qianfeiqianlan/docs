@@ -1,0 +1,84 @@
+---
+title: "等待安抚"
+description: "WaitReassuranceLLMExtension 让 LLM 在用户等待长时间后台工作时简短说一句话，或以静默标记回答，避免对话陷入沉默。"
+---
+
+## 概述
+
+`WaitReassuranceLLMExtension`
+避免用户等待后台工作时对话陷入沉默——这些后台工作可以是异步函数调用（`cancel_on_interruption=False`），也可以是委托给
+[`LLMWithBackend`](/zh-CN/api-reference/server/composite-services/llm-with-backend)
+后端的工作。只要有工作在途且会话安静了 `interval_secs`，LLM
+就会用自己的话说一句简短的话，措辞取决于用户请求了什么；也可以回答一个静默标记，表示什么都不说。
+
+该扩展只适用于文本 LLM。语音到语音服务的音频里没有可供读取的标记。
+
+## 工作原理
+
+1. 启动时，扩展把用户聚合器的等待超时设为 `interval_secs`。
+2. 它把 `instruction` 加到 LLM 的系统指令中。
+3. 当后台工作仍在进行而会话已安静 `interval_secs` 时，它把 `prompt`
+   作为开发者消息追加到对话中并运行 LLM。
+4. 如果回复以 `silent_mark`
+   开头，回复会在 TTS 与任何观察器看到之前被丢弃，上下文中也不记录任何内容。该决定以
+   `kind="silent"` 广播为
+   [`LLMMarkerResponseFrame`](/zh-CN/api-reference/server/frames/data-frames#llmmarkerresponseframe)，用户聚合器重新开始计时。
+5. 否则机器人说出回复，机器人的说话本身会重新开始计时。
+
+长时间等待时，每个周期都会做出一次新的决定。RTVI 观察器会以
+[`bot-llm-marker`](/api-reference/standards/rtvi/latest#bot-llm-marker)
+把静默回复发送给请求了标记上报的客户端；[脚本化评估](/zh-CN/pipecat/evals/scripted-scenarios)则用
+`event: llm_marker` 与 `marker: silent` 断言它。
+
+想以其他方式应对等待（如固定话术或音乐），请改用用户聚合器的
+`user_waiting_timeout` 与 `on_user_waiting` 事件。
+
+## 配置
+
+<ParamField path="interval_secs" type="float" default="10.0">
+  在后台工作仍在进行时，会话保持安静的秒数；超过后才会询问 LLM 是否要说点什么。
+</ParamField>
+
+<ParamField
+  path="instruction"
+  type="str"
+  default="WAIT_REASSURANCE_INSTRUCTION"
+>
+  加到 LLM 系统指令中的长期指引。一个以 `{mark}`
+  表示静默标记的模板，因此其中任何其他花括号都要写成双份。
+</ParamField>
+
+<ParamField path="prompt" type="str" default="WAIT_REASSURANCE_PROMPT">
+  用户每次等待后追加的开发者消息。一个以 `{quiet_secs}`
+  表示已经安静了多久的模板，还可选地包含 `{mark}`。默认值以 "The user is waiting
+  on background work you started on their behalf" 开头，`instruction`
+  就是这样指代它的。
+</ParamField>
+
+<ParamField path="silent_mark" type="str" default="∅">
+  LLM 想什么都不说时回答的内容。
+</ParamField>
+
+## Usage
+
+在 LLM 服务的设置中传入该扩展：
+
+```python
+import os
+
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.turns.wait_reassurance.llm_extension import WaitReassuranceLLMExtension
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        extensions=[WaitReassuranceLLMExtension(interval_secs=8.0)],
+    ),
+)
+```
+
+## 注意事项
+
+- 改动 `instruction` 或 `prompt`
+  的措辞可能改变模型说什么，或它是否保持沉默。任何一处改动之后，都用[脚本化评估](/zh-CN/pipecat/evals/scripted-scenarios)核查结果。
+- 在脚本化评估中判定安抚语时，在期望上设置 `allow_continue: false`，让评审模型把该回复视为最终回答。

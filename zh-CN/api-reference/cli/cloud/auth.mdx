@@ -1,0 +1,113 @@
+---
+title: "pipecat cloud auth（身份验证）"
+sidebarTitle: "auth"
+description: "pipecat cloud auth 管理 Pipecat Cloud 的身份验证：登录、登出、查看当前凭据，以及配置文件的存储位置与环境变量。"
+---
+
+`auth` 命令组管理与 Pipecat Cloud 的身份验证，让你登录、登出，并查看当前账号身份。
+
+## login
+
+发起一次授权流程，完成与 Pipecat Cloud 的身份验证。
+
+**用法：**
+
+```shell
+pipecat cloud auth login
+```
+
+该命令按以下步骤启动身份验证流程：
+
+1. 生成一个唯一的身份验证 URL
+2. 打开你的默认浏览器（如可用）
+3. 等待你在浏览器中完成登录
+4. 取回你的访问令牌并存储到本地
+
+如果浏览器没有自动打开，你可以手动复制显示的 URL 粘贴到浏览器中。
+
+登录成功后，CLI 会把访问令牌存入本地配置文件（默认为 `~/.config/pipecatcloud/pipecatcloud.toml`）。此后对 Pipecat Cloud API 的所有请求都会使用这个令牌。
+
+可以通过设置 `PIPECAT_CONFIG_PATH` 环境变量覆盖默认位置。
+
+## logout
+
+登出当前 Pipecat Cloud 账号，即从本地配置文件中移除访问令牌。
+
+**用法：**
+
+```shell
+pipecat cloud auth logout
+```
+
+## use-pat
+
+用[个人访问令牌](/zh-CN/pipecat-cloud/guides/personal-access-tokens)（Personal Access Token）代替交互式 OAuth 登录完成身份验证。该命令会向 API 验证令牌，并将其存入本地配置文件。
+
+**用法：**
+
+```shell
+pipecat cloud auth use-pat
+```
+
+该命令会不回显地提示输入令牌，因此不接受任何参数。没有终端时从 stdin 读取令牌。在 CI 中请改用 `PIPECAT_TOKEN`。
+
+<Tip>
+  也可以设置 `PIPECAT_TOKEN` 环境变量，而不是把令牌存到本地。详见 [PAT
+  指南](/zh-CN/pipecat-cloud/guides/personal-access-tokens)。
+</Tip>
+
+## whoami
+
+显示当前已认证用户的信息，包括邮箱（账号没有邮箱时显示用户 ID）、当前组织、验证方式和 Daily 域名。
+
+**用法：**
+
+```shell
+pipecat cloud auth whoami [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--show-daily-key" type="bool" default="False">
+  额外打印组织的 Daily API key。不带该 flag 时不打印密钥；使用 `--output json`
+  时 `dailyApiKey.apiKey` 字段为 `null`。Daily 域名在 `dailyDomain` 字段中报告。
+</ParamField>
+
+## 配置
+
+CLI 配置存储在 `~/.config/pipecatcloud/pipecatcloud.toml`。可以通过设置 `PIPECAT_CONFIG_PATH` 环境变量覆盖该位置。
+
+配置文件保存你的访问令牌、当前组织和默认 API 密钥。
+
+**查看当前配置：**
+
+```shell
+pipecat cloud --show-cli-config
+```
+
+<Accordion title="配置文件示例">
+  <Warning>不建议手动编辑配置文件。如果文件损坏，运行 `pipecat cloud auth login` 重新生成。</Warning>
+  ```toml
+    token = "..."
+    org = "user-namespace"
+
+    [another-user-org]
+    default_public_key = "pk_..."
+    default_public_key_name = "Test Key"
+
+    [futher-user-org]
+    default_public_key = "pk_..."
+    default_public_key_name = "Pipecat Cloud Public Key"
+    ```
+
+</Accordion>
+
+---
+
+<Card
+  title="了解更多用户账号相关内容"
+  icon="people-group"
+  href="/zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations"
+>
+  管理你的账号，并作为团队一员协作开发智能体
+</Card>

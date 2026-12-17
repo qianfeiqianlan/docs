@@ -1,0 +1,317 @@
+---
+title: "Inworld 语音合成（TTS）"
+sidebarTitle: "Inworld"
+description: "InworldTTSService（实时 WebSocket）与 InworldHttpTTSService 的语音合成（TTS），运行 Inworld AI 的 TTS-2 与 TTS-1.5 模型。"
+---
+
+## 概述
+
+Inworld 通过两种实现类型提供高质量、低延迟的语音合成：`InworldTTSService`
+经 WebSocket 面向延迟最小的实时场景，`InworldHttpTTSService` 经 HTTP
+支持流式与非流式场景。支持 12 种以上语言、时间戳、自定义发音与即时音色克隆。
+
+## 模型
+
+默认模型为 **Realtime TTS-2**（`inworld-tts-2`）。
+
+| 显示名称                  | 模型 ID                |
+| ------------------------- | ---------------------- |
+| Realtime TTS-2 _（默认）_ | `inworld-tts-2`        |
+| Realtime TTS-1.5-Max      | `inworld-tts-1.5-max`  |
+| Realtime TTS-1.5-Mini     | `inworld-tts-1.5-mini` |
+
+<CardGroup cols={2}>
+  <Card
+    title="Inworld TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.inworld.tts.html"
+  >
+    Inworld TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现（WebSocket）"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-inworld.py"
+  >
+    Inworld TTS 的完整示例
+  </Card>
+  <Card
+    title="Inworld 文档"
+    icon="book"
+    href="https://docs.inworld.ai/docs/tts/tts"
+  >
+    Inworld TTS API 官方文档
+  </Card>
+  <Card
+    title="Inworld 平台"
+    icon="microphone"
+    href="https://platform.inworld.ai/"
+  >
+    创建并管理音色模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Inworld 服务时，基础安装之外不需要额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Inworld 账号设置
+
+使用 Inworld TTS 服务前，需要：
+
+1. **Inworld 账号**：在 [Inworld Studio](https://studio.inworld.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从可用的音色模型中选择
+
+### 必需的环境变量
+
+- `INWORLD_API_KEY`：用于身份验证的 Inworld API 密钥
+
+## 配置
+
+### InworldTTSService
+
+基于 WebSocket 的服务，流式延迟最低。
+
+<ParamField path="api_key" type="str" required>
+  Inworld API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://api.inworld.ai/tts/v1/voice:streamBidirectional"
+>
+  Inworld WebSocket API 的 URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="PCM">
+  向 Inworld 请求的音频编码。服务把返回的字节按 16 位单声道 PCM
+  推送，因此请使用默认值这类未压缩的 16 位编码。
+</ParamField>
+
+<ParamField path="auto_mode" type="bool | None" default="None">
+  是否由 Inworld 服务器控制缓冲文本的发送时机。为 `None` 时跟随已弃用的
+  `aggregate_sentences`；该参数也未设置时为 `True`。
+</ParamField>
+
+<ParamField path="apply_text_normalization" type="str | None" default="None">
+  发送给 Inworld 的文本规范化设置。为 `None` 时不发送，采用 Inworld 的默认行为。
+</ParamField>
+
+<ParamField
+  path="timestamp_transport_strategy"
+  type='Literal["ASYNC", "SYNC"] | None'
+  default="ASYNC"
+>
+  Inworld 传送词时间戳的方式：`"ASYNC"` 或 `"SYNC"`。`None`
+  会在请求中省略该字段。
+</ParamField>
+
+<ParamField path="max_buffer_delay_ms" type="int | None" default="None">
+  `auto_mode` 关闭时，服务器在合成前缓冲文本的最长时间（毫秒）。为 `None` 时使用
+  3000。
+</ParamField>
+
+<ParamField path="buffer_char_threshold" type="int | None" default="None">
+  触发合成的缓冲字符数。服务器在句子边界切分流式 token 时（见
+  `text_aggregation_mode`），也会按该值截断更长的句子。为 `None` 时使用
+  250，此时采用 Inworld 的默认值。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低；在 `inworld-tts-2` 模型上开启 `auto_mode`
+  时，服务器会在句子边界切分流式 token。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="append_trailing_space" type="bool" default="True">
+  发送给 TTS 前是否在文本末尾追加一个空格。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="InworldTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [InworldTTSService
+  Settings](#inworldttsservice-settings)。
+</ParamField>
+
+#### InworldTTSService Settings
+
+通过 `InworldTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。在 `InworldTTSService` 上，任何更改都会重连 WebSocket，当前响应尚未收到的音频会被丢弃。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                                   | 默认值            | 说明                                                                                                                                                                                |
+| -------------------- | -------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`              | `str`                                  | `"inworld-tts-2"` | 模型标识符。_（继承自基础 TTS 设置。）_                                                                                                                                             |
+| `voice`              | `str`                                  | `"Ashley"`        | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                                             |
+| `language`           | `Language \| str`                      | `None`            | 合成语言。_（继承自基础 TTS 设置。）_                                                                                                                                               |
+| `speaking_rate`      | `float`                                | `None`            | 语音合成的语速。                                                                                                                                                                    |
+| `temperature`        | `float`                                | `None`            | 语音合成的温度参数。                                                                                                                                                                |
+| `delivery_mode`      | `"STABLE" \| "BALANCED" \| "CREATIVE"` | `None`            | 控制稳定性与创造性的取舍。`"STABLE"` 产出可靠、可预期的语音。`"BALANCED"` 是默认的中间档。`"CREATIVE"` 产出更富表现力、情感更多变的语音。仅 `inworld-tts-2` 支持。                  |
+| `instruction`        | `str`                                  | `None`            | 面向整个请求的自然语言引导，如 `"speak loudly and urgently"`。仅 `InworldHttpTTSService` 配合 `inworld-tts-2` 支持；`InworldTTSService` 会忽略它，引导需写成文本中的行内 `[tags]`。 |
+| `enhance_generation` | `bool`                                 | `None`            | 是否对合成音频降噪。仅 `InworldHttpTTSService` 支持；`InworldTTSService` 会忽略它。                                                                                                 |
+
+### InworldHttpTTSService
+
+基于 HTTP 的服务，同时支持流式与非流式模式。
+
+<ParamField path="api_key" type="str" required>
+  Inworld API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  HTTP 请求使用的 aiohttp ClientSession。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldHttpTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="streaming" type="bool" default="True">
+  是否使用流式模式。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="PCM">
+  向 Inworld 请求的音频编码。服务把返回的字节按 16 位单声道 PCM
+  推送，因此请使用默认值这类未压缩的 16 位编码。
+</ParamField>
+
+<ParamField
+  path="timestamp_transport_strategy"
+  type='Literal["ASYNC", "SYNC"] | None'
+  default="ASYNC"
+>
+  Inworld 传送词时间戳的方式：`"ASYNC"` 或 `"SYNC"`。`None`
+  会在请求中省略该字段。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=InworldHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="InworldHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见 [InworldTTSService
+  Settings](#inworldttsservice-settings)。
+</ParamField>
+
+## Usage
+
+### 基本设置（WebSocket）
+
+```python
+import os
+
+from pipecat.services.inworld.tts import InworldTTSService
+
+tts = InworldTTSService(
+    api_key=os.getenv("INWORLD_API_KEY"),
+    settings=InworldTTSService.Settings(
+        voice="Ashley",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+tts = InworldTTSService(
+    api_key=os.getenv("INWORLD_API_KEY"),
+    settings=InworldTTSService.Settings(
+        voice="Ashley",
+        model="inworld-tts-2",
+        temperature=0.8,
+        speaking_rate=1.1,
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.inworld.tts import InworldHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = InworldHttpTTSService(
+        api_key=os.getenv("INWORLD_API_KEY"),
+        aiohttp_session=session,
+        settings=InworldHttpTTSService.Settings(voice="Ashley"),
+        streaming=True,
+    )
+```
+
+## 注意事项
+
+- **WebSocket 与 HTTP**：WebSocket 服务（`InworldTTSService`）经双向流式提供最低延迟，每条连接支持多个独立音频上下文（最多
+  5 个）。HTTP 服务通过 `streaming` 参数同时支持流式与非流式模式。
+- **词时间戳**：两个服务都提供词级时间戳，可用于同步的文本显示。时间戳在一轮内的多次发声间累积记录。未从服务收到时间戳时，回退机制仍会把完整文本提交到 LLM
+  对话上下文，打断时也不例外。
+- **自动模式**：`auto_mode=True`（默认）时，服务器控制缓冲文本的发送时机，以获得最佳延迟与质量。文本以完整句子或短语发送时（即使用
+  `text_aggregation_mode=TextAggregationMode.SENTENCE` 时）推荐开启。
+- **保活**：WebSocket 服务每 60 秒发送一次保活消息以维持连接。
+- **发音提示**：Inworld 会朗读两条斜杠之间的 IPA（如 `/kriːt/`），每对斜杠一个词。仅支持英语 IPA 符号。
+
+## Event Handlers
+
+`InworldTTSService` 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                        |
+| --------------------- | --------------------------- |
+| `on_connected`        | 已连接到 Inworld WebSocket  |
+| `on_disconnected`     | 已从 Inworld WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误     |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Inworld")
+```

@@ -1,0 +1,163 @@
+---
+title: "Pipecat Backchannel"
+"og:title": "Pipecat Backchannel - 附和语"
+description: "Backchannel 附和语实现：在用户仍在说话时于停顿处播放简短倾听声，不占用轮次、不进入 LLM 上下文。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="maisterr"
+  maintainerUrl="https://github.com/maisterr"
+  repo="https://github.com/maisterr/pipecat-backchannel"
+/>
+
+## 概述
+
+`Backchannel` 让你的机器人在用户还在说话时听起来像在倾听。它会在轮次模型判断为话未说完的停顿处播放简短的附和语（"mhm"、"yeah"、"right"），用户听到的是一场有临场感的通话，而不是说完之前的沉默。
+
+附和语不占用轮次：所有帧原样通过，任何内容都不进入 LLM 上下文，机器人的对话历史里不会留下它发生过的记录。
+
+音频片段用你自己的 TTS 服务一次性录制并缓存到磁盘，因此用的是机器人的音色，播放时不花 LLM 调用，也没有网络往返。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/maisterr/pipecat-backchannel"
+  >
+    Backchannel 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-backchannel/"
+  >
+    PyPI 上的 `pipecat-backchannel` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-backchannel
+```
+
+## 前置条件
+
+自身不需要任何账号或 API 密钥。片段通过管道中已有的 TTS 服务录制，因此只涉及该服务所需的密钥。
+
+- **Pipecat 1.6.0 或更高版本**：`pipecat-ai>=1.6.0,<2`
+- **管道中有 TTS 服务**：用于录制片段（仅一次），除非你传入自己的
+  `synthesizer` 或预录好的 `cache`
+- **可写的工作目录**：片段默认缓存在 `.clip_cache/`。更换音色后请删除该目录。
+
+首个会话会录制片段，并在启动时等待录制完成。在应用启动时调用 `prewarm()`，可把这部分开销移出请求路径。
+
+## 配置
+
+`Backchannel` 的构造参数。不配置时所有默认值都能工作；每个参数只替换默认配置中的一环。
+
+<ParamField path="params" type="BackchannelParams" default="None">
+  触发门的时机与频率。见下文 [Params](#params)。
+</ParamField>
+
+<ParamField
+  path="clip_groups"
+  type="Mapping[str, Sequence[str]]"
+  default="None"
+>
+  片段清单，按会话功能分组（附和、赞同、迟疑、惊讶）。每组至少给两个片段，否则会重复自己。
+</ParamField>
+
+<ParamField path="selector" type="ClipSelector" default="None">
+  某一时刻播放哪个片段。默认为 `HeuristicClipSelector`。
+</ParamField>
+
+<ParamField
+  path="turn_factory"
+  type="Callable[[], BaseTurnAnalyzer]"
+  default="None"
+>
+  为每条管道构建轮次结束分类器。默认为
+  `shared_turn_analyzer`：每个管道有自己的分析器，共享一个进程级 ONNX 模型。
+</ParamField>
+
+<ParamField path="synthesizer" type="ClipSynthesizer" default="None">
+  直接生成片段，而不是从管道的 TTS 服务录制。仅当想用机器人以外的音色时才需要。
+</ParamField>
+
+<ParamField path="cache" type="ClipCache" default="None">
+  片段在多次运行之间的存放位置。默认为 `FileClipCache(".clip_cache")`。
+</ParamField>
+
+<ParamField path="volume" type="float" default="0.6">
+  片段播放的响度（相对录制音量）。默认低于
+  1.0，因为附和语应该垫在仍在发言的人之下。
+</ParamField>
+
+<ParamField path="placement" type="AutoPlacement" default="None">
+  各处理器如何在管道中定位自己的位置。
+</ParamField>
+
+### Params
+
+经 `params` 构造参数以 `BackchannelParams(...)` 传入的运行时调优。
+
+| 参数                           | 类型    | 默认值 | 说明                                                        |
+| ------------------------------ | ------- | ------ | ----------------------------------------------------------- |
+| `min_speech_before_eligible_s` | `float` | `0.7`  | 轮次开始后这么短时间内的停顿不予理会。                      |
+| `cooldown_s`                   | `float` | `2.5`  | 两次附和语之间的最短间隔。                                  |
+| `fire_probability`             | `float` | `0.8`  | 在符合条件的停顿处触发的概率。要低于 1.0，否则听起来机械。  |
+| `vad_start_secs`               | `float` | `0.2`  | 该处理器自带 VAD 的 `start_secs`。                          |
+| `vad_stop_secs`                | `float` | `0.2`  | 其自带 VAD 的 `stop_secs`；也是停顿须持续多久才会触发播放。 |
+
+<Note>
+  该集成自带一套独立的 VAD
+  与轮次分析器，与管道的分开：停顿计时需要的设置与轮次切换相反。用户说话期间推理开销大约翻倍，大规模部署前请先实测。参数与默认值的权威最新清单见[源代码仓库](https://github.com/maisterr/pipecat-backchannel)。
+</Note>
+
+## Usage
+
+`Backchannel` 是对处理器列表的包装，不是你自己摆放的服务。它会替你插入处理器并返回新列表：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_backchannel import Backchannel
+
+backchannel = Backchannel()  # one per process, not per session
+
+pipeline = Pipeline(backchannel([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+]))
+```
+
+在应用启动时录制片段，让第一位来电者不用等待：
+
+```python
+await backchannel.prewarm(tts=make_tts())  # throwaway TTS instance
+```
+
+通话中的某些环节需要一个安静的倾听者：口述卡号，或每个停顿都对应一个表单字段。把触发门从返回的列表中取出来，随时开关：
+
+```python
+from pipecat_backchannel.processor import BackchannelProcessor
+
+processors = backchannel([transport.input(), stt, llm, tts, transport.output()])
+pipeline = Pipeline(processors)
+
+gate = next(p for p in processors if isinstance(p, BackchannelProcessor))
+gate.enabled = False  # frames still pass through; no clips fire
+```
+
+## 兼容性
+
+已在 Pipecat v1.6.0 上测试。最新测试版本与更新日志见[源代码仓库](https://github.com/maisterr/pipecat-backchannel)。

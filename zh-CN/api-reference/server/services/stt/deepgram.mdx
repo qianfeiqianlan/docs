@@ -1,0 +1,844 @@
+---
+title: "Deepgram 语音识别（STT）"
+sidebarTitle: "Deepgram"
+description: "DeepgramSTTService、DeepgramSegmentedSTTService 与 DeepgramFluxSTTService 语音识别（STT）：Nova 流式与预录转写、Flux 轮次检测及 SageMaker 变体。"
+---
+
+## 概述
+
+Deepgram 提供五种 STT 服务实现：
+
+- `DeepgramSTTService`：通过 Deepgram 标准 WebSocket API 进行实时语音识别，支持中间结果、语言检测与语音活动检测（VAD）
+- `DeepgramSegmentedSTTService`：对每段语音用一次请求调用 Deepgram 预录 API 完成转写，用 VAD 找出分段边界；转写只有最终结果，没有中间结果
+- `DeepgramFluxSTTService`：面向高阶对话式 AI，具备 Flux 能力，包括智能轮次检测、急切轮次结束事件、多语言支持（`flux-general-multi` 模型），以及为改善响应时机而增强的语音处理
+- `DeepgramSageMakerSTTService`：通过 HTTP/2 双向流，在部署于 AWS SageMaker 端点的 Deepgram Nova 模型上进行实时语音识别
+- `DeepgramFluxSageMakerSTTService`：使用部署在 AWS SageMaker 端点上的 Deepgram Flux 模型构建高阶对话式 AI，带原生轮次检测与低延迟流式传输
+
+<CardGroup cols={2}>
+  <Card
+    title="Deepgram STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.deepgram.stt.html"
+  >
+    标准 Deepgram STT 的 Pipecat API 方法
+  </Card>
+  <Card
+    title="Deepgram Flux API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.deepgram.flux.stt.html"
+  >
+    Deepgram Flux STT 的 Pipecat API 方法
+  </Card>
+  <Card
+    title="标准 STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram.py"
+  >
+    标准 Deepgram STT 的完整示例
+  </Card>
+  <Card
+    title="分段 STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-http.py"
+  >
+    使用 Deepgram 预录 API 的完整示例
+  </Card>
+  <Card
+    title="Flux STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-flux.py"
+  >
+    Deepgram Flux STT 的完整示例
+  </Card>
+  <Card
+    title="SageMaker 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-sagemaker.py"
+  >
+    在 SageMaker 上运行 Deepgram Nova 的完整示例
+  </Card>
+  <Card
+    title="Flux SageMaker 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-flux-sagemaker.py"
+  >
+    在 SageMaker 上运行 Deepgram Flux 的完整示例
+  </Card>
+  <Card
+    title="Deepgram 官方文档"
+    icon="book"
+    href="https://developers.deepgram.com/docs/pre-recorded-audio"
+  >
+    Deepgram 官方文档与功能说明
+  </Card>
+  <Card
+    title="Deepgram 控制台"
+    icon="microphone"
+    href="https://console.deepgram.com/signup?jump=keys"
+  >
+    获取 API 密钥与转写模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Deepgram STT 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[deepgram]"
+```
+
+SageMaker 变体需要同时安装 Deepgram 与 SageMaker 依赖。`sagemaker` extra 要求 Python 3.12 或更高版本：
+
+```bash
+uv add "pipecat-ai[deepgram,sagemaker]"
+```
+
+## 前置条件
+
+### Deepgram 账号设置
+
+使用 `DeepgramSTTService` 或 `DeepgramFluxSTTService` 之前，需要：
+
+1. **Deepgram 账号**：在 [Deepgram 控制台](https://console.deepgram.com/signup?jump=keys) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **模型选择**：从可用的转写模型与功能中选择
+
+### 必需的环境变量
+
+- `DEEPGRAM_API_KEY`：用于认证的 Deepgram API 密钥
+
+### AWS SageMaker 设置
+
+使用 `DeepgramSageMakerSTTService` 或 `DeepgramFluxSageMakerSTTService` 之前，需要：
+
+1. **AWS 账号**：已配置凭证（通过环境变量、AWS CLI 或实例元数据）
+2. **SageMaker 端点**：一个已部署的 SageMaker 端点，上面部署了 [Deepgram 模型](https://developers.deepgram.com/docs/deploy-amazon-sagemaker)（标准服务用 Nova，高阶轮次检测用 Flux）
+3. **Deepgram SDK**：`DeepgramSageMakerSTTService` 需要 `deepgram` extra；`DeepgramFluxSageMakerSTTService` 不需要
+
+## DeepgramSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default='""'>
+  自定义 Deepgram API base URL。留空使用默认端点。支持
+  `wss://`、`https://`、`ws://`、`http://`
+  或不带协议的主机名（默认使用安全协议）。保留指定的协议方案，适用于不使用 TLS
+  的隔离网络或私有部署。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。
+</ParamField>
+
+<ParamField path="channels" type="int" default="1">
+  音频通道数。
+</ParamField>
+
+<ParamField path="multichannel" type="bool" default="False">
+  对每个音频通道独立转写。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="callback" type="str" default="None">
+  用于异步转写结果投递的回调 URL。
+</ParamField>
+
+<ParamField path="callback_method" type="str" default="None">
+  回调使用的 HTTP 方法（`"GET"` 或 `"POST"`）。
+</ParamField>
+
+<ParamField path="tag" type="Any" default="None">
+  自定义计费标签。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool" default="None">
+  退出 Deepgram 模型改进计划。
+</ParamField>
+
+<ParamField path="live_options" type="LiveOptions" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_运行时可更新的字段改用
+  `settings=DeepgramSTTService.Settings(...)`，连接级配置直接用构造函数参数。
+</ParamField>
+
+<ParamField path="settings" type="DeepgramSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="addons" type="Dict" default="None">
+  要启用的其他 Deepgram 功能。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="DEEPGRAM_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `DeepgramSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型              | 默认值             | 说明                                                                                                                                                                                                             |
+| ------------------ | ----------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`            | `str`             | `"nova-3-general"` | 使用的 Deepgram 模型。_（继承自基础 STT 设置。）_                                                                                                                                                                |
+| `language`         | `Language \| str` | `Language.EN`      | 识别语言。_（继承自基础 STT 设置。）_                                                                                                                                                                            |
+| `detect_entities`  | `bool`            | `False`            | 启用命名实体检测。                                                                                                                                                                                               |
+| `diarize`          | `bool`            | `False`            | 启用说话人分离。最终结果的每段连续说话人片段会作为独立的帧推送，Deepgram 的说话人编号（`"0"`、`"1"`……）放在 `speaker.label` 中。中间结果没有 `speaker`。                                                         |
+| `dictation`        | `bool`            | `False`            | 启用听写模式（把口述命令转换为标点）。                                                                                                                                                                           |
+| `endpointing`      | `int \| bool`     | `None`             | 端点检测灵敏度（毫秒），或 `False` 表示禁用。                                                                                                                                                                    |
+| `interim_results`  | `bool`            | `True`             | 流式返回部分识别结果。                                                                                                                                                                                           |
+| `keyterm`          | `str \| list`     | `None`             | 用于提升识别准确率的关键术语。                                                                                                                                                                                   |
+| `keywords`         | `str \| list`     | `None`             | 用于提升识别的关键词（字符串或字符串列表）。                                                                                                                                                                     |
+| `language_hint`    | `str \| list`     | `None`             | BCP-47 语言标签（或标签列表），在 Nova-3 多语言模型上偏置语言检测。除非 `model="nova-3"` 且 `language="multi"`，Deepgram 会忽略它；多语言模型不覆盖的标签会被拒绝。需要 deepgram-sdk 7.15.0 或更高版本。         |
+| `numerals`         | `bool`            | `False`            | 把口语数字转换为数字形式。                                                                                                                                                                                       |
+| `profanity_filter` | `bool \| None`    | `None`             | 过滤转写中的脏话。`None` 表示不发送该参数，使用 Deepgram 默认行为。                                                                                                                                              |
+| `punctuate`        | `bool`            | `True`             | 为转写添加标点。                                                                                                                                                                                                 |
+| `redact`           | `str \| list`     | `None`             | 脱敏敏感信息。                                                                                                                                                                                                   |
+| `redact_usage`     | `bool \| None`    | `None`             | 在 Deepgram 用量记录中把 `keyterm`、`keywords`、`replace`、`search` 和 `extra` 存为 `[REDACTED]`。转写与响应不受影响。需要 deepgram-sdk 7.19.0 或更高版本。                                                      |
+| `replace`          | `str \| list`     | `None`             | 词语替换规则。                                                                                                                                                                                                   |
+| `search`           | `str \| list`     | `None`             | 需要高亮标注的搜索词。                                                                                                                                                                                           |
+| `smart_format`     | `bool`            | `False`            | 对转写应用智能格式化。                                                                                                                                                                                           |
+| `utterance_end_ms` | `int`             | `None`             | 触发话语结束事件前的静音时长（毫秒）。                                                                                                                                                                           |
+| `speaker_format`   | `str \| None`     | `None`             | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。运行时更新该项不会触发重连。 |
+| `version`          | `str`             | `None`             | 转写使用的模型版本，如标准模型的日期版本 `"2021-03-17.0"`，或自定义模型的版本 id。`None` 表示使用 `"latest"`。                                                                                                   |
+
+### Usage
+
+```python
+import os
+
+from pipecat.services.deepgram.stt import DeepgramSTTService
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+)
+```
+
+#### 使用自定义设置
+
+```python
+from pipecat.services.deepgram.stt import DeepgramSTTService
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        model="nova-3-general",
+        language="es",
+        punctuate=True,
+        smart_format=True,
+    ),
+)
+```
+
+### 注意事项
+
+- **VAD 停止时 finalize**：当管道的 VAD 检测到用户停止说话时，服务会向 Deepgram 发送 [finalize](https://developers.deepgram.com/docs/finalize) 请求，以更快拿到最终转写。
+- **多语言支持**：Deepgram Nova 模型支持多种语言，默认 `Language.EN`（英语）。在 settings 中设置 `language="multi"` 可启用多语言转写，在同一段音频流内检测并转写多种语言。
+- **重连上限**：连续三次重连都未能建立稳定连接后，服务会停止重连并报告自己无法继续工作，[`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher) 因此会切换到下一个服务。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+- **运行时设置更新**：通过 `STTUpdateSettingsFrame` 修改 `speaker_format` 以外的设置会触发携带新参数的重连。为避免丢失音频，重连会推迟到当前用户轮次结束（即收到 `UserStoppedSpeakingFrame`）后进行；重连期间到达的音频帧会被缓冲，新连接就绪后回放。
+
+### Event Handlers
+
+设置更新后的重连失败时，触发 [`on_connection_error`](/zh-CN/api-reference/server/events/service-events#on_connection_error) 服务事件。
+
+## DeepgramSegmentedSTTService
+
+对每段语音用一次请求调用 Deepgram 预录 API（`POST /v1/listen`）完成转写，而不是通过 WebSocket 流式传输。它继承自 `SegmentedSTTService`，依赖 VAD 缓冲每段话语。转写只有最终结果，没有中间结果。
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="base_url" type="str" default='"https://api.deepgram.com"'>
+  Deepgram API 的 base URL。可覆盖为区域端点（如
+  `https://api.eu.deepgram.com`）或自托管部署。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="tag" type="str | list[str]" default="None">
+  自定义计费标签。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool" default="None">
+  退出 Deepgram 模型改进计划。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramSegmentedSTTService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float"
+  default="DEEPGRAM_SEGMENTED_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `DeepgramSegmentedSTTService.Settings(...)` 经 `settings` 构造参数传入。每次请求都会读取设置，因此用 `STTUpdateSettingsFrame` 做的更新从下一段起生效，无需重连。除 `diarize` 和 `speaker_format` 外，每项设置都作为同名 Deepgram 查询参数发送；`None` 表示省略该参数。其他预录 API 查询参数可以通过 `extra` 传入。
+
+| 参数               | 类型              | 默认值             | 说明                                                                                                                                           |
+| ------------------ | ----------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`            | `str`             | `"nova-3-general"` | 使用的 Deepgram 模型。_（继承自基础 STT 设置。）_                                                                                              |
+| `language`         | `Language \| str` | `Language.EN`      | 识别语言。_（继承自基础 STT 设置。）_                                                                                                          |
+| `detect_entities`  | `bool`            | `False`            | 启用命名实体检测。                                                                                                                             |
+| `detect_language`  | `bool`            | `False`            | 检测所讲语言并用该语言转写，覆盖 `language`。检测到的语言会在转写结果上报告。                                                                  |
+| `diarize`          | `bool`            | `False`            | 启用说话人分离。每段连续说话人片段作为独立的帧推送，Deepgram 的说话人编号（`"0"`、`"1"`……）放在 `speaker.label` 中。                           |
+| `diarize_model`    | `str`             | `"latest"`         | `diarize` 启用的分离模型：`"latest"` 或 `"v2"` 之类的版本号。仅在 `diarize` 为 `True` 时发送。                                                 |
+| `dictation`        | `bool`            | `False`            | 启用听写模式（把口述命令转换为标点）。                                                                                                         |
+| `filler_words`     | `bool`            | `False`            | 保留"嗯""呃"之类的填充词。                                                                                                                     |
+| `keyterm`          | `str \| list`     | `None`             | 用于提升识别准确率的关键术语。                                                                                                                 |
+| `keywords`         | `str \| list`     | `None`             | 用于提升识别的关键词。                                                                                                                         |
+| `language_hint`    | `str \| list`     | `None`             | BCP-47 语言标签（或标签列表），在 Nova-3 多语言模型上偏置语言检测。除非 `model="nova-3"` 且 `language="multi"`，Deepgram 会忽略它。            |
+| `numerals`         | `bool`            | `False`            | 把口语数字转换为数字形式。                                                                                                                     |
+| `profanity_filter` | `bool \| None`    | `None`             | 过滤转写中的脏话。                                                                                                                             |
+| `punctuate`        | `bool`            | `True`             | 为转写添加标点。                                                                                                                               |
+| `redact`           | `str \| list`     | `None`             | 脱敏敏感信息。                                                                                                                                 |
+| `redact_usage`     | `bool \| None`    | `None`             | 在 Deepgram 用量记录中把 `keyterm`、`keywords`、`replace`、`search`、`custom_topic` 和 `custom_intent` 存为 `[REDACTED]`。转写与响应不受影响。 |
+| `replace`          | `str \| list`     | `None`             | 词语替换规则。                                                                                                                                 |
+| `search`           | `str \| list`     | `None`             | 需要高亮标注的搜索词。                                                                                                                         |
+| `smart_format`     | `bool`            | `False`            | 对转写应用智能格式化。                                                                                                                         |
+| `speaker_format`   | `str \| None`     | `None`             | 说话人分离片段的格式串。使用 `{speaker}`、`{speaker_number}` 和 `{text}`，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。                 |
+| `version`          | `str`             | `None`             | 转写使用的模型版本。`None` 表示使用 `"latest"`。                                                                                               |
+
+### Usage
+
+```python
+import aiohttp
+
+from pipecat.services.deepgram.stt import DeepgramSegmentedSTTService
+
+async with aiohttp.ClientSession() as session:
+    stt = DeepgramSegmentedSTTService(
+        api_key=os.getenv("DEEPGRAM_API_KEY"),
+        aiohttp_session=session,
+        settings=DeepgramSegmentedSTTService.Settings(
+            model="nova-3-general",
+            smart_format=True,
+        ),
+    )
+```
+
+## DeepgramFluxSTTService
+
+<Note>
+  Deepgram Flux 自带用户轮次开始与结束检测，并在启动时自动请求
+  `ExternalUserTurnStrategies`，因此无需手动配置轮次策略。仅当需要覆盖服务的推荐时才传入自己的
+  `user_turn_strategies`。更多细节参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+</Note>
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.deepgram.com/v2/listen">
+  Deepgram Flux API 的 WebSocket URL。默认为 Deepgram 的 Flux 端点。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramFluxSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool" default="None">
+  退出 Deepgram 模型改进计划。
+</ParamField>
+
+<ParamField path="flux_encoding" type="str" default="linear16">
+  Flux API 要求的音频编码格式。必须是 `"linear16"`。
+</ParamField>
+
+<ParamField path="tag" type="list" default="None">
+  用于在用量报告中标识请求的标签。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramFluxSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramFluxSTTService.Settings"
+  default="None"
+>
+  Flux API 的配置设置。参见下文 [Settings](#settings-3)。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Flux 检测到用户说话时，机器人是否应被打断。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。设置
+  `vad_force_turn_endpoint=True` 时忽略该项。
+</ParamField>
+
+<ParamField path="vad_force_turn_endpoint" type="bool" default="False">
+  用户轮次何时结束由管道的轮次策略决定，而不是 Flux。此后每个
+  `VADUserStoppedSpeakingFrame` 都会让 Flux 对已发送的音频做 finalize，因此需要
+  VAD 分析器。该模式下服务不推荐任何轮次策略。不能与 `enable_eager_end_of_turn`
+  组合，两者同时设置会抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="watchdog_min_timeout" type="float" default="0.5">
+  看门狗为防止轮次悬空而发送静音前的最小静音时长（秒）。实际阈值为
+  `max(chunk_duration * 2, watchdog_min_timeout)`，会自动适配当前音频块大小。
+</ParamField>
+
+<ParamField path="enable_eager_end_of_turn" type="bool" default="False">
+  是否在 Flux
+  提交的轮次结束之前先回答其预测的轮次结束，把两者的时间差用来生成响应而不是等待。响应会保持挂起直到轮次被确认；如果用户继续说话，或提交的转写与预测的不一致，响应即被丢弃。启用后改为请求
+  `EagerUserTurnStrategies` 而非
+  `ExternalUserTurnStrategies`。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="eager_match_policy"
+  type="EagerMatchPolicy | None"
+  default="None"
+>
+  当 `enable_eager_end_of_turn`
+  开启时，决定提交的转写与预测的转写接近到什么程度可以保留响应。`None` 使用
+  `NormalizedMatch()`。该值会传给推荐的
+  `EagerUserTurnStrategies`，因此如果你传入自己的
+  `user_turn_strategies`，它不生效——除非 `stop_merge_mode=MergeMode.EXTEND`
+  把服务推荐的策略追加到你的之后。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+### Settings
+
+通过 `DeepgramFluxSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                  | 类型              | 默认值              | 说明                                                                                                                                             | 更新行为                        |
+| --------------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `model`               | `str`             | `"flux-general-en"` | 使用的 Deepgram Flux 模型。_（继承自基础 STT 设置。）_                                                                                           | reconnect                       |
+| `language`            | `Language \| str` | `None`              | 不发送给 Flux。用 `model="flux-general-multi"` 配合 `language_hints` 选择语言。_（继承自基础 STT 设置。）_                                       |                                 |
+| `eager_eot_threshold` | `float`           | `None`              | Flux 发送 EagerEndOfTurn 预测的置信度。值越低预测越早、被撤回的也越多。`None` 表示不发送预测；`enable_eager_end_of_turn=True` 会把它设为 `0.5`。 | configure                       |
+| `eot_threshold`       | `float`           | `None`              | 轮次结束的置信度阈值（默认 0.7）。越低轮次结束越快。                                                                                             | configure                       |
+| `eot_timeout_ms`      | `int`             | `None`              | 语音结束后无论置信度如何都结束轮次的等待时间（毫秒，默认 5000）。                                                                                | configure                       |
+| `keyterm`             | `list`            | `[]`                | 用于提升专业术语识别准确率的关键术语。                                                                                                           | configure                       |
+| `min_confidence`      | `float`           | `None`              | 产出 `TranscriptionFrame` 所需的最低平均置信度。                                                                                                 | local                           |
+| `numerals`            | `bool`            | `None`              | 把口语数字转换为数字形式（如 "twenty three" → "23"）。                                                                                           | configure                       |
+| `profanity_filter`    | `bool`            | `None`              | 遮蔽转写中识别出的脏话。                                                                                                                         | configure                       |
+| `redact`              | `str`             | `None`              | 从转写中移除敏感数字：`"numbers"` 或 `"aggressive_numbers"`。                                                                                    | reconnect                       |
+| `redact_usage`        | `bool`            | `None`              | 在 Deepgram 用量记录中把关键术语存为 `[REDACTED]`。开启即时生效于当前连接；关闭会触发重连，因为 Flux 会在连接的剩余生命周期内保持开启。          | configure (on), reconnect (off) |
+| `language_hints`      | `list[Language]`  | `None`              | 偏置转写方向的语言列表。仅 `flux-general-multi` 支持。空列表清除 hints；`None` 表示自动检测。                                                    | configure                       |
+
+<Note>
+  **configure**：通过 `Configure`
+  消息在现有连接上更新，无需重连。**reconnect**：通过重连生效（等待用户停止说话后才执行，避免丢失音频）。**local**：立即生效，不涉及连接变化。
+</Note>
+
+### Usage
+
+```python
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+
+stt = DeepgramFluxSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+)
+```
+
+#### 使用 EagerEndOfTurn
+
+```python
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+
+stt = DeepgramFluxSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    enable_eager_end_of_turn=True,
+    settings=DeepgramFluxSTTService.Settings(
+        eager_eot_threshold=0.5,
+        eot_threshold=0.8,
+        keyterm=["Pipecat", "Deepgram"],
+    ),
+)
+```
+
+#### 多语言支持
+
+```python
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+from pipecat.transcriptions.language import Language
+
+# Use flux-general-multi with language hints
+stt = DeepgramFluxSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramFluxSTTService.Settings(
+        model="flux-general-multi",
+        language_hints=[Language.EN, Language.ES, Language.FR],
+    ),
+)
+```
+
+#### 在流中途更新设置
+
+`keyterm`、`eot_threshold`、`eager_eot_threshold`、`eot_timeout_ms`、`profanity_filter` 和 `language_hints` 可以用 `STTUpdateSettingsFrame` 即时更新：
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+from pipecat.transcriptions.language import Language
+
+# During pipeline execution, update settings without reconnecting
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=DeepgramFluxSTTService.Settings(
+            eot_threshold=0.8,
+            keyterm=["Pipecat", "Deepgram"],
+        )
+    )
+)
+
+# Detect-then-lock: narrow language hints mid-stream
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=DeepgramFluxSTTService.Settings(
+            language_hints=[Language.ES],
+        )
+    )
+)
+```
+
+这会通过现有 WebSocket 连接向 Deepgram 发送一条 `Configure` 消息，让你在不打断对话的情况下调整轮次检测行为、关键术语和语言 hints。
+
+### 注意事项
+
+- **轮次管理**：Flux 通过 `StartOfTurn`/`EndOfTurn` 事件提供自己的轮次检测。它提出每个轮次边界，而不是自己推送轮次帧，并在启动时自动请求 `ExternalUserTurnStrategies`（`enable_eager_end_of_turn` 开启时为 `EagerUserTurnStrategies`），避免与基于 VAD 的轮次管理冲突。这些策略负责裁决提案并掌控打断；控制项参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+- **管道轮次检测**：设置 `vad_force_turn_endpoint=True` 后，Flux 继续转写，但用户轮次何时结束由你的 `user_turn_strategies`（默认：VAD 开始轮次、本地 smart-turn 分析器结束轮次）决定。每次 VAD 停止都会向 Flux 发送 `ForceEndTurn`，因此一个用户轮次内可能到达多个最终转写；用户聚合器会把它们拼接起来直到轮次结束，每次都会触发 `on_end_of_turn`。设置 `eot_threshold=1.0` 可阻止 Flux 再按自己的置信度做 finalize。调用 `force_end_turn()` 可以按其他信号（如按下即说按键松开）触发 finalize。
+- **VAD 是可选的**：由 Flux 驱动轮次检测时，核心功能不需要 VAD（如 `SileroVADAnalyzer`，通过 `LLMUserAggregatorParams(vad_analyzer=...)` 设置）。想要有用的 STT 指标就配上，否则可以省略。
+- **重连**：连接断开或首次连接失败时，服务会在后台重连；期间的音频不会被转写。断连时进行中的用户轮次以已收到的转写结束，重连后的语音开启新轮次。连续三次重连都未能建立稳定连接后，服务会报告自己无法继续工作，使用 `ServiceSwitcherStrategyFailover` 的 [`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher) 会切换到下一个服务。
+- **急切轮次结束**：`enable_eager_end_of_turn=True` 时，服务会在 Flux 提交的轮次结束之前先响应其预测（`EagerEndOfTurn` 事件），推送一个 `EagerTranscriptionFrame` 触发投机推理。响应保持挂起直到轮次被确认；如果用户继续说话（`TurnResumed` 事件）或提交的转写与急切转写不一致，响应即被丢弃。Flux 的每个 `Update` 事件都会推送一个携带迄今转写内容的 `InterimTranscriptionFrame`，同时触发 `on_update` 事件。
+- **多语言支持**：使用 `flux-general-multi` 模型配合 `language_hints` 偏置转写方向（EN、ES、FR、DE、HI、RU、PT、JA、IT、NL）。`TranscriptionFrame.language` 反映每个轮次检测到的语言。省略 hints 即自动检测；传入子集可向预期语言偏置。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)（`on_connected`、`on_disconnected`、`on_connection_error`），外加用于更细粒度对话跟踪的轮次级事件：
+
+| 事件                   | 说明                                                            |
+| ---------------------- | --------------------------------------------------------------- |
+| `on_start_of_turn`     | 检测到新轮次开始                                                |
+| `on_turn_resumed`      | 先前暂停的轮次已恢复（仅在设置了 `eager_eot_threshold` 时发出） |
+| `on_end_of_turn`       | 检测到轮次结束                                                  |
+| `on_eager_end_of_turn` | 提前的轮次结束预测（仅在设置了 `eager_eot_threshold` 时发出）   |
+| `on_update`            | 转写已更新                                                      |
+
+```python
+@stt.event_handler("on_start_of_turn")
+async def on_start_of_turn(service, transcript):
+    print(f"Turn started: {transcript}")
+
+@stt.event_handler("on_end_of_turn")
+async def on_end_of_turn(service, transcript):
+    print(f"Turn ended: {transcript}")
+
+@stt.event_handler("on_eager_end_of_turn")
+async def on_eager_end_of_turn(service, transcript):
+    print(f"Early end-of-turn prediction: {transcript}")
+```
+
+轮次事件收到 `(service, transcript)`，`transcript` 是当前转写文本。`on_turn_resumed` 事件只收到 `(service)`。
+
+## DeepgramSageMakerSTTService
+
+<ParamField path="endpoint_name" type="str" required>
+  部署了 Deepgram 模型的 SageMaker 端点名称。
+</ParamField>
+
+<ParamField path="region" type="str" required>
+  SageMaker 端点所在的 AWS 区域（如 `"us-east-2"`）。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。
+</ParamField>
+
+<ParamField path="channels" type="int" default="1">
+  音频通道数。
+</ParamField>
+
+<ParamField path="multichannel" type="bool" default="False">
+  对每个音频通道独立转写。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool" default="None">
+  退出 Deepgram 模型改进计划。
+</ParamField>
+
+<ParamField path="live_options" type="LiveOptions" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramSageMakerSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramSageMakerSTTService.Settings"
+  default="None"
+>
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings-4)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float"
+  default="DEEPGRAM_SAGEMAKER_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `DeepgramSageMakerSTTService.Settings(...)` 经 `settings` 构造参数传入的设置。用 `STTUpdateSettingsFrame` 修改 `speaker_format` 以外的设置会让服务携带新设置重连；如果用户正在说话，重连会等到其停止。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+SageMaker 服务继承 `DeepgramSTTService.Settings` 的全部设置，但 `model` 默认为 `"nova-3"`。完整列表参见上文 [DeepgramSTTService Settings](#settings)。`keyterm`、`keywords`、`redact`、`replace` 和 `search` 各只接受单个字符串，不支持列表值。
+
+### Usage
+
+```python
+from pipecat.services.deepgram.sagemaker.stt import DeepgramSageMakerSTTService
+
+stt = DeepgramSageMakerSTTService(
+    endpoint_name=os.getenv("SAGEMAKER_STT_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION"),
+    settings=DeepgramSageMakerSTTService.Settings(
+        model="nova-3",
+        language="en",
+        interim_results=True,
+        punctuate=True,
+    ),
+)
+```
+
+### 注意事项
+
+- **VAD 停止时 finalize**：与 `DeepgramSTTService` 相同，当管道的 VAD 检测到用户停止说话时，SageMaker 服务会发送 [finalize](https://developers.deepgram.com/docs/finalize) 请求。
+- **SageMaker 部署**：需要把 Deepgram 模型部署到 AWS SageMaker 端点。设置步骤参见 [Deepgram SageMaker 部署指南](https://developers.deepgram.com/docs/deploy-amazon-sagemaker)。
+- **Keepalive**：静音期间每 5 秒自动发送 KeepAlive 消息以维持连接。
+- **无自动重连**：SageMaker 会话启动失败或流在通话中途结束时，服务不会重连，本次会话剩余时间的转写就此停止。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)（`on_connected`、`on_disconnected`、`on_connection_error`）。
+
+## DeepgramFluxSageMakerSTTService
+
+<Note>
+  Deepgram Flux 自带用户轮次开始与结束检测，并在启动时自动请求
+  `ExternalUserTurnStrategies`，因此无需手动配置轮次策略。仅当需要覆盖服务的推荐时才传入自己的
+  `user_turn_strategies`。更多细节参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+</Note>
+
+<ParamField path="endpoint_name" type="str" required>
+  部署了 Deepgram Flux 模型的 SageMaker 端点名称（如
+  `"my-deepgram-flux-endpoint"`）。
+</ParamField>
+
+<ParamField path="region" type="str" required>
+  端点所在的 AWS 区域（如 `"us-east-2"`）。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。必须是 `"linear16"`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool" default="None">
+  退出 Deepgram 模型改进计划。
+</ParamField>
+
+<ParamField path="tag" type="list" default="None">
+  用于在用量报告中标识请求的标签。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Flux 检测到用户说话时是否打断机器人。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。设置
+  `vad_force_turn_endpoint=True` 时忽略该项。
+</ParamField>
+
+<ParamField path="vad_force_turn_endpoint" type="bool" default="False">
+  用户轮次何时结束由管道的轮次策略决定，而不是 Flux。此后每个
+  `VADUserStoppedSpeakingFrame` 都会让 Flux 对已发送的音频做 finalize，因此需要
+  VAD 分析器。该模式下服务不推荐任何轮次策略。不能与 `enable_eager_end_of_turn`
+  组合，两者同时设置会抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="watchdog_min_timeout" type="float" default="0.5">
+  看门狗为防止轮次悬空而发送静音前的最小静音时长（秒）。实际阈值为
+  `max(chunk_duration * 2, watchdog_min_timeout)`，会自动适配当前音频块大小。
+</ParamField>
+
+<ParamField path="enable_eager_end_of_turn" type="bool" default="False">
+  是否在 Flux
+  提交的轮次结束之前先回答其预测的轮次结束，把两者的时间差用来生成响应而不是等待。响应会保持挂起直到轮次被确认；如果用户继续说话，或提交的转写与预测的不一致，响应即被丢弃。启用后改为请求
+  `EagerUserTurnStrategies` 而非
+  `ExternalUserTurnStrategies`。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="eager_match_policy"
+  type="EagerMatchPolicy | None"
+  default="None"
+>
+  当 `enable_eager_end_of_turn`
+  开启时，决定提交的转写与预测的转写接近到什么程度可以保留响应。`None` 使用
+  `NormalizedMatch()`。该值会传给推荐的
+  `EagerUserTurnStrategies`，因此如果你传入自己的
+  `user_turn_strategies`，它不生效——除非 `stop_merge_mode=MergeMode.EXTEND`
+  把服务推荐的策略追加到你的之后。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramFluxSageMakerSTTService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-5)。
+</ParamField>
+
+### Settings
+
+通过 `DeepgramFluxSageMakerSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+Flux SageMaker 服务继承 `DeepgramFluxSTTService.Settings` 的全部设置，支持同样的即时配置：
+
+| 参数                  | 类型              | 默认值              | 说明                                                                                                                                             | 更新行为                        |
+| --------------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `model`               | `str`             | `"flux-general-en"` | 使用的 Deepgram Flux 模型。_（继承自基础 STT 设置。）_                                                                                           | reconnect                       |
+| `language`            | `Language \| str` | `None`              | 不发送给 Flux。用 `model="flux-general-multi"` 配合 `language_hints` 选择语言。_（继承自基础 STT 设置。）_                                       |                                 |
+| `eager_eot_threshold` | `float`           | `None`              | Flux 发送 EagerEndOfTurn 预测的置信度。值越低预测越早、被撤回的也越多。`None` 表示不发送预测；`enable_eager_end_of_turn=True` 会把它设为 `0.5`。 | configure                       |
+| `eot_threshold`       | `float`           | `None`              | 轮次结束的置信度阈值（默认 0.7）。越低轮次结束越快。                                                                                             | configure                       |
+| `eot_timeout_ms`      | `int`             | `None`              | 语音结束后无论置信度如何都结束轮次的等待时间（毫秒，默认 5000）。                                                                                | configure                       |
+| `keyterm`             | `list`            | `[]`                | 用于提升专业术语识别准确率的关键术语。                                                                                                           | configure                       |
+| `min_confidence`      | `float`           | `None`              | 产出 `TranscriptionFrame` 所需的最低平均置信度。                                                                                                 | local                           |
+| `numerals`            | `bool`            | `None`              | 把口语数字转换为数字形式（如 "twenty three" → "23"）。                                                                                           | configure                       |
+| `profanity_filter`    | `bool`            | `None`              | 遮蔽转写中识别出的脏话。                                                                                                                         | configure                       |
+| `redact`              | `str`             | `None`              | 从转写中移除敏感数字：`"numbers"` 或 `"aggressive_numbers"`。                                                                                    | reconnect                       |
+| `redact_usage`        | `bool`            | `None`              | 在 Deepgram 用量记录中把关键术语存为 `[REDACTED]`。开启即时生效于当前连接；关闭会触发重连，因为 Flux 会在连接的剩余生命周期内保持开启。          | configure (on), reconnect (off) |
+| `language_hints`      | `list[Language]`  | `None`              | 偏置转写方向的语言列表。仅 `flux-general-multi` 支持。空列表清除 hints；`None` 表示自动检测。                                                    | configure                       |
+
+<Note>
+  **configure**：通过 `Configure`
+  消息在现有连接上更新，无需重连。**reconnect**：通过重连生效（等待用户停止说话后才执行，避免丢失音频）。**local**：立即生效，不涉及连接变化。
+</Note>
+
+### Usage
+
+```python
+from pipecat.services.deepgram.flux.sagemaker.stt import DeepgramFluxSageMakerSTTService
+
+stt = DeepgramFluxSageMakerSTTService(
+    endpoint_name=os.getenv("SAGEMAKER_FLUX_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION"),
+)
+```
+
+#### 使用自定义设置
+
+```python
+from pipecat.services.deepgram.flux.sagemaker.stt import DeepgramFluxSageMakerSTTService
+
+stt = DeepgramFluxSageMakerSTTService(
+    endpoint_name=os.getenv("SAGEMAKER_FLUX_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION"),
+    settings=DeepgramFluxSageMakerSTTService.Settings(
+        model="flux-general-en",
+        eot_threshold=0.7,
+        eager_eot_threshold=0.5,
+        keyterm=["Pipecat", "AI"],
+    ),
+)
+```
+
+#### 在流中途更新设置
+
+`keyterm`、`eot_threshold`、`eager_eot_threshold`、`eot_timeout_ms`、`profanity_filter` 和 `language_hints` 可以即时更新：
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+from pipecat.services.deepgram.flux.sagemaker.stt import DeepgramFluxSageMakerSTTService
+from pipecat.transcriptions.language import Language
+
+# Update settings without reconnecting
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=DeepgramFluxSageMakerSTTService.Settings(
+            eot_threshold=0.8,
+            keyterm=["Pipecat", "Deepgram", "SageMaker"],
+            language_hints=[Language.EN],
+        )
+    )
+)
+```
+
+### 注意事项
+
+- **轮次管理**：Flux 通过 `StartOfTurn`/`EndOfTurn` 事件提供原生轮次检测。它提出每个轮次边界，而不是自己推送轮次帧，并在启动时自动请求 `ExternalUserTurnStrategies`（`enable_eager_end_of_turn` 开启时为 `EagerUserTurnStrategies`），避免与基于 VAD 的轮次管理冲突。这些策略负责裁决提案并掌控打断；控制项参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+- **管道轮次检测**：设置 `vad_force_turn_endpoint=True` 后，Flux 继续转写，但用户轮次何时结束由你的 `user_turn_strategies`（默认：VAD 开始轮次、本地 smart-turn 分析器结束轮次）决定。每次 VAD 停止都会向 Flux 发送 `ForceEndTurn`，因此一个用户轮次内可能到达多个最终转写；用户聚合器会把它们拼接起来直到轮次结束，每次都会触发 `on_end_of_turn`。设置 `eot_threshold=1.0` 可阻止 Flux 再按自己的置信度做 finalize。调用 `force_end_turn()` 可以按其他信号（如按下即说按键松开）触发 finalize。
+- **VAD 是可选的**：由 Flux 驱动轮次检测时，核心功能不需要 VAD（如 `SileroVADAnalyzer`，通过 `LLMUserAggregatorParams(vad_analyzer=...)` 设置）。想要有用的 STT 指标就配上，否则可以省略。
+- **连接错误处理**：当 SageMaker 会话或 Flux 连接无法建立时（例如端点拒绝某项设置），服务会以错误快速失败，而不是无限挂起。会话建立与连接确认各自受 10 秒超时约束。
+- **急切轮次结束**：`enable_eager_end_of_turn=True` 时，服务会在 Flux 提交的轮次结束之前先响应其预测（`EagerEndOfTurn` 事件），推送一个 `EagerTranscriptionFrame` 触发投机推理。响应保持挂起直到轮次被确认；如果用户继续说话（`TurnResumed` 事件）或提交的转写与急切转写不一致，响应即被丢弃。Flux 的每个 `Update` 事件都会推送一个携带迄今转写内容的 `InterimTranscriptionFrame`，同时触发 `on_update` 事件。
+- **多语言支持**：使用 `flux-general-multi` 模型配合 `language_hints` 偏置转写方向（EN、ES、FR、DE、HI、RU、PT、JA、IT、NL）。`TranscriptionFrame.language` 反映每个轮次检测到的语言。省略 hints 即自动检测；传入子集可向预期语言偏置。
+- **SageMaker 部署**：需要把 Deepgram Flux 模型部署到 AWS SageMaker 端点。与 Nova 模型不同，Flux 自带原生轮次检测，不依赖外部 VAD。
+- **无需 KeepAlive**：Flux 协议使用动态看门狗机制，在需要时发送静音维持连接（阈值：`max(chunk_duration * 2, watchdog_min_timeout)`），因此不需要手动 KeepAlive 消息。
+- **无自动重连**：SageMaker 会话启动失败或流在通话中途结束时，服务不会重连，本次会话剩余时间的转写就此停止。如果会话在用户轮次中途结束，该轮次以已收到的转写结束。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)（`on_connected`、`on_disconnected`、`on_connection_error`），外加用于细粒度对话跟踪的轮次级事件：
+
+| 事件                   | 说明                 |
+| ---------------------- | -------------------- |
+| `on_start_of_turn`     | 检测到新轮次开始     |
+| `on_turn_resumed`      | 先前暂停的轮次已恢复 |
+| `on_end_of_turn`       | 检测到轮次结束       |
+| `on_eager_end_of_turn` | 提前的轮次结束预测   |
+| `on_update`            | 转写已更新           |
+
+```python
+@stt.event_handler("on_start_of_turn")
+async def on_start_of_turn(service, transcript):
+    print(f"Turn started: {transcript}")
+
+@stt.event_handler("on_end_of_turn")
+async def on_end_of_turn(service, transcript):
+    print(f"Turn ended: {transcript}")
+
+@stt.event_handler("on_eager_end_of_turn")
+async def on_eager_end_of_turn(service, transcript):
+    print(f"Early end-of-turn prediction: {transcript}")
+```
+
+轮次事件收到 `(service, transcript)`，`transcript` 是当前转写文本。`on_turn_resumed` 事件只收到 `(service)`。
+
+<Tip>
+  `InputParams` / `params=` / `live_options=` 模式自 v0.0.105 起弃用。改用
+  `Settings` /
+  `settings=`。迁移细节参见[服务设置指南](/zh-CN/pipecat/fundamentals/service-settings)。
+</Tip>

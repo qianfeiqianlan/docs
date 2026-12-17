@@ -1,0 +1,186 @@
+---
+title: "你的第一个智能体"
+sidebarTitle: "第一个智能体"
+description: "构建并运行单个智能体：用 PipelineWorker 与 WorkerRunner 搭建 STT/LLM/TTS 管道，理解 runner.add_workers() 与 runner.run() 背后的完整管道生命周期。"
+---
+
+在 Pipecat 中，**智能体（agent）** 就是运行管道的 Worker。一个独立的语音机器人就是单个智能体。Pipecat 是一个多智能体系统，有了第一个智能体之后，你还可以添加更多智能体，通过共享总线协同工作——但我们先从一个开始。本页展示整体形态，后续章节再逐一拆解每个部分（传输、语音转文本（STT）、LLM、文本转语音（TTS）等）。
+
+## 智能体类型
+
+Pipecat 提供了多种内置 Worker 类型，后者在前者的基础上构建：
+
+| 类型               | 用途                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| `BaseWorker`       | 所有智能体的基础。连接总线、管理生命周期、协调任务。                                           |
+| `PipelineWorker`   | 在 `BaseWorker` 基础上扩展，用于运行 Pipecat 管道。独立智能体就是一个单独的 `PipelineWorker`。 |
+| `LLMWorker`        | 在 `PipelineWorker` 基础上扩展，带有 LLM 管道和自动 `@tool` 注册。                             |
+| `LLMContextWorker` | 在 `LLMWorker` 基础上扩展，内置 `LLMContext` 与聚合器对（自己的或共享的上下文）。              |
+| `UIWorker`         | 在 `LLMContextWorker` 基础上扩展，可通过 RTVI UI 通道读取并驱动客户端 GUI。                    |
+
+<Note>
+  如果你以前构建过 Pipecat 机器人，其实已经用过这些类型。`PipelineTask` 是
+  `PipelineWorker` 的废弃别名，`PipelineRunner` 是 `WorkerRunner` 的废弃别名，
+  因此已有的 `PipelineRunner().run(task)` 代码无需改动即可继续运行。新代码应
+  直接使用 `PipelineWorker` 和 `WorkerRunner`。
+</Note>
+
+<Info>
+  `LLMWorker` 让智能体拥有自己的 LLM 和工具，详见[多 LLM
+  智能体](/zh-CN/pipecat/learn/multiple-llm-agents)；本页聚焦于用
+  `PipelineWorker` 构建并运行单个智能体。
+</Info>
+
+## WorkerRunner
+
+`WorkerRunner` 是入口。它负责：
+
+- 创建并管理消息总线
+- 启动智能体并管理其生命周期
+- 通过注册表（registry）跟踪智能体的就绪状态
+- 协调优雅停机
+
+不提供总线时，runner 会自动创建 `AsyncQueueBus`——一种由 asyncio 队列支撑的进程内总线。对于分布式部署，你也可以传入 `RedisBus` 或 `PgmqBus` 等网络总线。
+
+智能体的总线来自 runner。你永远不需要给 Worker 构造函数传 `bus=` 参数；用 `runner.add_workers(...)` 注册智能体即可，它会把智能体挂到 runner 的总线和注册表上。在运行中的智能体内部，可以通过 `self.bus` 读取总线。
+
+## 构建智能体
+
+单个智能体就是一个 `PipelineWorker`，包装一条完整的管道——与你为独立机器人搭建的 `transport -> STT -> LLM -> TTS -> transport` 流程一致。LLM 内联运行在管道中。
+
+```python
+import os
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.transports.base_transport import BaseTransport, TransportParams
+
+transport_params = {
+    "webrtc": lambda: TransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+}
+
+
+async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
+    runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+
+    stt = DeepgramSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+    llm = OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(
+            system_instruction="You are a helpful voice assistant. Keep responses brief.",
+        ),
+    )
+    tts = CartesiaTTSService(
+        api_key=os.environ["CARTESIA_API_KEY"],
+        settings=CartesiaTTSService.Settings(
+            voice="86e30c1d-714b-4074-a1f2-1cb6b552fb49",
+        ),
+    )
+
+    context = LLMContext()
+    aggregators = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            aggregators.user(),
+            llm,
+            tts,
+            transport.output(),
+            aggregators.assistant(),
+        ]
+    )
+
+    agent = PipelineWorker(
+        pipeline,
+        name="assistant",
+        params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+    )
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await runner.cancel()
+
+    await runner.add_workers(agent)
+    await runner.run()
+
+
+async def bot(runner_args: RunnerArguments):
+    transport = await create_transport(runner_args, transport_params)
+    await run_bot(transport, runner_args)
+
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+
+    main()
+```
+
+这就是一个完整的智能体：一个 Worker 运行一条管道。
+
+## 运行智能体
+
+`runner.add_workers(...)` 会把每个智能体挂到 runner 的总线和注册表上并启动它。随后 `runner.run()` 会一直阻塞，直到发生以下情况之一：
+
+- 会话正常结束（智能体调用 `end()`）
+- 收到信号（`handle_sigint=True` 时的 `SIGINT`/`SIGTERM`）
+- 你调用了 `runner.cancel()`
+- 发生未处理的错误
+
+在上面的示例中，客户端断开连接时 runner 会被取消。
+
+## 配置执行
+
+`PipelineParams` 控制智能体的运行方式——音频采样率、指标等：
+
+```python
+params = PipelineParams(
+    audio_in_sample_rate=16000,
+    audio_out_sample_rate=24000,
+    enable_metrics=True,
+    enable_usage_metrics=True,
+)
+```
+
+<Card
+  title="管道参数"
+  icon="screwdriver-wrench"
+  href="/zh-CN/api-reference/server/pipeline/pipeline-params"
+>
+  全部执行参数的完整列表
+</Card>
+
+## 添加更多智能体
+
+这里只是一个单智能体。由于 Pipecat 是多智能体系统，你可以运行多个智能体，各自处理对话的一部分，并通过共享总线协同。本指南后续会介绍具体做法：给智能体配置自己的 LLM 和工具、通过交接（handoff）在智能体之间转移控制权，以及把工作作为任务（job）分发。
+
+## 下一步
+
+你已经了解了智能体的整体形态。接下来，从会话初始化开始，把用户连接上来。
+
+<Card
+  title="会话初始化"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/session-initialization"
+>
+  连接用户并建立会话
+</Card>

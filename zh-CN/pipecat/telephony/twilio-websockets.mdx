@@ -1,0 +1,354 @@
+---
+title: "Twilio WebSocket 集成"
+sidebarTitle: "Twilio WebSocket"
+description: "使用 Twilio Media Streams 经 WebSocket 为 Pipecat 机器人实现呼入与呼出：TwiML Bin 配置、自定义参数传递与 TwilioFrameSerializer 自动挂断。"
+---
+
+## 准备工作
+
+- 一个已激活、带 API 凭据的 [Twilio](https://www.twilio.com) 账号
+- 一个或多个已开通的 Twilio 电话号码
+- 本地开发所需的隧道服务，例如 [ngrok](https://ngrok.com/)
+- STT、TTS 与 LLM 服务的 API 密钥
+
+<CardGroup cols={2}>
+  <Card
+    title="Twilio 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot/inbound"
+  >
+    经 WebSocket 使用 Twilio Media Streams 的完整呼入实现
+  </Card>
+
+  <Card
+    title="Twilio 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot/outbound"
+  >
+    使用 Twilio Media Streams 与 WebSocket 传输的外呼实现
+  </Card>
+</CardGroup>
+
+## 电话号码设置
+
+呼入与呼出功能都需要 Twilio 电话号码：
+
+- 前往 [console.twilio.com](https://console.twilio.com) 购买电话号码
+- 确保你的号码支持 Voice（语音）能力
+- 为呼入号码配置 webhook URL（下文介绍）
+
+## 环境搭建
+
+为 Twilio 与 AI 服务配置环境变量：
+
+```shell .env
+TWILIO_ACCOUNT_SID=...
+TWILIO_AUTH_TOKEN=...
+OPENAI_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 呼入
+
+呼入让用户拨打你的 Twilio 号码，并经 WebSocket Media Streams 接入你的 Pipecat 机器人。
+
+### 工作原理
+
+以下是有人拨打你的 Twilio 号码时的事件序列：
+
+1. **Twilio 发送 WebSocket 消息**：Twilio 处理关联的 TwiML Bin，并向你的机器人（本地或 Pipecat Cloud）发起 WebSocket 流
+2. **解析 WebSocket 消息**：你的机器人解析 WebSocket 连接消息，以搭建对应的 Pipecat 传输
+3. **（可选）查询主叫方**：可选地使用 Twilio 的 REST API 查询主叫方，获取本次通话的自定义信息并个性化机器人的行为
+4. **机器人开始应答**：管道启动后，你的机器人会开启对话
+
+### 配置 Twilio
+
+#### 1. 创建 TwiML Bin
+
+TwiML Bin 告诉 Twilio 如何处理来电。你需要创建一个与你的机器人建立 WebSocket 连接的 TwiML Bin。
+
+1. 前往 [Twilio Console](https://console.twilio.com)
+2. 依次进入 **TwiML Bins** → **My TwiML Bins**
+3. 点击 **+** 创建一个新的 TwiML Bin
+4. 为 Bin 命名并添加 TwiML：
+
+  <Tabs>
+    <Tab title="本地开发">
+      ```xml
+      <?xml version="1.0" encoding="UTF-8"?>
+      <Response>
+        <Connect>
+          <Stream url="wss://your-url.ngrok.io/ws" />
+        </Connect>
+      </Response>
+      ```
+
+      把 `your-url.ngrok.io` 替换为你的 ngrok URL。
+
+    </Tab>
+
+    <Tab title="Pipecat Cloud">
+      ```xml
+      <?xml version="1.0" encoding="UTF-8"?>
+      <Response>
+        <Connect>
+          <Stream url="wss://api.pipecat.daily.co/ws/twilio">
+            <Parameter name="_pipecatCloudServiceHost"
+              value="AGENT_NAME.ORGANIZATION_NAME"/>
+          </Stream>
+        </Connect>
+      </Response>
+      ```
+
+      替换：
+      - `AGENT_NAME`：替换为你部署到 Pipecat Cloud 的智能体名称
+      - `ORGANIZATION_NAME`：替换为你的 Pipecat Cloud 组织名称
+
+    </Tab>
+
+  </Tabs>
+
+5. 点击 **Save**
+
+#### 2. 将 TwiML Bin 分配给你的电话号码
+
+1. 依次进入 **Phone Numbers** → **Manage** → **Active Numbers**
+2. 点击你的 Twilio 电话号码
+3. 在 "Voice Configuration" 部分：
+   - 将 "A call comes in" 设置为 **TwiML Bin**
+   - 选择你创建的 TwiML Bin
+4. 点击 **Save configuration**
+
+### 运行示例
+
+运行该示例需要两个终端窗口。
+
+1. 在第一个终端中，启动 ngrok 以暴露你的本地服务器：
+
+   ```shell
+   ngrok http 7860
+   ```
+
+   > 提示：使用 `--subdomain` 参数可获得一个可复用的 ngrok URL。
+
+2. 在第二个终端中安装依赖项：
+
+   ```shell
+   uv sync
+   ```
+
+3. 然后运行机器人：
+
+   ```shell
+   uv run bot.py -t twilio
+   ```
+
+   `-t twilio` 把 Runner 限定为 Twilio，以便注册 TwiML webhook。省略 `-t` 时，Runner 会同时服务所有传输方式。
+
+4. 拨打与你的机器人关联的号码来呼叫它。机器人会接听并开始对话。
+
+### 用主叫方信息个性化你的机器人
+
+来电时，你的机器人会从 Twilio 收到一个 Call SID。你可以用它从 Twilio 的 REST API 获取主叫方信息，包括主叫方的电话号码。有了这些信息，你可以：
+
+- 在数据库中查询客户信息
+- 根据主叫方身份个性化问候语与回复
+- 把通话路由到不同的机器人行为（例如 VIP 处理、售后与销售区分）
+- 基于主叫方实现自定义业务逻辑
+
+示例机器人演示了如何使用 `aiohttp` 异步获取主叫方信息，以避免阻塞事件循环，确保机器人在多个并发通话下依然保持响应。
+
+<Card
+  title="完整呼入示例"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot/inbound"
+>
+  查看包含 WebSocket 解析、REST API 集成与主叫方个性化的完整实现
+</Card>
+
+## 呼出
+
+呼出让你的机器人使用 Twilio 的外呼能力、经 WebSocket Media Streams 向电话号码发起通话。
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器向目标电话号码发起一通 Twilio 通话**
+3. **Twilio 建立通话**并打开 WebSocket 连接
+4. **你的机器人加入 WebSocket**并搭建管道
+5. **对方接听**，与你的机器人连通
+6. **机器人处理对话**，实时传输音频流
+
+### 为呼出配置你的服务器
+
+呼出服务器负责创建外呼并管理 WebSocket 连接。当你触发一次呼出通话时，你的服务器会：
+
+1. **接收呼出请求**，其中带有目标电话号码与参数
+2. **使用 REST API 创建 Twilio 通话**，附带建立 WebSocket 的 TwiML
+3. **接受来自 Twilio 的 WebSocket** 连接
+4. **解析通话数据**，包括所有自定义参数
+5. **带着通话信息运行 Pipecat 机器人**
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/twilio-chatbot/outbound/server.py"
+>
+  查看包含外呼创建与 WebSocket 处理的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人的配置与呼入类似，但你可以在创建外呼时传入自定义参数：
+
+**呼出的自定义参数**：通过 TwiML 参数把信息传给你的机器人：
+
+```python server.py
+# When creating the outbound call, include custom parameters
+twiml = f"""
+<Response>
+  <Connect>
+    <Stream url="wss://your-server.com/ws">
+      <Parameter name="campaign_id" value="summer_sale" />
+      <Parameter name="customer_id" value="{customer_id}" />
+      <Parameter name="call_type" value="outbound" />
+    </Stream>
+  </Connect>
+</Response>
+"""
+
+# Create the outbound call
+call = twilio_client.calls.create(
+    to=target_number,
+    from_=your_twilio_number,
+    twiml=twiml
+)
+```
+
+**机器人配置**：机器人接收并使用这些参数：
+
+```python bot.py
+# Parse WebSocket data (same as dial-in)
+transport_type, call_data = await parse_telephony_websocket(websocket)
+
+# Access custom parameters
+custom_params = call_data["body"]
+campaign_id = custom_params.get("campaign_id")
+customer_id = custom_params.get("customer_id")
+
+# Customize bot behavior for outbound calls
+if campaign_id == "summer_sale":
+    greeting = f"Hi! I'm calling about our summer sale promotion..."
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/twilio-chatbot/outbound/bot.py"
+>
+  查看包含外呼处理与参数使用的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次外呼
+3. **接听你的手机**：机器人会拨打指定的号码
+4. **与机器人对话**：和你的 AI 智能体交谈
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot/outbound"
+>
+  查看包含分步搭建、API 用法与外呼配置的完整 README
+</Card>
+
+## 关键特性
+
+### 音频格式与采样率
+
+Twilio Media Streams 使用 8kHz 单声道音频、16 位 PCM 编码。为避免重采样，请把音频输入与输出采样率都设为 8000 Hz：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=8000,
+        audio_out_sample_rate=8000,
+    ),
+)
+```
+
+### 自动挂断通话
+
+`TwilioFrameSerializer` 会在你的管道结束时结束通话。该功能默认开启（`auto_hang_up=True`），且需要 `call_sid`、`account_sid`，以及 `auth_token` 或 `api_key_sid` 与 `api_key_secret` 两者——缺少任何一项，序列化器都会在构造时抛出 `ValueError`：
+
+```python
+serializer = TwilioFrameSerializer(
+    stream_sid=stream_id,
+    call_sid=call_id,
+    account_sid=os.getenv("TWILIO_ACCOUNT_SID"),
+    auth_token=os.getenv("TWILIO_AUTH_TOKEN"),
+)
+```
+
+收到 `EndFrame` 或 `CancelFrame` 时，序列化器会调用 Twilio 的挂断 API 来结束该通话腿，立即挂断通话。
+
+如果通话需要比你的机器人存续得更久——例如你已把主叫方转接给人工坐席——请将其关闭：
+
+```python
+serializer = TwilioFrameSerializer(
+    stream_sid=stream_id,
+    call_sid=call_id,
+    params=TwilioFrameSerializer.InputParams(auto_hang_up=False),
+)
+```
+
+<Warning>
+  设置 `auto_hang_up=False` 后，Pipecat 不再结束通话——改由你的 TwiML
+  文档决定。当 WebSocket 关闭时，`<Connect>` 完成，TwiML
+  会继续执行下一个动词。如果文档中的动词用尽了，Twilio 会结束通话，
+  包括你已转接给人工坐席的通话腿。
+
+请确保你的 TwiML 在通话应当持续的整段时间内保持文档存活。关于 `action`
+属性与 TwiML 通话流控制，参见 Twilio 的
+[`<Connect>` 文档](https://www.twilio.com/docs/voice/twiml/connect)。
+
+</Warning>
+
+完整参数列表参见 [`TwilioFrameSerializer` 参考](/zh-CN/api-reference/server/services/serializers/twilio)。
+
+## 部署
+
+### Pipecat Cloud 部署
+
+若要部署到生产环境而无需自行管理基础设施，请使用 Pipecat Cloud：
+
+<Card
+  title="Pipecat Cloud 上的 Twilio WebSocket"
+  icon="cloud"
+  href="/zh-CN/pipecat-cloud/guides/telephony/twilio-websocket"
+>
+  部署 Twilio WebSocket 机器人，自动扩缩容、基础设施托管
+</Card>
+
+### 自托管生产部署
+
+若要完全自托管的生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发的 WebSocket 连接
+- 已正确配置 Twilio API 凭据
+- 具备完善的错误处理与日志
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot)获取完整实现
+- 了解 [Daily + Twilio SIP 集成](./twilio-daily-sip)，应对高级电话语音场景
+- 查看 [Daily PSTN 集成](./daily-pstn)，由 Daily 直接开通电话号码

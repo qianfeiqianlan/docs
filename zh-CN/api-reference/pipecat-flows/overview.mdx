@@ -1,0 +1,113 @@
+---
+title: "Pipecat Flows API 概览"
+sidebarTitle: "Overview"
+description: "Pipecat Flows 参考文档：FlowManager、节点配置、动作与类型体系，以及函数类型与 LLM 服务商支持说明。"
+---
+
+<Tip>
+  刚接触 Pipecat
+  Flows？建议先阅读[概览](/zh-CN/pipecat/flows/introduction)和[指南](/zh-CN/pipecat/flows/quickstart)。
+</Tip>
+
+Pipecat Flows 在 Pipecat 管道之上把一段对话组织为节点图。这些页面介绍它的公开 API。
+
+<CardGroup cols={3}>
+  <Card
+    title="API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.flows.html"
+  >
+    完整的 API 文档与方法细节
+  </Card>
+  <Card
+    title="GitHub 仓库"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat"
+  >
+    源码、示例与 issue 跟踪
+  </Card>
+  <Card
+    title="Hello World 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/hello_world"
+  >
+    基础对话流的可运行示例
+  </Card>
+</CardGroup>
+
+## 参考页面
+
+<CardGroup cols={3}>
+  <Card
+    title="FlowConfig"
+    icon="file-code"
+    href="/zh-CN/api-reference/pipecat-flows/flow-config"
+  >
+    声明式对话流文档：字段、加载器与校验规则
+  </Card>
+  <Card title="Flow" icon="link" href="/zh-CN/api-reference/pipecat-flows/flow">
+    与你的 handlers 连接的配置：构造函数、属性与调用时契约
+  </Card>
+  <Card
+    title="FlowManager"
+    icon="gear"
+    href="/zh-CN/api-reference/pipecat-flows/flow-manager"
+  >
+    核心编排类：构造函数、属性与方法
+  </Card>
+  <Card
+    title="Types"
+    icon="cube"
+    href="/zh-CN/api-reference/pipecat-flows/types"
+  >
+    NodeConfig、FlowsFunctionSchema、ActionConfig、上下文策略与类型别名
+  </Card>
+  <Card
+    title="Exceptions"
+    icon="triangle-exclamation"
+    href="/zh-CN/api-reference/pipecat-flows/exceptions"
+  >
+    对话流管理的错误处理层级
+  </Card>
+</CardGroup>
+
+## 函数类型
+
+节点的函数要么在当前节点内做事，要么流转到另一个节点：
+
+- **节点函数**在当前对话状态内执行工作，不切换节点。
+- **边函数**流转到另一个对话状态，可以先执行一些工作。
+
+函数属于哪一类取决于对话流的形式：
+
+- 在**对话流配置**中，由条目决定。带 `transition_to`
+  的条目是边函数，不带的则是节点函数。无论哪种，处理函数都返回
+  `(result, TRANSITION_IN_YAML)`。标记为 `transition_only`
+  的条目是完全无代码的边函数：描述与去向都由配置提供。
+- 在 **Python 构建的对话流**中，由处理函数决定：边函数返回
+  `(result, next_node)`，节点函数返回 `(result, None)`。
+
+这两类背后的 Python 都可以写成直接函数；高级用法可以用
+[`FlowsFunctionSchema`](/zh-CN/api-reference/pipecat-flows/types#flowsfunctionschema)。参见[函数指南](/zh-CN/pipecat/flows/functions)。
+
+## LLM 服务商支持
+
+Pipecat Flows 可搭配任何支持函数调用的 LLM 服务。各服务商特有的格式转换由
+Pipecat 在内部处理。
+
+| 服务商        | 安装                             |
+| ------------- | -------------------------------- |
+| OpenAI        | `uv add "pipecat-ai[openai]"`    |
+| OpenAI 兼容   | 视服务商而定（见下文）           |
+| Anthropic     | `uv add "pipecat-ai[anthropic]"` |
+| Google Gemini | `uv add "pipecat-ai[google]"`    |
+| AWS Bedrock   | `uv add "pipecat-ai[aws]"`       |
+
+任何继承 Pipecat `LLMService`
+基类的服务都受支持，包括 Groq、Together、Cerebras、DeepSeek 等 OpenAI 兼容服务。
+
+### 实时（S2S）LLM
+
+Gemini Live、OpenAI Realtime 这类语音到语音服务不受支持：Flows
+靠在会话中途改写 LLM 的上下文与工具在节点间移动，而这些 API
+并没有暴露相应能力。

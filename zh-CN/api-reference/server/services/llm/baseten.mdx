@@ -1,0 +1,145 @@
+---
+title: "Baseten 大语言模型（LLM）"
+sidebarTitle: "Baseten"
+description: "BasetenLLMService 连接 Baseten Model API 与专用部署，继承 OpenAILLMService 的流式响应与工具能力。"
+---
+
+## 概述
+
+`BasetenLLMService` 通过 OpenAI 兼容接口提供 Baseten 的 Model API 与专用部署
+的访问。它继承自 `OpenAILLMService`，支持流式响应、函数调用与上下文管理。
+
+Baseten 的 Model API 以无服务器方式提供 GLM、Kimi、DeepSeek、Nemotron、
+gpt-oss 等开放权重模型。对于运行在你自己 GPU 上的专用部署，把 `base_url`
+指向你部署的端点即可。
+
+<CardGroup cols={2}>
+  <Card
+    title="Baseten LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.baseten.llm.html"
+  >
+    Baseten 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-baseten.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="Baseten 文档" icon="book" href="https://docs.baseten.co/">
+    Baseten 官方 API 文档
+  </Card>
+  <Card title="Baseten 控制台" icon="microphone" href="https://app.baseten.co/">
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Baseten 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[baseten]"
+```
+
+## 前置条件
+
+### Baseten 账号设置
+
+使用 Baseten LLM 服务之前，需要：
+
+1. **Baseten 账号**：在 [Baseten](https://www.baseten.co/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型选择**：从可用的 Model API 中选择，或部署自己的模型
+
+### 必需的环境变量
+
+- `BASETEN_API_KEY`：用于身份验证的 Baseten API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Baseten API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://inference.baseten.co/v1"
+>
+  Baseten API 端点的 base URL。无服务器 Model API 使用默认值；要使用运行在
+  你自己 GPU 上的模型，设为专用部署的 `/sync/v1` URL。
+</ParamField>
+
+<ParamField path="settings" type="BasetenLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+构造函数还接受 `default_headers`、`service_tier`、`retry_on_timeout` 与
+`retry_timeout_secs`，说明见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai)。
+
+### Settings
+
+通过 `BasetenLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+本服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+默认模型为 `zai-org/GLM-5.3`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.baseten.llm import BasetenLLMService
+
+llm = BasetenLLMService(
+    api_key=os.getenv("BASETEN_API_KEY"),
+    settings=BasetenLLMService.Settings(
+        model="zai-org/GLM-5.3",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.baseten.llm import BasetenLLMService
+
+llm = BasetenLLMService(
+    api_key=os.getenv("BASETEN_API_KEY"),
+    settings=BasetenLLMService.Settings(
+        model="zai-org/GLM-5.3",
+        temperature=0.7,
+        max_completion_tokens=1024,
+        system_instruction="You are a helpful assistant in a voice conversation. Your responses will be spoken aloud, so avoid emojis, bullet points, or other formatting that can't be spoken. Respond to what the user said in a creative, helpful, and brief way.",
+    ),
+)
+```
+
+### 使用专用部署
+
+要使用运行在你自己专用 GPU 上的模型，把 `base_url` 指向你部署的端点：
+
+```python
+llm = BasetenLLMService(
+    api_key=os.getenv("BASETEN_API_KEY"),
+    base_url="https://model-{model_id}.api.baseten.co/environments/production/sync/v1",
+    settings=BasetenLLMService.Settings(
+        model="Qwen/Qwen2.5-3B-Instruct",
+    ),
+)
+```
+
+## 注意事项
+
+- **Model API 与专用部署**：默认 `base_url` 连接 Baseten 的无服务器 Model API。要使用运行在你自己 GPU 上的专用部署，把 `base_url` 设为部署的 `/sync/v1` 端点 URL。
+- **Token 用量上报**：Token 用量在每次补全处理结束时上报一次。
+- **消息角色**：Baseten 支持 `system`、`user`、`assistant` 与 `tool` 消息角色。不支持 `developer` 角色，因此带该角色的消息会作为 `user` 消息发送。
+- **OpenAI 兼容性**：Baseten 完整支持继承自 `OpenAILLMService` 的 OpenAI 兼容参数集，包括函数调用与流式响应。

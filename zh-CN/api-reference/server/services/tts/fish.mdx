@@ -1,0 +1,173 @@
+---
+title: "Fish Audio 语音合成（TTS）"
+sidebarTitle: "Fish Audio"
+description: "FishAudioTTSService 语音合成（TTS）：经 Fish Audio 的 WebSocket API 实时流式合成，支持自定义音色模型与韵律控制。"
+---
+
+## 概述
+
+`FishAudioTTSService` 通过 Fish Audio 基于 WebSocket 的流式 API
+提供实时文本转语音合成。服务提供自定义音色模型、韵律控制与多种音频格式，针对低延迟对话式 AI 应用优化。
+
+<CardGroup cols={2}>
+  <Card
+    title="Fish TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.fish.tts.html"
+  >
+    Fish Audio TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-fish.py"
+  >
+    使用自定义音色模型的完整示例
+  </Card>
+  <Card
+    title="Fish Audio 文档"
+    icon="book"
+    href="https://docs.fish.audio/developer-platform/getting-started/introduction"
+  >
+    Fish Audio 官方文档
+  </Card>
+  <Card
+    title="音色模型"
+    icon="microphone"
+    href="https://fish.audio/app/my-voices/"
+  >
+    创建并管理自定义音色模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Fish Audio 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[fish]"
+```
+
+## 前置条件
+
+### Fish Audio 账号设置
+
+使用 Fish Audio TTS 服务前，需要：
+
+1. **Fish Audio 账号**：在 [Fish Audio 控制台](https://fish.audio/auth/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色模型**：创建或选择用于合成的自定义音色模型
+
+### 必需的环境变量
+
+- `FISH_API_KEY`：用于身份验证的 Fish Audio API 密钥
+
+## 配置
+
+### FishAudioTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Fish Audio API 密钥。
+</ParamField>
+
+<ParamField path="reference_id" type="str" default="None" deprecated>
+  用于合成的音色模型 Reference ID。自 v0.0.105 起弃用。改用
+  `settings=FishAudioTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="model_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=FishAudioTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="output_format" type="str" default="pcm">
+  音频输出格式。可选：`"pcm"`、`"opus"`、`"mp3"`、`"wav"`。音频不改写地放入
+  `TTSAudioRawFrame` 推送，传输层按原始 PCM 播放，因此除非自行解码音频，否则使用
+  `"pcm"`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=FishAudioTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="FishAudioTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `FishAudioTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                           | 类型              | 默认值       | 说明                                                                                                                                                            |
+| ------------------------------ | ----------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                        | `str`             | `"s3-pro"`   | 模型标识符。_（继承。）_                                                                                                                                        |
+| `voice`                        | `str`             | `None`       | 音色标识符。_（继承。）_                                                                                                                                        |
+| `language`                     | `Language \| str` | `None`       | 文本的 BCP-47 标签，如 `en` 或 `es-MX`。发送给 Fish Audio 用于拼读数字、日期、单位与符号；不改变音色。未设置时，Fish Audio 自行检测每段文本的语言。_（继承。）_ |
+| `latency`                      | `str`             | `"balanced"` | 延迟模式设置。                                                                                                                                                  |
+| `normalize`                    | `bool`            | `True`       | 是否对音频做规范化。                                                                                                                                            |
+| `temperature`                  | `float`           | `None`       | 采样温度参数。                                                                                                                                                  |
+| `top_p`                        | `float`           | `None`       | Top-p 采样参数。                                                                                                                                                |
+| `prosody_speed`                | `float`           | `1.0`        | 韵律语速控制。                                                                                                                                                  |
+| `prosody_volume`               | `int`             | `0`          | 韵律音量控制。                                                                                                                                                  |
+| `prosody_normalize_loudness`   | `bool`            | `None`       | 规范化输出响度，使感知音量一致。适用于 S2 系列与 drama-3。                                                                                                      |
+| `chunk_length`                 | `int`             | `None`       | 处理时的文本分段大小（100-300）。                                                                                                                               |
+| `min_chunk_length`             | `int`             | `None`       | 切出新一分段前的最少字符数（0-100）。                                                                                                                           |
+| `condition_on_previous_chunks` | `bool`            | `None`       | 以先前生成的音频为上下文，保持跨段落的音色一致性。                                                                                                              |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.fish.tts import FishAudioTTSService
+
+tts = FishAudioTTSService(
+    api_key=os.getenv("FISH_API_KEY"),
+    settings=FishAudioTTSService.Settings(
+        voice="your-voice-reference-id",
+    ),
+)
+```
+
+### 使用韵律控制
+
+```python
+tts = FishAudioTTSService(
+    api_key=os.getenv("FISH_API_KEY"),
+    settings=FishAudioTTSService.Settings(
+        voice="your-voice-reference-id",
+        model="s3-pro",
+        prosody_speed=1.2,
+        prosody_volume=3,
+        latency="balanced",
+    ),
+)
+```
+
+## 注意事项
+
+- **必须提供 `voice`**：必须指定 `voice`（推荐）或已弃用的 `reference_id` 参数。
+- **设置更新会重连**：通过 `TTSUpdateSettingsFrame` 更改任何设置都会断开 WebSocket 并以新配置重连。
+
+## Event Handlers
+
+Fish Audio TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                           |
+| --------------------- | ------------------------------ |
+| `on_connected`        | 已连接到 Fish Audio WebSocket  |
+| `on_disconnected`     | 已从 Fish Audio WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误        |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Fish Audio")
+```

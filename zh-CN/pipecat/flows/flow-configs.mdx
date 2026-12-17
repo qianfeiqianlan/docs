@@ -1,0 +1,318 @@
+---
+title: "对话流配置（FlowConfig）"
+sidebarTitle: "对话流配置"
+description: "用 FlowConfig 把 Pipecat Flows 对话写成纯数据：文档结构与顶层键、YAML/JSON 加载与校验、!include 拆分长提示词、子流程复用，以及与 Python 处理函数的结合。"
+---
+
+**对话流配置（flow config）**把一段对话描述为数据：有哪些节点、每个节点说什么、每个节点提供哪些工具、每个工具通向哪里。它不包含任何 Python。配置点名的工具存在于你的代码中，在配置与你的处理函数结合时才解析。
+
+这种写法在图结构与机器人之间划出一道分界线：处理函数随代码一起交付，对话流则可以按会话加载，无需部署即可更改。[概览](/zh-CN/pipecat/flows/introduction)说明了何时选择这种写法。
+
+## 文档结构
+
+一份配置包含一个 `initial_node`、一个以名称为键的 `nodes` 映射、一个可选的 `global_functions` 列表，以及一个可选的 `flows` 映射（子流程）。下面是完整的点餐示例：
+
+```yaml flow.yaml
+initial_node: initial
+
+nodes:
+  initial:
+    role_message: >
+      You are an order-taking assistant for {{ restaurant_name }}. You must
+      ALWAYS use the available functions to progress the conversation. This is
+      a phone conversation and your responses will be converted to audio. Keep
+      the conversation friendly, casual, and polite.
+    task_messages:
+      - role: developer
+        content: >
+          Greet the caller briefly and ask whether they'd like pizza or sushi,
+          then wait for them to use a function to choose.
+    pre_actions:
+      - type: function
+        handler: check_kitchen_status
+    functions:
+      - name: choose_pizza
+        transition_only: true
+        description: The caller wants to order pizza.
+        transition_to: choose_pizza
+      - name: choose_sushi
+        transition_only: true
+        description: The caller wants to order sushi.
+        transition_to: choose_sushi
+
+  choose_pizza:
+    task_messages:
+      - role: developer
+        content: >
+          Your only job on this step is to get the pizza's size and type and
+          call select_pizza_order with them.
+    functions:
+      - name: select_pizza_order
+        transition_to: confirm
+
+  choose_sushi:
+    task_messages:
+      - role: developer
+        content: >
+          Your only job on this step is to get the roll count and type and
+          call select_sushi_order with them.
+    functions:
+      - name: select_sushi_order
+        transition_to: confirm
+
+  confirm:
+    task_messages:
+      - role: developer
+        content: >
+          Say the order back once with the total and ask if that's right.
+    functions:
+      - name: complete_order
+        transition_only: true
+        description: The caller confirms the order is correct.
+        transition_to: end
+      - name: revise_order
+        transition_only: true
+        description: The caller wants to make changes to their order.
+        transition_to: initial
+
+  end:
+    task_messages:
+      - role: developer
+        content: Thank the caller for the order and say goodbye.
+    post_actions:
+      - type: end_conversation
+
+global_functions:
+  - name: get_delivery_estimate
+```
+
+<Info>
+  完整示例（含全部提示词和 `handlers.py`）见
+  [`examples/flows/yaml/food_ordering/`](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/food_ordering)。
+</Info>
+
+### 顶层键
+
+在顶层，`initial_node` 指定对话流从哪个节点开始，`nodes` 以名称为键存放各节点，`global_functions` 列出在每个节点都提供的工具。`nodes` 下的键就是节点的名称：`initial_node` 和每个 `transition_to` 引用的都是它。
+
+一个节点可以包含：
+
+- `task_messages`（必填，除非该节点运行子流程）：LLM 在该节点应当做什么，每个条目带有 `role` 和 `content`。
+- `role_message`：机器人的角色，作为 LLM 的系统指令发送，一直保留到另一个节点设置自己的角色为止。
+- `functions`：该节点提供的工具。参见[函数](/zh-CN/pipecat/flows/functions)。
+- `pre_actions` 与 `post_actions`：参见[动作](/zh-CN/pipecat/flows/actions)。
+- `context_strategy`：`append` 或 `reset`。参见[上下文策略](/zh-CN/pipecat/flows/context-strategies)。
+- `respond_immediately`：进入节点后 LLM 是否立即响应。默认为 true。
+- `metadata`：应用随节点一起保存的可选 JSON 值映射。Flows 从不使用它，也不会把它发给 LLM，但 RTVI 客户端会在进入节点时收到它，所以不要把终端用户不应看到的内容放进去。函数条目也可以带 `metadata`。
+- `flow` 与 `return_to`：运行一个子流程来代替提示 LLM。参见[用子流程共享节点](#用子流程共享节点)。
+
+`role_message` 和每条任务消息的 `content` 可以包含 `{{ key }}` 占位符，每次进入节点时由管理器的状态填充。参见[占位符](/zh-CN/pipecat/flows/state-management)。每个字段及其校验规则见 [`FlowConfig` 参考](/zh-CN/api-reference/pipecat-flows/flow-config)。
+
+## 加载配置
+
+| 来源                            | 加载器                            |
+| ------------------------------- | --------------------------------- |
+| `.yaml`、`.yml` 或 `.json` 文件 | `FlowConfig.from_file(path)`      |
+| YAML 文本                       | `FlowConfig.from_yaml(text)`      |
+| JSON 文本                       | `FlowConfig.from_json(text)`      |
+| 已解析好的 dict                 | `FlowConfig.model_validate(data)` |
+
+```python
+from pipecat.flows import FlowConfig
+
+config = FlowConfig.from_file("flow.yaml")
+```
+
+`FlowConfig` 是一个 Pydantic 模型，因此对于你自己构建或获取的 dict，`model_validate` 就是相应的加载器。
+
+### 拆分过长的提示词
+
+用 `from_file` 加载的 YAML 配置可以通过 `!include` 从另一个文件读入文本，路径相对于配置文件自身所在目录解析。被包含文件中的 `!include` 路径则相对于该文件所在目录解析。这样就能把很长的提示词移出图结构：
+
+```yaml
+nodes:
+  initial:
+    role_message: !include prompts/agent_role.txt
+    task_messages: !include prompts/greeting.yaml
+```
+
+文件直接或经由其所包含的文件包含自身，是一个错误。
+
+`!include` 可用于 `from_file`，也可在传入 `base_dir` 时用于 `from_yaml`。JSON 中不可用。
+
+`!include` 的路径并不限于配置所在目录，进程能读到的任何文件它都能读，因此只应在你的应用随附的配置中使用它。对于来自其他来源（例如请求体）的配置，请使用不带 `base_dir` 的 `from_yaml`，或使用 `from_json`。
+
+### 用子流程共享节点
+
+当同样的步骤需要从多个地方进入时——例如预订前和取消前都要核验来电者——把它们写一次，作为 `flows` 下的子流程，然后由任何把该子流程命名为自己 `flow` 的节点来运行：
+
+```yaml
+initial_node: greet
+
+flows:
+  verification: !include verification.yaml
+
+nodes:
+  greet:
+    # ...
+  verify_to_book:
+    flow: verification
+    return_to: book
+  verify_to_cancel:
+    flow: verification
+    return_to: cancel
+```
+
+运行子流程的节点没有自己的提示词或函数：它只接受 `flow`、`return_to` 和 `metadata`。进入该节点，就会从子流程的 `initial_node` 进入子流程。在子流程内部，函数的 `transition_to` 指向子流程自己的某个节点，或者是 `return`——通向运行它的节点的 `return_to`。要从两个地方返回，就像上面那样从两个节点运行同一个子流程。
+
+每个运行子流程的节点都会得到子流程节点的一份副本，命名为 `<node>.<subflow node>`，例如子流程节点名为 `ask_name` 时就是 `verify_to_book.ask_name`。这也是 `FlowManager.current_node` 报告的名称，而 `on_node_entered` 会把运行中的节点（`verify_to_book`）作为 `parent` 给出。因此，含子流程的配置中节点名不能带点号。子流程的节点不能再运行子流程；全局函数在子流程节点上同样提供。
+
+<Info>
+  完整示例见
+  [`examples/flows/yaml/clinic_appointments/`](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/clinic_appointments)。
+</Info>
+
+## 校验
+
+配置分两个阶段检查。
+
+**加载时**，检查其结构：顶层是一个映射；`initial_node` 指向已定义的节点；每个 `transition_to` 指向已定义的节点；工具名在单个节点内以及相对 `global_functions` 唯一；`transition_only` 条目同时具有 `description` 和一个纯节点名的跳转目标；普通条目不带 `description`；每个动作格式正确；节点要么带有 `task_messages`，要么运行一个存在于 `flows` 下的子流程；`return_to` 指向已定义的节点；每个子流程都被某个节点运行。任何失败都会抛出 Pydantic 的 `ValidationError`。
+
+**构建 `Flow` 时**，检查它指向代码的引用：配置点名的每个工具都存在于处理函数中、可调用，且是合法的直接函数；点名的每个动作 `handler` 都存在。这些问题会一起收集，作为单个 [`FlowReferenceError`](/zh-CN/api-reference/pipecat-flows/exceptions#flowreferenceerror) 报告，而不是在第一个问题处停下，这样一次运行就能暴露所有疏漏。
+
+```
+flow config has 2 problems:
+- node 'confirm' references tool 'complete_ordr', which is not in the handlers
+- node 'initial' pre_actions references action handler 'check_kitchen', which is not in the handlers
+```
+
+每个问题也会作为带稳定 `code` 的 [`FlowProblem`](/zh-CN/api-reference/pipecat-flows/exceptions#flowproblem) 暴露在异常对象上，便于在程序中处理。
+
+<Tip>
+  由于两个阶段都在第一个来电之前运行，把机器人启动一次，就是对对话流的完整检查。
+</Tip>
+
+## 将配置与代码结合
+
+`Flow` 就是配置与其点名的 Python 代码的结合体：
+
+```python
+import handlers
+
+from pipecat.flows import Flow, FlowConfig
+
+config = FlowConfig.from_file("flow.yaml")
+flow = Flow(config, handlers=handlers)
+```
+
+`handlers` 可以是：
+
+- **一个模块**，如上所示——最常见的情况。按名称查找其顶层函数。
+- **一个映射**，把名称映射到可调用对象——适用于想自己构建命名空间，或想以不同于函数名的名称暴露某个工具的情况。
+- **前两者的列表或元组**——适用于工具和动作处理函数分属不同模块的情况。
+
+只有配置真正引用的名称才会被查找，因此模块中无关的函数会被忽略。使用列表时，如果某个名称在多个条目中解析到*不同的*可调用对象，会直接报错而不是静默取其一；同一个可调用对象经由两个条目可达则没有问题。
+
+之后，对话流把三样东西交给 `FlowManager`：
+
+<ParamField path="flow.initial_node" type="NodeConfig">
+  对话流的起始节点，可直接传给 `FlowManager.initialize()`。
+</ParamField>
+
+<ParamField path="flow.global_functions" type="list">
+  配置中的全局函数，可直接传给
+  `FlowManager(global_functions=...)`。每次都返回新列表，
+  你可以往里追加代码中定义的工具。
+</ParamField>
+
+<ParamField path="flow.node(name)" type="NodeConfig">
+  按名称取任意节点，用于极少数代码需要直接跳入图结构的情况。配置中没有该节点时抛出
+  `FlowError`。
+</ParamField>
+
+```python
+flow_manager = FlowManager(
+    worker=worker,
+    llm=llm,
+    context_aggregator=context_aggregator,
+    transport=transport,
+    global_functions=flow.global_functions,
+)
+
+await flow_manager.initialize(flow.initial_node)
+```
+
+## 按会话加载对话流
+
+配置只是一份文档，机器人不必随附它。取来该会话所需的对话流，填好其提示词引用的事实，再初始化即可：
+
+```python
+async def run_bot(transport: BaseTransport, runner_args: RunnerArguments):
+    # ... build the pipeline, worker, and runner ...
+
+    # The flow for this session, fetched at connect time.
+    tenant = runner_args.body["tenant_id"]
+    config = FlowConfig.from_json(await fetch_flow_config(tenant))
+    flow = Flow(config, handlers=handlers)
+
+    flow_manager = FlowManager(
+        worker=worker,
+        llm=llm,
+        context_aggregator=context_aggregator,
+        transport=transport,
+        global_functions=flow.global_functions,
+    )
+
+    # Session facts the config's prompts refer to as {{ key }}.
+    flow_manager.state.update(
+        {
+            "restaurant_name": await fetch_restaurant_name(tenant),
+            "caller_name": runner_args.body.get("caller_name", "there"),
+        }
+    )
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        await flow_manager.initialize(flow.initial_node)
+```
+
+处理函数在机器人可运行的每种对话流中都保持不变。每个会话变化的只是文档：存在哪些节点、它们说什么、每个工具通向哪里。
+
+<Warning>
+  从代码库之外取来的配置，仍可能引用你的处理函数没有的工具。请把 `Flow`
+  的构建放在能捕获 `FlowReferenceError` 的位置，让会话干净地失败，
+  而不是在通话中途失败。
+</Warning>
+
+## 工具链
+
+配置格式的 JSON Schema 发布在 Pipecat 仓库的
+[`src/pipecat/flows/flow_config.schema.json`](https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/flows/flow_config.schema.json)。
+编写配置时让编辑器指向它，即可获得补全与内联校验；也可以把它内嵌进生成配置的工具。
+
+[Pipecat Flows 可视化编辑器](https://flows.pipecat.ai/)让你以可视化方式而非手工方式设计对话流。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card title="函数" icon="code" href="/zh-CN/pipecat/flows/functions">
+    工具条目、仅流转函数与分支表
+  </Card>
+  <Card
+    title="状态管理"
+    icon="database"
+    href="/zh-CN/pipecat/flows/state-management"
+  >
+    占位符、跨节点状态与全局函数
+  </Card>
+  <Card title="动作" icon="bolt" href="/zh-CN/pipecat/flows/actions">
+    配置中的内置动作与自定义动作
+  </Card>
+  <Card
+    title="FlowConfig 参考"
+    icon="book"
+    href="/zh-CN/api-reference/pipecat-flows/flow-config"
+  >
+    每个字段、加载器与校验规则
+  </Card>
+</CardGroup>

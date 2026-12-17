@@ -1,0 +1,373 @@
+---
+title: "Gemini Live 语音到语音（LLM）"
+description: "GeminiLiveLLMService 通过 Google Gemini Live API 实现实时语音到语音多模态对话：服务端 VAD、函数调用、File API 与思考配置。"
+---
+
+## 概述
+
+`GeminiLiveLLMService` 让你可以与 Google 的 Gemini 模型进行自然的实时对话。它内置音频转写、语音活动检测与上下文管理，用于构建支持音频、视频、文本等多模态处理的交互式 AI 体验。
+
+<Tip>
+  想直接开始构建？参见 [Gemini Live 指南](/zh-CN/pipecat/features/gemini-live)。
+</Tip>
+
+<CardGroup cols={2}>
+  <Card
+    title="Gemini Live API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.gemini_live.llm.html"
+  >
+    Gemini Live 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-gemini-live-async-tool.py"
+  >
+    完整的 Gemini Live 异步工具调用示例
+  </Card>
+  <Card
+    title="Gemini 官方文档"
+    icon="book"
+    href="https://ai.google.dev/gemini-api/docs/live"
+  >
+    Google Gemini Live API 官方文档
+  </Card>
+  <Card
+    title="Gemini Live 模型卡片"
+    icon="book"
+    href="https://ai.google.dev/gemini-api/docs/models#gemini-2.5-flash-live"
+  >
+    Gemini Live 可用模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Gemini Live 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google AI 设置
+
+使用 Gemini Live 服务之前，需要：
+
+1. **Google 账号**：在 [Google AI Studio](https://aistudio.google.com/) 注册
+2. **API 密钥**：在 AI Studio 生成 Gemini API 密钥
+3. **模型访问权限**：确保可以使用 Gemini Live 模型
+4. **多模态配置**：设置音频、视频与文本模态
+
+### 必需的环境变量
+
+- `GOOGLE_API_KEY`：用于身份验证的 Google Gemini API 密钥
+
+### 主要特性
+
+- **多模态处理**：同时处理音频、视频与文本输入
+- **实时流式传输**：低延迟的音频与视频处理
+- **语音活动检测**：自动语音检测与轮次管理
+- **函数调用**：高级工具集成与 API 调用能力
+- **上下文管理**：智能的对话历史与系统指令处理
+
+## 配置
+
+### GeminiLiveLLMService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Google AI API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="models/gemini-3.8-live" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="Charon" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveLLMService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="system_instruction" type="str" default="None">
+  模型的系统提示词。也可以通过 LLM 上下文提供。
+</ParamField>
+
+<ParamField
+  path="tools"
+  type="ToolsSchema | List[FunctionSchema | DirectFunction] | List[dict]"
+  default="None"
+>
+  模型可用的工具：`ToolsSchema`、由直接函数和/或 `FunctionSchema`
+  对象组成的普通列表，或服务商原生工具字典的列表。也可以通过 LLM 上下文提供。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="InputParams()" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GeminiLiveLLMService.Settings" default="None">
+  生成与会话设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。用 `set_audio_input_paused(False)` 恢复。
+</ParamField>
+
+<ParamField path="start_video_paused" type="bool" default="False">
+  是否以暂停视频输入的状态启动。用 `set_video_input_paused(False)` 恢复。
+</ParamField>
+
+<ParamField
+  path="inference_on_context_initialization"
+  type="bool"
+  default="True"
+>
+  首次设置上下文时是否生成响应。设为 `False` 可让模型等待用户输入后再响应。
+</ParamField>
+
+<ParamField path="user_audio_preroll_secs" type="float | None" default="None">
+  禁用服务端 VAD 时，用户轮次开始处回放近期音频的秒数，避免削掉语音开头。为
+  `None` 时按上游 VAD 的 `start_secs` 加 0.1 秒取值，无 VAD 时为 0.5
+  秒；轮次起点不由 VAD 驱动时应显式设置。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions" default="None">
+  Google API 客户端的 HTTP 选项。用于设置 API 版本（如
+  `HttpOptions(api_version="v1alpha")`）或其他请求选项。默认 API 版本为
+  `v1beta`。
+</ParamField>
+
+<ParamField
+  path="file_api_base_url"
+  type="str"
+  default="https://generativelanguage.googleapis.com/v1beta/files"
+>
+  Gemini File API 的 base URL。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `GeminiLiveLLMService.Settings(...)` 传入的设置。不支持在对话中途用 `LLMUpdateSettingsFrame` 修改：服务会保存该变更并记录警告，但不会应用到进行中的会话。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                         | 类型                                     | 默认值                              | 说明                                                                                                              |
+| ---------------------------- | ---------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `model`                      | `str`                                    | `"models/gemini-3.8-live"`          | 模型标识符。_（继承自基础设置。）_                                                                                |
+| `system_instruction`         | `str`                                    | `None`                              | 系统指令/提示词。_（继承自基础设置。）_                                                                           |
+| `temperature`                | `float`                                  | `None`                              | 采样温度（0.0-2.0）。_（继承自基础设置。）_                                                                       |
+| `max_tokens`                 | `int`                                    | `4096`                              | 生成的最大 Token 数。_（继承自基础设置。）_                                                                       |
+| `top_k`                      | `int`                                    | `None`                              | Top-k 采样参数。_（继承自基础设置。）_                                                                            |
+| `top_p`                      | `float`                                  | `None`                              | Top-p（核采样）参数（0.0-1.0）。_（继承自基础设置。）_                                                            |
+| `frequency_penalty`          | `float`                                  | `None`                              | 生成的频率惩罚（0.0-2.0）。_（继承自基础设置。）_                                                                 |
+| `presence_penalty`           | `float`                                  | `None`                              | 生成的存在惩罚（0.0-2.0）。_（继承自基础设置。）_                                                                 |
+| `seed`                       | `int`                                    | `None`                              | 用于复现的随机种子。_（继承自基础设置。）_                                                                        |
+| `voice`                      | `str`                                    | `"Charon"`                          | TTS 语音标识符（如 `"Charon"`、`"Puck"`）。                                                                       |
+| `modalities`                 | `GeminiModalities`                       | `GeminiModalities.AUDIO`            | 响应模态：`GeminiModalities.AUDIO` 或 `GeminiModalities.TEXT`。_注意：较新的模型可能不支持 TEXT 模态。_           |
+| `language`                   | `Language \| str`                        | `"en-US"`                           | 生成与转写语言。`Language` 值会转换为 Gemini 的区域代码发送（`Language.ES` 发送为 `"es-ES"`）；字符串按原样发送。 |
+| `media_resolution`           | `GeminiMediaResolution`                  | `GeminiMediaResolution.UNSPECIFIED` | 视频输入的媒体分辨率：`UNSPECIFIED`、`LOW`、`MEDIUM` 或 `HIGH`。                                                  |
+| `vad`                        | `GeminiVADParams`                        | `None`                              | 语音活动检测参数。参见下文 [GeminiVADParams](#geminivadparams)。                                                  |
+| `turn_coverage`              | `TurnCoverage \| None`                   | `None`                              | 用户轮次覆盖哪些实时输入。不设置时使用模型自身的默认值。                                                          |
+| `context_window_compression` | `ContextWindowCompressionParams \| dict` | `{}`                                | 上下文窗口压缩设置。                                                                                              |
+| `thinking`                   | `ThinkingConfig \| dict`                 | `{}`                                | 思考/推理配置。需要模型支持该功能。                                                                               |
+| `enable_affective_dialog`    | `bool`                                   | `False`                             | 启用情感对话，让表达与语气随情境调整。                                                                            |
+| `proactivity`                | `ProactivityConfig \| dict`              | `{}`                                | 模型行为的主动性设置。                                                                                            |
+
+<Note>值为 `None` 的项会被省略，让服务使用自己的默认值。</Note>
+
+### GeminiVADParams
+
+通过 `vad` 设置字段传入的语音活动检测配置：
+
+| 参数                  | 类型               | 默认值 | 说明                                                                                                        |
+| --------------------- | ------------------ | ------ | ----------------------------------------------------------------------------------------------------------- |
+| `disabled`            | `bool`             | `None` | 是否禁用服务端 VAD。`None`/`False` 保留服务端 VAD（默认）。`True` 则禁用，轮次必须由管道中的本地 VAD 驱动。 |
+| `start_sensitivity`   | `StartSensitivity` | `None` | 语音开始检测的灵敏度。                                                                                      |
+| `end_sensitivity`     | `EndSensitivity`   | `None` | 语音结束检测的灵敏度。                                                                                      |
+| `prefix_padding_ms`   | `int`              | `None` | 语音开始前保留的缓冲时长（毫秒）。                                                                          |
+| `silence_duration_ms` | `int`              | `None` | 判定语音结束所需的静音时长阈值（毫秒）。                                                                    |
+
+### ContextWindowCompressionParams
+
+| 参数             | 类型   | 默认值  | 说明                                                         |
+| ---------------- | ------ | ------- | ------------------------------------------------------------ |
+| `enabled`        | `bool` | `False` | 是否启用上下文窗口压缩。                                     |
+| `trigger_tokens` | `int`  | `None`  | 触发压缩的 Token 数。`None` 使用默认值（上下文窗口的 80%）。 |
+
+## Usage
+
+### 基础配置
+
+```python
+import os
+from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiLiveLLMService.Settings(
+        voice="Charon",
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 使用自定义 Settings
+
+```python
+from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, GeminiVADParams, ContextWindowCompressionParams
+
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiLiveLLMService.Settings(
+        model="models/gemini-2.5-flash-native-audio-preview-12-2025",
+        system_instruction="You are a helpful assistant.",
+        voice="Puck",
+        temperature=0.7,
+        max_tokens=2048,
+        language="en-US",
+        vad=GeminiVADParams(
+            silence_duration_ms=500,
+        ),
+        context_window_compression={"enabled": True},
+    ),
+)
+```
+
+### 使用本地 VAD
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, GeminiVADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiLiveLLMService.Settings(
+        voice="Charon",
+        vad=GeminiVADParams(disabled=True),  # Disable server-side VAD
+    ),
+)
+
+# Configure local VAD in your aggregator. The local VAD drives turn-taking
+# since server-side VAD is disabled.
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+### 纯文本模式
+
+<Warning>
+  较新的 Gemini Live 模型可能不支持 TEXT 模态。配置
+  `modalities=GeminiModalities.TEXT` 时服务会记录警告。
+</Warning>
+
+```python
+from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService, GeminiModalities
+
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiLiveLLMService.Settings(
+        system_instruction="You are a helpful assistant.",
+        modalities=GeminiModalities.TEXT,
+    ),
+)
+```
+
+### 启用思考
+
+```python
+from google.genai.types import ThinkingConfig
+
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiLiveLLMService.Settings(
+        model="models/gemini-2.5-flash-native-audio-preview-12-2025",
+        system_instruction="You are a helpful assistant.",
+        thinking=ThinkingConfig(include_thoughts=True),
+    ),
+)
+```
+
+## Methods
+
+### set_audio_input_paused()
+
+```python
+def set_audio_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送输入音频。
+
+### set_video_input_paused()
+
+```python
+def set_video_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送视频帧。
+
+### file_api
+
+```python
+llm.file_api -> GeminiFileAPI
+```
+
+Gemini File API 的客户端。先上传文件，然后在上下文消息的 `file_data` 内容部分引用其 `uri`。API 返回错误时，每个方法都会抛出 `Exception`。
+
+| 方法                                                                    | 返回值                                               |
+| ----------------------------------------------------------------------- | ---------------------------------------------------- |
+| `async upload_file(file_path: str, display_name: str \| None = None)`   | `dict`：文件元数据，`name` 与 `uri` 位于 `file` 之下 |
+| `async get_file(name: str)`                                             | `dict`：文件元数据                                   |
+| `async list_files(page_size: int = 10, page_token: str \| None = None)` | `dict`：一页文件列表                                 |
+| `async delete_file(name: str)`                                          | `True`                                               |
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+
+file_info = await llm.file_api.upload_file("menu.txt", display_name="Menu")
+
+context = LLMContext(
+    [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "What's on the menu today?"},
+                {
+                    "type": "file_data",
+                    "file_data": {
+                        "mime_type": "text/plain",
+                        "file_uri": file_info["file"]["uri"],
+                    },
+                },
+            ],
+        }
+    ]
+)
+```
+
+## 注意事项
+
+- **模型支持**：服务支持 Gemini 2.5、Gemini 3.x、3.8 Live 家族（`gemini-3.8-live`、`gemini-3.8-live-extended-thinking`）以及 Gemini 4 Live（`gemini-4-live`）。服务会自动检测并处理模型特有的行为。
+- **函数调用行为**：以 `cancel_on_interruption=False` 注册的函数使用 Gemini 的 NON_BLOCKING 工具机制，工具在后台运行时对话可以继续。3.8 Live 家族与 Gemini 4 Live 默认对所有函数调用使用 NON_BLOCKING；同步工具在支持的模型上（如 `gemini-3.8-live`）显式声明为 BLOCKING，以保持阻塞语义。思考模型 `gemini-3.8-live-extended-thinking` 只接受 NON_BLOCKING，遇到同步工具会记录警告。更早的 Gemini 3.x 模型（3.8 之前）不支持 NON_BLOCKING，在这些模型上使用以 `cancel_on_interruption=False` 注册的函数时，服务会推送错误。注意：Gemini 2.5 在长时间运行的工具调用期间可能偶发 1008 错误；出现时服务会自动重连。
+- **思考级别默认值**：实时思考模型（如 `gemini-3.8-live-extended-thinking`）要求在思考配置中设置 `thinking_level`。未设置时，服务默认应用 `LOW` 以降低回复延迟。
+- **以交互状态判定轮次完成**：从 3.8 起的思考模型上，当 Gemini 报告 `interaction_status: IN_PROGRESS` 时，服务会保持机器人轮次开启，确保跨多条 `turn_complete` 消息的回复被记录为单个助手轮次。这需要 `google-genai>=2.19.0`；旧版 SDK 会记录警告。
+- **对话历史中的工具调用**：用包含工具调用的对话历史预置会话时（例如多 Worker 交接或重连之后），服务会自动把函数调用及其结果转换为文本摘要。这是必需的，因为 Gemini Live API 只接受文本与媒体内容。转换透明进行，并为模型保留上下文。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中的初始系统消息。两者都设置时会记录警告。
+- **VAD 模式**：默认情况下，Gemini Live 使用服务端 VAD 检测用户何时开始与停止说话。要使用本地 VAD（如 Silero），设置 `vad=GeminiVADParams(disabled=True)` 并在 `LLMUserAggregatorParams` 中配置外部 VAD 分析器。本地 VAD 检测到语音时，服务会自动向 Gemini API 发送活动信号。使用服务端 VAD 时，服务不会发出 `UserStartedSpeakingFrame` 或 `UserStoppedSpeakingFrame`，因此依赖这些帧的处理器（RTVI 用户说话事件、用户空闲与静音处理、轮次录制）在 `LLMUserAggregatorParams` 没有 `vad_analyzer` 时不会起作用。
+- **开始对话**：通过推送 `LLMContextFrame` 启动会话（聚合器会替你完成）。当管道没有上下文聚合器时，仅发送 `LLMMessagesAppendFrame` 不会启动对话。会话拿到第一个上下文后，追加的消息会在经过时进入会话；在此之前，服务不会发送它，助手聚合器会把它加入会话启动所依据的上下文。
+- **工具优先级**：同样，上下文中提供的工具会覆盖初始化时提供的工具。工具不能在会话中途变更：服务会丢弃 `LLMSetToolsFrame`。
+- **seed 参数**：Gemini 对 `seed` 参数尽力而为。相同种子通常但不总是产生相同响应。
+- **转写聚合**：Gemini Live 以小块发送用户转写。服务使用句子结束检测（带 0.5 秒超时兜底）把它们聚合为完整句子。
+- **会话恢复**：服务在重连时使用会话恢复句柄自动处理会话恢复。在极少数重连发生在收到恢复句柄之前的情况下，对话历史会重新预置到新会话中，以此保留。
+- **连接恢复能力**：服务在连接错误后重连。连续第三次出错时，它会报告错误并停止尝试。
+- **视频帧率**：视频帧被限流为最多每秒一帧。
+- **情感对话与主动性**：只有 2.5 Flash Live 模型会响应 `enable_affective_dialog`；3.8 Live 模型移除了该功能并忽略它。3.8 Live 模型始终保持 proactive audio 开启，并拒绝把 `proactivity` 中的 `proactive_audio` 设为 `False` 的配置。

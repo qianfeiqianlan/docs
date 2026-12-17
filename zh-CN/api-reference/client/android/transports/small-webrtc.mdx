@@ -1,0 +1,149 @@
+---
+title: "Small WebRTC 传输"
+"og:title": "Small WebRTC 传输 - Android SDK"
+sidebarTitle: "Small WebRTC"
+description: "Android SDK 的 Small WebRTC 传输：Kotlin 客户端与 Pipecat 机器人之间的点对点 WebRTC 直连。"
+---
+
+Small WebRTC 传输通过直接的 WebRTC 连接与 Pipecat 机器人进行实时音频通信，无需第三方账户。
+
+## 安装
+
+把传输依赖加入 `app/build.gradle.kts`：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:small-webrtc-transport:1.2.0")
+}
+```
+
+在 `AndroidManifest.xml` 中添加麦克风权限：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+```
+
+## Usage
+
+```kotlin
+import ai.pipecat.client.PipecatClientOptions
+import ai.pipecat.client.PipecatEventCallbacks
+import ai.pipecat.client.small_webrtc_transport.PipecatClientSmallWebRTC
+import ai.pipecat.client.small_webrtc_transport.SmallWebRTCTransport
+import ai.pipecat.client.small_webrtc_transport.SmallWebRTCTransportConnectParams
+import ai.pipecat.client.types.APIRequest
+import ai.pipecat.client.types.BotReadyData
+import ai.pipecat.client.types.Value
+
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBackendError(message: String) {
+        Log.e(TAG, "Backend error: $message")
+    }
+
+    override fun onBotReady(data: BotReadyData) {
+        Log.d(TAG, "Bot is ready")
+    }
+}
+
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientSmallWebRTC(SmallWebRTCTransport(context), options)
+
+// Connect via your server's /start endpoint (recommended)
+client.startBotAndConnect(
+    APIRequest(
+        endpoint = "https://your-server.com/start",
+        // Pipecat Cloud and the Pipecat development runner use these fields
+        // to decide how to run the bot; unknown fields are ignored
+        requestData = Value.Object(
+            "transport" to Value.Str("webrtc"),
+            "enableDefaultIceServers" to Value.Bool(true),
+        )
+    )
+).withCallback { result ->
+    result.errorOrNull?.let { Log.e(TAG, "Connection failed: $it") }
+}
+
+// Or connect with coroutines
+// client.startBotAndConnect(...).await()
+```
+
+若要直接连接 WebRTC offer 端点（绕过 `/start`），把 `SmallWebRTCTransportConnectParams` 传给 `connect()`：
+
+```kotlin
+client.connect(
+    SmallWebRTCTransportConnectParams(
+        webrtcRequestParams = APIRequest(
+            endpoint = "https://your-server.com/api/offer",
+            requestData = Value.Object()
+        )
+    )
+)
+```
+
+## 配置
+
+### IceConfig
+
+传入自定义 ICE 服务器以支持 TURN/STUN：
+
+```kotlin
+val iceConfig = IceConfig(
+    iceServers = listOf(
+        IceServer(
+            urls = listOf("turn:your-turn-server.com:3478"),
+            username = "user",
+            credential = "pass"
+        )
+    )
+)
+
+val transport = SmallWebRTCTransport(context, iceConfig = iceConfig)
+```
+
+### 音频设备
+
+该传输为音频路由提供静态常量：
+
+```kotlin
+// Route audio to speakerphone (default) or earpiece
+client.updateMic(SmallWebRTCTransport.AudioDevices.Speakerphone.id)
+client.updateMic(SmallWebRTCTransport.AudioDevices.Earpiece.id)
+```
+
+### 摄像头选择
+
+```kotlin
+// Switch between front and rear cameras
+client.updateCam(SmallWebRTCTransport.Cameras.Front.id)
+client.updateCam(SmallWebRTCTransport.Cameras.Rear.id)
+```
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/video-transform/client/android"
+  >
+    演示应用
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-android-transports/"
+  >
+    客户端传输
+  </Card>
+</CardGroup>
+
+<Card
+  title="Pipecat Android 客户端参考"
+  icon="book-open"
+  href="https://docs-android.pipecat.ai/"
+>
+  Pipecat Android 客户端的完整 API 文档。
+</Card>

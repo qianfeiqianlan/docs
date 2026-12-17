@@ -1,0 +1,266 @@
+---
+title: "Cerebrium 部署 Pipecat 机器人"
+sidebarTitle: "Cerebrium"
+description: "将 Pipecat 语音智能体部署到 Cerebrium 无服务器平台：CLI 安装与 cerebrium.toml 配置、LLM/STT/TTS 管道搭建、部署与测试步骤，以及本地化模型优化方向。"
+---
+
+[Cerebrium](https://www.cerebrium.ai) 是一个无服务器基础设施平台，让企业能够轻松构建、部署和扩展 AI 应用。
+Cerebrium 同时提供 CPU 和 GPU（H100、A100 等），冷启动时间极低，让我们能以最具成本效益的方式构建高性能应用。
+
+本指南介绍如何把一个机器人部署到 Cerebrium 的无服务器平台。架构上它属于[托管智能体运行时](../patterns/managed-runtime)一族——由 Cerebrium 负责容器生命周期和扩缩容——只是相比典型的智能体运行时，对底层算力（以及 GPU 支持）的接触更直接。
+
+### 安装 Cerebrium CLI
+
+开始之前，先运行以下命令：
+
+1. 运行 `uv tool install cerebrium` 全局安装 Cerebrium CLI。
+2. 运行 `cerebrium login` 完成身份验证。
+
+如果你还没有 Cerebrium 账号，可以注册一个，并获得 30 美元免费额度。
+
+### 创建 Cerebrium 项目
+
+1. 创建一个新的 Cerebrium 项目：
+
+```bash
+cerebrium init pipecat-agent
+```
+
+2. 这会创建两个关键文件：
+
+- `main.py` - 你的应用入口
+- `cerebrium.toml` - 构建与环境配置
+
+用必要的配置更新你的 `cerebrium.toml`：
+
+```toml
+[cerebrium.hardware]
+region = "us-east-1"
+provider = "aws"
+compute = "CPU"
+cpu = 4
+memory = 18.0
+
+[cerebrium.dependencies.pip]
+torch = ">=2.0.0"
+"pipecat-ai[silero, daily, openai, cartesia, deepgram]" = "latest"
+aiohttp = "latest"
+torchaudio = "latest"
+```
+
+为了让应用正常工作，我们需要把各个平台的 API 密钥复制过来。在 Cerebrium 控制台的 Secrets 部分保存你的 API 密钥：
+
+- `OPENAI_API_KEY` - 我们用 OpenAI 做 LLM。API 密钥可从[这里](https://platform.openai.com/api-keys)获取
+- `DAILY_API_KEY` - 用于 WebRTC 传输（创建房间和令牌）。密钥可从[这里](https://dashboard.daily.co/developers)获取
+- `DEEPGRAM_API_KEY` - 用于语音转文本（STT）。密钥可从[这里](https://console.deepgram.com/signup?jump=keys)获取
+- `CARTESIA_API_KEY` - 用于文本转语音（TTS）。API 密钥可从[这里](https://play.cartesia.ai/keys)获取
+
+我们在代码里像访问普通环境变量一样访问这些密钥。你可以换成任何想用的 LLM、STT 或 TTS 服务。
+
+### 智能体搭建
+
+我们在 `main.py` 中创建一个基础的管道配置，把 LLM、TTS 和 Daily WebRTC 传输层组合在一起。
+
+```python
+import os
+import sys
+
+from loguru import logger
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import EndFrame, LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+logger.remove(0)
+logger.add(sys.stderr, level="DEBUG")
+
+
+async def main(room_url: str, token: str):
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Friendly bot",
+        DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+    )
+
+    stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
+
+    llm = OpenAILLMService(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        settings=OpenAILLMService.Settings(
+            model="gpt-4o",
+            system_instruction=(
+                "You are a helpful AI assistant in a voice conversation. "
+                "Respond naturally and keep your answers conversational."
+            ),
+        ),
+    )
+
+    tts = CartesiaTTSService(
+        api_key=os.getenv("CARTESIA_API_KEY"),
+        settings=CartesiaTTSService.Settings(
+            voice="79a125e8-cd45-4c13-8a67-188112f4dd22",  # British Lady
+        ),
+    )
+
+    context = LLMContext()
+    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(),
+        ),
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            user_aggregator,
+            llm,
+            tts,
+            transport.output(),
+            assistant_aggregator,
+        ]
+    )
+
+    worker = PipelineWorker(
+        pipeline,
+        params=PipelineParams(
+            enable_metrics=True,
+            enable_usage_metrics=True,
+        ),
+    )
+
+    @transport.event_handler("on_first_participant_joined")
+    async def on_first_participant_joined(transport, participant):
+        context.add_message({"role": "user", "content": "Introduce yourself."})
+        await worker.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_participant_left")
+    async def on_participant_left(transport, participant, reason):
+        await worker.queue_frame(EndFrame())
+
+    @transport.event_handler("on_call_state_updated")
+    async def on_call_state_updated(transport, state):
+        if state == "left":
+            await worker.queue_frame(EndFrame())
+
+    runner = WorkerRunner()
+    await runner.add_workers(worker)
+    await runner.run()
+```
+
+首先，`main` 函数初始化 Daily 传输，用于我们要连入的 Daily 房间的音频收发。我们传入想加入的 `room_url` 和用于验证机器人身份的 `token`。
+
+接着，我们接好 AI 服务：Deepgram 负责语音转文本（STT），OpenAI 负责 LLM，Cartesia 负责文本转语音（TTS）。用户聚合器配置了 Silero VAD 分析器，用来检测用户何时说完，从而驱动轮次切换。
+
+管道把这些环节串起来：音频从传输进入，由 Deepgram 转写，经用户聚合器汇入 LLM 上下文，由 OpenAI 生成回复，由 Cartesia 读出，再经传输发送出去。助手聚合器把说出的回复记回上下文，让 LLM 拥有对话记忆。
+
+最后，三个事件处理器管理会话生命周期：第一位参会者加入时，机器人通过自我介绍开启对话；参会者离开或通话结束时，机器人通过 `EndFrame` 干净地终止。
+
+### 部署机器人
+
+把你的应用部署到 Cerebrium：
+
+```bash
+cerebrium deploy
+```
+
+然后你会看到平台为你的机器人创建了一个 `POST \<BASE_URL\>/main` 端点，你可以带着 room_url 和 token 去调用它。我们来测试一下。
+
+### 试一试
+
+```python
+import asyncio
+import os
+import time
+
+import requests
+from loguru import logger
+
+
+def create_room():
+    url = "https://api.daily.co/v1/rooms/"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {os.environ.get('DAILY_API_KEY')}",
+    }
+    data = {
+        "properties": {
+            "exp": int(time.time()) + 60 * 5,  # 5 minutes
+            "eject_at_room_exp": True,
+        }
+    }
+
+    response = requests.post(url, headers=headers, json=data)
+    if response.status_code == 200:
+        room_info = response.json()
+        token = create_token(room_info["name"])
+        if token and "token" in token:
+            room_info["token"] = token["token"]
+        else:
+            logger.error("Failed to create token")
+            return {
+                "message": "There was an error creating your room",
+                "status_code": 500,
+            }
+        return room_info
+    else:
+        logger.error(f"Failed to create room: {response.status_code}")
+        return {"message": "There was an error creating your room", "status_code": 500}
+
+
+def create_token(room_name: str):
+    url = "https://api.daily.co/v1/meeting-tokens"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {os.environ.get('DAILY_API_KEY')}",
+    }
+    data = {"properties": {"room_name": room_name, "is_owner": True}}
+
+    response = requests.post(url, headers=headers, json=data)
+    if response.status_code == 200:
+        return response.json()
+    else:
+        logger.error(f"Failed to create token: {response.status_code}")
+        return None
+
+
+if __name__ == "__main__":
+    room_info = create_room()
+    room_url = room_info["url"]
+    print(f"Join room: {room_url}")
+    asyncio.run(main(room_url, room_info["token"]))
+```
+
+## 后续优化方向
+
+Cerebrium 同时支持 CPU 和 GPU 负载，如果你想进一步降低应用延迟，最好的办法是从各家服务商获取模型权重并在本地运行。
+可以对以下环节这样做：
+
+- LLM：用 vLLM 之类的框架运行任何开源模型
+- TTS：Deepgram 提供可本地运行的 TTS 模型
+- STT：Deepgram 提供可在本地运行的模型
+
+如果三个模型全部本地实现，性能会有明显提升。我们已经做到了约 300ms 的语音到语音响应。
+
+## 示例
+
+- [最快的语音智能体](https://docs.cerebrium.ai/v4/examples/realtime-voice-agents)：纯本地实现
+- [RAG 语音智能体](https://www.cerebrium.ai/blog/creating-a-realtime-rag-voice-agent)：用 Cerebrium + OpenAI + Pinecone 构建能做 RAG 的语音智能体
+- [Twilio 语音智能体](https://docs.cerebrium.ai/v4/examples/twilio-voice-agent)：构建能通过 Twilio 接听电话的语音智能体
+- [OpenAI Realtime API 实现](https://www.cerebrium.ai/blog/an-alternative-to-openai-realtime-api-for-voice-capabilities)：基于 OpenAI Realtime API 构建能接听电话的语音智能体

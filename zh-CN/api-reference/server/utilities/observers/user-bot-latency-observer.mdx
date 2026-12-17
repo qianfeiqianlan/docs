@@ -1,0 +1,180 @@
+---
+title: "用户-机器人延迟观察器"
+sidebarTitle: "Latency Observer"
+description: "用 UserBotLatencyObserver 度量 Pipecat 中用户停止说话到机器人开始响应的延迟，支持 OpenTelemetry 追踪。"
+---
+
+`UserBotLatencyObserver` 度量从用户停止说话到机器人开始响应之间的时间，发出事件供自定义处理，并可选集成 OpenTelemetry 追踪。它还跟踪首次机器人语音延迟，并在启用指标时提供详细的延迟分解，包括各服务指标以及标明该区间每个组成部分的贡献项。
+
+## 主要特性
+
+- 使用 VAD 帧跟踪用户语音开始/停止的计时
+- 从用户实际停止说话的那一刻起度量机器人响应延迟
+- 度量首次机器人语音延迟（从客户端连接到首次语音）
+- 提供详细的延迟分解：各服务 TTFB、文本聚合、用户轮次时长和函数调用指标
+- 提供贡献项时间线，标明用户到机器人区间的每个组成部分，包括没有任何服务度量的时间
+- 发出 `on_latency_measured` 事件供自定义处理
+- 发出带各服务详细指标的 `on_latency_breakdown` 事件
+- 发出 `on_first_bot_speech_latency` 事件，用于度量问候语延迟
+- 启用追踪时自动把延迟记录为 OpenTelemetry span 属性
+- 在对话轮次之间自动重置
+
+## Usage
+
+### 基本延迟监控
+
+在管道中加入延迟监控并处理事件：
+
+```python
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+latency_observer = UserBotLatencyObserver()
+
+@latency_observer.event_handler("on_latency_measured")
+async def on_latency_measured(observer, latency):
+    print(f"User-to-bot latency: {latency:.3f}s")
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[latency_observer],
+)
+```
+
+### 详细延迟分解
+
+启用指标以收集各服务的延迟分解：
+
+```python
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+
+latency_observer = UserBotLatencyObserver()
+
+@latency_observer.event_handler("on_latency_breakdown")
+async def on_latency_breakdown(observer, breakdown):
+    # Each line names one part of the turn and they sum to the total latency
+    for line in breakdown.turn_contribution_lines():
+        print(f"  {line}")
+
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,  # Required for breakdown metrics
+    ),
+    observers=[latency_observer],
+)
+```
+
+### OpenTelemetry 集成
+
+启用追踪后，延迟测量会自动记录为 OpenTelemetry 轮次 span 上的 `turn.user_bot_latency_seconds` 属性。无需额外配置。
+
+## 工作原理
+
+观察器通过以下关键事件跟踪对话流：
+
+1. **客户端连接**（`ClientConnectedFrame`）→ 记录时间戳，用于首次机器人语音度量
+2. **用户开始说话**（`VADUserStartedSpeakingFrame`）→ 重置延迟跟踪
+3. **用户停止说话**（`VADUserStoppedSpeakingFrame`）→ 记录时间戳，并计入 VAD `stop_secs` 延迟
+4. **机器人开始说话**（`BotStartedSpeakingFrame`）→ 计算延迟并发出 `on_latency_measured` 和 `on_latency_breakdown` 事件
+
+当 `PipelineParams` 中设置了 `enable_metrics=True` 时，观察器还会从 `MetricsFrame` 收集各服务指标（TTFB、文本聚合、函数调用延迟），并构建贡献项时间线，标明用户到机器人区间的每个组成部分，包括没有任何服务度量的部分（VAD 静音、轮次检测、轮次完成标记）。
+
+## Event Handlers
+
+### on_latency_measured
+
+每次捕获到用户到机器人的延迟测量时调用。
+
+```python
+@latency_observer.event_handler("on_latency_measured")
+async def on_latency_measured(observer, latency):
+    # latency is a float representing seconds
+    logger.info(f"Response latency: {latency:.3f}s")
+```
+
+### on_latency_breakdown
+
+与 `on_latency_measured` 一同调用，附带在用户→机器人周期中收集的各服务详细指标。分解包括每个服务的 TTFB、文本聚合延迟、用户轮次时长和函数调用计时。
+
+```python
+@latency_observer.event_handler("on_latency_breakdown")
+async def on_latency_breakdown(observer, breakdown):
+    # breakdown is a LatencyBreakdown object
+    for line in breakdown.turn_contribution_lines():
+        logger.info(f"  {line}")
+    # Output:
+    #   0.200s  endpointing wait     [config: VAD stop_secs]
+    #   0.125s  transcription        [DeepgramSTTService#0]
+    #   0.336s  LLM inference        [OpenAILLMService#0]
+    #   0.359s  speech synthesis     [CartesiaTTSService#0]
+    #   1.020s  TOTAL
+```
+
+**LatencyBreakdown 字段：**
+
+| 字段                   | 类型                                        | 说明                                                                   |
+| ---------------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| `contributions`        | `List[LatencyContribution]`                 | 按时间顺序排列的区间各具名部分，合计等于测得的延迟                     |
+| `measured_from`        | `Optional[MeasuredFrom]`                    | 区间的锚定起点：对话轮次为 `USER_SILENCE`，问候语为 `CLIENT_CONNECTED` |
+| `total_secs`           | `float`                                     | 各贡献项合计后得到的测量区间                                           |
+| `ttfb`                 | `List[TTFBBreakdownMetrics]`                | 每个服务的首字节时间指标                                               |
+| `text_aggregation`     | `Optional[TextAggregationBreakdownMetrics]` | 第一次文本聚合度量（句子聚合延迟）                                     |
+| `user_turn_start_time` | `Optional[float]`                           | 用户轮次开始时的 Unix 时间戳（已按 VAD `stop_secs` 调整）              |
+| `user_turn_secs`       | `Optional[float]`                           | 用户轮次时长，包括 VAD 静音检测、STT 定稿和轮次分析器等待              |
+| `function_calls`       | `List[FunctionCallMetrics]`                 | 该周期中执行的每次函数调用的延迟                                       |
+
+**LatencyContribution 字段：**
+
+每个贡献项标明用户到机器人区间的一个部分：
+
+| 字段            | 类型               | 说明                                                        |
+| --------------- | ------------------ | ----------------------------------------------------------- |
+| `key`           | `str`              | 该部分的稳定标识符（适合用于分组，不受标签措辞变化影响）    |
+| `label`         | `str`              | 这段时间花在了什么上                                        |
+| `owner`         | `str`              | 谁花掉了它——处理器名称，或标明控制它的设置的 `config:` 标签 |
+| `owner_kind`    | `LatencyOwnerKind` | 所属者是什么类型：`SERVICE`、`SETTING`、`BOT` 或 `PIPELINE` |
+| `start_time`    | `float`            | 开始时的 Unix 时间戳                                        |
+| `duration_secs` | `float`            | 所花时长（秒）                                              |
+
+**方法：**
+
+- `turn_contribution_lines(by_cost=False)` — 把贡献项格式化为日志输出，每项一行外加总计。传 `by_cost=True` 可按时长而非时间顺序排序。
+- `chronological_events()` — *自 1.9.0 起弃用，2.0.0 移除。*改用 `turn_contribution_lines()`，它会标明区间的每个部分。
+
+### on_first_bot_speech_latency
+
+在客户端连接后机器人首次说话时调用一次。如果用户在机器人首次说话前就开始说话，则不会调用。度量从 `ClientConnectedFrame` 到第一个 `BotStartedSpeakingFrame` 的时间。这对度量问候语延迟特别有用。
+
+```python
+@latency_observer.event_handler("on_first_bot_speech_latency")
+async def on_first_bot_speech_latency(observer, latency):
+    logger.info(f"First bot speech latency: {latency:.3f}s")
+```
+
+<Note>
+  首次机器人语音也会发出 `on_latency_breakdown`
+  事件，让你看到问候语延迟各组成部分的详细分解。
+</Note>
+
+## 配置
+
+### 构造函数参数
+
+<ParamField path="max_frames" type="int | None" default="None" deprecated>
+  _自 1.12.0 起弃用，2.0.0 移除。_无替代项。观察器对每个帧只接收一次。
+</ParamField>
+
+<ParamField path="min_contribution_secs" type="float" default="0.005">
+  短于该值的贡献项会被并入唯一的 pipeline 条目，而不是单独列出。传 `0`
+  可列出每个贡献项，包括逐帧跳转。
+</ParamField>
+
+<ParamField path="time_source" type="Callable[[], float]" default="time.time">
+  以秒为单位读取当前时间。提供一个自定义实现可让测试不必等待所描述的区间就能驱动一个完整周期。
+</ParamField>
+
+## 限制
+
+- 需要正确的帧顺序才能准确工作
+- 只有在 `PipelineParams` 中设置 `enable_metrics=True` 时才收集各服务指标

@@ -1,0 +1,135 @@
+---
+title: "OpenAI Realtime WebRTC 传输"
+"og:title": "OpenAI Realtime WebRTC 传输 - Android SDK"
+sidebarTitle: "OpenAI Realtime"
+description: "Pipecat Android SDK 的 OpenAI Realtime WebRTC 传输：让 Kotlin 应用直连 OpenAI Realtime 服务。"
+---
+
+OpenAI Realtime WebRTC 传输实现通过直接的 WebRTC 连接，与 OpenAI Realtime 服务进行实时音频通信。
+
+<Note>
+  这类传输从客户端直连 OpenAI 的 API，会暴露你的 API 密钥。它主要为开发和
+  测试而设计。生产应用应通过服务器组件代理，以保证凭据安全。
+</Note>
+
+## 安装
+
+把传输依赖加入 `app/build.gradle.kts`：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:openai-realtime-webrtc-transport:1.2.0")
+}
+```
+
+在 `AndroidManifest.xml` 中添加麦克风权限：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+```
+
+## Usage
+
+```kotlin
+import ai.pipecat.client.PipecatClientOptions
+import ai.pipecat.client.PipecatEventCallbacks
+import ai.pipecat.client.openai_realtime_webrtc.OpenAIRealtimeSessionConfig
+import ai.pipecat.client.openai_realtime_webrtc.OpenAIServiceOptions
+import ai.pipecat.client.openai_realtime_webrtc.PipecatClientOpenAIRealtimeWebRTC
+import ai.pipecat.client.openai_realtime_webrtc.OpenAIRealtimeWebRTCTransport
+import ai.pipecat.client.types.BotReadyData
+import ai.pipecat.client.types.Value
+
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBackendError(message: String) {
+        Log.e(TAG, "Backend error: $message")
+    }
+
+    override fun onBotReady(data: BotReadyData) {
+        Log.d(TAG, "Bot is ready")
+    }
+}
+
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientOpenAIRealtimeWebRTC(OpenAIRealtimeWebRTCTransport(context), options)
+
+client.connect(
+    OpenAIServiceOptions(
+        apiKey = "your-openai-api-key",
+        model = "gpt-realtime",
+        sessionConfig = OpenAIRealtimeSessionConfig(
+            voice = "alloy",
+            instructions = "You are a helpful assistant.",
+            turnDetection = Value.Object("type" to Value.Str("semantic_vad")),
+            inputAudioTranscription = Value.Object("model" to Value.Str("gpt-4o-transcribe"))
+        )
+    )
+).withCallback { result ->
+    result.errorOrNull?.let { Log.e(TAG, "Connection failed: $it") }
+}
+```
+
+## 配置
+
+### OpenAIServiceOptions
+
+| 参数              | 类型                          | 说明                             |
+| ----------------- | ----------------------------- | -------------------------------- |
+| `apiKey`          | `String`                      | 你的 OpenAI API 密钥             |
+| `sessionConfig`   | `OpenAIRealtimeSessionConfig` | 会话配置                         |
+| `model`           | `String?`                     | 模型名（默认：`"gpt-realtime"`） |
+| `initialMessages` | `List<LLMContextMessage>`     | 会话开始时注入的消息             |
+
+### OpenAIRealtimeSessionConfig
+
+| 参数                       | 类型            | 说明                                                                  |
+| -------------------------- | --------------- | --------------------------------------------------------------------- |
+| `modalities`               | `List<String>?` | 输出模态（如 `["audio", "text"]`），以 `output_modalities` 发送给 API |
+| `instructions`             | `String?`       | 模型的系统指令                                                        |
+| `voice`                    | `String?`       | 语音名称（如 `"alloy"`、`"ballad"`）                                  |
+| `turnDetection`            | `Value?`        | 轮次检测配置                                                          |
+| `inputAudioNoiseReduction` | `Value?`        | 降噪配置                                                              |
+| `inputAudioTranscription`  | `Value?`        | 转写模型配置                                                          |
+| `tools`                    | `Value?`        | 工具/函数定义                                                         |
+| `toolChoice`               | `String?`       | 工具选择策略                                                          |
+| `temperature`              | `Float?`        | 已弃用——GA Realtime API 不支持，该值会被忽略                          |
+
+### 音频设备
+
+该传输为音频路由提供静态常量：
+
+```kotlin
+// Route audio to speakerphone (default) or earpiece
+client.updateMic(OpenAIRealtimeWebRTCTransport.AudioDevices.Speakerphone.id)
+client.updateMic(OpenAIRealtimeWebRTCTransport.AudioDevices.Earpiece.id)
+```
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-client-android-openai-realtime-webrtc-demo"
+  >
+    简单聊天机器人演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-android-transports/"
+  >
+    客户端传输
+  </Card>
+</CardGroup>
+
+<Card
+  title="Pipecat Android 客户端参考"
+  icon="book-open"
+  href="https://docs-android.pipecat.ai/"
+>
+  Pipecat Android 客户端的完整 API 文档。
+</Card>

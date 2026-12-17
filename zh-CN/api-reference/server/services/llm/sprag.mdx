@@ -1,0 +1,108 @@
+---
+title: "Sprag 大语言模型（LLM）"
+sidebarTitle: "Sprag"
+description: "社区维护的 SpragLLMService：经 Sprag 的 OpenAI 兼容 API 提供聊天补全，默认模型为 symphony。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="sprag-ai"
+  maintainerUrl="https://github.com/sprag-ai"
+  repo="https://github.com/sprag-ai/pipecat-sprag"
+/>
+
+## 概述
+
+`SpragLLMService` 使用 [Sprag](https://sprag.ai) 的 OpenAI 兼容 API 提供聊天补全
+能力。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/sprag-ai/pipecat-sprag"
+  >
+    Sprag 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="Sprag 文档"
+    icon="book"
+    href="https://sprag.ai/docs/integrations/pipecat"
+  >
+    Sprag 官方的 Pipecat 集成文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包。
+
+```bash
+uv add pipecat-sprag
+```
+
+## 前置条件
+
+### Sprag 账号设置
+
+使用 Sprag LLM 服务之前，需要：
+
+1. **Sprag 账号**：在 [sprag.ai](https://sprag.ai/auth/signup) 注册
+2. **API 密钥**：在 [Sprag 应用](https://sprag.ai/app/api-keys) 生成 API 密钥
+
+### 必需的环境变量
+
+- `SPRAG_API_KEY`：你的 Sprag API 密钥。也可以改为直接通过 `api_key` 构造参数传入。
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Sprag API 密钥。未提供时回退到 `SPRAG_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.sprag.ai/v1">
+  Sprag API 的 base URL。
+</ParamField>
+
+<ParamField path="default_headers" type="Mapping[str, str]" default="None">
+  随每个请求额外发送的 HTTP 头。
+</ParamField>
+
+<ParamField path="settings" type="SpragLLMService.Settings" default="None">
+  运行时可配置设置。模型默认为 `"symphony"`。
+</ParamField>
+
+<Note>
+  `SpragLLMService.Settings` 继承自 `OpenAILLMService.Settings`。权威且最新的
+  设置列表见[源代码仓库](https://github.com/sprag-ai/pipecat-sprag)。
+</Note>
+
+## Usage
+
+```python
+from pipecat_sprag.llm import SpragLLMService
+
+llm = SpragLLMService(
+    settings=SpragLLMService.Settings(
+        system_instruction="You are a helpful assistant in a voice conversation.",
+    ),
+)
+```
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+## 兼容性
+
+已在 Pipecat v1.12.0（`pipecat-ai>=1.8,<2`）上测试。最新测试版本与变更日志见
+[源代码仓库](https://github.com/sprag-ai/pipecat-sprag)。

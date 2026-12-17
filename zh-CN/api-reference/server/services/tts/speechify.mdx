@@ -1,0 +1,167 @@
+---
+title: "Speechify 语音合成（TTS）"
+sidebarTitle: "Speechify"
+description: "基于 HTTP 的语音合成（TTS）：SpeechifyHttpTTSService 经 Server-Sent Events 提供 simba-3.5 模型的词级时间戳。"
+---
+
+## 概述
+
+`SpeechifyHttpTTSService` 通过 Server-Sent Events，从 Speechify 的
+`/v1/audio/stream/with-timestamps` 端点流式接收 PCM 音频与词级语音标记。
+音频与时间戳一同到达，支持逐词的对话上下文归属与准确的打断处理。
+
+请求把 Speechify 的 API 版本固定为 `2026-09-30`，而不是使用工作空间默认版本，
+确保各账号行为一致。
+
+<CardGroup cols={2}>
+  <Card
+    title="Speechify API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.speechify.tts.html"
+  >
+    Speechify TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-speechify-http.py"
+  >
+    配合 Deepgram STT 与 OpenAI LLM 的完整示例
+  </Card>
+  <Card
+    title="更新设置示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/update-settings/tts/tts-speechify-http.py"
+  >
+    用 TTSUpdateSettingsFrame 在对话中途切换音色
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[speechify]"
+```
+
+## 前置条件
+
+使用 `SpeechifyHttpTTSService` 前，需要：
+
+1. **Speechify 账号**：注册以获取 API 访问
+2. **API 密钥**：获取用于身份验证的 API 密钥
+3. **音色选择**：从可用的 Speechify 音色模型中选择
+
+### 必需的环境变量
+
+- `SPEECHIFY_API_KEY`：用于身份验证的 Speechify API 密钥
+- `SPEECHIFY_VOICE_ID`（可选）：要使用的默认音色标识符
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Speechify API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。必须自行创建并管理。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.speechify.ai">
+  Speechify API 的 base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须是
+  8000、16000、22050、24000、44100、48000 之一。请求的采样率不受支持时， 服务按
+  24000 Hz 合成，由输出传输重采样。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SpeechifyHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [SpeechifyHttpTTSService
+  Settings](#speechifyhttpttsservice-settings)。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  送入合成前如何聚合传入文本。控制文本是缓冲成句还是立即发送。
+</ParamField>
+
+### SpeechifyHttpTTSService Settings
+
+通过 `SpeechifyHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                     | 类型                 | 默认值      | 说明                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------ | -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `voice`                  | `str`                | `geffen_32` | 音色标识符（如 `geffen_32`、`beatrice_32`）。                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `model`                  | `str`                | `simba-3.5` | 模型标识符。`simba-3.5` 覆盖 48 种语言，包括英语。                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `language`               | `Language \| str`    | `None`      | 合成语言。支持 DE、EN、ES、FR、IT、PT。_（继承。）_                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `loudness_normalization` | `bool \| None`       | `None`      | 是否把音频响度归一到标准水平。会增加延迟。                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `text_normalization`     | `bool \| None`       | `None`      | 是否在合成前把数字、日期等类似 token 展开拼读。会增加延迟。                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `safety_identifier`      | `str \| None`        | `None`      | 稳定且不透明（opaque）的终端用户标识（1 到 64 个字符，可为字母、数字与 `. _ - : \| + / =`），让 Speechify 能对单个用户限流或封禁，而不是整个工作空间。使用内部用户 ID 的带密钥哈希，绝不要用电子邮件地址等个人数据——Speechify 会拒绝这类内容。                                                                                                                                                                                                                     |
+| `pronunciations`         | `list[dict] \| None` | `None`      | 特定单词的读法，最多 200 条。每条包含要匹配的 `text`，以及 `ipa`（来自请求语言音素集的音素，针对单个词）或 `alias`（替换文本）二者恰好其一，另可选 `case_sensitive`。在 `simba-3.5` 上、且语言属于 Speechify 在 `GET /v1/audio/models` 的 `pronunciation_languages` 下列出的语言（包括英语）时生效；其他模型或语言返回 `pronunciations_unsupported`。如果效果不理想，可以改用 `text_transforms` 参数的 `replace_text` 规则，Pipecat 会在文本送达服务商之前应用它。 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+import aiohttp
+from pipecat.services.speechify.tts import SpeechifyHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = SpeechifyHttpTTSService(
+        api_key=os.getenv("SPEECHIFY_API_KEY"),
+        aiohttp_session=session,
+        settings=SpeechifyHttpTTSService.Settings(
+            voice="geffen_32",
+            model="simba-3.5",
+        ),
+    )
+```
+
+### 多语言设置
+
+英语以外的语言，在默认的 `simba-3.5` 模型上设置 `language`：
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = SpeechifyHttpTTSService(
+    api_key=os.getenv("SPEECHIFY_API_KEY"),
+    aiohttp_session=session,
+    settings=SpeechifyHttpTTSService.Settings(
+        voice="your_voice_id",
+        language=Language.ES,
+    ),
+)
+```
+
+### 对话中途切换音色
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+
+# Update to a different voice during the conversation
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=SpeechifyHttpTTSService.Settings(voice="beatrice_32")
+    )
+)
+```
+
+## 注意事项
+
+- **语音标记要求**：词级时间戳仅由流式原生的 `simba-3.x` 模型（如 `simba-3.5`）产生。旧版 `simba-english` 与 `simba-multilingual` 模型在固定 API 版本（`2026-09-30`）下已退役，返回 `model_retired` 错误。
+- **采样率校验**：请求的采样率不是受支持值（8000、16000、22050、24000、44100、48000 Hz）之一时，服务默认按 24000 Hz 合成并记录警告。必要的重采样由输出传输处理。
+- **受支持的语言**：服务支持德语（DE）、英语（EN）、西班牙语（ES）、法语（FR）、意大利语（IT）与葡萄牙语（PT）。此集合之外的语言回退到其 BCP-47 标签值并记录警告。
+- **基于 HTTP 的服务**：与基于 WebSocket 的 TTS 服务不同，`SpeechifyHttpTTSService` 通过 HTTP 以 Server-Sent Events 流式处理每个合成请求。服务通过跟踪词级时间戳来处理打断。

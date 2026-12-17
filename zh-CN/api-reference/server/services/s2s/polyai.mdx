@@ -1,0 +1,103 @@
+---
+title: "PolyAI Dialog-RSN-1"
+sidebarTitle: "PolyAI Dialog-RSN-1"
+"og:title": "PolyAI Dialog-RSN-1 - 语音到语音（S2S）服务"
+description: "PolyAI 面向语音智能体的 Dialog-RSN-1 语音到语音（S2S）模型，通过内置的 OpenAI Realtime 服务使用：协议线路兼容、服务端轮次检测与打断。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="PolyAI"
+  maintainerUrl="https://github.com/polyai"
+  repo="https://github.com/polyai/dialog-rsn-1-examples"
+/>
+
+## 概述
+
+[Dialog-RSN-1](https://docs.poly.ai/dialog-rsn-1/overview) 是 PolyAI 面向语音智能体的语音到语音模型。它听懂来电者，确认其轮次结束后调用你的工具并生成回复。PolyAI 的实时 API 可以直接把回复说出来，也可以把回复以文本流式输出，交给管道中稍后的 TTS 服务。
+
+该实时 API 与 OpenAI Realtime 协议线路兼容，因此 Pipecat 内置的 `OpenAIRealtimeLLMService` 可以直接连接它：把 `base_url` 指向 PolyAI 并设置模型即可。无需额外安装包。轮次检测与打断都在服务端运行，你的函数则像使用 OpenAI 一样在 Pipecat 中执行。
+
+## 安装
+
+安装 OpenAI extra：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+- 一个 Dialog-RSN-1 API 密钥：登录 [studio.poly.ai](https://studio.poly.ai)，在 API Keys 标签页创建，并设置为 `POLY_API_KEY`。
+- 来自 studio.poly.ai 的密钥适用于 `wss://api.studio.poly.ai/v1/realtime`。来自区域 Studio 的密钥只适用于该区域的主机，例如 studio.us.poly.ai 对应 `wss://api.us.poly.ai/v1/realtime`。
+
+## 配置
+
+配合 PolyAI 的 URL 与 `dialog-rsn-1` 模型使用 `OpenAIRealtimeLLMService`：
+
+```python
+import os
+
+from pipecat.services.openai.realtime.llm import OpenAIRealtimeLLMService
+
+llm = OpenAIRealtimeLLMService(
+    api_key=os.environ["POLY_API_KEY"],
+    base_url=os.environ.get("DIALOG_REALTIME_URL", "wss://api.studio.poly.ai/v1/realtime"),
+    settings=OpenAIRealtimeLLMService.Settings(
+        model="dialog-rsn-1",
+        system_instruction="You are a friendly voice assistant. Keep replies brief.",
+    ),
+)
+```
+
+传入的 `base_url` 不要带查询字符串：服务会自己追加 `?model=`。密钥以 `Authorization: Bearer` 形式发送，API 接受这种方式。
+
+默认由 API 把回复说出来，因此管道不需要 TTS 服务。在客户端连接时入队一个 `LLMRunFrame`（与 Pipecat 的 realtime 示例相同），机器人就会向来电者致意。如果想用自己的 TTS 服务说出回复，改为请求文本输出，并把 TTS 放在 LLM 之后：
+
+```python
+from pipecat.services.openai.realtime.events import SessionProperties
+
+settings=OpenAIRealtimeLLMService.Settings(
+    model="dialog-rsn-1",
+    system_instruction="...",
+    session_properties=SessionProperties(output_modalities=["text"]),
+)
+```
+
+由服务端说出回复时，`AudioOutput(voice=...)` 接受 Cartesia 语音 id；不设置时由部署的默认语音朗读。OpenAI 语音名称会被忽略。
+
+Dialog-RSN-1 会以 `unsupported_parameter` 拒绝某些 OpenAI 会话选项，并连同整个 `session.update` 一起拒绝：`tool_choice` 不是 `"auto"`、非函数类工具、`prompt`，以及 `SemanticTurnDetection(interrupt_response=False)`。轮次时间字段会被接受但忽略。PolyAI 自己的会话扩展（如知识主题）不是 Pipecat 的 `SessionProperties` 认识的字段，因此无法通过该服务设置。服务的其他参数参见 [Dialog-RSN-1 reference](https://docs.poly.ai/dialog-rsn-1/reference) 与 [OpenAI Realtime](/zh-CN/api-reference/server/services/s2s/openai) 页面。
+
+## 兼容性
+
+已在 Pipecat v1.16.0 与 v1.17.0 上测试：语音与文本回复、函数调用，以及来自来电者音频的轮次。双向音频均为 24 kHz 16 位单声道 PCM。
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat 示例"
+    icon="github"
+    href="https://github.com/polyai/dialog-rsn-1-examples/tree/main/pipecat"
+  >
+    带工具的可运行语音机器人，支持服务端语音与自有 TTS 两种模式
+  </Card>
+  <Card
+    title="Dialog-RSN-1 概述"
+    icon="book"
+    href="https://docs.poly.ai/dialog-rsn-1/overview"
+  >
+    模型做什么，以及轮次交互如何工作
+  </Card>
+  <Card
+    title="Dialog-RSN-1 参考"
+    icon="code"
+    href="https://docs.poly.ai/dialog-rsn-1/reference"
+  >
+    实时协议、会话选项与错误码
+  </Card>
+  <Card title="PolyAI Studio" icon="key" href="https://studio.poly.ai">
+    创建 Dialog-RSN-1 API 密钥
+  </Card>
+</CardGroup>

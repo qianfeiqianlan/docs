@@ -1,0 +1,201 @@
+---
+title: "Daily WebRTC 传输"
+"og:title": "Daily WebRTC 传输 - JavaScript SDK"
+sidebarTitle: "Daily"
+description: "Pipecat JavaScript SDK 的 DailyTransport：在 Daily 基础设施上提供 WebRTC 音频与视频，封装 Daily-JS 通话客户端。"
+---
+
+DailyTransport 类基于 [Daily.co](https://daily.co) 的基础设施提供 WebRTC 传输层。它封装了一个 Daily-JS 通话客户端，负责音频/视频设备管理、WebRTC 连接以及客户端与机器人之间的实时通信。Daily API 的完整文档见 [Daily API 参考](https://docs.daily.co/reference/daily-js)。
+
+该传输面向生产用例设计，借助 Daily 的全球基础设施实现低延迟、高质量的音视频流。它要求你的 Pipecat 服务器包含对应的 [`DailyTransport` 服务端实现](/zh-CN/api-reference/server/services/transport/daily)。
+
+## Usage
+
+### 基本设置
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const pcClient = new PipecatClient({
+  transport: new DailyTransport({
+    // DailyTransport constructor options
+    bufferLocalAudioUntilBotReady: true, // Optional, defaults to false
+    inputSettings: { video: { processor: { type: "background-blur" } } },
+  }),
+  enableCam: false, // Default camera off
+  enableMic: true, // Default microphone on
+  callbacks: {
+    // Event handlers
+  },
+  // ...
+});
+
+await pcClient.connect({
+  url: "https://your-domain.daily.co/room",
+  token: "your-daily-token", // Optional, if your room requires authentication
+});
+```
+
+## API 参考
+
+### 构造函数选项
+
+```typescript
+interface DailyTransportConstructorOptions extends DailyFactoryOptions {
+  bufferLocalAudioUntilBotReady?: boolean;
+}
+```
+
+<ParamField path="bufferLocalAudioUntilBotReady" type="boolean" default="false">
+
+设为 `true` 时，传输会在机器人就绪前缓冲本地音频。这可以确保机器人开始处理之前用户发出的音频不会丢失。
+
+</ParamField>
+
+<ParamField path="DailyFactoryOptions">
+
+`DailyTransportConstructorOptions` 继承自底层 Daily 实例接受的 `DailyFactoryOptions` 类型。这些选项会直接透传给 Daily 构造函数。完整选项列表见 [Daily API 参考](https://docs.daily.co/reference/daily-js/daily-call-client/properties)。除非你显式设置，`dailyConfig.useDevicePreferenceCookies` 默认为 `true`。
+
+<Note>
+  虽然你可以在构造函数选项中提供房间 url 和可选的 token，但常见做法是通过
+  `startBot()` 的连接端点提供，或在 `connect()` 中直接提供。见下文。
+</Note>
+
+</ParamField>
+
+### TransportConnectionParams
+
+调用 `connect()` 时，`DailyTransport` 可选地接受一组 [`DailyCallOptions`](https://docs.daily.co/reference/daily-js/daily-call-client/properties) 用于连接 Daily 房间。它可以直接提供给 `PipecatClient` 的 `connect()` 方法，或通过传给 `PipecatClient` 的 `startBotAndConnect()` 方法的启动端点提供。若使用端点，端点应返回一个符合 `DailyCallOptions` 类型的 JSON 对象。传输还接受用 `room_url` 或 `dailyRoom` 代替 `url`，用 `dailyToken` 代替 `token`。更多信息见[客户端 connect()](/zh-CN/api-reference/client/js/client-methods#connect) 文档。
+
+<CodeGroup>
+```typescript client
+pcClient.connect({
+  url: 'https://your.daily.co/room'
+});
+// OR...
+pcClient.startBotAndConnect({
+  endpoint: '/api/start', // Your server endpoint to start the bot
+});
+```
+
+```python server
+import os
+import subprocess
+
+@app.post("/api/start")
+async def start(request: Request) -> Dict[Any, Any]:
+    print("Creating room and token for RTVI connection")
+    room_url, token = await create_room_and_token()
+
+    # Start the bot process
+    print("Starting bot subprocess")
+    try:
+        subprocess.Popen(
+            [f"python3 bot.py -u {room_url} -t {token}"],
+            shell=True,
+            bufsize=1,
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to start subprocess: {e}")
+
+    # Return the Daily call options in format expected by DailyTransport/Daily Call Object
+    return {"url": room_url, "token": token}
+```
+
+</CodeGroup>
+
+### 方法
+
+大多数操作不需要直接与传输交互。多数方法在 `PipecatClient` 上都有对应方法，应从 `PipecatClient` 调用。但少数传输专属的方法可能需要直接调用。此时请务必通过 `PipecatClient` 实例的 `transport` 属性访问传输。
+
+- `preAuth()`
+
+  在连接前收集 Daily 房间的信息。这是 Daily 专属的操作，不通过 `PipecatClient` 暴露。请在 `connect()` 之前调用，并使用与 `connect()` 相同的 `url` 和 `token`（可选）。传入的选项会替换传输之后传给 Daily 的 `startCamera()` 和 `join()` 的构造选项，包括由 `enableMic` 和 `enableCam` 推导出的 `startAudioOff` 和 `startVideoOff` 值，因此仍需要的选项要一并传入。
+
+  ```typescript
+  const transport = pcClient.transport as DailyTransport;
+  await transport.preAuth({
+    url: "https://your.daily.co/room",
+    token: "your_token",
+  });
+  const roomInfo = await transport.dailyCallClient.room();
+  ```
+
+- `getSessionInfo()`
+
+  返回 Daily 通话客户端针对当前会话的 `meetingSessionSummary()`。
+
+  ```typescript
+  const sessionInfo = (pcClient.transport as DailyTransport).getSessionInfo();
+  ```
+
+## 媒体支持
+
+`DailyTransport` 承载麦克风、摄像头、屏幕共享、机器人音频和机器人视频。`screenShare` 仅在浏览器支持屏幕采集时为 `true`。见 [`mediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)。
+
+## 事件
+
+该传输实现了各种 [`PipecatClient` 事件处理器](/zh-CN/api-reference/client/js/callbacks)。对于 Daily 专属事件，你可以向底层 Daily 通话客户端附加监听器。可用事件列表见 [Daily API 参考](https://docs.daily.co/reference/daily-js/events)。
+
+```typescript
+(pcClient.transport as DailyTransport).dailyCallClient.on(
+  "recording-started",
+  (ev) => {
+    // ...
+  },
+);
+```
+
+`DailyTransport` 还有两个自己的回调。在 `PipecatClient` 的 `callbacks` 选项中传入；TypeScript 中可将该对象声明为导出的 `DailyEventCallbacks` 类型：
+
+| 回调                      | 描述                                                            |
+| ------------------------- | --------------------------------------------------------------- |
+| `onAudioBufferingStarted` | 传输开始缓冲本地音频时调用（`bufferLocalAudioUntilBotReady`）。 |
+| `onAudioBufferingStopped` | 缓冲停止时调用：传输发出其就绪消息之后，或断开连接时。          |
+
+## 高级用法
+
+### 访问 Daily 通话
+
+对于可能需要直接操作 Daily 通话客户端的高级用例，可以通过 `dailyCallClient` 属性访问它。
+
+```javascript
+const dailyCall = pcClient.transport.dailyCallClient;
+```
+
+<Note>
+  返回的 Daily 通话客户端做了安全防护：不允许调用影响通话生命周期的函数，
+  并会引导你改用 Transport 方法或 `PipecatClient` 来执行等价操作。
+</Note>
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot"
+  >
+    Simple Chatbot 演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-web-transports/tree/main/transports/daily"
+  >
+    `DailyTransport`
+  </Card>
+</CardGroup>
+<Card
+  horizontal
+  title="软件包"
+  icon="browser"
+  href="https://www.npmjs.com/package/@pipecat-ai/daily-transport"
+>
+  `@pipecat-ai/daily-transport`
+</Card>

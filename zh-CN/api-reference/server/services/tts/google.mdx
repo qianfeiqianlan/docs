@@ -1,0 +1,347 @@
+---
+title: "Google 语音合成（TTS）"
+sidebarTitle: "Google"
+description: "GoogleTTSService（低延迟流式）、GoogleHttpTTSService 与面向 Gemini TTS 模型的 GeminiTTSService：Google Cloud 语音合成（TTS）。"
+---
+
+## 概述
+
+Google Cloud Text-to-Speech 提供高质量语音合成，有三种服务实现：`GoogleTTSService`
+用于延迟最低的流式合成，`GoogleHttpTTSService`（基于 HTTP）用于更简单的集成，`GeminiTTSService`
+用于 Gemini TTS 模型。实时应用推荐使用 `GoogleTTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Google TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.tts.html"
+  >
+    Google Cloud TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-google.py"
+  >
+    使用 Chirp 3 HD 音色的完整示例
+  </Card>
+  <Card
+    title="Google Cloud 文档"
+    icon="book"
+    href="https://cloud.google.com/text-to-speech/docs"
+  >
+    Google Cloud Text-to-Speech 官方文档
+  </Card>
+  <Card
+    title="音色库"
+    icon="microphone"
+    href="https://cloud.google.com/text-to-speech/docs/voices"
+  >
+    浏览可用的音色与语言
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Google 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google Cloud 账号设置
+
+使用 Google Cloud TTS 服务前，需要：
+
+1. **Google Cloud 账号**：在 [Google Cloud 控制台](https://console.cloud.google.com/) 注册
+2. **项目设置**：创建项目并启用 Text-to-Speech API
+3. **服务账号**：创建具有 TTS 权限的服务账号
+4. **身份验证**：通过服务账号密钥或 Application Default Credentials 设置凭据
+
+### 必需的环境变量
+
+- `GOOGLE_APPLICATION_CREDENTIALS`：服务账号密钥文件路径（推荐）
+- 云端部署也可以使用 Application Default Credentials
+- `GOOGLE_API_KEY`：Gemini API 密钥，用于 Gemini API 后端上的 `GeminiTTSService`
+
+## 配置
+
+### GoogleTTSService
+
+针对 Chirp 3 HD 与 Journey 音色优化的流式服务。
+
+<ParamField path="credentials" type="str" default="None">
+  包含 Google Cloud 服务账号凭据的 JSON 字符串。
+</ParamField>
+
+<ParamField path="credentials_path" type="str" default="None">
+  Google Cloud 服务账号 JSON 文件的路径。
+</ParamField>
+
+<ParamField path="location" type="str" default="None">
+  区域端点使用的 Google Cloud 位置（如 `"us-central1"`）。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="voice_cloning_key" type="str" default="None">
+  Chirp 3 自定义音色的音色克隆密钥。设置后 `voice` 设置会被忽略。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GoogleTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [GoogleTTSService
+  Settings](#googlettsservice-settings)。
+</ParamField>
+
+#### GoogleTTSService Settings
+
+通过 `GoogleTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型              | 默认值                     | 说明                                                                            |
+| --------------- | ----------------- | -------------------------- | ------------------------------------------------------------------------------- |
+| `model`         | `str`             | `None`                     | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_ |
+| `voice`         | `str`             | `"en-US-Chirp3-HD-Charon"` | 音色标识符。_（继承自基础 TTS 设置。）_                                         |
+| `language`      | `Language \| str` | `"en-US"`                  | 合成语言。_（继承自基础 TTS 设置。）_                                           |
+| `speaking_rate` | `float`           | `None`                     | 语速，范围 [0.25, 2.0]。                                                        |
+
+### GoogleHttpTTSService
+
+HTTP 服务，为 Chirp 与 Journey 之外的音色根据韵律设置构建 SSML。
+
+<ParamField path="credentials" type="str" default="None">
+  包含 Google Cloud 服务账号凭据的 JSON 字符串。
+</ParamField>
+
+<ParamField path="credentials_path" type="str" default="None">
+  Google Cloud 服务账号 JSON 文件的路径。
+</ParamField>
+
+<ParamField path="location" type="str" default="None">
+  区域端点使用的 Google Cloud 位置。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GoogleHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [GoogleHttpTTSService
+  Settings](#googlehttpttsservice-settings)。
+</ParamField>
+
+#### GoogleHttpTTSService Settings
+
+通过 `GoogleHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型              | 默认值                     | 说明                                                                                    |
+| --------------- | ----------------- | -------------------------- | --------------------------------------------------------------------------------------- |
+| `model`         | `str`             | `None`                     | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_         |
+| `voice`         | `str`             | `"en-US-Chirp3-HD-Charon"` | 音色标识符。_（继承自基础 TTS 设置。）_                                                 |
+| `language`      | `Language \| str` | `"en-US"`                  | 合成语言。_（继承自基础 TTS 设置。）_                                                   |
+| `pitch`         | `str`             | `None`                     | 音高调整（如 `"+2st"`、`"-50%"`）。                                                     |
+| `rate`          | `str`             | `None`                     | SSML 韵律的语速（非 Chirp 音色，如 `"slow"`、`"fast"`、`"125%"`）。                     |
+| `speaking_rate` | `float`           | `None`                     | AudioConfig 的语速（Chirp/Journey 音色）。范围 [0.25, 2.0]。                            |
+| `volume`        | `str`             | `None`                     | 音量调整（如 `"loud"`、`"soft"`、`"+6dB"`）。                                           |
+| `emphasis`      | `Literal`         | `None`                     | 强调级别：`"strong"`、`"moderate"`、`"reduced"`、`"none"`。                             |
+| `gender`        | `Literal`         | `None`                     | 音色性别偏好：`"male"`、`"female"`、`"neutral"`。                                       |
+| `google_style`  | `Literal`         | `None`                     | Google 特有的音色风格：`"apologetic"`、`"calm"`、`"empathetic"`、`"firm"`、`"lively"`。 |
+
+### GeminiTTSService
+
+使用 Gemini 的 TTS 专用模型的流式服务，支持自然的音色控制。有两种后端：Google Cloud
+后端（支持风格指令提示与多说话人）或 Gemini Developer API（google-genai）
+后端（用 API 密钥认证更简单）。
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  用于 GenAI 后端身份验证的 Google AI API 密钥。提供时自动选择 GenAI
+  后端。`use_genai=True` 且未提供 `api_key` 时，使用 `GOOGLE_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="credentials" type="str" default="None">
+  Google Cloud 后端使用的、包含 Google Cloud 服务账号凭据的 JSON 字符串。
+</ParamField>
+
+<ParamField path="credentials_path" type="str" default="None">
+  Google Cloud 后端使用的 Google Cloud 服务账号 JSON 文件路径。
+</ParamField>
+
+<ParamField path="location" type="str" default="None">
+  区域端点使用的 Google Cloud 位置（仅 Google Cloud 后端）。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。Gemini API 后端可重采样到任意速率。Google Cloud 后端以
+  24kHz 输出；不匹配的采样率会产生警告。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GeminiTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [GeminiTTSService
+  Settings](#geminittsservice-settings)。
+</ParamField>
+
+<ParamField path="use_genai" type="bool" default="None">
+  为 `True` 时强制使用 google-genai 后端，为 `False` 时强制使用 Google Cloud
+  后端。未提供时，根据是否传入 `api_key` 自动选择后端。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions" default="None">
+  google-genai 客户端的 HTTP 客户端选项。仅在使用 GenAI
+  后端时适用。未在此处设置时，API 版本默认为 `v1beta`。
+</ParamField>
+
+#### GeminiTTSService Settings
+
+通过 `GeminiTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数              | 类型              | 默认值                                                                                            | 说明                                                                                                                                                                       |
+| ----------------- | ----------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`           | `str`             | Gemini API 后端为 `"gemini-3.8-flash-lite-tts"`，Google Cloud 为 `"gemini-3.1-flash-tts-preview"` | 模型标识符。_（继承自基础 TTS 设置。）_                                                                                                                                    |
+| `voice`           | `str`             | `"Kore"`                                                                                          | 音色标识符，或 Voice design 创建的自定义音色 ID（以 `voice_` 开头）。_（继承自基础 TTS 设置。）_                                                                           |
+| `language`        | `Language \| str` | `"en-US"`                                                                                         | 合成语言。_（继承自基础 TTS 设置。）_                                                                                                                                      |
+| `prompt`          | `str`             | `None`                                                                                            | 如何演绎内容的风格指令。Google Cloud 后端支持；Gemini API 后端上由 Gemini 3.8 TTS 模型支持（以 `speech_metadata.style` 发送）；Gemini API 后端上的更老模型会带警告忽略它。 |
+| `multi_speaker`   | `bool`            | `False`                                                                                           | 启用多说话人支持（仅 Google Cloud 后端）。                                                                                                                                 |
+| `speaker_configs` | `list[dict]`      | `None`                                                                                            | 多说话人模式下的说话人配置。每个 dict 应包含 `speaker_alias`，可选 `speaker_id`，缺省取 `voice` 设置。                                                                     |
+
+## Usage
+
+### 基本设置（流式）
+
+```python
+from pipecat.services.google.tts import GoogleTTSService
+from pipecat.transcriptions.language import Language
+
+tts = GoogleTTSService(
+    credentials_path="/path/to/service-account.json",
+    settings=GoogleTTSService.Settings(
+        voice="en-US-Chirp3-HD-Charon",
+        language=Language.EN_US,
+    )
+)
+```
+
+### 使用 SSML 的 HTTP 服务
+
+```python
+from pipecat.services.google.tts import GoogleHttpTTSService
+from pipecat.transcriptions.language import Language
+
+tts = GoogleHttpTTSService(
+    credentials_path="/path/to/service-account.json",
+    settings=GoogleHttpTTSService.Settings(
+        voice="en-US-Standard-A",
+        language=Language.EN_US,
+        rate="110%",
+        pitch="+2st",
+    ),
+)
+```
+
+### 使用 GenAI 后端的 Gemini TTS（API 密钥）
+
+```python
+import os
+
+from pipecat.services.google.tts import GeminiTTSService
+
+tts = GeminiTTSService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GeminiTTSService.Settings(
+        model="gemini-3.8-flash-lite-tts",
+        voice="Puck",
+    )
+)
+```
+
+### 使用 Google Cloud 后端的 Gemini TTS（风格提示词）
+
+```python
+from pipecat.services.google.tts import GeminiTTSService
+from pipecat.transcriptions.language import Language
+
+tts = GeminiTTSService(
+    credentials_path="/path/to/service-account.json",
+    settings=GeminiTTSService.Settings(
+        model="gemini-3.1-flash-tts-preview",
+        voice="Kore",
+        language=Language.EN_US,
+        prompt="Say this in a friendly and helpful tone"
+    )
+)
+```
+
+## 注意事项
+
+- **流式与 HTTP**：`GoogleTTSService` 使用流式 API 以获得低延迟，仅支持 Chirp 3 HD 与 Journey
+  音色。`GoogleHttpTTSService` 支持包括 Standard 与 WaveNet 在内的所有 Google 音色。
+- **Chirp/Journey 音色与 SSML**：Chirp 与 Journey
+  音色不支持 SSML。HTTP 服务对这些音色自动改用纯文本输入，因此 `pitch`、`rate`、`volume`、`emphasis`、`gender`
+  与 `google_style` 对它们无效，对默认音色同样无效。其他音色的文本会先做 XML 转义再进入
+  SSML，所以其中的 `&`、`<`、`>` 是安全的。
+- **语速**：Chirp 与 Journey 音色使用 `settings` 中的 `speaking_rate`（浮点数，0.25-2.0）。其他音色使用
+  `rate`（字符串）控制 SSML 韵律。
+- **凭据**：未提供 `credentials` 或 `credentials_path` 时，Google Cloud
+  服务使用 Application Default Credentials；一个都找不到时构造函数抛出 `ValueError`。
+- **Gemini TTS 采样率**：Gemini API 后端会把自己的 24kHz 音频重采样到管道的输出速率（例如电话场景的
+  8kHz）。Google Cloud 后端始终以 24kHz 输出；设置不同的采样率会产生警告，并可能导致音频问题。
+- **Gemini TTS 后端**：`GeminiTTSService` 支持两种后端：
+  - **GenAI 后端**（google-genai）：用 API 密钥认证更简单。提供 `api_key`
+    时自动选择。不支持 `multi_speaker`。`prompt` 设置由 Gemini 3.8 TTS 模型支持（以
+    `speech_metadata.style` 发送）；更老的模型会带警告忽略它。
+  - **Google Cloud 后端**：使用服务账号凭据。支持 `prompt` 风格指令与 `multi_speaker` 多音色对话。
+- **Gemini TTS 模型名**：模型名因后端而异。Cloud Text-to-Speech 接受
+  `gemini-3.1-flash-tts-preview`、`gemini-2.5-flash-tts`、`gemini-2.5-flash-lite-preview-tts` 与
+  `gemini-2.5-pro-tts`。Gemini API 接受 `gemini-3.8-flash-tts` 与
+  `gemini-3.8-flash-lite-tts`；它将于 2026 年 12 月 18 日关闭 `gemini-3.1-flash-tts-preview`。
+- **Gemini 3.8 TTS 模型**：Gemini 3.8 TTS 模型（`gemini-3.8-flash-tts`、`gemini-3.8-flash-lite-tts`）把输入文本视为逐字转写稿。瞬时发声事件用行内尖括号标签（如 `<laugh>`、`<sigh>`、`<short pause>`），而持续的演绎风格应放进 `prompt` 设置。更老的 Gemini
+  模型改用文本中的方括号标签（如 `[sigh]`、`[whispering]`）。需要 google-genai >= 2.25.0。
+- **后端选择**：传入 `api_key` 使用 GenAI 后端，或传 `credentials`/`credentials_path` 使用 Google
+  Cloud。用 `use_genai=True` 显式强制 GenAI 后端。
+- **Gemini 多说话人**：用 `multi_speaker=True` 配合 `speaker_configs`
+  生成多音色对话（仅 Google Cloud 后端）。在文本中用说话人别名做标记，控制由哪个音色说话。
+- **自定义音色**：在 Voice design 中创建的自定义音色，把它的 `voice_...` ID 作为 `voice`
+  设置传入即可使用。

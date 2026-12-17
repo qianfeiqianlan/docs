@@ -1,0 +1,128 @@
+---
+title: "Cerebras 大语言模型（LLM）"
+sidebarTitle: "Cerebras"
+description: "CerebrasLLMService 经 OpenAI 兼容接口以流式方式访问 Cerebras 大语言模型（LLM）的聊天补全。"
+---
+
+## 概述
+
+`CerebrasLLMService` 通过 OpenAI 兼容接口提供 Cerebras 大语言模型（LLM）的
+访问。它继承自 `OpenAILLMService`，以超高速推理支持流式响应、函数调用与上下文
+管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Cerebras LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.cerebras.llm.html"
+  >
+    Cerebras 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-cerebras.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Cerebras 文档"
+    icon="book"
+    href="https://inference-docs.cerebras.ai/api-reference/chat-completions"
+  >
+    Cerebras 官方推理 API 文档
+  </Card>
+  <Card
+    title="Cerebras 平台"
+    icon="microphone"
+    href="https://cloud.cerebras.ai/"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Cerebras 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[cerebras]"
+```
+
+## 前置条件
+
+### Cerebras 账号设置
+
+使用 Cerebras LLM 服务之前，需要：
+
+1. **Cerebras 账号**：在 [Cerebras Cloud](https://cloud.cerebras.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型选择**：从支持超高速推理的可用 Cerebras 模型中选择
+
+### 必需的环境变量
+
+- `CEREBRAS_API_KEY`：用于身份验证的 Cerebras API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Cerebras API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.cerebras.ai/v1">
+  Cerebras API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=CerebrasLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="CerebrasLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `CerebrasLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+本服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+默认 `model` 为 `"gpt-oss-120b"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.cerebras.llm import CerebrasLLMService
+
+llm = CerebrasLLMService(
+    api_key=os.getenv("CEREBRAS_API_KEY"),
+    settings=CerebrasLLMService.Settings(model="gpt-oss-120b"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.cerebras.llm import CerebrasLLMService
+
+llm = CerebrasLLMService(
+    api_key=os.getenv("CEREBRAS_API_KEY"),
+    settings=CerebrasLLMService.Settings(
+        model="gpt-oss-120b",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- Cerebras 支持全套 OpenAI 聊天补全参数，包括 `frequency_penalty`、`presence_penalty`、`max_tokens` 与 `service_tier`。
+- Cerebras 以受支持模型上的超高速推理著称。
+- 服务会把 `developer` 角色的消息直接发给 Cerebras 的 developer 指令层，该层级位于提示词层级中用户指令之上。

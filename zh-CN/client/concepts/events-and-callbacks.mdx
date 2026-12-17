@@ -1,0 +1,705 @@
+---
+title: "事件与回调"
+description: "在 Pipecat 客户端应用中响应机器人与会话事件：回调与 RTVIEvent 事件监听的两种订阅方式，以及语音活动检测（VAD）、转写、错误与函数调用等事件的参考。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="React Native" icon="mobile">
+  <Callout icon="mobile" color="#FFC107">
+    你当前查看的是本页面的 React Native 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="iOS" icon="apple">
+  <Callout icon="apple" color="#FFC107">
+    你当前查看的是本页面的 iOS 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="Android" icon="android">
+  <Callout icon="android" color="#FFC107">
+    你当前查看的是本页面的 Android 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+在整个会话生命周期中，Pipecat 客户端都会发出事件——机器人连接时、用户说话时、转写到达时，等等。
+
+## 订阅事件
+
+### 回调
+
+<View title="React" icon="react">
+
+在 `PipecatClient` 构造函数中传入处理器。适合那些你始终需要处理、在初始化时一次性定义好的事件：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onBotReady: () => console.log("Bot is ready"),
+    onUserTranscript: (data) => console.log("User said:", data.text),
+  },
+});
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+在 `PipecatClient` 构造函数中传入处理器。适合那些你始终需要处理、在初始化时一次性定义好的事件：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onBotReady: () => console.log("Bot is ready"),
+    onUserTranscript: (data) => console.log("User said:", data.text),
+  },
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+在 `PipecatClient` 构造函数中传入处理器。适合那些你始终需要处理、在初始化时一次性定义好的事件：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onBotReady: () => console.log("Bot is ready"),
+    onUserTranscript: (data) => console.log("User said:", data.text),
+  },
+});
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+iOS 采用委托（delegate）模式，而不是构造函数回调——参见下文[事件监听器](#事件监听器)。
+
+</View>
+
+<View title="Android" icon="android">
+
+Android 使用 `PipecatEventCallbacks`，而不是回调映射——参见下文[事件监听器](#事件监听器)。
+
+</View>
+
+### 事件监听器
+
+<View title="React" icon="react">
+
+在 React 中，使用 `useRTVIClientEvent` Hook 在组件内订阅。组件挂载和卸载时，它会自动完成注册与清理：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+function TranscriptDisplay() {
+  useRTVIClientEvent(
+    RTVIEvent.UserTranscript,
+    useCallback((data) => {
+      if (data.final) setTranscript(data.text);
+    }, []),
+  );
+}
+```
+
+也可以直接在客户端实例上调用 `.on()`，但在 React 中更推荐 `useRTVIClientEvent`，因为它能避免闭包失效问题，并自动完成清理。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+随时可以用 `.on()` 添加处理器——适合动态订阅，或者需要在运行时增删处理器的场景：
+
+```tsx
+client.on(RTVIEvent.BotReady, () => console.log("Bot is ready"));
+client.on(RTVIEvent.UserTranscript, (data) =>
+  console.log("User said:", data.text),
+);
+```
+
+回调与事件监听器是等价的——按你的架构选择合适的模式即可。
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+在组件内用 `useEffect` 配合 `.on()` 与 `.off()` 完成订阅与清理：
+
+```tsx
+import { RTVIEvent, TranscriptData } from "@pipecat-ai/client-js";
+import { useEffect } from "react";
+
+function TranscriptDisplay() {
+  useEffect(() => {
+    const handler = (data: TranscriptData) => {
+      if (data.final) setTranscript(data.text);
+    };
+    client.on(RTVIEvent.UserTranscript, handler);
+    return () => client.off(RTVIEvent.UserTranscript, handler);
+  }, []);
+}
+```
+
+务必从 `useEffect` 返回清理函数，以便组件卸载时移除监听器。
+
+</View>
+
+<View title="iOS" icon="apple">
+
+让你的模型遵循 `PipecatClientDelegate`，并在创建客户端后把它赋值为 delegate。`PipecatClient` 标注了 `@MainActor`，因此要在 `@MainActor` 上下文中创建和使用它。所有委托方法都是可选的——只实现你需要的即可：
+
+```swift
+// Inside a @MainActor function (e.g. your connect() method)
+let options = PipecatClientOptions(transport: SmallWebRTCTransport(), enableMic: true)
+let client = PipecatClient(options: options)
+client.delegate = self
+```
+
+```swift
+extension MyModel: PipecatClientDelegate {
+  func onBotReady(botReadyData: BotReadyData) {
+    Task { @MainActor in
+      print("Bot is ready")
+    }
+  }
+
+  func onUserTranscript(data: Transcript) {
+    Task { @MainActor in
+      if data.final ?? false { setTranscript(data.text) }
+    }
+  }
+}
+```
+
+委托回调可能不在主 actor 上到达——在更新 `@Published` 属性或任何 UI 状态之前，务必先用 `Task { @MainActor in }` 切换回主 actor。
+
+</View>
+
+<View title="Android" icon="android">
+
+继承 `PipecatEventCallbacks` 并通过 `PipecatClientOptions` 传入。只重写你需要的方法：
+
+```kotlin
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBackendError(message: String) {
+        Log.e("Bot", "Backend error: $message")
+    }
+
+    override fun onBotReady(data: BotReadyData) {
+        Log.d("Bot", "Bot is ready")
+    }
+
+    override fun onUserTranscript(data: Transcript) {
+        if (data.final) setTranscript(data.text)
+    }
+}
+
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientSmallWebRTC(SmallWebRTCTransport(context), options)
+```
+
+回调运行在主线程上，可以直接更新 Compose 的 `mutableStateOf`。
+
+</View>
+
+---
+
+## 事件参考
+
+### 会话与连接
+
+这些事件跟踪客户端与机器人的连接状态。完整的状态流转参见[会话生命周期](/zh-CN/client/concepts/session-lifecycle)。
+
+| 事件                    | 回调                      | 触发时机                                                                      |
+| ----------------------- | ------------------------- | ----------------------------------------------------------------------------- |
+| `Connected`             | `onConnected`             | 客户端传输连接已建立                                                          |
+| `Disconnected`          | `onDisconnected`          | 客户端已断开（主动断开或出错）                                                |
+| `TransportStateChanged` | `onTransportStateChanged` | 任意传输状态变化；携带新的 `TransportState` 字符串                            |
+| `BotConnected`          | `onBotConnected`          | 机器人已加入传输；管道可能仍在初始化                                          |
+| `BotReady`              | `onBotReady`              | 机器人管道已就绪；可以安全地发送消息并等待音频返回                            |
+| `BotDisconnected`       | `onBotDisconnected`       | 机器人已离开会话；除非设置 `disconnectOnBotDisconnect: false`，客户端也会断开 |
+| `ParticipantConnected`  | `onParticipantJoined`     | 任意参与者加入（机器人、本地用户或其他）                                      |
+| `ParticipantLeft`       | `onParticipantLeft`       | 任意参与者离开（机器人、本地用户或其他）                                      |
+
+<Tip>
+  `BotReady` 携带一个带 `version` 字段的 `BotReadyData` 对象——即机器人运行的
+  RTVI 版本。当客户端与服务端可能处于不同版本时，可以用它检查兼容性。
+</Tip>
+
+### 语音活动
+
+这些事件由机器人的语音活动检测（VAD）模型驱动。VAD 比跟踪原始音量更聪明——它理解轮次交替（turn-taking），因此能区分"用户已经说完"和"只是停顿一下，或语速较慢"。
+
+| 事件                     | 回调                       | 触发时机                                                                      |
+| ------------------------ | -------------------------- | ----------------------------------------------------------------------------- |
+| `UserStartedSpeaking`    | `onUserStartedSpeaking`    | VAD 检测到用户开始说话                                                        |
+| `UserStoppedSpeaking`    | `onUserStoppedSpeaking`    | VAD 检测到用户停止说话                                                        |
+| `BotStartedSpeaking`     | `onBotStartedSpeaking`     | 机器人开始发送音频                                                            |
+| `BotStoppedSpeaking`     | `onBotStoppedSpeaking`     | 机器人停止发送音频                                                            |
+| `BotInterrupted`         | `onBotInterrupted`         | 机器人正在播出的输出被切断（RTVI 2.0.0+）                                     |
+| `VadUserStartedSpeaking` | `onVadUserStartedSpeaking` | 机器人 VAD 听到用户开始说话，早于轮次开始（需要 `vad_user_speaking_enabled`） |
+| `VadUserStoppedSpeaking` | `onVadUserStoppedSpeaking` | 机器人 VAD 听到用户停止说话，早于轮次结束（需要 `vad_user_speaking_enabled`） |
+| `ClientUserAudioLevel`   | `onClientUserAudioLevel`   | 传输测得的麦克风音量（0–1）；持续触发                                         |
+| `ClientBotAudioLevel`    | `onClientBotAudioLevel`    | 传输测得的机器人音频音量（0–1）；持续触发                                     |
+| `ServerUserAudioLevel`   | `onServerUserAudioLevel`   | 机器人测得的用户音频音量（0–1）（需要 `user_audio_level_enabled`）            |
+| `ServerBotAudioLevel`    | `onServerBotAudioLevel`    | 机器人测得的自身音频音量（0–1）（需要 `bot_audio_level_enabled`）             |
+| `UserMuteStarted`        | `onUserMuteStarted`        | 服务器开始忽略客户端音频（服务端静音）                                        |
+| `UserMuteStopped`        | `onUserMuteStopped`        | 服务器恢复处理客户端音频                                                      |
+
+<Tip>
+  `UserMuteStarted`/`UserMuteStopped` 反映的是服务端静音——客户端仍在发送
+  音频，只是机器人忽略了它。可以用这两个事件更新 UI（例如显示静音标记），
+  而不必真正关闭本地麦克风。
+</Tip>
+
+### 转写与机器人输出
+
+| 事件             | 回调               | 数据             | 触发时机                                                     |
+| ---------------- | ------------------ | ---------------- | ------------------------------------------------------------ |
+| `UserTranscript` | `onUserTranscript` | `TranscriptData` | 用户语音被转写；部分结果（`final: false`）与最终结果都会触发 |
+| `BotOutput`      | `onBotOutput`      | `BotOutputData`  | 机器人文本输出，TTS 合成期间通常按句或按词聚合               |
+| `BotLlmText`     | `onBotLlmText`     | `BotLLMTextData` | 原始 LLM token 流                                            |
+| `BotLlmStarted`  | `onBotLlmStarted`  | —                | LLM 推理开始                                                 |
+| `BotLlmStopped`  | `onBotLlmStopped`  | —                | LLM 推理结束                                                 |
+| `BotTtsText`     | `onBotTtsText`     | `BotTTSTextData` | TTS 合成出的词语，随合成进度送达（仅限流式 TTS）             |
+| `BotTtsStarted`  | `onBotTtsStarted`  | —                | TTS 合成开始                                                 |
+| `BotTtsStopped`  | `onBotTtsStopped`  | —                | TTS 合成结束                                                 |
+
+`UserTranscript` 会在语音被识别的过程中持续触发。通过 `data.final` 区分已确定的转写与进行中的部分结果：
+
+<View title="React" icon="react">
+
+```tsx
+useRTVIClientEvent(
+  RTVIEvent.UserTranscript,
+  useCallback((data) => {
+    if (data.final) {
+      addMessage(data.text); // committed
+    } else {
+      updatePartial(data.text); // still in progress
+    }
+  }, []),
+);
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+client.on(RTVIEvent.UserTranscript, (data) => {
+  if (data.final) {
+    addMessage(data.text); // committed
+  } else {
+    updatePartial(data.text); // still in progress
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+useEffect(() => {
+  const handler = (data: TranscriptData) => {
+    if (data.final) {
+      addMessage(data.text); // committed
+    } else {
+      updatePartial(data.text); // still in progress
+    }
+  };
+  client.on(RTVIEvent.UserTranscript, handler);
+  return () => client.off(RTVIEvent.UserTranscript, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+func onUserTranscript(data: Transcript) {
+  Task { @MainActor in
+    if data.final ?? false {
+      addMessage(data.text) // committed
+    } else {
+      updatePartial(data.text) // still in progress
+    }
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+override fun onUserTranscript(data: Transcript) {
+    if (data.final) {
+        addMessage(data.text) // committed
+    } else {
+        updatePartial(data.text) // still in progress
+    }
+}
+```
+
+</View>
+
+`BotOutput` 是展示机器人回复文本的推荐方式。它是对机器人正在说什么的最佳呈现——支持打断，也能覆盖未说出的回复。默认情况下，Pipecat 按句子和词语聚合输出（前提是你的 TTS 支持流式），同时也支持自定义聚合策略——例如把代码片段或其他结构化内容单独拆分出来：
+
+<View title="React" icon="react">
+
+```tsx
+useRTVIClientEvent(
+  RTVIEvent.BotOutput,
+  useCallback((data) => {
+    if (data.output_type === "sentence") {
+      appendSentence(data.text);
+    }
+  }, []),
+);
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+client.on(RTVIEvent.BotOutput, (data) => {
+  if (data.output_type === "sentence") {
+    appendSentence(data.text);
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+useEffect(() => {
+  const handler = (data: BotOutputData) => {
+    if (data.output_type === "sentence") {
+      appendSentence(data.text);
+    }
+  };
+  client.on(RTVIEvent.BotOutput, handler);
+  return () => client.off(RTVIEvent.BotOutput, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+iOS SDK 通过 `onBotOutput` 暴露机器人的文本输出：
+
+```swift
+func onBotOutput(data: BotOutputData) {
+  Task { @MainActor in
+    appendSentence(data.text)
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+`onBotOutput` 接收机器人的文本输出：
+
+```kotlin
+override fun onBotOutput(data: BotOutputData) {
+    appendSentence(data.text)
+}
+```
+
+</View>
+
+### 错误
+
+| 事件           | 回调             | 触发时机                                                 |
+| -------------- | ---------------- | -------------------------------------------------------- |
+| `Error`        | `onError`        | 机器人报告错误；若会话已无法恢复，`data.fatal` 为 `true` |
+| `MessageError` | `onMessageError` | 客户端消息发送失败或收到错误响应                         |
+
+务必处理 `Error`。若 `data.fatal` 为 `true`，说明机器人已经断开——请相应地更新 UI：
+
+<View title="React" icon="react">
+
+```tsx
+useRTVIClientEvent(
+  RTVIEvent.Error,
+  useCallback(({ data }) => {
+    if (data.fatal) {
+      showReconnectPrompt(data.error);
+    } else {
+      showToast(data.error);
+    }
+  }, []),
+);
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+client.on(RTVIEvent.Error, ({ data }) => {
+  if (data.fatal) {
+    showReconnectPrompt(data.error);
+  } else {
+    showToast(data.error);
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+useEffect(() => {
+  const handler = ({ data: ErrorData }) => {
+    if (data.fatal) {
+      showReconnectPrompt(data.error);
+    } else {
+      showToast(data.error);
+    }
+  };
+  client.on(RTVIEvent.Error, handler);
+  return () => client.off(RTVIEvent.Error, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+func onError(message: RTVIMessageInbound) {
+  Task { @MainActor in
+    // message.data contains the error description string
+    showError(message.data ?? "Unknown error")
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+override fun onBackendError(message: String) {
+    showError(message)
+}
+```
+
+</View>
+
+### 设备与轨道
+
+| 事件                       | 回调                         | 触发时机                                 |
+| -------------------------- | ---------------------------- | ---------------------------------------- |
+| `AvailableMicsUpdated`     | `onAvailableMicsUpdated`     | 麦克风列表变化，或调用了 `initDevices()` |
+| `AvailableCamsUpdated`     | `onAvailableCamsUpdated`     | 摄像头列表变化，或调用了 `initDevices()` |
+| `AvailableSpeakersUpdated` | `onAvailableSpeakersUpdated` | 扬声器列表变化，或调用了 `initDevices()` |
+| `MicUpdated`               | `onMicUpdated`               | 当前使用的麦克风已变更                   |
+| `CamUpdated`               | `onCamUpdated`               | 当前使用的摄像头已变更                   |
+| `SpeakerUpdated`           | `onSpeakerUpdated`           | 当前使用的扬声器已变更                   |
+| `DeviceError`              | `onDeviceError`              | 麦克风、摄像头或权限错误                 |
+| `TrackStarted`             | `onTrackStarted`             | 一条媒体轨道（音频或视频）变为可播放     |
+| `TrackStopped`             | `onTrackStopped`             | 一条媒体轨道已停止                       |
+
+### 函数调用
+
+<View title="React" icon="react">
+
+这些事件在机器人的 LLM 发起函数调用时触发。可以用它们跟踪状态并展示相应的 UI（例如调用进行中的加载动画）。
+
+| 事件                        | 回调                          | 触发时机                                               |
+| --------------------------- | ----------------------------- | ------------------------------------------------------ |
+| `LLMFunctionCallStarted`    | `onLLMFunctionCallStarted`    | LLM 发起了函数调用                                     |
+| `LLMFunctionCallInProgress` | `onLLMFunctionCallInProgress` | 函数调用正在执行；会触发已注册的 `FunctionCallHandler` |
+| `LLMFunctionCallStopped`    | `onLLMFunctionCallStopped`    | 函数调用完成或被取消                                   |
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+这些事件在机器人的 LLM 发起函数调用时触发。可以用它们跟踪状态并展示相应的 UI（例如调用进行中的加载动画）。
+
+| 事件                        | 回调                          | 触发时机                                               |
+| --------------------------- | ----------------------------- | ------------------------------------------------------ |
+| `LLMFunctionCallStarted`    | `onLLMFunctionCallStarted`    | LLM 发起了函数调用                                     |
+| `LLMFunctionCallInProgress` | `onLLMFunctionCallInProgress` | 函数调用正在执行；会触发已注册的 `FunctionCallHandler` |
+| `LLMFunctionCallStopped`    | `onLLMFunctionCallStopped`    | 函数调用完成或被取消                                   |
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+这些事件在机器人的 LLM 发起函数调用时触发。可以用它们跟踪状态并展示相应的 UI（例如调用进行中的加载动画）。
+
+| 事件                        | 回调                          | 触发时机                                               |
+| --------------------------- | ----------------------------- | ------------------------------------------------------ |
+| `LLMFunctionCallStarted`    | `onLLMFunctionCallStarted`    | LLM 发起了函数调用                                     |
+| `LLMFunctionCallInProgress` | `onLLMFunctionCallInProgress` | 函数调用正在执行；会触发已注册的 `FunctionCallHandler` |
+| `LLMFunctionCallStopped`    | `onLLMFunctionCallStopped`    | 函数调用完成或被取消                                   |
+
+</View>
+
+<View title="iOS" icon="apple">
+
+iOS 对函数调用使用单一的 `onLLMFunctionCall` 委托方法。SDK 会传入函数名、参数，以及一个必须由你调用的 `onResult` 闭包——调用时传入函数的返回值：
+
+```swift
+func onLLMFunctionCall(
+  functionCallData: LLMFunctionCallData,
+  onResult: ((Value) async -> Void)
+) async {
+  if functionCallData.functionName == "get_weather" {
+    let city = functionCallData.args.asObject["city"]?.asString ?? ""
+    let weather = await fetchWeather(city: city)
+    await onResult(.string(weather))
+  }
+}
+```
+
+如果有多个函数，可以用 `registerFunctionCallHandler` 按函数注册处理器，而不是用一个统一的分发代码块：
+
+```swift
+client.registerFunctionCallHandler(functionName: "get_weather") { data, onResult in
+  let city = data.args.asObject["city"]?.asString ?? ""
+  let weather = await fetchWeather(city: city)
+  await onResult(.string(weather))
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+用 `registerFunctionCallHandler` 按函数注册处理器，并在 `onResult` 中传入函数的返回值：
+
+```kotlin
+client.registerFunctionCallHandler("get_weather") { data, onResult ->
+    val city = data.args.jsonObject["city"]?.let {
+        (it as? JsonPrimitive)?.content
+    } ?: ""
+    onResult(Value.Str(fetchWeather(city)))
+}
+```
+
+`PipecatEventCallbacks` 上的 `onLLMFunctionCall` 回调也会在每次函数调用时触发，但它只是通知——结果只能通过已注册的处理器返回。
+
+</View>
+
+### 其他
+
+| 事件            | 回调              | 触发时机                       |
+| --------------- | ----------------- | ------------------------------ |
+| `ServerMessage` | `onServerMessage` | 机器人发送到客户端的自定义消息 |
+| `Metrics`       | `onMetrics`       | 来自 Pipecat 的管道性能指标    |
+
+关于服务端\<-\>客户端的自定义消息通信，参见[自定义消息](/zh-CN/client/guides/custom-messaging)。
+
+---
+
+## API 参考
+
+<View title="React" icon="react">
+
+<CardGroup cols={2}>
+  <Card
+    title="React Hooks"
+    icon="react"
+    href="/zh-CN/api-reference/client/react/hooks"
+  >
+    `useRTVIClientEvent` 及其他 React 专属的事件工具
+  </Card>
+  <Card
+    title="JavaScript SDK 回调"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/callbacks"
+  >
+    完整的回调签名、数据类型与传输兼容性
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+<CardGroup cols={1}>
+  <Card
+    title="JavaScript SDK 回调"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/callbacks"
+  >
+    完整的回调签名、数据类型与传输兼容性
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+<CardGroup cols={1}>
+  <Card
+    title="JavaScript SDK 回调"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/callbacks"
+  >
+    完整的回调签名、数据类型与传输兼容性
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="iOS" icon="apple">
+
+<CardGroup cols={1}>
+  <Card
+    title="iOS SDK 参考"
+    icon="apple"
+    href="/zh-CN/api-reference/client/ios/overview"
+  >
+    完整的 `PipecatClientDelegate` 协议与 API 参考
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="Android" icon="android">
+
+<CardGroup cols={1}>
+  <Card
+    title="Android SDK 参考"
+    icon="android"
+    href="/zh-CN/api-reference/client/android/overview"
+  >
+    完整的 `PipecatEventCallbacks` 类与 API 参考
+  </Card>
+</CardGroup>
+
+</View>

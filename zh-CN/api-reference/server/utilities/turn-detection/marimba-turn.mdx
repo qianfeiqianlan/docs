@@ -1,0 +1,118 @@
+---
+title: "Marimba Turn"
+"og:title": "Marimba Turn - Marimba 轮次结束检测"
+description: "MarimbaTurnAnalyzer 参考：用 Charcot AI 的多语言 Marimba 模型做本地纯音频轮次结束检测，CPU 或 GPU 均可，无需转写与 API 密钥。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Charcot-AI"
+  maintainerUrl="https://github.com/Charcot-AI"
+  repo="https://github.com/Charcot-AI/marimba-api/tree/main/examples/pipecat"
+/>
+
+## 概述
+
+`MarimbaTurnAnalyzer` 是一个轮次分析器，用于判断用户何时说完。它询问
+[Marimba](https://huggingface.co/charcot-ai/marimba)——一个就音频回答文字问题的多语言模型——说话人是否已说完自己的轮次，并把答案读作概率。它无需转写、无需 API
+密钥，可在本地 CPU 或 GPU 上运行。
+
+该模型在论文
+[Marimba: A System One Model for Speech](https://arxiv.org/abs/2611.18330) 中有描述。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Charcot-AI/marimba-api/tree/main/examples/pipecat"
+  >
+    Pipecat 集成的代码、示例与 README
+  </Card>
+  <Card
+    title="模型卡"
+    icon="cube"
+    href="https://huggingface.co/charcot-ai/marimba"
+  >
+    Marimba 权重（Apache-2.0）、评估与局限
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add "marimba-audio[pipecat]"
+```
+
+## 前置条件
+
+无需账号或 API 密钥。除非传入 `model`，默认的 Marimba
+模型会在首次预测时从 Hugging Face 下载。
+
+- **Python 3.11 或更高版本**
+- **管道中要有 VAD 分析器**，例如 `SileroVADAnalyzer`
+
+## 配置
+
+```python
+from marimba.integrations.pipecat import MarimbaTurnAnalyzer
+```
+
+`MarimbaTurnAnalyzer(model=None, threshold=0.5, num_channels=1, sample_rate=None, params=None)`
+
+<ParamField path="threshold" type="float" default="0.5">
+  轮次结束概率达到或超过该值即判定轮次完成。取值超出 0 到 1 时抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="model" type="marimba.Marimba | None" default="None">
+  要使用的模型。`None` 时在首次预测时加载默认的 Marimba 模型。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输入采样率。`None` 时使用传输的采样率。
+</ParamField>
+
+<ParamField path="num_channels" type="int" default="1">
+  输入 PCM16 音频的声道数；多声道输入会在分析前平均为单声道。
+</ParamField>
+
+<ParamField path="params" type="SmartTurnParams | None" default="None">
+  计时参数（`stop_secs`、`pre_speech_ms`、`max_duration_secs`），与 [Smart
+  Turn](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview)
+  相同。
+</ParamField>
+
+## Usage
+
+把分析器传给用户聚合器的停止策略：
+
+```python
+from marimba.integrations.pipecat import MarimbaTurnAnalyzer
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+user_params = LLMUserAggregatorParams(
+    user_turn_strategies=UserTurnStrategies(
+        stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=MarimbaTurnAnalyzer())]
+    ),
+    vad_analyzer=SileroVADAnalyzer(),
+)
+```
+
+## 兼容性
+
+已在 Python 3.13 上以 Pipecat v1.16.0 与 `marimba-audio` 0.1.2 测试。最新版本见
+[变更日志](https://github.com/Charcot-AI/marimba-api/blob/main/CHANGELOG.md)。
+
+## 注意事项
+
+- **音频窗口**：分析器对用户音频的最后八秒打分，重采样到 16 kHz。
+- **评估**：在 Smart Turn 的评估集上，轮次结束 AUROC 为 0.930，Smart Turn v3.2
+  为 0.982；该评估集对 Smart Turn 而言属于同分布。结果与局限见
+  [模型卡](https://huggingface.co/charcot-ai/marimba)与
+  [论文](https://arxiv.org/abs/2611.18330)。

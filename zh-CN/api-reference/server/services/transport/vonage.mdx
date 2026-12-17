@@ -1,0 +1,495 @@
+---
+title: "Vonage Video Connector 传输（Transport）"
+sidebarTitle: "Vonage"
+description: "VonageVideoConnectorTransport 基于 Vonage Video API 为 Pipecat 提供实时 WebRTC 音频与视频通信。"
+---
+
+## 概述
+
+`VonageVideoConnectorTransport` 使用 Vonage Video API 提供实时 WebRTC 音频与视频通信。它处理双向媒体流、参与者管理与会话生命周期事件，让你构建能参与 Vonage Video 会话的 AI 应用。
+
+<Warning>
+  Vonage Video Connector 库仅在 Linux AMD64 与 ARM64 平台上运行（Python 3.11 至
+  3.14）。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="VonageVideoConnectorTransport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.vonage.video_connector.html"
+  >
+    Vonage Video Connector 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-vonage.py"
+  >
+    完整的 Vonage Video Connector 语音智能体示例
+  </Card>
+  <Card
+    title="Vonage Video API 文档"
+    icon="book"
+    href="https://developer.vonage.com/en/video/overview"
+  >
+    Vonage Video API 官方文档与指南
+  </Card>
+  <Card
+    title="Vonage 控制台"
+    icon="external-link"
+    href="https://ui.idp.vonage.com/ui/auth/registration"
+  >
+    注册 Vonage API 访问并管理应用
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 `VonageVideoConnectorTransport` 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[vonage-video-connector]"
+```
+
+<Note>
+  `vonage-video-connector` extra 会安装 Vonage Video Connector 原生库，该库仅在
+  Linux AMD64 与 ARM64（Python 3.11 至 3.14）上可用。
+</Note>
+
+## 前置条件
+
+### Vonage 账号设置
+
+使用 `VonageVideoConnectorTransport` 前，需要：
+
+1. **Vonage 账号**：在 [Vonage 控制台](https://ui.idp.vonage.com/ui/auth/registration) 注册
+2. **应用**：在控制台创建一个 Vonage Video API 应用
+3. **会话**：创建一个 Vonage Video 会话（通过服务器 SDK 或 REST API）
+4. **令牌**：为该会话生成参与者令牌
+
+<Tip>
+  [Vonage Video Playground](https://tools.vonage.com/video/playground)
+  是创建会话并生成测试令牌的简便方式——无需写代码。
+</Tip>
+
+### 必需的环境变量
+
+- `VONAGE_APPLICATION_ID`：你的 Vonage Video 应用 ID
+- `VONAGE_SESSION_ID`：要加入的 Video API 会话 ID
+- `VONAGE_TOKEN`：该会话的有效参与者令牌
+
+### 核心特性
+
+- **Vonage Video API**：接入 Vonage 托管的 WebRTC 基础设施
+- **音频与视频 I/O**：双向音频与视频流
+- **字幕**：接收会话参与者的实时转写帧
+- **独立音频流**：订阅每位参与者各自的音频，可替代或叠加会话级混音
+- **参与者管理**：流订阅与参与者生命周期事件
+- **自动订阅**：可选择自动订阅传入的音频、视频与字幕流
+- **打断处理**：管道被打断时自动清空媒体缓冲区
+
+## 配置
+
+### VonageVideoConnectorTransport
+
+<ParamField path="application_id" type="str" required>
+  你的 Vonage Video API 应用标识符。
+</ParamField>
+
+<ParamField path="session_id" type="str" required>
+  要连接的 Vonage Video 会话 ID。
+</ParamField>
+
+<ParamField path="token" type="str" required>
+  该会话的有效参与者令牌。
+</ParamField>
+
+<ParamField path="params" type="VonageVideoConnectorTransportParams" required>
+  传输配置参数。参见下文
+  [VonageVideoConnectorTransportParams](#vonagevideoconnectortransportparams)
+  与继承的基础参数
+  [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params)。
+</ParamField>
+
+### VonageVideoConnectorTransportParams
+
+继承
+[TransportParams](/zh-CN/api-reference/server/services/transport/transport-params)
+的全部参数（音频、视频设置），另有以下字段：
+
+<ParamField path="publisher_name" type="str" default='"Bot"'>
+  机器人在会话中发布的流的显示名称。
+</ParamField>
+
+<ParamField path="publisher_enable_opus_dtx" type="bool" default="False">
+  是否为发布者音频启用 Opus DTX（不连续传输），在没有音频发送时降低带宽。
+</ParamField>
+
+<ParamField path="publisher_enable_captions" type="bool" default="False">
+  是否为传输发布的音频启用实时字幕。
+</ParamField>
+
+<ParamField path="session_enable_migration" type="bool" default="False">
+  是否启用会话迁移，让连接在网络变化后仍能存续。
+</ParamField>
+
+<ParamField path="audio_in_auto_subscribe" type="bool" default="True">
+  是否自动订阅会话参与者传入的音频流。
+</ParamField>
+
+<ParamField
+  path="audio_in_frame_source"
+  type="AudioInFrameSource"
+  default="AudioInFrameSource.MIXED"
+>
+  传输发出哪些传入音频帧：`AudioInFrameSource.MIXED` 为会话级混音的
+  `InputAudioRawFrame`，`AudioInFrameSource.INDIVIDUAL` 为每位参与者各自的
+  `UserAudioRawFrame`，`AudioInFrameSource.BOTH` 为两者。
+</ParamField>
+
+<ParamField path="video_in_auto_subscribe" type="bool" default="False">
+  是否自动订阅会话参与者传入的视频流。需要 `video_in_enabled` 为 `True`。
+</ParamField>
+
+<ParamField path="captions_in_enabled" type="bool" default="False">
+  是否启用字幕输入。启用后，传输会处理订阅者传入的转写帧。
+</ParamField>
+
+<ParamField path="captions_in_auto_subscribe" type="bool" default="False">
+  是否自动订阅会话参与者传入的字幕流。需要 `captions_in_enabled` 为 `True`。
+</ParamField>
+
+<ParamField
+  path="video_in_preferred_resolution"
+  type="tuple[int, int]"
+  default="None"
+>
+  自动订阅的视频输入流的首选 `(width, height)` 分辨率。
+</ParamField>
+
+<ParamField path="video_in_preferred_framerate" type="int" default="None">
+  自动订阅的视频输入流的首选帧率。
+</ParamField>
+
+<ParamField path="clear_buffers_on_interruption" type="bool" default="True">
+  收到 `InterruptionFrame` 时是否清空 Vonage Video Connector
+  中的媒体缓冲区。需要在用户打断时立即停止播放的对话式 AI
+  应用应启用；需要完整保留媒体的录制或推流场景应禁用。
+</ParamField>
+
+<ParamField path="video_connector_log_level" type="str" default='"INFO"'>
+  Vonage Video Connector 原生库的日志级别。接受
+  `"DEBUG"`、`"INFO"`、`"WARNING"`、`"ERROR"`。
+</ParamField>
+
+### SubscribeSettings
+
+当 `audio_in_auto_subscribe`、`video_in_auto_subscribe` 或
+`captions_in_auto_subscribe` 被禁用时，配合 `subscribe_to_stream()`
+控制每条流的订阅质量。
+
+<ParamField path="subscribe_to_audio" type="bool" default="True">
+  是否订阅该流的音频轨道。
+</ParamField>
+
+<ParamField path="subscribe_to_video" type="bool" default="False">
+  是否订阅该流的视频轨道。只有 `video_in_enabled` 为 `True`
+  时视频帧才会进入管道。
+</ParamField>
+
+<ParamField path="subscribe_to_captions" type="bool" default="False">
+  是否订阅该流的字幕轨道。只有 `captions_in_enabled` 为 `True`
+  时字幕才会进入管道。
+</ParamField>
+
+<ParamField path="preferred_resolution" type="tuple[int, int]" default="None">
+  订阅的视频轨道的首选 `(width, height)`
+  分辨率。确切分辨率不可用时，服务器会提供最接近的可用质量。
+</ParamField>
+
+<ParamField path="preferred_framerate" type="int" default="None">
+  订阅的视频轨道的首选帧率。
+</ParamField>
+
+## Usage
+
+`VonageVideoConnectorTransport` 把你的 Pipecat 机器人接入一个 Vonage Video
+会话，通过音频与视频流与参与者交流。传输自动处理会话加入、流订阅与媒体转换。
+
+使用 `pipecat.runner.vonage.configure()` 从环境变量读取凭据：
+
+```python
+from pipecat.runner.vonage import configure
+from pipecat.transports.vonage.video_connector import (
+    VonageVideoConnectorTransport,
+    VonageVideoConnectorTransportParams,
+)
+
+(application_id, session_id, token) = await configure()
+
+transport = VonageVideoConnectorTransport(
+    application_id,
+    session_id,
+    token,
+    VonageVideoConnectorTransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        publisher_name="Bot",
+    ),
+)
+```
+
+完整实现（包括以下内容）参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-vonage.py)：
+
+- 通过环境变量配置会话凭据
+- 配置音频输入输出的传输
+- 与 LLM 服务的管道集成
+- 用事件处理在参与者连接时触发机器人
+
+### 手动订阅流
+
+当 `audio_in_auto_subscribe`、`video_in_auto_subscribe` 或
+`captions_in_auto_subscribe` 被禁用时，用 `subscribe_to_stream()`
+订阅特定参与者的流，并传入
+[SubscribeSettings](#subscribesettings)
+控制接收哪些轨道及其质量。`streamId` 可从 `on_participant_joined`
+事件数据中获得。
+
+```python
+from pipecat.transports.vonage.video_connector import SubscribeSettings
+
+await transport.subscribe_to_stream(
+    stream_id="participant_stream_id",
+    params=SubscribeSettings(
+        subscribe_to_audio=True,
+        subscribe_to_video=True,
+        subscribe_to_captions=True,
+        preferred_resolution=(1280, 720),
+        preferred_framerate=30,
+    ),
+)
+```
+
+### 接收字幕
+
+启用字幕即可接收来自参与者的实时 `TranscriptionFrame` 与
+`InterimTranscriptionFrame`。每帧都带有说话者的 `user_id`（流 ID）。
+
+```python
+transport = VonageVideoConnectorTransport(
+    application_id,
+    session_id,
+    token,
+    VonageVideoConnectorTransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        captions_in_enabled=True,
+        captions_in_auto_subscribe=True,
+    ),
+)
+```
+
+### 独立音频流
+
+默认情况下，音频输入是所有参与者的会话级混音。把 `audio_in_frame_source` 设为
+`AudioInFrameSource.INDIVIDUAL` 或 `AudioInFrameSource.BOTH`，即可接收每位订阅者各自的
+`UserAudioRawFrame` 帧，帧中 `user_id`
+字段标识来源参与者。这支持说话人分离或按参与者处理等用例。
+
+```python
+from pipecat.transports.vonage.video_connector import (
+    AudioInFrameSource,
+    VonageVideoConnectorTransportParams,
+)
+
+params = VonageVideoConnectorTransportParams(
+    audio_in_enabled=True,
+    audio_in_frame_source=AudioInFrameSource.BOTH,
+)
+```
+
+## Event Handlers
+
+`VonageVideoConnectorTransport`
+为会话生命周期、参与者流管理与订阅者连接提供事件处理器。使用传输实例上的 `@event_handler`
+装饰器注册处理器。
+
+### 事件总览
+
+| 事件                          | 说明                           |
+| ----------------------------- | ------------------------------ |
+| `on_joined`                   | 机器人已加入 Vonage 会话       |
+| `on_left`                     | 机器人已离开 Vonage 会话       |
+| `on_error`                    | 发生传输错误                   |
+| `on_first_participant_joined` | 第一个参与者流加入会话（同步） |
+| `on_participant_joined`       | 某个参与者流加入会话（同步）   |
+| `on_participant_left`         | 某个参与者流离开会话           |
+| `on_client_connected`         | 传输已连接到参与者的流（同步） |
+| `on_client_disconnected`      | 传输已断开参与者的流           |
+
+### 会话生命周期
+
+#### on_joined
+
+机器人成功连接到 Vonage Video 会话时触发。
+
+```python
+@transport.event_handler("on_joined")
+async def on_joined(transport, data):
+    print(f"Joined session: {data['sessionId']}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                        |
+| ----------- | ------------------------------- | --------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                    |
+| `data`      | `dict`                          | 包含 `sessionId` 的事件数据 |
+
+#### on_left
+
+机器人断开 Vonage Video 会话时触发。
+
+```python
+@transport.event_handler("on_left")
+async def on_left(transport, data):
+    print(f"Left session: {data['sessionId']}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                        |
+| ----------- | ------------------------------- | --------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                    |
+| `data`      | `dict`                          | 包含 `sessionId` 的事件数据 |
+
+#### on_error
+
+发生传输级错误时触发。
+
+```python
+@transport.event_handler("on_error")
+async def on_error(transport, error):
+    print(f"Transport error: {error}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明     |
+| ----------- | ------------------------------- | -------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例 |
+| `error`     | `str`                           | 错误描述 |
+
+### 参与者
+
+#### on_first_participant_joined
+
+会话中收到第一个参与者流时触发。常用于触发机器人的初始响应。
+
+```python
+@transport.event_handler("on_first_participant_joined")
+async def on_first_participant_joined(transport, data):
+    print(f"First participant joined stream: {data['streamId']}")
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                                                        |
+| ----------- | ------------------------------- | ----------------------------------------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                                                    |
+| `data`      | `dict`                          | 包含 `sessionId`、`streamId` 与 `connectionData` 的事件数据 |
+
+<Note>
+  这是一个**同步**事件——在所有处理器完成之前会话不会继续。处理器要保持简短。
+</Note>
+
+#### on_participant_joined
+
+会话中收到任意参与者流时触发。
+
+```python
+@transport.event_handler("on_participant_joined")
+async def on_participant_joined(transport, data):
+    print(f"Participant joined stream: {data['streamId']}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                                                        |
+| ----------- | ------------------------------- | ----------------------------------------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                                                    |
+| `data`      | `dict`                          | 包含 `sessionId`、`streamId` 与 `connectionData` 的事件数据 |
+
+<Note>
+  这是一个**同步**事件——在所有处理器完成之前会话不会继续。处理器要保持简短。
+</Note>
+
+<Note>
+  `on_first_participant_joined` 与 `on_participant_joined`
+  都会在第一个流时触发。如果只需响应一次，用 `on_first_participant_joined`。
+</Note>
+
+#### on_participant_left
+
+参与者的流从会话中移除时触发。
+
+```python
+@transport.event_handler("on_participant_left")
+async def on_participant_left(transport, data):
+    print(f"Participant left stream: {data['streamId']}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                                                        |
+| ----------- | ------------------------------- | ----------------------------------------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                                                    |
+| `data`      | `dict`                          | 包含 `sessionId`、`streamId` 与 `connectionData` 的事件数据 |
+
+### 订阅者
+
+#### on_client_connected
+
+传输成功连接到参与者的流时触发——此时订阅已建立，媒体正在流动。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, data):
+    print(f"Client connected to stream: {data['streamId']}")
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                                                           |
+| ----------- | ------------------------------- | -------------------------------------------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                                                       |
+| `data`      | `dict`                          | 包含 `subscriberId`、`streamId` 与 `connectionData` 的事件数据 |
+
+<Note>
+  这是一个**同步**事件——在所有处理器完成之前会话不会继续。处理器要保持简短。
+</Note>
+
+#### on_client_disconnected
+
+传输与参与者的流断开时触发，原因可能是显式取消订阅或连接中断。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, data):
+    print(f"Client disconnected from stream: {data['streamId']}")
+```
+
+**参数：**
+
+| 参数        | 类型                            | 说明                                                           |
+| ----------- | ------------------------------- | -------------------------------------------------------------- |
+| `transport` | `VonageVideoConnectorTransport` | 传输实例                                                       |
+| `data`      | `dict`                          | 包含 `subscriberId`、`streamId` 与 `connectionData` 的事件数据 |
+
+## 更多资源
+
+- [事件概述](/zh-CN/api-reference/server/events/overview) - Pipecat 中所有事件的概述
+- [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params) - 基础传输参数参考

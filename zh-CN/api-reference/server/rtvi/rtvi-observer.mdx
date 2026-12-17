@@ -1,0 +1,315 @@
+---
+title: "RTVIObserver"
+"og:title": "RTVIObserver - RTVI 观察器"
+description: "RTVIObserver 将 Pipecat 管道帧转换为 RTVI 协议消息发给已连接的客户端，语音、转写、LLM、TTS、指标等各类消息可逐项开关。"
+---
+
+`RTVIObserver` 把 Pipecat 的内部管道事件转换为标准化的 RTVI 协议消息。它监视流经管道的帧，并按事件类型生成相应的客户端消息。
+
+## 用途
+
+`RTVIObserver` 的主要作用是把内部管道帧转换为客户端可用的 RTVI 消息。任何以 RTVI 作为客户端协议的应用都必须使用它，才能正确传递语音开始/停止、用户转写、机器人输出、指标与服务器消息等事件。
+
+## 自动配置
+
+创建 `PipelineWorker` 时会自动创建并挂载 `RTVIObserver`，除非 worker 设置了 `enable_rtvi=False`，或者处于桥接模式（此时 `enable_rtvi` 默认关闭）。标准用法无需手动设置。如果你把自己的 `RTVIProcessor` 加进管道，也要在 `observers` 中传入一个 `RTVIObserver`：worker 会改用这一对组件而不是默认配置；两者只出现其一时，worker 完全不设置 RTVI。
+
+要自定义观察器的行为，向 worker 传入 `RTVIObserverParams`：
+
+```python
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.processors.frameworks.rtvi import RTVIObserverParams
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_observer_params=RTVIObserverParams(
+        bot_llm_enabled=False,
+        metrics_enabled=False,
+    ),
+)
+```
+
+## 配置
+
+`RTVIObserverParams` 接受以下字段：
+
+<ParamField path="bot_output_enabled" default="True">
+  指示是否发送机器人输出消息。
+</ParamField>
+
+<ParamField path="bot_llm_enabled" default="True">
+  指示是否发送机器人的 LLM 消息。`bot-llm-text` 消息已被
+  `llm-raw-text`（`llm_raw_text_enabled`）取代，将在 2.0.0
+  移除。此开关保留，用于 `bot-llm-started` 与 `bot-llm-stopped`。
+</ParamField>
+
+<ParamField path="bot_llm_marker_enabled" default="False">
+  指示是否发送机器人的 LLM 标记报告（`LLMMarkerResponseFrame`，例如来自
+  `FilterIncompleteUserTurnStrategies`）。报告携带 LLM
+  发出的标记和整个回复的原始文本，用途是评估而非供客户端使用，因此默认关闭。
+</ParamField>
+
+<ParamField path="bot_tts_enabled" default="True">
+  指示是否发送机器人的 TTS 消息。`bot-tts-text` 消息已被
+  `tts-raw-text`（`tts_raw_text_enabled`）取代，将在 2.0.0
+  移除。此开关保留，用于 `bot-tts-started` 与 `bot-tts-stopped`。
+</ParamField>
+
+<ParamField path="bot_speaking_enabled" default="True">
+  指示是否发送机器人开始/停止说话与被打断的消息。
+</ParamField>
+
+<ParamField path="bot_audio_level_enabled" default="False">
+  指示是否发送机器人的音频电平消息。
+</ParamField>
+
+<ParamField path="user_llm_enabled" default="True">
+  指示是否发送用户的 LLM 输入消息。
+</ParamField>
+
+<ParamField path="user_speaking_enabled" default="True">
+  指示是否发送用户开始/停止说话的消息。
+</ParamField>
+
+<ParamField path="vad_user_speaking_enabled" default="False">
+  指示是否发送原始的 VAD 用户开始/停止说话消息。这些消息直接反映 VAD
+  信号，不依赖轮次的最终判定（与 `user_speaking_enabled`
+  不同，后者可能被轮次策略门控或推迟）。
+</ParamField>
+
+<ParamField path="user_mute_enabled" default="True">
+  指示是否发送用户静音开始/停止消息（`user-mute-started`、
+  `user-mute-stopped`）。
+</ParamField>
+
+<ParamField path="user_transcription_enabled" default="True" deprecated>
+  指示是否发送用户转写消息。无替代项。它只能关闭
+  `user-transcription`，而后者已被 `user-input` 与 `stt-raw-text` 取代。将在
+  2.0.0 移除。
+</ParamField>
+
+<ParamField path="user_input_enabled" default="True">
+  指示是否发送用户输入消息（`user-input`）。它们上报转写（包括中间结果）、用户附和语（backchannel），以及客户端通过
+  `send-text` 发送的文本。
+</ParamField>
+
+<ParamField path="user_audio_level_enabled" default="False">
+  指示是否发送用户的音频电平消息。
+</ParamField>
+
+<ParamField path="metrics_enabled" default="True">
+  指示是否发送指标消息。
+</ParamField>
+
+<ParamField path="system_logs_enabled" default="False">
+  指示是否发送系统日志。
+</ParamField>
+
+<ParamField path="stt_raw_text_enabled" default="False">
+  指示是否发送 STT 的原始文本消息（`stt-raw-text`）。它们按 STT
+  产出的原样上报每条转写，中间结果也包括在内。仅发送给协议 2.2.0
+  及以上的客户端。
+</ParamField>
+
+<ParamField path="llm_raw_text_enabled" default="False">
+  指示是否发送 LLM 的原始文本消息（`llm-raw-text`）。它们上报 LLM
+  流式输出的每段文本。仅发送给协议 2.2.0 及以上的客户端。
+</ParamField>
+
+<ParamField path="tts_raw_text_enabled" default="False">
+  指示是否发送 TTS 的原始文本消息（`tts-raw-text`）。它们随播报实时上报 TTS
+  说出的文本，并省略与机器人输出消息相同的文本类型。仅发送给协议 2.2.0
+  及以上的客户端。
+</ParamField>
+
+<ParamField path="ignored_sources" type="list[FrameProcessor]" default="[]">
+  观察器忽略这些处理器的帧，不为它们的活动发送任何 RTVI
+  消息（例如并行分支中一个静默的评估 LLM）。 运行时可用
+  `observer.add_ignored_source(processor)` 与
+  `observer.remove_ignored_source(processor)` 增删来源。
+</ParamField>
+
+<ParamField path="skip_text_types" default="None">
+  不作为 tts/output 消息发送的文本类型列表。这也会隐藏被跳过文本中 TTS
+  服务带时间戳报告的词语。`backchannel` 类型的文本只发送给协议 2.2.0
+  及以上的客户端；把 `"backchannel"` 加入列表可对所有客户端隐藏。取代已弃用的
+  `skip_aggregator_types`。
+  <Note>
+    {" "}
+    如果用它来避免发送敏感信息，请务必同时禁用 bot_llm_enabled，并保持
+    llm_raw_text_enabled 关闭，以免信息经 LLM 消息泄露。
+  </Note>
+</ParamField>
+
+<ParamField path="bot_output_transforms" default="None">
+在文本发送给客户端之前对其进行变换的元组列表。每个元组形如 `(text_type, transform_function)`。
+
+首选的变换函数签名为：
+
+```python
+async def my_transform(
+    text: str,
+    text_type: TextType | str,
+    accumulated_text: str | None = None,
+    remaining_text: str | None = None,
+) -> BotOutputTransformResult:
+    ...
+```
+
+当 `accumulated_text` 与 `remaining_text` 为 `None` 时，变换针对完整分段文本调用（`bot-output` 消息）。提供它们时，变换针对进度事件调用，且必须返回一个设置了 `accumulated_text` 与 `remaining_text` 的 `BotOutputTransformResult`，以便在客户端侧做词级变换。
+
+旧式双参数签名 `(text, text_type) -> str` 已弃用但仍可用。使用它的变换在注册时会发出 `DeprecationWarning`。
+
+**示例：**
+
+```python
+from pipecat.processors.frameworks.rtvi import (
+    BotOutputTransformResult,
+    RTVIObserverParams,
+)
+
+async def redact_sensitive(
+    text: str,
+    text_type: str,
+    accumulated_text: str | None = None,
+    remaining_text: str | None = None,
+) -> BotOutputTransformResult:
+    transformed = "XXXX-XXXX-XXXX-" + text[-4:]
+    if accumulated_text is not None and remaining_text is not None:
+        ratio = len(accumulated_text) / max(len(text), 1)
+        split = int(ratio * len(transformed))
+        return BotOutputTransformResult(
+            text=transformed,
+            accumulated_text=transformed[:split],
+            remaining_text=transformed[split:],
+        )
+    return BotOutputTransformResult(text=transformed)
+
+async def uppercase(
+    text: str,
+    text_type: str,
+    accumulated_text: str | None = None,
+    remaining_text: str | None = None,
+) -> BotOutputTransformResult:
+    if accumulated_text is not None and remaining_text is not None:
+        return BotOutputTransformResult(
+            text=text.upper(),
+            accumulated_text=accumulated_text.upper(),
+            remaining_text=remaining_text.upper(),
+        )
+    return BotOutputTransformResult(text=text.upper())
+
+bot_output_transforms = [
+    ("credit_card", redact_sensitive),  # Only for 'credit_card' type
+    ("*", uppercase),  # For all types, make uppercase
+]
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_observer_params=RTVIObserverParams(bot_output_transforms=bot_output_transforms),
+)
+```
+
+</ParamField>
+
+<ParamField path="audio_level_period_secs" default="0.15">
+  若启用，发送音频电平的时间间隔。
+</ParamField>
+
+<ParamField path="function_call_report_level" type="Dict[str, RTVIFunctionCallReportLevel]" default='{"*": RTVIFunctionCallReportLevel.NONE}'>
+  控制函数调用生命周期事件（`llm-function-call-started`、
+  `llm-function-call-in-progress`、
+  `llm-function-call-stopped`）暴露哪些信息。把函数名映射到安全级别，其中
+  `"*"` 为未列出的函数设置默认级别。
+
+**级别：**
+
+- `DISABLED`：不为该函数发出任何事件
+- `NONE`：事件只携带 `tool_call_id`（需要事件时最安全）。`llm-function-call-started` 不携带 `tool_call_id`，因此该级别下其数据为空
+- `NAME`：在事件中加入函数名
+- `ARGUMENTS`：加入函数名与参数，不含结果
+- `FULL`：加入函数名、参数与结果。空值结果（如 `{}`、`[]` 或 `0`）也会报告为已返回
+
+```python
+from pipecat.processors.frameworks.rtvi import (
+    RTVIFunctionCallReportLevel,
+    RTVIObserverParams,
+)
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_observer_params=RTVIObserverParams(
+        function_call_report_level={
+            "*": RTVIFunctionCallReportLevel.NONE,
+            "get_weather": RTVIFunctionCallReportLevel.FULL,
+        },
+    ),
+)
+```
+
+</ParamField>
+
+## 帧转换
+
+观察器把 Pipecat 的内部帧映射为 RTVI 协议消息：
+
+| 管道帧                        | RTVI 消息                                                                    |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| **语音事件**                  |
+| `UserStartedSpeakingFrame`    | `UserStartedSpeakingMessage`                                                 |
+| `UserStoppedSpeakingFrame`    | `UserStoppedSpeakingMessage`                                                 |
+| `VADUserStartedSpeakingFrame` | `VADUserStartedSpeakingMessage`                                              |
+| `VADUserStoppedSpeakingFrame` | `VADUserStoppedSpeakingMessage`                                              |
+| `BotStartedSpeakingFrame`     | `BotStartedSpeakingMessage`                                                  |
+| `BotStoppedSpeakingFrame`     | `BotStoppedSpeakingMessage`                                                  |
+| `InterruptionFrame`           | `BotInterruptedMessage`（`bot-interrupted`，启用 `bot_speaking_enabled` 时） |
+| **用户静音**                  |
+| `UserMuteStartedFrame`        | `UserMuteStartedMessage`                                                     |
+| `UserMuteStoppedFrame`        | `UserMuteStoppedMessage`                                                     |
+| **转写**                      |
+| `TranscriptionFrame`          | `UserTranscriptionMessage(final=true)`（已弃用）                             |
+| `InterimTranscriptionFrame`   | `UserTranscriptionMessage(final=false)`（已弃用）                            |
+| `TranscriptionFrame`          | `stt-raw-text`（`final=true`，启用时）                                       |
+| `InterimTranscriptionFrame`   | `stt-raw-text`（`final=false`，启用时）                                      |
+| `TranscriptionFrame`          | `user-input`（`input_type="transcription"`、`final=true`）                   |
+| `InterimTranscriptionFrame`   | `user-input`（`input_type="transcription"`、`final=false`）                  |
+| `UserBackchannelFrame`        | `user-input`（`input_type="backchannel"`）                                   |
+| `RTVISendTextFrame`           | `user-input`（`input_type="chat"`）                                          |
+| **机器人输出**                |
+| `AggregatedTextFrame`         | `BotOutputMessage`                                                           |
+| **LLM 处理**                  |
+| `LLMFullResponseStartFrame`   | `BotLLMStartedMessage`                                                       |
+| `LLMFullResponseEndFrame`     | `BotLLMStoppedMessage`                                                       |
+| `LLMTextFrame`                | `BotLLMTextMessage`（已弃用）                                                |
+| `LLMTextFrame`                | `llm-raw-text`（启用时）                                                     |
+| `LLMMarkerResponseFrame`      | `bot-llm-marker`（启用时）                                                   |
+| **TTS 事件**                  |
+| `TTSStartedFrame`             | `BotTTSStartedMessage`                                                       |
+| `TTSStoppedFrame`             | `BotTTSStoppedMessage`                                                       |
+| `TTSTextFrame`                | `BotTTSTextMessage`（已弃用）                                                |
+| `TTSTextFrame`                | `tts-raw-text`（启用时）                                                     |
+| **函数调用**                  |
+| `FunctionCallsStartedFrame`   | `llm-function-call-started`                                                  |
+| `FunctionCallInProgressFrame` | `llm-function-call-in-progress`                                              |
+| `FunctionCallResultFrame`     | `llm-function-call-stopped`（仅最终结果）                                    |
+| `FunctionCallCancelFrame`     | `llm-function-call-stopped`（`cancelled=true`）                              |
+| `ExternalFunctionCall*Frame`  | 与对应的 `FunctionCall*Frame` 相同的消息                                     |
+| **上下文/指标**               |
+| `LLMContextFrame`             | `UserLLMTextMessage`                                                         |
+| `MetricsFrame`                | `MetricsMessage`                                                             |
+| `RTVIServerMessageFrame`      | `ServerMessage`                                                              |
+| `RTVIFlowNodeEnteredFrame`    | `flow-node-entered`（协议 2.4.0 及以上的客户端）                             |
+| `RTVIServerResponseFrame`     | `server-response`；设置 `error` 时为 `error-response`                        |
+| **用户界面**                  |
+| `RTVIUICommandFrame`          | `UICommandMessage`（`ui-command`）                                           |
+| `RTVIUIJobGroupFrame`         | `UIJobGroupMessage`（`ui-job-group`）                                        |
+
+当 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker) 发送命令或运行作业组（job group）时，`PipelineWorker` 会发出[用户界面](/api-reference/standards/rtvi/latest#user-interface)帧；观察器把它们转换为客户端渲染的出站 `ui-command` / `ui-job-group` 消息。
+
+## 帧
+
+**发送给观察器：**
+
+| 帧                           | 字段                                                                                | 效果                                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `RTVIConfigureObserverFrame` | `function_call_report_level`、`vad_user_speaking_enabled`、`bot_llm_marker_enabled` | 在运行时修改本观察器对应的设置，不修改它被创建时传入的 `RTVIObserverParams`。保持为 `None` 的字段维持原值。 |

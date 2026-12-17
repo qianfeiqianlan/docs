@@ -1,0 +1,287 @@
+---
+title: "Sarvam AI 语音合成（TTS）"
+sidebarTitle: "Sarvam AI"
+description: "面向印度各语言的语音合成（TTS）：SarvamTTSService 与 SarvamHttpTTSService，基于 Sarvam AI API，支持丰富的音色定制。"
+---
+
+## 概述
+
+`SarvamTTSService` 提供面向印度各语言与音色的语音合成。服务默认使用
+`bulbul:v4-flash` 模型，该模型支持用温度参数控制输出的随机性，并可调整语速。
+给服务指定 `bulbul:v3` 音色但不指定模型时，服务保持 `bulbul:v3`。
+上一代 `bulbul:v2` 模型已弃用，Sarvam 的 API 不再提供该模型。
+
+<CardGroup cols={2}>
+  <Card
+    title="Sarvam TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.sarvam.tts.html"
+  >
+    Sarvam AI TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-sarvam.py"
+  >
+    支持印度各语言的完整示例
+  </Card>
+  <Card
+    title="Sarvam 文档"
+    icon="book"
+    href="https://docs.sarvam.ai/api-reference-docs/text-to-speech/convert"
+  >
+    Sarvam AI 官方语音合成 API 文档
+  </Card>
+  <Card title="Sarvam 控制台" icon="microphone" href="https://www.sarvam.ai/">
+    获取印度语言音色与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Sarvam AI 服务无需在基础安装之外添加额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Sarvam AI 账号设置
+
+使用 Sarvam AI TTS 服务前，需要：
+
+1. **Sarvam AI 账号**：在 [Sarvam AI 控制台](https://www.sarvam.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **语言选择**：从可用的印度语言音色中选择
+
+### 必需的环境变量
+
+- `SARVAM_API_KEY`：用于身份验证的 Sarvam AI API 密钥
+
+## 配置
+
+Sarvam 提供两种服务实现：用于实时流式的 `SarvamTTSService`（WebSocket），
+以及用于更简单批量合成的 `SarvamHttpTTSService`（HTTP）。
+
+### SarvamTTSService
+
+<ParamField path="api_key" type="str" required>
+  Sarvam AI API 订阅密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SarvamTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  说话人音色 ID。为 `None` 时使用 `shubh_en_narration_gentle`（v4-flash
+  的默认值）。_自 v0.0.105 起弃用。_改用
+  `settings=SarvamTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://api.sarvam.ai/text-to-speech/ws"
+>
+  TTS 后端的 WebSocket URL。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）（8000、16000、22050、24000，v3 另有 32000、44100、48000）。
+  为 `None` 时使用模型各自的默认值（v3 与 v4-flash 为 24000，已弃用的 v2 为
+  22050）。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SarvamTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="SarvamTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [SarvamTTSService
+  Settings](#sarvamttsservice-settings)。
+</ParamField>
+
+### SarvamHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  Sarvam AI API 订阅密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SarvamHttpTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  说话人音色 ID。为 `None` 时使用 `shubh_en_narration_gentle`（v4-flash
+  的默认值）。_自 v0.0.105 起弃用。_改用
+  `settings=SarvamHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.sarvam.ai">
+  Sarvam AI API base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）（v3 与 v4-flash 均支持 8000、16000、22050、24000、32000、
+  44100、48000）。为 `None` 时使用模型各自的默认值（v3 与 v4-flash 为 24000，
+  已弃用的 v2 为 22050）。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SarvamHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="SarvamHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [SarvamHttpTTSService
+  Settings](#sarvamhttpttsservice-settings)。
+</ParamField>
+
+#### SarvamTTSService Settings
+
+通过 `SarvamTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                   | 类型              | 默认值                        | 说明                                                                                                                                                           |
+| ---------------------- | ----------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                | `str`             | `"bulbul:v4-flash"`           | 模型：`bulbul:v3`、`bulbul:v4-flash`、`bulbul:v3-beta` 或已弃用的 `bulbul:v2`。其他取值在构造时抛出 `ValueError`，在运行时更新中被忽略并记录警告。_（继承。）_ |
+| `voice`                | `str`             | `"shubh_en_narration_gentle"` | 音色标识符。_（继承。）_                                                                                                                                       |
+| `language`             | `Language \| str` | `"en-IN"`                     | 合成语言。_（继承。）_                                                                                                                                         |
+| `enable_preprocessing` | `bool`            | `False`                       | 启用文本预处理。除 `bulbul:v2` 外的每个模型都要在构造时设为 `True`。                                                                                           |
+| `pace`                 | `float`           | `1.0`                         | 语速。                                                                                                                                                         |
+| `pitch`                | `float`           | `None`                        | 音高。                                                                                                                                                         |
+| `loudness`             | `float`           | `None`                        | 响度。                                                                                                                                                         |
+| `temperature`          | `float`           | `None`                        | 语音合成的温度参数。                                                                                                                                           |
+| `dict_id`              | `str`             | `None`                        | 合成时要应用的 Sarvam 发音字典 ID。`bulbul:v3` 与 `bulbul:v4-flash` 支持。                                                                                     |
+| `min_buffer_size`      | `int`             | `50`                          | WebSocket 的最小缓冲大小。                                                                                                                                     |
+| `max_chunk_length`     | `int`             | `150`                         | WebSocket 的最大分块长度。                                                                                                                                     |
+
+#### SarvamHttpTTSService Settings
+
+通过 `SarvamHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                   | 类型              | 默认值                        | 说明                                                                                                                                                           |
+| ---------------------- | ----------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                | `str`             | `"bulbul:v4-flash"`           | 模型：`bulbul:v3`、`bulbul:v4-flash`、`bulbul:v3-beta` 或已弃用的 `bulbul:v2`。其他取值在构造时抛出 `ValueError`，在运行时更新中被忽略并记录警告。_（继承。）_ |
+| `voice`                | `str`             | `"shubh_en_narration_gentle"` | 音色标识符。_（继承。）_                                                                                                                                       |
+| `language`             | `Language \| str` | `"en-IN"`                     | 合成语言。_（继承。）_                                                                                                                                         |
+| `enable_preprocessing` | `bool`            | `False`                       | 启用文本预处理。除 `bulbul:v2` 外的每个模型都要在构造时设为 `True`。                                                                                           |
+| `pace`                 | `float`           | `1.0`                         | 语速。                                                                                                                                                         |
+| `pitch`                | `float`           | `None`                        | 音高。                                                                                                                                                         |
+| `loudness`             | `float`           | `None`                        | 响度。                                                                                                                                                         |
+| `temperature`          | `float`           | `None`                        | 语音合成的温度参数。                                                                                                                                           |
+| `dict_id`              | `str`             | `None`                        | 合成时要应用的 Sarvam 发音字典 ID。`bulbul:v3` 与 `bulbul:v4-flash` 支持。                                                                                     |
+
+## Usage
+
+### 基本设置（WebSocket）
+
+```python
+import os
+
+from pipecat.services.sarvam.tts import SarvamTTSService
+from pipecat.transcriptions.language import Language
+
+tts = SarvamTTSService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamTTSService.Settings(
+        voice="shubh",
+        model="bulbul:v3",
+        language=Language.HI,
+    ),
+)
+```
+
+### 温度控制
+
+```python
+from pipecat.services.sarvam.tts import SarvamTTSService
+from pipecat.transcriptions.language import Language
+
+tts = SarvamTTSService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamTTSService.Settings(
+        voice="shubh",
+        model="bulbul:v3",
+        language=Language.HI,
+        pace=1.2,
+        temperature=0.8,
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.sarvam.tts import SarvamHttpTTSService
+from pipecat.transcriptions.language import Language
+
+async with aiohttp.ClientSession() as session:
+    tts = SarvamHttpTTSService(
+        api_key=os.getenv("SARVAM_API_KEY"),
+        aiohttp_session=session,
+        settings=SarvamHttpTTSService.Settings(
+            voice="shubh",
+            model="bulbul:v3",
+            language=Language.HI,
+            pace=1.2,
+            temperature=0.8,
+        ),
+    )
+```
+
+## 注意事项
+
+- **默认模型**：`bulbul:v4-flash` 是默认模型。若设置 `bulbul:v3` 音色（如 `priya`）但不设置模型，服务会保持 `bulbul:v3` 并记录警告，因为 `bulbul:v4-flash` 拒绝 `bulbul:v3` 音色。要显式保持 v3，需设置 `model="bulbul:v3"`；`bulbul:v4-flash` 不支持的扩展语言（博多语、孔卡尼语、迈蒂利语、曼尼普尔语、尼泊尔语、梵语、桑塔利语、信德语与乌尔都语）也需要它。上一代 `bulbul:v2` 自 1.9.0 起弃用：Sarvam 的 API 会拒绝它。
+- **模型差异**：`bulbul:v3` 与 `bulbul:v4-flash`（低延迟模型）都支持语速、音高、响度与温度。已弃用的 `bulbul:v2` 支持音高与响度，但不支持温度。不支持的参数不会被发送；在构造时设置会记录警告。
+- **bulbul:v4-flash 说话人**：`bulbul:v4-flash` 有自己的说话人目录，见 Sarvam 文档；`bulbul:v3` 的说话人名称不被接受。
+- **运行时切换模型**：通过 `TTSUpdateSettingsFrame` 更新 `model` 会切换到新模型的能力，除非同时设置 `voice`，否则音色会重置为新模型的默认值。`SarvamTTSService` 会重连 WebSocket，因为模型是连接 URL 的一部分。
+- **默认音色**：v4-flash 默认 `shubh_en_narration_gentle`，v3 默认 `shubh`；已弃用的 v2 默认 `anushka`。
+- **默认采样率**：v3 与 v4-flash 默认 24000 Hz；已弃用的 v2 默认 22050 Hz。
+- **专注印度语言**：Sarvam AI 专注于印度各语言，支持孟加拉语、英语（印度）、古吉拉特语、印地语、卡纳达语、马拉雅拉姆语、马拉地语、奥里亚语、旁遮普语、泰米尔语与泰卢固语。
+- **发音字典**：用 Sarvam 的 `/text-to-speech/pronunciation-dictionary` 端点创建字典，并把 ID 作为 `dict_id` 传入。ID 未知时，`SarvamHttpTTSService` 会使本次朗读失败；`SarvamTTSService` 则将其报告为错误，并在不使用该字典的情况下继续合成。
+- **语速范围不同**：`bulbul:v3` 与 `bulbul:v4-flash` 支持 0.5 到 2.0 的语速；已弃用的 v2 支持 0.3 到 3.0。超出范围的值在构造时被截断；运行时更新按原值发送。
+
+## Event Handlers
+
+Sarvam WebSocket TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                       |
+| --------------------- | -------------------------- |
+| `on_connected`        | 已连接到 Sarvam WebSocket  |
+| `on_disconnected`     | 已从 Sarvam WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误    |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Sarvam")
+```

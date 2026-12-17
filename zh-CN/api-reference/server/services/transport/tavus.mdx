@@ -1,0 +1,269 @@
+---
+title: "Tavus 传输（Transport）"
+sidebarTitle: "Tavus"
+description: "TavusTransport 让 Pipecat 机器人加入 Tavus 数字人所在的虚拟房间，与真人参与者进行对话式视频会话。"
+---
+
+## 概述
+
+TavusTransport 让你的 Pipecat 机器人加入 Tavus 数字人与真人参与者所在的同一虚拟房间。该传输与 Tavus 平台集成，用于构建对话式 AI 应用：Tavus 数字人提供同步的视频与音频输出，而你的机器人负责对话逻辑。
+
+使用时，Pipecat 机器人会连接到一个 Daily 房间，与 Tavus 数字人和用户同处一室。机器人接收参与者的音频输入，经你的管道处理，再把 TTS 音频发送给 Tavus 数字人做同步的视频渲染。
+
+<CardGroup cols={2}>
+  <Card
+    title="Tavus 传输 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.tavus.transport.html"
+  >
+    Tavus 平台集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-tavus-transport.py"
+  >
+    完整的 Tavus 数字人对话示例
+  </Card>
+  <Card
+    title="Tavus API 文档"
+    icon="book"
+    href="https://docs.tavus.io/api-reference/phoenix-replica-model/create-replica"
+  >
+    Tavus 官方 API 参考与 Replica 创建
+  </Card>
+  <Card
+    title="客户端 SDK 集成"
+    icon="link"
+    href="/zh-CN/api-reference/client/js/transports/daily"
+  >
+    使用 Pipecat Client SDK 与 Daily 传输连接
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 TavusTransport 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[tavus]"
+```
+
+## 前置条件
+
+### Tavus 平台设置
+
+使用 TavusTransport 前，需要：
+
+1. **Tavus 账号**：在 [Tavus.io](https://tavus.io) 注册
+2. **API 密钥**：生成用于身份验证的 Tavus API 密钥
+3. **Replica ID**：创建或获取一个 Tavus Replica 模型 ID
+4. **Persona 配置**：设置一个 persona（可选，默认使用 Pipecat TTS 音色）
+
+<Tip>
+  使用 `persona_id="pipecat0"`（默认值）可让 Tavus 使用你的 Pipecat 机器人的 TTS
+  音色，而不是 Tavus persona 音色。
+</Tip>
+
+### 必需的环境变量
+
+- `TAVUS_API_KEY`：用于身份验证的 Tavus API 密钥
+- `TAVUS_REPLICA_ID`：要使用的 Tavus Replica 模型 ID
+
+## 核心特性
+
+- **数字人集成**：将 Tavus 数字人无缝接入 Pipecat 对话
+- **音视频同步**：Tavus 数字人渲染的视频与机器人的 TTS 输出同步
+- **多人房间**：支持机器人、数字人与真人参与者在同一会话中
+- **对话管理**：通过 API 管理 Tavus 对话的生命周期
+- **实时流式传输**：双向音频流与视频数字人输出
+
+## 配置
+
+### TavusTransport
+
+<ParamField path="bot_name" type="str" required>
+  Pipecat 机器人实例的名称。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于向 Tavus API 发起异步 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Tavus API 密钥。
+</ParamField>
+
+<ParamField path="replica_id" type="str" required>
+  用于语音生成的 Tavus Replica 模型 ID。
+</ParamField>
+
+<ParamField path="persona_id" type="str" default="pipecat0">
+  Tavus persona 的 ID。默认为 `"pipecat0"`，表示 Tavus 使用 Pipecat 机器人的 TTS
+  音色而非 Tavus persona 音色，并通过 `conversation.echo` 应用消息 API
+  接收音频。
+</ParamField>
+
+<ParamField path="params" type="TavusParams | None" default="None">
+  传输配置参数。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### TavusParams
+
+继承自 `DailyParams`，以下默认值有变化：
+
+<ParamField path="audio_in_enabled" type="bool" default="True">
+  是否启用来自参与者的音频输入。
+</ParamField>
+
+<ParamField path="audio_out_enabled" type="bool" default="True">
+  是否启用发往参与者的音频输出。
+</ParamField>
+
+<ParamField path="microphone_out_enabled" type="bool" default="False">
+  是否启用麦克风输出轨道。
+</ParamField>
+
+<ParamField path="audio_out_faster_than_realtime" type="bool" default="True">
+  是否尽快发送机器人音频应用消息，而不是按实际播放节奏发送。默认启用：它给 Tavus
+  一个更大的渲染缓冲区，因为 TTS
+  音频的生成速度通常远快于实时，按节奏发送会把投递限到 1 倍速。当下游处理器（如
+  `AudioBufferProcessor`）需要机器人音频大致按实时到达管道时，设为 `False`。
+</ParamField>
+
+## Usage
+
+TavusTransport 在你的 Pipecat 机器人、Tavus 数字人与真人参与者之间建立三方对话。该传输自动管理
+Tavus API 集成与 Daily 房间连接。
+
+### 对话流程的工作方式
+
+管道启动时，TavusTransport 在后台完成房间创建：
+
+1. 调用 Tavus API 创建新对话（使用你的 `replica_id` 和 `persona_id`）
+2. Tavus 返回一个 `conversation_url`，即 Daily 房间 URL
+3. 机器人自动加入该房间
+4. Tavus 数字人也加入同一房间
+5. 真人参与者可以使用同一 URL 加入房间
+
+`conversation_url` 由传输在内部使用。要获取房间 URL（例如分享给前端客户端），使用
+`on_connected` 事件处理器：
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport, data):
+    room_name = data.get("callConfig", {}).get("roomName")
+    conversation_url = f"https://tavus.daily.co/{room_name}"
+    logger.info(f"Conversation URL: {conversation_url}")
+```
+
+<Tip>
+  本地开发时，设置 `TAVUS_SAMPLE_ROOM_URL` 环境变量可跳过 Tavus API
+  调用，改用已有的 Daily 房间 URL。
+</Tip>
+
+完整实现（包括以下内容）参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-tavus-transport.py)：
+
+- Tavus 传输配置
+- 数字人与 Replica 设置
+- 与 TTS 的管道集成
+- 用于参与者管理的事件处理
+
+### 面部情绪
+
+设置 `PipelineParams(enable_expressive_conversation=True)` 后，传输会把数字人的面部情绪设为每个
+`TTSTextFrame.delivery` 对应的情绪，随帧中词语被说出而更新，并在情绪变化时发送
+`conversation.set_emotion`。`TAVUS_DELIVERY_EMOTIONS`
+把每个表达方式（delivery）映射到一个 `TavusEmotion`（例如 `warm` 对应 `happiness`，`angry` 对应
+`anger`）；其他 delivery 一律显示 `neutral`。表达策略中没有匹配情绪的表达方式会在启动时记录一条警告。
+
+## Event Handlers
+
+TavusTransport 为参与者连接生命周期提供事件处理器。使用传输实例上的 `@event_handler`
+装饰器注册处理器。
+
+### 事件总览
+
+| 事件                     | 说明                           |
+| ------------------------ | ------------------------------ |
+| `on_connected`           | 机器人已连接到房间             |
+| `on_client_connected`    | 参与者（非数字人）已连接到会话 |
+| `on_client_disconnected` | 参与者（非数字人）已断开会话   |
+
+<Note>
+  Tavus Replica
+  参与者会自动从这些事件中过滤掉，只有真人参与者的连接会触发事件处理器。传输还会自动取消订阅
+  Tavus Replica 的麦克风，以防止音频回授。
+</Note>
+
+### 房间生命周期
+
+#### on_connected
+
+机器人连接到 Daily 房间时触发。`data` 字典包含来自 Daily 的房间配置，其中 `callConfig`
+含有 `roomName` 字段。可用于构造前端客户端加入会话所需的对话 URL。
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport, data):
+    # Extract the room name to build the conversation URL
+    room_name = data.get("callConfig", {}).get("roomName")
+    conversation_url = f"https://tavus.daily.co/{room_name}"
+    logger.info(f"Conversation URL: {conversation_url}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                                                                        |
+| ----------- | ---------------- | --------------------------------------------------------------------------- |
+| `transport` | `TavusTransport` | 传输实例                                                                    |
+| `data`      | `dict`           | 来自 Daily 的加入事件数据，包含 `callConfig`（含 `roomName`）、参与者信息等 |
+
+### 连接生命周期
+
+#### on_client_connected
+
+真人参与者连接到会话时触发。Tavus Replica 会从该事件中过滤掉。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, participant):
+    print(f"Client connected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                                                             |
+| ------------- | ---------------- | ---------------------------------------------------------------- |
+| `transport`   | `TavusTransport` | 传输实例                                                         |
+| `participant` | `dict`           | 来自 Daily 的参与者数据（包含 `id`、含 `userName` 的 `info` 等） |
+
+#### on_client_disconnected
+
+真人参与者断开会话时触发。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, participant):
+    print(f"Client disconnected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                    |
+| ------------- | ---------------- | ----------------------- |
+| `transport`   | `TavusTransport` | 传输实例                |
+| `participant` | `dict`           | 来自 Daily 的参与者数据 |
+
+## 更多资源
+
+- [事件概述](/zh-CN/api-reference/server/events/overview) - Pipecat 中所有事件的概述
+- [客户端 SDK 集成](/zh-CN/api-reference/client/js/transports/daily)

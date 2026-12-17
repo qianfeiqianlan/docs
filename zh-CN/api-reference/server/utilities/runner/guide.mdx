@@ -1,0 +1,994 @@
+---
+title: "开发 Runner"
+description: "开发 Runner（pipecat.runner.run）参考：用一个统一服务器运行 Daily、WebRTC、LiveKit、SIP、电话与 WebSocket 传输的语音 AI 机器人，涵盖 RunnerArguments、create_transport、/start 端点、CLI 选项与环境变量。"
+---
+
+## 概述
+
+Pipecat 开发 Runner 提供一种统一方式，跨多种传输类型运行语音 AI 机器人。它负责基础设施搭建——创建 Daily 房间、管理 WebRTC 连接、路由电话呼叫。
+
+## 安装
+
+```bash
+uv add "pipecat-ai[runner]"
+```
+
+## 什么是 Runner？
+
+Pipecat 中的 runner 指的是 "bot Runner"：一个按需拉起机器人的 HTTP 服务网关。它提供服务器基础设施以及房间、令牌等连接信息，让你的机器人得以运行。
+
+bot Runner 通常会创建传输会话（如 Daily WebRTC 房间）、为机器人和用户生成身份验证令牌、在用户请求会话时拉起新的机器人进程，并管理机器人的生命周期与清理。可以把它看作用户接入连接与你的机器人逻辑之间的桥梁。
+
+## 开发 Runner 的工作方式
+
+开发 Runner 是一个 FastAPI Web 服务器，会自动发现并执行你的机器人代码。默认情况下，它启动**一台同时支持所有传输方式的服务器**——WebRTC、Daily、LiveKit、SIP、电话（Twilio、Telnyx、Plivo、Exotel）以及纯 WebSocket。客户端在 `POST /start` 请求体里发送 `"transport"` 字段，按次选择想要的传输方式；切换传输不再需要重启服务器。
+
+- **WebRTC 连接**：提供一个内置 Web 界面供用户直接接入，以及一个创建新 WebRTC 会话的端点
+- **Daily 集成**：提供创建新房间与令牌、并引导用户加入的端点
+- **LiveKit 集成**：签发房间令牌，并把机器人作为参与者拉入 LiveKit 房间
+- **电话服务商**：对 Twilio、Telnyx 与 Plivo，设置处理来电的 webhook 端点，并建立用于音频流的 WebSocket 连接
+- **SIP**：启动注册 SIP 账号的机器人，并为 Daily SIP 中继通知提供 webhook
+- **纯 WebSocket**：暴露一个 `/ws-client` 端点，面向非电话 WebSocket 客户端（如使用 protobuf 帧格式的浏览器应用）
+
+Runner 为每种传输方式注册所需基础设施，并把每个连接分派给正确的处理器。随后它会发现你的机器人函数，并在用户接入时拉起新实例。这样你只需专注于编写机器人逻辑，服务器基础设施、连接管理与传输特定细节全部交给 runner 处理。
+
+<Tip>
+  传 `-t/--transport` 是可选的。省略它即同时支持所有传输方式（默认行为）。
+  传入它（如 `-t daily`）则会把服务器**限制**到单一传输方式，并将其设为 `/start`
+  的默认值。
+</Tip>
+
+你的机器人代码会收到 runner 参数，其中包含所需的一切：Daily 房间 URL 与令牌、WebRTC 连接，或电话通话的 WebSocket 流。Runner 把管理这些不同连接类型的复杂性抽象掉，为构建跨多种平台工作的机器人提供统一接口。
+
+## 适配 Pipecat Cloud
+
+bot Runner 的设计天然面向云：同一段机器人代码可以在本地运行，也可以不做任何修改部署到 Pipecat Cloud。它会自动处理传输配置上的差异，让你可以灵活地在本地用开源传输（如 SmallWebRTCTransport）做测试，而在生产环境使用 Daily 或电话传输。
+
+## 用 Runner 构建
+
+下面构建一个实际示例来演示它的工作方式。关键在于：机器人代码分成两部分——适用于任何传输方式的核心机器人逻辑，以及根据 runner 参数创建相应传输方式的入口点。
+
+基本结构如下：
+
+```python
+# Your imports
+from pipecat.runner.types import RunnerArguments
+from pipecat.transports.base_transport import BaseTransport, TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+async def run_bot(transport: BaseTransport):
+    """Your core bot logic here:
+    - Define services (STT, TTS, LLM)
+    - Initialize messages and context
+    - Create the pipeline
+    - Add event handlers
+    - Run the pipeline
+    """
+
+    # Your bot logic goes here
+    # Define STT, LLM, TTS...
+    # ...
+    # Run your pipeline
+    await runner.run(worker)
+
+async def bot(runner_args: RunnerArguments):
+    """Main bot entry point compatible for local dev and Pipecat Cloud."""
+    transport = SmallWebRTCTransport(
+        params=TransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+        webrtc_connection=runner_args.webrtc_connection,
+    )
+
+    await run_bot(transport)
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+`run_bot()` 函数包含真正的机器人逻辑，与传输方式无关。`bot()` 函数是 runner 调用的入口点——它创建合适的传输方式并交给机器人逻辑。这一分离让同一份机器人代码可以跨不同传输方式工作。
+
+用 `python bot.py` 运行后，开发 Runner 会启动 Web 服务器，并在 `http://localhost:7860/client` 打开浏览器界面。每当有人接入，runner 都会带着 WebRTC runner 参数调用你的 `bot()` 函数。
+
+<Warning>
+  `webrtc_connection` 只存在于 `SmallWebRTCRunnerArguments` 上，基类
+  `RunnerArguments` 并没有它。上面的示例能工作，是因为它以 WebRTC 传输运行。
+  如果以其他任何传输方式运行，访问 `runner_args.webrtc_connection` 会抛出
+  `AttributeError: 'RunnerArguments' object has no attribute
+  'webrtc_connection'`。要支持多种传输方式，请用下文[支持多种传输方式](#支持多种传输方式)中的
+  `isinstance` 模式按参数类型分支。
+</Warning>
+
+## 支持多种传输方式
+
+要让机器人跨不同平台工作，可以从 runner 参数判断传输类型并创建相应的传输。下面演示如何同时支持 Daily 与 WebRTC：
+
+```python
+from pipecat.runner.types import DailyRunnerArguments, RunnerArguments, SmallWebRTCRunnerArguments
+
+async def bot(runner_args: RunnerArguments):
+    """Main bot entry point compatible with Pipecat Cloud."""
+
+    transport = None
+
+    if isinstance(runner_args, DailyRunnerArguments):
+        from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+        transport = DailyTransport(
+            runner_args.room_url,
+            runner_args.token,
+            "Pipecat Bot",
+            params=DailyParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+            ),
+        )
+
+    elif isinstance(runner_args, SmallWebRTCRunnerArguments):
+        from pipecat.transports.base_transport import TransportParams
+        from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+
+        transport = SmallWebRTCTransport(
+            params=TransportParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+            ),
+            webrtc_connection=runner_args.webrtc_connection,
+        )
+
+    else:
+        logger.error(f"Unsupported runner arguments type: {type(runner_args)}")
+        return
+
+    if transport is None:
+        logger.error("Failed to create transport")
+        return
+
+    await run_bot(transport)
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+现在可以运行机器人了。一台服务器同时支持所有传输方式，客户端在启动会话时选择用哪一种：
+
+```bash
+python bot.py            # All transports; client selects via the /start request
+```
+
+如果想把服务器限制到单一传输方式（并将其设为 `/start` 的默认值），传入 `-t/--transport`：
+
+```bash
+python bot.py -t webrtc  # Restrict to WebRTC → SmallWebRTCRunnerArguments
+python bot.py -t daily   # Restrict to Daily → DailyRunnerArguments
+```
+
+### 理解 Runner 参数
+
+Runner 参数是 runner 向机器人传递传输特定信息的方式。Runner 根据命令行参数决定使用哪种传输方式，然后创建相应的 runner 参数：
+
+- **`DailyRunnerArguments`**：包含 `room_url`、`token`（可选）、`body`（可选），用于加入 Daily 房间
+- **`LiveKitRunnerArguments`**：包含 `room_name`、`url`、`token`、`body`（可选）、`session_id`，用于加入 LiveKit 房间
+- **`SmallWebRTCRunnerArguments`**：包含本地 WebRTC 会话的 `webrtc_connection`，以及承载 WhatsApp 通话元数据的 `body`（可选）
+- **`SIPRunnerArguments`**：包含 SIP 账号（`user`、`domain`、`password`、`transport`）以及从环境读取的连接设置，用于向 SIP 服务器注册
+- **`WebSocketRunnerArguments`**：包含电话与纯 WebSocket 连接共用的 `websocket`。`transport_type` 字段用于区分二者：经 `/ws-client` 接入的纯（非电话）客户端为 `"websocket"`；经 `/ws` 接入的连接在 `create_transport()` 把它设为检测到的电话服务商之前为 `None`。
+
+所有 runner 参数还包括：
+
+- **`handle_sigint`**：机器人是否自行处理 SIGINT（Ctrl+C）信号。把它传给 `WorkerRunner(handle_sigint=runner_args.handle_sigint)`，直接运行的机器人就能安装自己的信号处理器，而托管运行的机器人把信号留给宿主处理。
+- **`handle_sigterm`**：机器人是否自行处理 SIGTERM 信号（自动管理）
+- **`file_storage`**：为宿主上传端点提供服务的 [`FileStorage`](/zh-CN/api-reference/server/utilities/file-handling) 后端；上传被禁用时为 `None`。它取自机器人模块中同步函数 `create_file_storage()` 的返回值（如果定义了的话），否则取 runner 的 `-u/--uploads-folder` 本地存储。用 `file_resolver=FileResolver(file_storage=runner_args.file_storage)` 把它传给 LLM 服务的文件解析器，send-file 消息才能解析已上传的文件。
+
+<Note>
+  对 WhatsApp 连接，`SmallWebRTCRunnerArguments.body`
+  包含一个带呼叫方元数据（电话号码、通话 ID、方向、时间戳）的
+  `WhatsAppConnectCall` 对象。机器人无需额外的 API 调用即可访问呼叫方信息。
+</Note>
+
+<Warning>
+  `handle_sigint` 与 `handle_sigterm` 是仅限开发环境的功能，部署到 Pipecat Cloud
+  时不可用。
+</Warning>
+
+这些复杂搭建——创建 Daily 房间、生成令牌、建立 WebSocket 连接——全部由 runner 处理，并通过这些 runner 参数把机器人所需的一切交给它。
+
+注意条件块里用了延迟导入（`from pipecat.transports.daily.transport import ...`）。这确保传输特定的依赖只在该传输真正被使用时才需要，让机器人更易迁移。
+
+<Info>
+  `RunnerArguments` 是所有 runner 参数的基类。它为 runner
+  向机器人传递传输特定信息提供了统一接口。
+</Info>
+
+## 环境检测
+
+构建既能在本地又能在生产环境工作的机器人时，常需要检测执行环境来启用不同功能。开发 Runner 会设置 `ENV` 环境变量来辅助判断：
+
+```python
+import os
+
+async def bot(runner_args: RunnerArguments):
+    # Check if running in local development environment
+    is_local = os.environ.get("ENV") == "local"
+
+    # Enable production features only when deployed
+    if not is_local:
+        from pipecat.audio.filters.krisp_viva_filter import KrispVivaFilter
+        krisp_filter = KrispVivaFilter()
+    else:
+        krisp_filter = None
+
+    transport = DailyTransport(
+        runner_args.room_url,
+        runner_args.token,
+        "Pipecat Bot",
+        params=DailyParams(
+            audio_in_filter=krisp_filter,  # Krisp VIVA filter only in production
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+    )
+```
+
+### 环境变量取值
+
+开发 Runner 会根据机器人的运行方式自动设置环境变量：
+
+- **本地开发**：`ENV=local`（由开发 Runner 设置）
+- **生产/云端部署**：`ENV` 未设置或为其他值
+
+借此可以轻松区分开发与生产环境的行为：
+
+## 全部支持的传输方式
+
+开发 Runner 支持十种传输类型，各自面向不同用例。默认情况下，一台服务器即可提供全部传输方式；客户端在 `/start` 请求中通过 `"transport"` 字段为每个会话选择其一。下文的 `-t <transport>` 形式是可选的，用于把服务器**限制**到单一传输方式。
+
+### WebRTC (`"transport": "webrtc"`)
+
+本地 WebRTC 连接，带内置浏览器界面，非常适合开发与测试。`/start` 请求省略 `"transport"` 字段时使用的就是这一默认传输方式。
+
+```bash
+python bot.py
+# Prebuilt UI at http://localhost:7860/client
+
+# Restrict to WebRTC only
+python bot.py -t webrtc
+
+# ESP32 compatibility mode
+python bot.py --esp32 --host 192.168.1.100
+```
+
+**Runner 参数**：`SmallWebRTCRunnerArguments`
+
+- `webrtc_connection`：预先建立好的 WebRTC peer 连接
+
+#### 从手机连接
+
+当 runner 监听网络地址（例如 `--host 0.0.0.0`）且启用了 WebRTC 或 Daily 传输时，启动横幅会打印一个 `pipecat://connect` 链接及其二维码。用手机扫描即可打开 Pipecat Prebuilt 应用并连上你的机器人。链接本身不指定传输方式：应用会询问 runner 的 `/status` 端点支持哪些传输方式，只有一种时立即连接。
+
+```bash
+python bot.py --host 0.0.0.0
+```
+
+使用 `--host 0.0.0.0` 或 `::` 时，链接使用本机的局域网地址。环回地址（如默认的 `localhost`）不打印链接。二维码依赖 `segno`（`runner` extra 会安装它）；没有它则只打印链接。
+
+### Daily (`"transport": "daily"`)
+
+与 Daily 集成，用于生产级视频会议：房间管理、参与者管理，并兼容 Pipecat 客户端。
+
+```bash
+python bot.py
+# POST /start with {"transport": "daily", "createDailyRoom": true}
+# GET /daily redirects the browser into a freshly created room
+
+# Restrict to Daily only
+python bot.py -t daily
+
+# Direct connection for testing (bypasses web server)
+python bot.py -d
+
+# Leave out the PSTN dial-in webhook, which is mounted by default
+python bot.py --no-dialin
+```
+
+**Runner 参数**：`DailyRunnerArguments`
+
+- `room_url`：要加入的 Daily 房间 URL
+- `token`：房间的身份验证令牌
+- `body`：来自 /start 端点的请求数据（字典）或拨入 webhook 数据
+
+**可用端点**：
+
+- `GET /daily`：浏览器重定向，创建房间并加入
+- `POST /start`：面向程序化访问的 RTVI 兼容端点（发送 `"transport": "daily"`）
+- `POST /daily-dialin-webhook`：PSTN 拨入 webhook 处理器（默认开启；`--no-dialin` 可关闭）
+
+<Note>
+  所有传输方式下，`GET /` 都会重定向到 `/client/` 的预构建客户端 UI。 自 Pipecat
+  1.3.0 起，Daily 浏览器重定向移至 `GET /daily`。
+</Note>
+
+### LiveKit (`"transport": "livekit"`)
+
+与 LiveKit 集成，用于生产级 WebRTC 会议：房间与参与者管理。
+
+```bash
+python bot.py
+# POST /start with {"transport": "livekit"}
+
+# Restrict to LiveKit only
+python bot.py -t livekit
+```
+
+**Runner 参数**：`LiveKitRunnerArguments`
+
+- `room_name`：要加入的 LiveKit 房间名称
+- `url`：要连接的 LiveKit 服务器 URL
+- `token`：房间的身份验证令牌
+- `body`：来自 /start 端点的请求数据（字典）
+- `session_id`：唯一会话标识
+
+**可用端点**：
+
+- `POST /start`：面向程序化访问的 RTVI 兼容端点（发送 `"transport": "livekit"`）
+
+**环境变量**：
+
+- `LIVEKIT_URL`：LiveKit 服务器 URL（必填）
+- `LIVEKIT_API_KEY`：LiveKit API 密钥（必填）
+- `LIVEKIT_API_SECRET`：LiveKit API secret（必填）
+- `LIVEKIT_ROOM_NAME`：要使用的房间名称（可选，默认 `pipecat-{random}`）
+
+### Telephony (`"transport": "twilio" | "telnyx" | "plivo" | "exotel"`)
+
+通过电话服务商接入电话通话。需要一个公开的 webhook 端点和服务商凭据。
+
+```bash
+# Set up environment variables first
+export TWILIO_ACCOUNT_SID=your_account_sid
+export TWILIO_AUTH_TOKEN=your_auth_token
+
+# Restrict to Twilio and expose the webhook via a public proxy
+python bot.py -t twilio -x yourproxy.ngrok.io
+```
+
+服务商专属的 XML webhook（`POST /`）只有在你用 `-t` 选择单一电话传输时才会注册（XML 模板需要 `--proxy` 主机名）。`/ws` 上的媒体 WebSocket 始终可用。
+
+**环境变量**：
+
+- Twilio：`TWILIO_ACCOUNT_SID`，外加 `TWILIO_AUTH_TOKEN` 或 API 密钥对 `TWILIO_API_KEY` 与 `TWILIO_API_SECRET`（二者不可同时提供）。要在 `ie1` / `dublin` 等非 US1 区域挂断电话，还需设置 `TWILIO_REGION` 与 `TWILIO_EDGE`。
+- Telnyx：`TELNYX_API_KEY`
+- Plivo：`PLIVO_AUTH_ID`、`PLIVO_AUTH_TOKEN`
+- Exotel：无需任何变量（不支持挂断功能）
+
+这些环境变量是可选的；提供后，会在会话结束时尝试挂断电话。
+
+**Runner 参数**：`WebSocketRunnerArguments`
+
+- `websocket`：用于音频流的 WebSocket 连接
+
+你的机器人会拿到已接受的 FastAPI WebSocket。[`create_transport()`](#用传输实用工具简化配置) 会从最初的消息里检测电话服务商并配置匹配的序列化器；如果自行构建传输，请调用 `parse_telephony_websocket()` 检测服务商，并在 `FastAPIWebsocketParams` 中设置序列化器。
+
+### SIP (`"transport": "sip"`)
+
+通过 [`SIPTransport`](/zh-CN/api-reference/server/services/transport/sip) 进行原生 SIP 通话。需要 `pipecat-ai[sip]`（Linux 或 macOS；Windows 需经 WSL2）。
+
+```bash
+# Server: POST /start and the Daily SIP-trunk webhook
+python bot.py -t sip
+
+# Direct: run one bot immediately with no server
+python bot.py -t sip -d
+```
+
+#### 快速开始
+
+runner 可以在完全没有 SIP 账号的情况下运行 SIP 机器人。设置好 `DAILY_API_KEY`，再加上机器人自身服务所需的密钥：
+
+```bash
+python bot.py -t sip -d
+```
+
+runner 会在你的 Daily 域上预配一个临时 SIP client，记录日志 `Created Daily SIP client: sip:pipecat-<id>@<domain>.sip-us.daily.co`，然后机器人完成注册并等待。用任意 SIP 软电话（Linphone、Zoiper、macOS 上的 Telephone.app）拨打该 URI，机器人就会接听。该 client 两个小时后自动过期，机器人退出时被删除。要听到这条传输真正工作，无需再做任何事；本节其余内容针对的是真实账号与电话呼叫。
+
+#### 账号从哪里来
+
+runner 按以下顺序从三个来源解析账号，第一个适用的生效。
+
+**1. 请求体（`body.sip_client`）。** `/start` 请求，或 direct 模式下的 `--runner-body` 文件，指明所用账号：
+
+```json
+{
+  "transport": "sip",
+  "body": {
+    "sip_client": {
+      "username": "1001",
+      "password": "secret",
+      "domain": "sip.example.com",
+      "transport": "tls"
+    }
+  }
+}
+```
+
+`username`、`password` 与 `domain` 为必填。`transport` 可选，优先于 `SIP_TRANSPORT`；两者都未给出时为 `tls`。`sip_uri` 可选，仅供参考。这正是 Daily SIP 中继为每通电话发送的结构，因此同一个机器人无需改动代码即可同时服务 `/start` 和下文的中继 webhook。整个 `body` 会作为 `runner_args.body` 传给机器人。
+
+**2. 环境变量（`SIP_USER`、`SIP_PASS`、`SIP_DOMAIN`）。** 任意注册服务器上的固定账号：FreeSWITCH 或 Asterisk 之类的 PBX、一个 Kamailio 部署、运营商的注册中继，或一个持久的 Daily SIP client。机器人在启动时注册该账号，并在通话之间保持注册状态。对不做注册、而是逐通话鉴权的运营商中继（credential list），设置 `SIP_REG_INTERVAL=0`；当 digest 用户名与地址不一致时，再设置 `SIP_AUTH_USER`。
+
+**3. 预配的 Daily SIP client（`DAILY_API_KEY`）。** 以上两者都未设置时，runner 会像快速开始那样创建一个临时 client。只有 runner 自身的 `/start` 与 direct 模式才会预配；Pipecat Cloud 和作用于普通 runner 参数的 `create_transport()` 永远不会。
+
+#### Daily SIP 中继 webhook
+
+使用 `-t sip` 时，runner 还会提供 `POST /daily-sip-trunk-webhook`，作为 Pipecat Cloud 处理 Daily SIP 中继通知的本地替身。Daily 上配置了 `sip_client` 的中继会为每通入站电话预配一个 SIP client，并把 [`sip_trunk.incoming` 通知](https://docs.daily.co/reference/rest-api/sip-trunk/notification) POST 到中继的 `webhook_url`。该路由用这个按通话分配的账号启动机器人并立即接听，Daily 会把呼叫方保持到机器人的 REGISTER 到达为止。配置阶段的 `sip_trunk.test` 探测只会被确认，不启动任何东西；缺少可用 `sip_client` 的通知则以 HTTP 400 拒绝。整条通知会作为 `runner_args.body` 传给机器人。
+
+<Warning>
+  runner 的这个路由不验证通知的
+  `X-Siptrunk-Signature`；它是开发工具，应放在隧道之后使用。 Pipecat Cloud
+  的处理器会用中继的密钥验证每条通知，自托管处理器也必须这样做。 签名算法见
+  Daily 的通知参考文档。
+</Warning>
+
+使用方法：运行 `python bot.py -t sip`，暴露端口（`ngrok http 7860`），通过 [Daily SIP 中继 API](https://docs.daily.co/reference/rest-api/sip-trunk) 创建中继并把 `notification.webhook_url` 设为 `https://<host>/daily-sip-trunk-webhook`，然后把运营商指向中继的 `sip_uri`。
+
+#### 环境变量
+
+按用途分组；只有账号组是必需的。
+
+**账号**
+
+- `SIP_USER`、`SIP_PASS`、`SIP_DOMAIN`：已有的 SIP 账号；要对接你自己的注册服务器就设置它们。未设置 `SIP_USER` 与 `SIP_DOMAIN`、且 body 中没有 `sip_client` 时，会预配一个临时 Daily SIP client。
+- `DAILY_API_KEY`：仅在 runner 预配该 client 时需要。`DAILY_API_URL`（可选）可覆盖 API URL。
+- `SIP_TRANSPORT`（可选）：`udp`、`tcp` 或 `tls`。来自环境变量的账号默认 `udp`，预配 client 或 body 账号默认 `tls`；body 中的 `transport` 优先。注册服务器支持 `tls` 时尽量使用它。TLS 下会验证服务器证书；服务器使用私有或自签名证书时，把 `SIP_CA_FILE` 设为它的 CA 证书。
+- `SIP_AUTH_USER`（可选）：digest 用户名与 `SIP_USER` 不一致时使用；常见于运营商 credential list。
+- `SIP_REG_INTERVAL`（可选）：两次注册刷新之间的秒数；默认 240，与常见云 NAT 的空闲超时相匹配。NAT 更快丢弃空闲连接时可以调低。`0` 禁用注册：即中继模式，适用于逐 INVITE 鉴权的运营商。已注册的账号会把每通电话都经由注册服务器发出，对端看到的是注册服务器的地址；未注册的账号则直接呼叫所拨地址中的主机。
+
+**媒体与 NAT**
+
+- `SIP_STUN_SERVER`（可选）：runner 默认用 `stun.l.google.com` 启用 `medianat=stun`，让机器人在 SDP 中宣告自己的公网地址。注册服务器在同一网络或环回上时，设为 `off` 可将其关闭。只有 STUN 在对称 NAT（Pipecat Cloud、AWS NAT Gateway）之后不生效；补救办法见 [SIPConnection 参考](/zh-CN/api-reference/server/services/transport/sip#sipconnection)的 `extra_params`。
+- `SIP_EXTRA_PARAMS`（可选）：逗号分隔的原始 baresip 账号参数（`key=value`），用于类型化设置覆盖不到的场景，例如 `medianat=turn,stunserver=turn:HOST:3478,stunuser=USER,stunpass=PASS`。它会替换默认 STUN 设置，如果仍需要 STUN，请重复写上 `medianat=stun,stunserver=...`。
+- `SIP_AUDIO_CODECS`（可选）：按协议栈名称写的逗号分隔编解码偏好列表，例如 `opus/48000/2,PCMU/8000/1`。设置为与对端提供的相匹配；PSTN 中继是 `PCMU` 与 `PCMA`。
+- `SIP_JITTER_BUFFER`（可选）：`off`、`fixed:MIN-MAX` 或 `adaptive:MIN-MAX`，单位毫秒；默认固定 40-60 ms。抖动严重的链路（音频断续、出现 `on_dialin_warning` 上报）调高最小值；质量好的链路调低以削减延迟。
+- `SIP_RTP_TIMEOUT`（可选）：多久没收到音频就把通话按已死亡关闭，单位秒；默认 30，`0` 关闭该机制。用于捕捉没有发 BYE 就消失的对端。
+- `SIP_MEDIA_ENCRYPTION`（可选）：`none`（默认）或 `srtp`。`srtp` 用 SRTP 加密所有通话，并拒绝不提供 SRTP 的来电；`none` 下，来电方提供 SRTP 的来电仍会被加密。其他任何值都会抛出 `ValueError`。
+
+**部署**
+
+- `SIP_INSTANCE_ID`（可选）：跨重启标识该端点的稳定 UUID（RFC 5626 `+sip.instance`）。设置它，重启后的机器人会替换自己的旧注册，而不是留下一个仍会接到来电的过期注册。
+- `SIP_NET_INTERFACE`（可选）：把协议栈限制到一个本地接口，按名称或地址：环回上的注册服务器用 `127.0.0.1`，多宿主主机用其中一个地址。
+- `SIP_PORT`（可选）：UDP 与 TCP 使用的固定本地 SIP 端口；对端无法对它建立 TLS 连接。不设置时绑定临时端口，适合要注册的机器人；中继模式（`SIP_REG_INTERVAL=0`）下、运营商路由到固定 `host:port` 时应设置它。必须是整数。
+- `SIP_EXTRA_CONFIG`（可选）：分号分隔的原始行，写入 SIP 协议栈配置（`key value`），用于没有专属变量的协议栈设置；见 [SIPConnection 参考](/zh-CN/api-reference/server/services/transport/sip#sipconnection)的 `extra_config`。`sip_verify_server no` 可关闭 TLS 证书验证，仅限开发服务器。
+
+**调试**
+
+- `SIP_NATIVE_LOG_LEVEL`（可选）：从原生 SIP 协议栈捕获的最低严重级别（`debug`、`info`、`warning` 或 `error`）；默认 `warning`。
+- `SIP_TRACE`（可选）：`1` 或 `true` 会逐字记录每条 SIP 消息，包括 SDP。跟踪记录包含身份验证材料：切勿在生产环境启用，也不要粘贴到 issue 里。
+
+#### Debugging a SIP bot
+
+事件能说明大部分问题；剩下的靠跟踪记录。
+
+| 症状                                                 | 排查位置                                                                                                                                                                                        |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `on_dialin_ready` 从不触发，`on_error` 报 401 或 403 | 凭据：检查 `SIP_USER` 与 `SIP_PASS`，digest 用户不一致时还有 `SIP_AUTH_USER`。                                                                                                                  |
+| `on_error` 报超时或注册服务器不可达                  | `SIP_DOMAIN` 与 `SIP_TRANSPORT`（TLS 通常是 5061 端口，UDP 是 5060），以及出站 SIP 是否被防火墙拦截。                                                                                           |
+| 通话接通但音频只有单向                               | NAT。STUN 宣告的地址对称 NAT 不认：让对端锁定机器人的 RTP 源地址（运营商称之为 Symmetric RTP），或经 `SIP_EXTRA_PARAMS` 使用 TURN。结束时 `on_call_quality_stats` 中死方向显示 `rx_packets=0`。 |
+| 中继来电响铃后约 12 秒失败                           | Daily 没有及时从 webhook 收到 2xx：隧道问题、`webhook_url` 路径问题，或机器人启动失败。runner 日志会显示该通知，或者什么都没到达。                                                              |
+| 两个机器人接听，或来电呼向已不存在的机器人           | 一个账号上有两处注册。设置 `SIP_INSTANCE_ID`，或停掉另一个进程。                                                                                                                                |
+
+表格仍解决不了时，`SIP_TRACE=1 SIP_NATIVE_LOG_LEVEL=debug` 能看到信令以及协议栈对它的解读。
+
+**Runner 参数**：`SIPRunnerArguments`
+
+[`create_transport()`](#用传输实用工具简化配置) 会从 runner 参数构建 `SIPTransport`，因此机器人只需在 `transport_params` 中有 `"sip"` 键即可。当 body 携带 `sip_client`、或环境中有 `SIP_USER` 与 `SIP_DOMAIN` 时，它也能像在 Pipecat Cloud 上那样从普通 `RunnerArguments` 构建。它自己从不预配 Daily SIP client。
+
+要自行处理账号，`pipecat.runner.sip` 提供了 `configure()`（解析账号）、`sip_runner_arguments()`（把它转换为 `SIPRunnerArguments`）和 `cleanup()`（删除 `configure()` 预配的 client）。
+
+### WebSocket (`"transport": "websocket"`)
+
+纯（非电话）WebSocket 连接，面向直接使用 protobuf 帧格式的客户端（如浏览器应用）。在 `/start` 中选择该传输方式会返回指向 `/ws-client` 端点的 `wsUrl`，客户端随后连接它。
+
+```bash
+python bot.py
+# POST /start with {"transport": "websocket"} → returns wsUrl for /ws-client
+```
+
+**Runner 参数**：`WebSocketRunnerArguments`
+
+- `websocket`：用于音频流的 WebSocket 连接
+- `transport_type`：纯客户端为 `"websocket"`（与到达 `/ws` 的电话连接相区分）
+
+用 `transport_type` 字段分支机器人的配置——纯 WebSocket 客户端通常用 `ProtobufFrameSerializer`，电话客户端则用服务商专属的序列化器。
+
+## 命令行选项
+
+开发 Runner 接受多个命令行参数来定制行为：
+
+```bash
+python bot.py [OPTIONS]
+
+Options:
+  --host TEXT                Server host address (default: localhost)
+  --port INTEGER             Server port (default: 7860)
+  -t, --transport            Restrict to a single transport and set it as the default
+                             for /start: daily, livekit, webrtc, twilio, telnyx, plivo,
+                             exotel, websocket, moq, sip.
+                             Omit to support all transports simultaneously (default).
+  -x, --proxy TEXT           Public proxy hostname for telephony webhooks (required for telephony)
+  --allowed-origins [ORIGIN] Allowed origins for HTTP and WebSocket connections,
+                             separated by spaces. Omit or leave empty to allow
+                             all origins. Defaults to PIPECAT_ALLOWED_ORIGINS env var.
+  --ws-auth {none,token}     WebSocket authentication for /ws and /ws-client. 'token'
+                             requires a session token from POST /start. Defaults to
+                             PIPECAT_WEBSOCKET_AUTH env var, else none.
+  --ice-servers [SERVER]     STUN and TURN servers for the WebRTC transport, as bare URLs
+                             (stun:stun.l.google.com:19302) or, when TURN needs credentials,
+                             JSON objects ('{"urls": "turn:...", "username": "u",
+                             "credential": "p"}'). Defaults to PIPECAT_ICE_SERVERS, which takes
+                             the same entries comma-separated or as a JSON array. Without this
+                             the bot gathers host candidates only.
+  -f, --downloads-folder PATH  Folder of files available for download (--folder is a
+                             deprecated alias)
+  -u, --uploads-folder PATH  Folder for client file uploads; enables the upload endpoints.
+                             Defaults to PIPECAT_UPLOADS_FOLDER env var.
+  --uploads-folder-max-files INTEGER
+                             Max files kept in the uploads folder; oldest removed (default: 10)
+  --esp32                    Enable SDP munging for ESP32 WebRTC compatibility
+  -d, --direct               Run the bot immediately with no server: join the Daily room
+                             (the default) or register the SIP account (-t sip)
+  --dialin / --no-dialin     Mount the Daily PSTN dial-in webhook (default: on)
+  --whatsapp                 Mount the WhatsApp webhook routes (requires the WhatsApp
+                             environment variables)
+  -v, --verbose              Increase logging verbosity
+```
+
+### 关键参数
+
+**`--transport` / `-t`**：可选。省略时，服务器同时支持**所有**传输方式，客户端按 `/start` 请求选择其一。提供时，它把服务器限制到单一传输方式并将其设为 `/start` 的默认值；对其他任何传输方式的请求都以 HTTP 400 拒绝。有效取值：
+
+- `webrtc`：本地 WebRTC，带浏览器界面
+- `daily`：Daily.co 集成，带房间管理
+- `livekit`：LiveKit 集成，带房间管理
+- `twilio`、`telnyx`、`plivo`、`exotel`：电话服务商集成
+- `websocket`：纯 WebSocket 服务器
+- `sip`：[SIP](/zh-CN/api-reference/server/services/transport/sip) 通话，注册一个 SIP 账号
+- `moq`：[Media over QUIC](/zh-CN/api-reference/server/services/transport/moq)，提供自己的 socket 或拨向中继
+
+**`--host`**：服务器监听的地址。用 `0.0.0.0` 接受网络中其他设备的连接，例如扫描 runner 打印的[二维码](#从手机连接)的手机。
+
+**`--proxy` / `-x`**：大多数电话传输（Twilio、Telnyx、Plivo）必需。应为一个可公开访问的主机名（如 `yourbot.ngrok.io`），能接收电话服务商的 webhook。如提供了协议前缀（http://、https://），runner 会自动去掉。Exotel 使用直连 WebSocket，不需要它。
+
+**`--direct` / `-d`**：绕过 Web 服务器，立即运行机器人：加入 Daily 房间，或在 `-t sip` 时注册 SIP 账号。适合快速测试，不建议用于生产。
+
+**`--dialin` / `--no-dialin`**：处理 Daily PSTN 拨入呼叫的 `/daily-dialin-webhook` 端点默认挂载；传 `--no-dialin` 可不挂载。有电话拨入你配置的电话号码时，该端点接收来自 Daily 的 webhook 数据，创建启用 SIP 的房间，并拉起你的机器人。它不要求 `-t daily`。
+
+**`--allowed-origins`**：限制哪些源可以连接 HTTP 与 WebSocket 端点。有助于防范跨站 WebSocket 劫持（CSWSH）攻击。设置后，`Origin` 头缺失或不允许的连接都会被拒绝。多个源跟在同一个 flag 后面，用空格分隔（`--allowed-origins https://a.com https://b.com`）；flag 重复出现时只有最后一个生效。默认取 `PIPECAT_ALLOWED_ORIGINS` 环境变量（逗号分隔）。不设置即允许所有源。
+
+**`--ws-auth`**：电话（`/ws`）与纯 WebSocket（`/ws-client`）端点的 WebSocket 身份验证，取值 `none`（默认）或 `token`。用 `token` 时，客户端先调用 `POST /start`，响应在 `wsUrl` 之外还返回一个 `token`，然后在连接时以下列三种方式之一出示该 token：
+
+- `Authorization: Bearer <token>` 头
+- `?token=<token>` 查询参数
+- 路径片段：`/ws/<token>` 或 `/ws-client/<token>`（电话服务商推荐）
+
+每个 token 只用于一条连接，5 分钟后过期。缺失、无效、过期或重复使用的 token 会以代码 `4003` 关闭 WebSocket。`/start` 本身不做身份验证，因此 token 验证让每条连接都能追溯到一次 `/start` 调用，但并不限制谁能调用它。经 runner 的 `POST /` XML webhook 配置的电话服务商连接 `/ws` 时不带 token，在 `token` 模式下会被拒绝：让你自己的 webhook 去调用 `/start` 并返回带 token 的 URL。默认取 `PIPECAT_WEBSOCKET_AUTH` 环境变量。该设置与 Pipecat Cloud 上的 `websocket_auth = "token"` 一致；参见 [WebSocket 身份验证](/zh-CN/pipecat-cloud/guides/websocket-authentication)。
+
+**`--downloads-folder` / `-f`**：runner 提供下载的文件所在文件夹。旧的 `--folder` flag 仍作为已弃用别名可用。
+
+**`--uploads-folder` / `-u`**：启用客户端文件上传，文件经 `LocalFileStorage` 存入指定文件夹。runner 暴露 `POST /sessions/{session_id}/files`（上限 50 MB），以及一个不分会话的 `POST /files`，供客户端拿不到会话 id 的传输方式使用。两者都以 RTVI 文件源（`{"type": "url", "url": "pipecat:<id>"}`）应答，客户端把它原样放进 `send-file` 消息传回。会话的上传文件在其机器人会话结束时删除（不分会话的 `/files` 路由除外）。`/start` 响应包含 `fileUploadUrl`（相对于 `/start` 端点的源），指明应使用的路由；上传被禁用时省略。默认取 `PIPECAT_UPLOADS_FOLDER` 环境变量。
+
+**`--uploads-folder-max-files`**：作为兜底，限制上传文件夹中保留的已保存上传数量；先删最旧的。文件夹中的其他文件不受影响。默认 10。
+
+要把上传存到本地文件夹之外（如云存储桶），在 `bot()` 旁边定义一个返回 [`FileStorage`](/zh-CN/api-reference/server/utilities/file-handling)（`pipecat.utils.file_storage`）的 `create_file_storage()` 函数。Runner 会调用它，并把结果作为 `runner_args.file_storage` 注入机器人；把它传给 LLM 服务的 `FileResolver`，`send-file` URL 才能被解析。
+
+**`--esp32`**：启用 ESP32 WebRTC 兼容所需的 SDP（Session Description Protocol）修改。必须通过 `--host` 指定具体 IP 地址一起使用。
+
+### 环境变量
+
+不同传输方式需要不同的环境变量：
+
+**Daily**：
+
+- `DAILY_API_KEY`：用于创建房间与令牌的 Daily API 密钥（拨入必填）
+- `DAILY_ROOM_URL`（可选）：要使用的已有房间 URL
+- `DAILY_API_URL`（可选）：Daily API URL（默认 https://api.daily.co/v1）
+
+**LiveKit**：
+
+- `LIVEKIT_URL`：LiveKit 服务器 URL（必填）
+- `LIVEKIT_API_KEY`：LiveKit API 密钥（必填）
+- `LIVEKIT_API_SECRET`：LiveKit API secret（必填）
+- `LIVEKIT_ROOM_NAME`（可选）：要使用的房间名称（默认 `pipecat-{random}`）
+
+**电话**：
+
+- `TWILIO_ACCOUNT_SID`、`TWILIO_AUTH_TOKEN`：Twilio 凭据（可用 `TWILIO_API_KEY` 与 `TWILIO_API_SECRET` 代替 Auth Token）
+- `TWILIO_REGION`、`TWILIO_EDGE`（可选）：非 US1 区域的 Twilio region 与 edge（两个都要设置）
+- `PLIVO_AUTH_ID`、`PLIVO_AUTH_TOKEN`：Plivo 凭据
+- `TELNYX_API_KEY`：Telnyx API 密钥
+
+**SIP**：完整列表见 [SIP](#sip-transport-sip)。
+
+- `SIP_USER`、`SIP_PASS`、`SIP_DOMAIN`：已有的 SIP 账号
+- `DAILY_API_KEY`：未提供账号时预配一个临时 SIP client
+
+**安全**：
+
+- `PIPECAT_ALLOWED_ORIGINS`：HTTP 与 WebSocket 连接的允许源列表，逗号分隔。设置后，`Origin` 头缺失或不在此列表中的连接都会被 runner 与 WebSocket 传输拒绝。不设置或留空即允许所有源。示例：`https://example.com,https://app.example.com`
+- `PIPECAT_WEBSOCKET_AUTH`：[`--ws-auth`](#关键参数) 的默认值，`none` 或 `token`。
+
+Runner 在创建传输会话与身份验证令牌时会自动使用这些环境变量。
+
+## 用传输实用工具简化配置
+
+手动方式给你完全控制，而 `create_transport` 实用工具为处理多种传输提供了干净得多的方式。你不必为每种传输类型写条件逻辑，而是预先定义传输配置，把选择交给该工具：
+
+```python
+from pipecat.runner.utils import create_transport
+from pipecat.serializers.protobuf import ProtobufFrameSerializer
+
+# Define transport configurations using factory functions
+transport_params = {
+    "daily": lambda: DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+    "webrtc": lambda: TransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+    "twilio": lambda: FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        # add_wav_header and serializer handled automatically
+    ),
+    "websocket": lambda: FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        # plain (non-telephony) WebSocket clients need a serializer you choose
+        serializer=ProtobufFrameSerializer(),
+    ),
+}
+
+async def bot(runner_args):
+    """Simplified bot entry point using the transport utility."""
+    transport = await create_transport(runner_args, transport_params)
+    await run_bot(transport)
+```
+
+该工具会自动：
+
+- 从 WebSocket 消息中检测电话服务商
+- 配置合适的序列化器（Twilio、Telnyx、Plivo 或 Exotel）
+- 用环境变量完成身份验证设置
+- 处理 WebRTC、Daily 与纯 WebSocket 传输的创建
+
+`transport_params` 可省略。省略时，`create_transport()` 为每种传输给出自己的参数类实例，并启用音频输入与输出，纯 `"websocket"` 传输还会得到其客户端使用的 `ProtobufFrameSerializer`。传入字典时，机器人接受的每种传输都要有对应的键（`"telnyx"`、`"plivo"`、`"exotel"`、`"livekit"`、`"moq"` 等）；缺少键的传输会令 `create_transport()` 抛出 `ValueError`。
+
+```python
+transport = await create_transport(runner_args)
+```
+
+要在每种传输上修改同一项设置，可把 `TransportParams` 字段作为关键字参数传入。无论会话使用哪种传输，它们都叠加在默认参数或 `transport_params` 条目之上，并由该传输自己的参数类校验。不是共享 `TransportParams` 字段的名字会抛出 `ValueError`；传输特定的设置仍应放在 `transport_params` 中。
+
+```python
+transport = await create_transport(
+    runner_args,
+    audio_in_filter=krisp_viva_filter_if_available(),
+    video_in_enabled=True,
+)
+```
+
+## RTVI 集成
+
+开发 Runner 为 Pipecat 客户端 SDK 提供 RTVI（Real-Time Voice Interface）兼容端点。这样无论在本地开发还是部署到 Pipecat Cloud，都可以使用 Pipecat 客户端库。
+
+### `/start` 端点
+
+Runner 暴露一个统一的 `POST /start` 端点，适用于**所有**传输方式。客户端通过请求体中的 `"transport"` 字段选择传输方式（默认 `"webrtc"`）；runner 随后拉起机器人，并以 RTVI 兼容格式返回传输特定的连接信息。
+
+```bash
+# Start the runner (all transports available)
+python bot.py
+
+# The /start endpoint is available at:
+# POST http://localhost:7860/start
+```
+
+如果以 `-t <transport>` 启动 runner，对其他任何传输方式的 `/start` 请求都会以 HTTP 400 拒绝。
+
+**请求格式（`"transport": "webrtc"`，默认值）：**
+
+```json
+{
+  "transport": "webrtc",
+  "enableDefaultIceServers": false,
+  "body": {
+    "custom_data": "your_value",
+    "user_id": "user123"
+  }
+}
+```
+
+返回 `sessionId`；当 runner 以 `--ice-servers` 启动、或客户端设置了 `enableDefaultIceServers` 时，还会返回 `iceConfig`。WebRTC offer 到达时机器人启动。
+
+<Note>
+  `--ice-servers` 为连接两端指定 STUN 与 TURN 服务器：runner 用它们收集
+  候选，并以 `iceConfig` 返回给客户端。它们优先于 `enableDefaultIceServers`
+  ——后者只会添加 Google 的公共 STUN
+  服务器（`stun:stun.l.google.com:19302`），没有别的。参见[开发 Runner 使用 ICE
+  服务器](/zh-CN/api-reference/server/services/transport/small-webrtc)。
+</Note>
+
+**请求格式（`"transport": "daily"`）：**
+
+```json
+{
+  "transport": "daily",
+  "createDailyRoom": true,
+  "dailyRoomProperties": {
+    "start_video_off": true,
+    "start_audio_off": false
+  },
+  "dailyMeetingTokenProperties": {
+    "is_owner": true,
+    "user_name": "Bot"
+  },
+  "body": {
+    "custom_data": "your_value",
+    "user_id": "user123"
+  }
+}
+```
+
+`createDailyRoom: true`（或已配置 `DAILY_ROOM_URL`）会让 runner 用你的 `DAILY_API_KEY` 创建房间与令牌。两者都没有时，机器人收到一个不带房间的基类 `RunnerArguments`，响应只包含 `sessionId`（以及下文的 `fileUploadUrl`）。提供了 `dailyRoomProperties` 与 `dailyMeetingTokenProperties` 时会被应用。响应：
+
+```json
+{
+  "dailyRoom": "https://domain.daily.co/room-name",
+  "dailyToken": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9...",
+  "sessionId": "uuid"
+}
+```
+
+**请求格式（电话或纯 WebSocket）：**
+
+对 `"transport": "twilio" | "telnyx" | "plivo" | "exotel"` 或 `"transport": "websocket"`，`/start` 返回客户端应连接的 WebSocket URL：
+
+```json
+{
+  "wsUrl": "ws://localhost:7860/ws"
+}
+```
+
+电话连接使用 `/ws`；纯 WebSocket 客户端使用 `/ws-client`（还会收到 `sessionId`）。连接建立后机器人启动。runner 使用 [`--ws-auth token`](#关键参数) 时，响应还会携带一次性 `token`，客户端连接时必须出示。
+
+启用文件上传时，`/start` 响应还包括 `fileUploadUrl`，即 POST 上传文件的路由，相对于 `/start` 端点的源。会话已注册时是会话作用域的 `/sessions/{session_id}/files` 路由，否则是不分会话的 `/files` 路由。经会话作用域路由上传的文件在会话结束时删除。上传被禁用时省略该字段。
+
+**请求格式（`"transport": "sip"`）：**
+
+```json
+{
+  "transport": "sip",
+  "body": {
+    "sip_client": {
+      "username": "1001",
+      "password": "secret",
+      "domain": "sip.example.com",
+      "transport": "tls"
+    }
+  }
+}
+```
+
+机器人立即注册该账号，响应为 `{"sessionId": "..."}`。`body.sip_client` 可选：没有它时账号来自环境变量，否则预配一个 Daily SIP client（见 [SIP](#sip-transport-sip)）。不可用的账号返回 HTTP 400。
+
+### `/status` 端点
+
+`GET /status` 报告运行中的实例接受哪些传输方式——默认是全部，或经 `-t` 传入的单一传输方式。在当前环境中路由被禁用的传输方式（例如依赖未安装）不会列入，因此该列表与 `POST /start` 实际接受的相一致，客户端可以据此构建自己的传输选项：
+
+```json
+{
+  "status": "ready",
+  "transports": [
+    "webrtc",
+    "daily",
+    "twilio",
+    "telnyx",
+    "plivo",
+    "exotel",
+    "websocket"
+  ]
+}
+```
+
+### 在机器人中访问请求数据
+
+`/start` 请求中的 `body` 字段经 `DailyRunnerArguments.body` 传给你的机器人：
+
+```python
+async def bot(runner_args: DailyRunnerArguments):
+    # Access custom data from the /start request
+    custom_data = runner_args.body.get("custom_data")
+    user_id = runner_args.body.get("user_id")
+
+    print(f"Bot started for user: {user_id}")
+    print(f"Custom data: {custom_data}")
+
+    # Your bot logic here
+    transport = DailyTransport(runner_args.room_url, runner_args.token, "Bot")
+    await run_bot(transport)
+```
+
+### RTVI 客户端示例
+
+可以使用 RTVI 客户端库连接本地开发 Runner：
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+  enableCam: false,
+});
+
+// Ask the runner for a Daily room, then join it
+await client.startBotAndConnect({
+  endpoint: "http://localhost:7860/start",
+  requestData: { transport: "daily", createDailyRoom: true },
+});
+```
+
+<Info>
+  `/start` 端点服务所有传输方式。客户端 SDK 只把 `requestData` 作为请求体
+  POST，因此要在其中设置 `"transport"`；不设置时 runner 使用 `-t` 指定的
+  传输方式，或 `"webrtc"`。
+</Info>
+
+## Daily 拨入 Webhook
+
+开发 Runner 会处理 Daily PSTN 拨入 webhook，除非以 `--no-dialin` 启动。这样你可以在部署到生产之前在本地测试电话集成。
+
+### Webhook 端点
+
+```bash
+python bot.py
+# Webhook endpoint available at:
+# POST http://localhost:7860/daily-dialin-webhook
+```
+
+### 工作方式
+
+有电话拨入你的 Daily 电话号码时：
+
+1. **Daily 发送 webhook**，把通话详情发到你配置的端点
+2. **runner 创建启用 SIP 的房间**，配置恰当
+3. **你的机器人被拉起**，拨入上下文位于 `runner_args.body`
+4. **通话被接入**机器人等待的房间
+
+### Webhook 载荷
+
+Daily 会把以下数据发送到 `/daily-dialin-webhook` 端点：
+
+```json
+{
+  "From": "+15551234567",
+  "To": "+15559876543",
+  "callId": "uuid-call-id",
+  "callDomain": "uuid-call-domain",
+  "sipHeaders": {}
+}
+```
+
+### 在机器人中访问拨入数据
+
+拨入 webhook 数据经 `DailyRunnerArguments.body` 传给你的机器人。你需要解析它，并用拨入设置配置 Daily 传输：
+
+```python
+from pipecat.runner.types import DailyDialinRequest, RunnerArguments
+from pipecat.transports.daily.transport import DailyDialinSettings, DailyParams, DailyTransport
+
+async def bot(runner_args: RunnerArguments):
+    # Parse the dial-in request from the runner
+    request = DailyDialinRequest.model_validate(runner_args.body)
+
+    # Configure Daily transport with dial-in settings
+    daily_dialin_settings = DailyDialinSettings(
+        call_id=request.dialin_settings.call_id,
+        call_domain=request.dialin_settings.call_domain,
+    )
+
+    transport = DailyTransport(
+        runner_args.room_url,
+        runner_args.token,
+        "Daily PSTN Dial-in Bot",
+        params=DailyParams(
+            api_key=request.daily_api_key,
+            api_url=request.daily_api_url,
+            dialin_settings=daily_dialin_settings,
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+    )
+
+    # Log caller information if available
+    if request.dialin_settings.From:
+        print(f"Handling call from: {request.dialin_settings.From}")
+
+    # Your bot logic here
+    await run_bot(transport)
+```
+
+### 配置 Daily 电话号码
+
+要在本地测试拨入，需要：
+
+1. 在 Daily 控制台**配置 Daily 电话号码**
+2. 把 **webhook URL** 设为你的公开端点（如经 ngrok）
+3. 确保环境中**设置了 `DAILY_API_KEY`**
+
+```bash
+# Example with ngrok
+ngrok http 7860
+
+# Configure webhook URL in Daily dashboard:
+# https://your-subdomain.ngrok.io/daily-dialin-webhook
+```
+
+<Note>拨入是 Daily 的功能，需要有效的 `DAILY_API_KEY` 环境变量。</Note>
+
+## 错误处理与调试
+
+开发 Runner 内置错误处理，帮助调试入站请求与 webhook 载荷的问题。
+
+### 422 校验错误日志
+
+当 FastAPI 收到未通过 Pydantic 校验的畸形请求（HTTP 422 Unprocessable Entity）时，runner 会自动记录校验错误和原始请求体。这大大简化了对任何传输方式发来的畸形载荷的调试——WhatsApp webhook、WebRTC 信令、电话服务商或 RTVI 客户端。
+
+runner 会记录：
+
+- 错误发生的请求 URL 路径
+- 来自 Pydantic 的详细校验错误信息
+- 原始请求体（最多 5000 字符）
+
+```
+ERROR: 422 Validation error on /whatsapp: [{'type': 'missing', 'loc': ['body', 'calls'], ...}]
+ERROR: Raw body: {"from": "+1234567890", "to": ...}
+```
+
+这项自动日志适用于所有 runner 端点，无需手写调试代码即可定位 webhook 配置、客户端实现或 API 变更引发的问题。
+
+## 速查表
+
+所有传输方式都可通过 `python bot.py` 使用；下表的 `-t` 形式把服务器限制到单一传输。访问列以默认的 `localhost:7860` 为前提。
+
+| 传输方式     | 命令                                        | 访问方式                                       | 环境变量                                                           |
+| ------------ | ------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
+| 全部（默认） | `python bot.py`                             | http://localhost:7860/client                   | 按传输方式而定（见下文）                                           |
+| WebRTC       | `python bot.py -t webrtc`                   | http://localhost:7860/client                   | 无                                                                 |
+| Daily        | `python bot.py -t daily`                    | `GET /daily`、`POST /start`                    | `DAILY_API_KEY`、`DAILY_ROOM_URL`（可选）                          |
+| Daily 直连   | `python bot.py -d`                          | 直连                                           | `DAILY_API_KEY`、`DAILY_ROOM_URL`（可选）                          |
+| Daily 拨入   | `python bot.py`                             | 经 Daily PSTN 的电话呼叫                       | `DAILY_API_KEY`（必填）                                            |
+| LiveKit      | `python bot.py -t livekit`                  | `POST /start`                                  | `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`（全部必填） |
+| SIP          | `python bot.py -t sip`                      | `POST /start`、`POST /daily-sip-trunk-webhook` | `SIP_USER`、`SIP_PASS`、`SIP_DOMAIN` 或 `DAILY_API_KEY`            |
+| SIP 直连     | `python bot.py -t sip -d`                   | 直接注册                                       | `SIP_USER`、`SIP_PASS`、`SIP_DOMAIN` 或 `DAILY_API_KEY`            |
+| Twilio       | `python bot.py -t twilio -x proxy.ngrok.io` | 电话呼叫                                       | `TWILIO_ACCOUNT_SID`、`TWILIO_AUTH_TOKEN`                          |
+| Telnyx       | `python bot.py -t telnyx -x proxy.ngrok.io` | 电话呼叫                                       | `TELNYX_API_KEY`                                                   |
+| Plivo        | `python bot.py -t plivo -x proxy.ngrok.io`  | 电话呼叫                                       | `PLIVO_AUTH_ID`、`PLIVO_AUTH_TOKEN`                                |
+| Exotel       | `python bot.py -t exotel`                   | 电话呼叫                                       | 无                                                                 |
+| WebSocket    | `python bot.py`                             | `ws://localhost:7860/ws-client`                | 无                                                                 |
+| ESP32 WebRTC | `python bot.py --esp32 --host <ESP32_IP>`   | ESP32 WebRTC 连接                              | 无                                                                 |
+
+## 示例
+
+以下是一些使用开发 Runner 配合不同传输方式的实际示例：
+
+<Card
+  title="Runner 示例"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/runner-examples"
+>
+  探索这些示例，了解开发 Runner 配合各种传输方式的不同用法。
+</Card>

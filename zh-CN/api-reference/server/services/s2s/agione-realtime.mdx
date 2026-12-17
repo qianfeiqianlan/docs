@@ -1,0 +1,92 @@
+---
+title: "AGI One Realtime"
+"og:title": "AGI One Realtime - 语音到语音（S2S）服务"
+description: "使用 pipecat-agione 包把 Pipecat 接入 AGI One 语音到语音（S2S）API：选择 Pro、Core 或 Go 模型，双向流式传输音频。"
+---
+
+<Note>
+  **社区维护的集成。** AGI One 维护托管的语音服务、
+  [`pipecat-agione`](https://pypi.org/project/pipecat-agione/)
+  包与本设置指南。该包构建在 Pipecat 的 [OpenAI Realtime
+  客户端](/zh-CN/api-reference/server/services/s2s/openai)之上。支持策略见
+  [社区集成](/zh-CN/api-reference/server/services/community-integrations)。
+</Note>
+
+[AGI One Realtime](https://realtime.agioneos.com/) 接收麦克风音频，并通过
+WebSocket 返回语音回复。可以[试用免费语音对话](https://realtime.agioneos.com/playground#free)或
+[阅读 API 文档](https://realtime.agioneos.com/docs)。
+
+## 安装
+
+安装 AGI One 包（0.1.2 或更高版本）。它依赖 `pipecat-ai[openai]`：
+
+```bash
+uv add "pipecat-agione>=0.1.2"
+```
+
+在[开发者控制台](https://realtime.agioneos.com/console)创建 AGI One API
+密钥，并在 Python 服务器环境中设置 `AGIONE_API_KEY`。
+
+## 配置
+
+`AGIOneRealtimeLLMService` 是 `OpenAIRealtimeLLMService` 的一个薄封装子类，
+默认连接 `wss://realtime.agioneos.com/v1/realtime` 并读取 `AGIONE_API_KEY`。
+用 `model` 选择模型；要切换模型需新建连接。价格见
+[AGI One 定价页](https://realtime.agioneos.com/pricing)。
+
+| `model`         | 模型名称                 | 适用场景                 |
+| --------------- | ------------------------ | ------------------------ |
+| `"pro"`（默认） | `agione-realtime-1-pro`  | 最逼真的语音             |
+| `"core"`        | `agione-realtime-1-core` | 均衡；每次回复为两三句话 |
+| `"go"`          | `agione-realtime-1-go`   | 成本最低                 |
+
+名称 `"standard"` 与 `agione-realtime-1` 可作为 `"pro"` 的别名，`"fast"` 与
+`agione-realtime-1-fast` 可作为 `"core"` 的别名，`agione-realtime-1-lite` 可
+作为 `"go"` 的别名。下面的配置请求双向 24 kHz 单声道 PCM 音频、`ivy` 音色，
+以及服务端轮次检测。
+
+```python
+from pipecat.services.openai.realtime import events
+from pipecat_agione import AGIOneRealtimeLLMService
+
+speech = AGIOneRealtimeLLMService(
+    model="pro",
+    settings=AGIOneRealtimeLLMService.Settings(
+        session_properties=events.SessionProperties(
+            audio=events.AudioConfiguration(
+                input=events.AudioInput(
+                    format=events.PCMAudioFormat(),
+                    turn_detection=events.SemanticTurnDetection(eagerness="auto"),
+                ),
+                output=events.AudioOutput(format=events.PCMAudioFormat(), voice="ivy"),
+            ),
+        ),
+    ),
+)
+```
+
+其余所有选项（工具、音色、轮次检测）都与 `OpenAIRealtimeLLMService` 相同。
+
+## 管道
+
+使用支持音频的 Pipecat 传输，把它的麦克风与扬声器连接到该服务。构造 Worker
+时双向都使用 24 kHz 采样率：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+
+user, assistant = LLMContextAggregatorPair(LLMContext())
+pipeline = Pipeline([transport.input(), user, speech, transport.output(), assistant])
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(audio_in_sample_rate=24000, audio_out_sample_rate=24000),
+)
+```
+
+## 兼容性
+
+这些示例面向 Pipecat 1.18.0 与 `pipecat-agione` 0.1.2。三个模型都已在真实
+服务上用预录语音验证过。

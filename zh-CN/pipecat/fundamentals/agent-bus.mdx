@@ -1,0 +1,113 @@
+---
+title: "智能体总线（Agent Bus）"
+sidebarTitle: "智能体总线"
+description: "Pipecat 的 Worker 总线通信机制：AsyncQueueBus、RedisBus、PgmqBus 三种总线实现、数据/系统/任务/本地四类消息的路由规则，以及用 WorkerRegistry 监听智能体就绪。"
+---
+
+## 什么是总线？
+
+Worker 总线是每个多 Worker 系统的通信主干。所有 Worker 都连接到同一条总线，通过交换类型化的消息完成帧路由、生命周期事件与任务协调。
+
+可以把它看作一条内部事件总线（Bus）：Worker 发布消息，其他 Worker 通过各自的订阅接收消息。总线负责优先级排队，确保紧急消息（如取消）先于排队中的数据送达。
+
+## 总线实现
+
+Pipecat 提供三种总线实现：
+
+### AsyncQueueBus（本地）
+
+默认总线，当你没有提供总线时由 `WorkerRunner` 自动创建。它使用 asyncio 队列进行进程内通信，没有序列化开销。
+
+```python
+from pipecat.workers.runner import WorkerRunner
+
+runner = WorkerRunner()  # Creates AsyncQueueBus automatically
+```
+
+对于所有 Worker 都运行在同一进程内的单进程应用来说，有它就足够了。
+
+### RedisBus（分布式）
+
+对于 Worker 运行在不同进程或不同机器上的分布式部署，请使用 `RedisBus`。它通过 Redis pub/sub 跨进程边界中继消息。
+
+```python
+from redis.asyncio import Redis
+from pipecat.bus.network.redis import RedisBus
+
+redis = Redis.from_url("redis://localhost:6379")
+bus = RedisBus(redis=redis, channel="pipecat:my-app")
+runner = WorkerRunner(bus=bus)
+```
+
+所有共享同一 Redis 通道的进程都可以相互交换消息。编程模型保持不变——从本地切换到分布式部署，智能体代码无需任何改动。
+
+<Info>`RedisBus` 需要安装 `redis` extra：`uv add "pipecat-ai[redis]"`</Info>
+
+### PgmqBus（分布式）
+
+另一种分布式总线，底层由 PGMQ（PostgreSQL 消息队列）提供支持。每个实例创建自己的队列，并向对等队列广播。
+
+```python
+from pgmq.async_queue import PGMQueue
+from pipecat.bus.network.pgmq import PgmqBus
+
+pgmq = PGMQueue(
+    host="localhost",
+    port="5432",
+    database="postgres",
+    username="postgres",
+    password="...",
+    pool_size=4,
+)
+await pgmq.init()
+bus = PgmqBus(pgmq=pgmq, channel="pipecat:my-app")
+runner = WorkerRunner(bus=bus)
+```
+
+<Info>`PgmqBus` 需要安装 `pgmq` extra：`uv add "pipecat-ai[pgmq]"`</Info>
+
+## 消息类型
+
+总线上的消息分为四类：
+
+### 数据消息
+
+以普通优先级在智能体之间传递数据的消息。其中最重要的是 `BusFrameMessage`，它把 Pipecat 帧（音频、文本等）封装起来，以便跨总线传输。
+
+### 系统消息
+
+用于生命周期事件的高优先级消息：激活、停用、关闭和 Worker 就绪。这类消息在队列中先于数据消息送达。
+
+### 任务消息
+
+用于在智能体之间协调工作的消息：任务请求、响应、进度更新、流式传输与取消。
+
+### 本地消息
+
+有些消息只在本地生效，从不跨进程边界。例如，子智能体的错误只保留在父智能体本地。这可以避免内部状态泄漏到分布式 Runner 之外。
+
+## 消息路由
+
+消息带有 `source` 和 `target` 字段：
+
+- **定向消息**（带具体 `target`）只投递给指定的智能体
+- **广播消息**（不带 `target`）投递给所有订阅者
+
+总线会自动处理这种路由。调用 `activate_worker("greeter")` 时，会发送一条以 `"greeter"` 为目标的 `BusActivateWorkerMessage`——只有该智能体收到它。
+
+## 智能体注册表
+
+Runner 维护一个 `WorkerRegistry`，追踪哪些智能体可用。要在某个智能体就绪时得到通知，可以使用 `@worker_ready` 装饰器（或显式调用 `watch_workers()`）：
+
+```python
+from pipecat.workers.base_worker import BaseWorker
+from pipecat.pipeline.worker_ready_decorator import worker_ready
+from pipecat.registry.types import WorkerReadyData
+
+class MainAgent(BaseWorker):
+    @worker_ready(name="greeter")
+    async def on_greeter_ready(self, data: WorkerReadyData) -> None:
+        await self.activate_worker("greeter")
+```
+
+框架会在智能体启动时自动为每个 `@worker_ready` 处理函数调用 `watch_workers()`。如果被监听的智能体已经注册，处理函数会立即触发，因此你无需担心竞态条件。

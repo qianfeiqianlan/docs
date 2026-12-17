@@ -1,0 +1,378 @@
+---
+title: "Pipecat 配方"
+description: "Pipecat 代码配方：针对常见语音智能体任务与管道模式的精炼片段与技巧，覆盖 LLM 函数调用、上下文记忆、STT/TTS、轮次管理与调试。"
+---
+
+## LLM 与工具
+
+<Update label={<><Icon icon="code" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>函数调用</span></>} tags={["LLM"]}>
+
+为 Pipecat 机器人添加函数调用。Pipecat 支持的每个 LLM 提供商都有对应示例。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/getting-started/07-function-calling.py)
+
+</Update>
+
+<Update label={<><Icon icon="bolt" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>直接函数</span></>} tags={["LLM"]}>
+
+跳过 schema 样板代码：把 Python 函数直接传入上下文，让 Pipecat 从函数签名与 docstring 推导工具 schema。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-direct.py)
+
+</Update>
+
+<Update label={<><Icon icon="clock" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>异步函数调用</span></>} tags={["LLM"]}>
+
+把耗时的工具调用放到后台执行，让机器人在等待结果期间继续说话。涵盖 `@tool_options`、`on_function_calls_started` 以及被打断时的取消处理。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-openai-async.py)
+
+</Update>
+
+<Update label={<><Icon icon="lightbulb" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>推理模型</span></>} tags={["LLM"]}>
+
+在语音管道中使用模型的思考/推理模式，包括在函数调用的同时进行推理。Anthropic、Google 与 OpenAI Responses 都有对应示例。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/thinking/thinking-anthropic.py)
+
+</Update>
+
+<Update label={<><Icon icon="magnifying-glass" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>网页搜索</span></>} tags={["LLM"]}>
+
+通过 `KeenableWebSearch` 为智能体提供实时网页搜索，让它能回答模型训练数据之外的时事问题。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-keenable-web-search.py)
+
+</Update>
+
+<Update label={<><Icon icon="screwdriver-wrench" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>MCP 工具</span></>} tags={["集成"]}>
+
+使用 MCP 工具与外部服务交互。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/mcp/mcp-stdio.py)
+
+</Update>
+
+<Update label={<><Icon icon="screwdriver-wrench" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>MCP 工具（Streamable HTTP）</span></>} tags={["集成"]}>
+
+通过 Streamable HTTP 传输使用远程 MCP 服务器上的 MCP 工具。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/mcp/mcp-streamable-http.py)
+
+</Update>
+
+<Update label={<><Icon icon="screwdriver-wrench" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>多个 MCP 服务器</span></>} tags={["集成"]}>
+
+在单个机器人中组合来自多个 MCP 服务器（stdio 与 HTTP）的工具。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/mcp/mcp-multiple-mcp.py)
+
+</Update>
+
+## 上下文与记忆
+
+<Update label={<><Icon icon="compress" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>摘要压缩上下文</span></>} tags={["上下文"]}>
+
+在对话历史接近 token 上限时自动压缩，并保留仍在进行中的函数调用。配置方式（包括用一个更便宜的专用 LLM 来生成摘要）见[上下文摘要](/zh-CN/pipecat/fundamentals/context-summarization)。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/context-summarization/context-summarization-openai.py)
+
+</Update>
+
+<Update label={<><Icon icon="floppy-disk" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>跨会话持久化上下文</span></>} tags={["上下文"]}>
+
+保存并恢复对话上下文，让回访用户从上次中断的地方继续。标准 LLM 与语音到语音模型都有对应示例。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/persistent-context/persistent-context-openai.py)
+
+</Update>
+
+<Update label={<><Icon icon="book-open" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>基于 Gemini 的 RAG</span></>} tags={["上下文"]}>
+
+回答关于模型从未训练过的文档的问题：把问题转交给另一个更便宜的模型，由它把原始资料放在自己的上下文窗口里。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/rag/rag-gemini.py)
+
+</Update>
+
+<Update label={<><Icon icon="database" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>长期记忆（Mem0）</span></>} tags={["上下文"]}>
+
+用 Mem0 跨对话存储与召回记忆，让机器人根据过往互动个性化自己的问候与回复。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/rag/rag-mem0.py)
+
+</Update>
+
+## 语音与音频
+
+<Update label={<><Icon icon="microphone" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>录制音频</span></>} tags={["录音与日志"]}>
+
+收集用户与机器人的音频帧，供后续处理或存储。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/audio/audio-recording.py)
+
+</Update>
+
+<Update label={<><Icon icon="volume-high" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>播放背景音</span></>} tags={["音频"]}>
+
+在 Pipecat 机器人中播放背景音。音频会与传输音频混合成单一的整体音频流。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/audio/audio-bot-background-sound.py)
+
+</Update>
+
+<Update label={<><Icon icon="music" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>播放音效</span></>} tags={["音频"]}>
+
+在 Pipecat 机器人中播放音效。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/audio/audio-sound-effects.py)
+
+</Update>
+
+<Update label={<><Icon icon="spell-check" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>自然朗读文本</span></>} tags={["TTS"]}>
+
+使用 `VoiceFormatter`，让货币、电话号码、日期与缩写按人们口语中的读法朗读——“$42.50” 会读成 “forty-two dollars and fifty cents”，而不是 “dollar sign four two point five zero”。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-voice-formatter.py)
+
+</Update>
+
+<Update label={<><Icon icon="wand-magic-sparkles" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>自定义文本变换</span></>} tags={["TTS"]}>
+
+不使用 `VoiceFormatter` 组合包，而是单独编排各个文本变换，精细控制运行哪些变换、以什么顺序运行。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-text-transforms.py)
+
+</Update>
+
+<Update label={<><Icon icon="masks-theater" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>在回复中途切换音色</span></>} tags={["TTS"]}>
+
+使用 `PatternPairAggregator` 在单条流式回复内切换 TTS 音色——一个故事里有一个旁白和两个角色。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-pattern-pair-voice-switching.py)
+
+</Update>
+
+<Update label={<><Icon icon="sliders" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>运行时更新设置</span></>} tags={["STT/TTS/LLM"]}>
+
+在会话中途更改 STT、TTS 与 LLM 设置——音色、模型、语言、温度。API 详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/tree/main/examples/update-settings)
+
+</Update>
+
+## 轮次管理
+
+<Update label={<><Icon icon="microphone-slash" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>静音用户输入</span></>} tags={["用户交互"]}>
+
+指定静音策略来屏蔽用户输入，让机器人不被打断地继续说下去。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-user-mute-strategy.py)
+
+</Update>
+
+<Update label={<><Icon icon="bell" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>唤醒词</span></>} tags={["用户交互"]}>
+
+使用唤醒词唤醒你的 Pipecat 机器人。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-wake-phrase.py)
+
+</Update>
+
+<Update label={<><Icon icon="hourglass" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>检测空闲用户</span></>} tags={["用户交互"]}>
+
+检测用户何时空闲，并自动做出回应。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-detect-user-idle.py)
+
+</Update>
+
+<Update label={<><Icon icon="brain" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>智能轮次检测</span></>} tags={["用户交互"]}>
+
+检测用户何时说完并自动回应。了解 [smart-turn 模型](https://github.com/pipecat-ai/smart-turn) 的更多信息。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-smart-turn-local.py)
+
+</Update>
+
+<Update label={<><Icon icon="hand" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>打断策略</span></>} tags={["用户交互"]}>
+
+学习如何为你的 Pipecat 机器人配置打断策略。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-interruption-config.py)
+
+</Update>
+
+<Update label={<><Icon icon="filter" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>过滤不完整轮次</span></>} tags={["用户交互"]}>
+
+用 LLM 检测用户是否话说一半被打断，抑制回复并在超时后重新引导，而不是回答半句话。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-filter-incomplete-turns.py)
+
+</Update>
+
+<Update label={<><Icon icon="list-check" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>分类器判定轮次完成</span></>} tags={["用户交互"]}>
+
+当用户话说一半被打断或只是询问时间时，用分类器保持轮次不关闭，让 LLM 只回应完整的轮次。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-classifier-turn-completion.py)
+
+</Update>
+
+<Update label={<><Icon icon="stopwatch" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>自定义轮次停止策略</span></>} tags={["用户交互"]}>
+
+用自定义停止策略扩展轮次检测型 STT 的计时——在 Deepgram Flux 提议结束之后再让轮次保持开启片刻，让后来补充的话落进同一条用户消息。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-custom-external-turn-strategy.py)
+
+</Update>
+
+<Update label={<><Icon icon="users" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>用户与机器人轮次事件</span></>} tags={["事件"]}>
+
+处理用户与机器人的轮次结束事件，在每轮结束后加入自定义逻辑。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-turn-tracking-observer.py)
+
+</Update>
+
+## 多语言
+
+<Update label={<><Icon icon="language" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>切换语言</span></>} tags={["多语言"]}>
+
+一个 ParallelPipeline 示例，展示如何动态切换语言。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-switch-languages.py)
+
+</Update>
+
+<Update label={<><Icon icon="earth-americas" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>实时翻译</span></>} tags={["多语言"]}>
+
+把用户的语音翻译成另一种语言，并实时说出来。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-live-translation.py)
+
+</Update>
+
+## 电话
+
+<Update label={<><Icon icon="hashtag" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>DTMF 按键菜单</span></>} tags={["电话"]}>
+
+构建由按键驱动的电话菜单，管道中无需 STT：`DTMFAggregator` 把每个按键序列转成一条转写文本供 LLM 响应。反方向的做法见 [IVR 导航](/zh-CN/pipecat/fundamentals/ivr)。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-dtmf-menu.py)
+
+</Update>
+
+## 视觉与视频
+
+<Update label={<><Icon icon="video" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>描述视频</span></>} tags={["视觉"]}>
+
+把实时视频流中的一帧视频传给模型并获取描述。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/vision/vision-openai.py)
+
+</Update>
+
+<Update label={<><Icon icon="film" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>自定义视频轨道</span></>} tags={["视频"]}>
+
+同时输出不止一条视频轨道——默认摄像头轨道之外，再加一条经过处理的轨道发送到自定义目的地。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-processing/video-processing-custom-video-track.py)
+
+</Update>
+
+## 管道与可靠性
+
+<Update label={<><Icon icon="cubes" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>自定义帧处理器</span></>} tags={["管道"]}>
+
+编写你自己的 `FrameProcessor`，在帧流经管道时检查或变换它们。完整教程见[自定义帧处理器](/zh-CN/pipecat/fundamentals/custom-frame-processor)。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-custom-frame-processor.py)
+
+</Update>
+
+<Update label={<><Icon icon="shuffle" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>运行时切换服务</span></>} tags={["管道"]}>
+
+把两个提供商挂在 `ServiceSwitcher` 后面，在会话中途手动切换，或在出现故障时自动切换。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-service-switcher.py)
+
+</Update>
+
+<Update label={<><Icon icon="heart-pulse" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>处理服务故障</span></>} tags={["管道"]}>
+
+通过 `is_usable` 与 `on_usable_changed` 响应处理器健康状态：第一个 TTS 提供商失效时回退到第二个，只有当最后一个也失效时才结束机器人。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-processor-usable.py)
+
+</Update>
+
+<Update label={<><Icon icon="box" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>共享应用资源</span></>} tags={["管道"]}>
+
+通过 `PipelineWorker(app_resources=...)` 传递数据库连接、HTTP 客户端或每用户状态，并在工具处理器与自定义处理器中读取。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-app-resources.py)
+
+</Update>
+
+## 调试与可观测性
+
+<Update label={<><Icon icon="file-lines" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>捕获转写文本</span></>} tags={["录音与日志"]}>
+
+捕获用户与机器人的转写文本，供后续处理或存储。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-user-assistant-turns.py)
+
+</Update>
+
+<Update label={<><Icon icon="envelope" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>收集邮箱</span></>} tags={["录音与日志"]}>
+
+从 LLM 响应中解析出用户邮箱。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-user-email-gathering.py)
+
+</Update>
+
+<Update label={<><Icon icon="bug" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>使用 Observer 调试</span></>} tags={["调试"]}>
+
+学习如何借助 Observer 观察流经管道的帧，调试你的 Pipecat 机器人。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/observability/observability-observer.py)
+
+</Update>
+
+<Update label={<><Icon icon="wave-square" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>管道心跳</span></>} tags={["调试"]}>
+
+启用心跳帧，在生产环境中检测管道停滞或阻塞。
+
+[查看配方 →](https://github.com/pipecat-ai/pipecat/blob/main/examples/observability/observability-heartbeats.py)
+
+</Update>
+
+<Update label={<><Icon icon="monitor-waveform" size={16} color="currentColor" /><span style={{marginLeft: '8px'}}>实时调试器（Whisker）</span></>} tags={["调试"]}>
+
+面向 Pipecat 语音与多模态对话式 AI 框架的实时图形化调试器。它可以可视化管道并实时调试帧——让你确切看到机器人在想什么、做什么。
+
+[查看配方 →](https://github.com/pipecat-ai/whisker)
+
+</Update>
+
+---
+
+## 💡 需要上手帮助？
+
+<CardGroup cols={3}>
+  <Card
+    title="更多配方"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples"
+  >
+    在 GitHub 上浏览全部配方
+  </Card>
+  <Card title="示例" icon="folder" href="/zh-CN/pipecat/examples/overview">
+    浏览完整应用
+  </Card>
+  <Card title="Discord 社区" icon="discord" href="https://discord.gg/pipecat">
+    向社区寻求帮助
+  </Card>
+</CardGroup>

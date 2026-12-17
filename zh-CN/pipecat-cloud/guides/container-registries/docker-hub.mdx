@@ -1,0 +1,95 @@
+---
+title: "从 Docker Hub 部署"
+sidebarTitle: "Docker Hub"
+description: "从 Docker Hub 部署 Pipecat Cloud 智能体：推送智能体镜像、创建访问令牌（access token）与配置私有仓库及镜像拉取密钥。"
+---
+
+Docker Hub 是一个常用的 Docker 镜像托管容器镜像仓库。你可以在 Pipecat Cloud 中同时使用公有和私有的 Docker Hub 仓库。
+
+<Note>
+  即使使用 Docker Hub
+  公有镜像，由于其未认证拉取的速率限制很低，我们也建议配置镜像拉取密钥。
+</Note>
+
+## 创建 Docker Hub 访问令牌
+
+1. 登录 [Docker Hub](https://hub.docker.com)
+2. 进入 **Account Settings** > **Personal access tokens**
+3. 点击 **Generate new token**
+4. 为其命名（例如 "pipecat-cloud"），并将权限设置为 **Read & Write**
+5. 妥善复制并保存生成的令牌
+
+## 配置镜像拉取密钥
+
+在 Pipecat Cloud 中为你的 Docker Hub 账号创建镜像凭据：
+
+```bash
+pipecat cloud secrets image-pull-secret my-dockerhub-creds https://index.docker.io/v1/
+```
+
+在提示时输入：
+
+- **Username:** 你的 Docker Hub 用户名
+- **Password:** 你的访问令牌（不是账号密码）
+
+CLI 接受 `username:token` 格式的凭据，并在存储镜像拉取密钥之前对其进行 base64
+编码。如果你通过控制台或 API 创建镜像拉取密钥，auth 值必须已完成 base64 编码。
+
+镜像拉取密钥与区域绑定。如果部署到非默认区域，请在创建密钥时指定区域：
+
+```bash
+pipecat cloud secrets image-pull-secret my-dockerhub-creds https://index.docker.io/v1/ --region us-east
+```
+
+<Info>
+  要更新凭据，请用相同名称重新运行 `image-pull-secret`
+  命令。镜像拉取密钥必须与使用它们的智能体位于同一区域。
+</Info>
+
+## 配置部署
+
+创建包含 Docker Hub 镜像配置的 `pcc-deploy.toml` 文件：
+
+```toml
+agent_name = "my-agent"
+image = "your-username/my-agent:0.1"
+secret_set = "my-agent-secrets"
+image_credentials = "my-dockerhub-creds"
+
+[scaling]
+    min_agents = 0
+```
+
+## 构建并推送到 Docker Hub
+
+使用 Pipecat Cloud CLI 构建并推送你的智能体镜像：
+
+```bash
+# Build and push using your pcc-deploy.toml configuration
+pipecat cloud docker build-push
+```
+
+该命令会自动为正确的平台（`linux/arm64`）构建，并推送到你配置的 Docker Hub 仓库。
+
+## 部署你的智能体
+
+使用配置好的 `pcc-deploy.toml` 部署：
+
+```bash
+pipecat cloud deploy
+```
+
+## 将仓库设为私有
+
+如果想使用私有的 Docker Hub 仓库：
+
+1. 在 Docker Hub 上进入你的仓库
+2. 点击 **Settings**
+3. 在 **Visibility** 下，从 **Public** 改为 **Private**
+4. 保存更改
+
+你的镜像拉取密钥会自动处理认证——无需额外配置。
+
+<Note>
+  多区域部署时，请为每个区域创建单独的镜像拉取密钥，并向每个目标区域部署名称唯一的智能体。
+</Note>

@@ -1,0 +1,196 @@
+---
+title: "语音信箱检测"
+sidebarTitle: "语音信箱"
+description: "用 VoicemailDetector 与分类器判断外呼电话接通的是真人还是语音信箱：门控扣留机器人回复避免盖过问候语，判定后触发 on_voicemail_detected 自动留言。"
+---
+
+## 概述
+
+机器人拨打外呼电话时，需要知道接电话的是谁。真人期待快速、自然的回复；而语音信箱问候语应当完整听完，然后机器人在提示音之后留言。
+
+`VoicemailDetector` 负责做出这个判断。它监听对方说的话，并询问[分类器](/zh-CN/pipecat/learn/classifiers)这是真人还是语音信箱。与此同时，机器人的回复照常生成但暂时扣留：这样真人能在判定出来后立刻听到回复，而语音信箱的问候语也不会被机器人的话盖过。
+
+## 工作原理
+
+该检测器由两个处理器组成：检测器本身，位于 STT 服务之后；以及一个门控（gate），紧跟在 TTS 服务之后。
+
+1. **聆听。** 每次转写之后，检测器都会询问分类器：到目前为止的转写文本听起来更像真人还是语音信箱。分类器在后台运行，帧继续正常流动。
+2. **扣留。** 判定尚未出来时，门控会缓冲机器人的语音。LLM 与 TTS 照常运行，因此判定一到，回复就已就绪。
+3. **等待静默。** 在来电方说话期间，任何答案都不会被执行。“Hi, this is Sam” 既可能是真人接电话时说的话，也可能是问候语的开头，只有后续内容才能区分两者：问候语在停顿之后会继续说下去，而真人会停下来等待。一旦来电方安静超过 `decision_timeout`，最新的答案就成为最终判定。
+4. **行动。** 若判定为真人通话，门控放行被扣留的语音，通话继续；若判定为语音信箱，则丢弃被扣留的语音，并在问候语安静 `voicemail_response_delay` 之后触发 `on_voicemail_detected`，你就可以留言了。
+
+## 基本配置
+
+### 1. 创建检测器
+
+给检测器传入一个分类器。`JevClassifier` 大约十分之一秒即可给出答案，这一点在这里很关键：分类每多耗一点时间，真人说完“喂？”后就要多沉默等待一刻。
+
+```python
+import os
+
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.extensions.voicemail.voicemail_detector import VoicemailDetector
+
+voicemail_detector = VoicemailDetector(
+    classifier=JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY")),
+)
+```
+
+`JevClassifier` 需要安装 `typesafe` extra（`uv add "pipecat-ai[typesafe]"`）并提供 TypeSafe API 密钥。如果想改用你已经在用的 LLM 来做分类，参见[使用 LLM 分类器](#使用-llm-分类器)。
+
+### 2. 配置管道
+
+检测器需要管道中的两个组件：
+
+- `detector()`：位于 STT 服务与用户上下文聚合器之间
+- `gate()`：紧跟在 TTS 服务之后
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    voicemail_detector.detector(),    # Between STT and user context aggregator
+    context_aggregator.user(),
+    llm,
+    tts,
+    voicemail_detector.gate(),        # Immediately after TTS service
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+### 3. 留言
+
+当通话进入语音信箱时，问候语播完后 `on_voicemail_detected` 就会触发。事件处理器会收到检测器本身，它是一个帧处理器，因此可以通过它推入帧。例如，先播放一条留言，然后结束通话：
+
+```python
+from pipecat.frames.frames import EndWorkerFrame, TTSSpeakFrame
+
+
+@voicemail_detector.event_handler("on_voicemail_detected")
+async def on_voicemail_detected(detector):
+    logger.info("Voicemail detected! Leaving a message...")
+
+    await detector.push_frame(
+        TTSSpeakFrame(
+            "Hello, this is Alex calling about your appointment. "
+            "Please call me back at 555-0123 when you get this."
+        )
+    )
+
+    # The message is left, so the call is over. EndWorkerFrame travels
+    # downstream behind the message, so the message finishes playing first.
+    await detector.push_frame(EndWorkerFrame())
+```
+
+判定为语音信箱后，检测器不再把对方的语音传递给管道的其余部分，因此你的对话 LLM 永远不会对问候语作出回复。该事件处理器只会触发一次：留言播放期间听到的提示音或语音菜单提示不会再次触发它。
+
+## 检测到真人通话
+
+真人接听时无需任何操作：门控会放行机器人被扣留的回复，通话照常进行。如果你想做出反应，例如记录结果或启动计时器，可以处理 `on_conversation_detected`：
+
+```python
+@voicemail_detector.event_handler("on_conversation_detected")
+async def on_conversation_detected(detector):
+    logger.info("A person answered")
+```
+
+如果分类器完全无法给出答案（失败或超时），检测器会在来电方安静后按真人通话处理。绝不会让真人干等一个不肯开口的机器人。
+
+## 配置选项
+
+### 响应时机
+
+有两个参数控制时机。请根据你的外呼电话实际会遇到的问候语来调优。
+
+**`decision_timeout`**（默认 1 秒）是来电方必须安静多久，最新答案才会生效。如果带长停顿的问候语被误判为真人通话，就调大它；想让真人更快得到回复，就调小它。
+
+```python
+voicemail_detector = VoicemailDetector(
+    classifier=classifier,
+    decision_timeout=1.5,
+)
+```
+
+**`voicemail_response_delay`**（默认 2 秒）是判定为语音信箱后，问候语必须再安静多久，`on_voicemail_detected` 才会触发。它确保在开口留言之前，问候语已经播完、录音已经开始。
+
+```python
+voicemail_detector = VoicemailDetector(
+    classifier=classifier,
+    voicemail_response_delay=3.0,
+)
+```
+
+### 使用 LLM 分类器
+
+如果想用 LLM 服务代替 Jev 来分类，把它包装进 `LLMClassifier` 即可。任何支持 `run_inference()` 的服务都可以，小而快的模型通常就够用，也不必是你管道中的那个 LLM：
+
+```python
+from pipecat.classifiers.llm.classifier import LLMClassifier
+from pipecat.services.openai.llm import OpenAILLMService
+
+classifier_llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(model="gpt-4o-mini"),
+)
+
+voicemail_detector = VoicemailDetector(classifier=LLMClassifier(llm=classifier_llm))
+```
+
+LLM 请求比 Jev 调用耗时更长，这些时间会叠加到真人听到机器人回复之前的沉默里。
+
+## 从 `llm` 参数迁移
+
+在 1.12.0 之前，检测器接受 `llm` 和可选的 `custom_system_prompt`。两者均已弃用，将在 2.0.0 中移除。在那之前，传入的 `llm` 会被自动包装成 `LLMClassifier`。
+
+```python
+# Before
+voicemail_detector = VoicemailDetector(llm=classifier_llm)
+
+# After
+voicemail_detector = VoicemailDetector(classifier=JevClassifier(api_key=...))
+
+# Or, to keep using the same LLM
+voicemail_detector = VoicemailDetector(classifier=LLMClassifier(llm=classifier_llm))
+```
+
+`custom_system_prompt` 不再需要要求返回 `CONVERSATION` 或 `VOICEMAIL`；那个常量 `CLASSIFIER_RESPONSE_INSTRUCTION` 已被移除。如果你自定义过提示词，请把自己的指引移入 `LLMClassifier` 的 `instructions`，同时保留其关于回复格式的默认指令：
+
+```python
+from pipecat.classifiers.llm.classifier import DEFAULT_INSTRUCTIONS, LLMClassifier
+
+classifier = LLMClassifier(
+    llm=classifier_llm,
+    instructions=f"Calls go to businesses after hours.\n\n{DEFAULT_INSTRUCTIONS}",
+)
+```
+
+事件处理器现在收到的是检测器本身，而不是内部处理器。原先从事件处理器中推帧的代码依然照常工作。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="试一试语音信箱检测示例"
+    icon="code"
+    iconType="duotone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-voicemail-detection.py"
+  >
+    一个完整的机器人：检测语音信箱、留言并结束通话。
+  </Card>
+
+  <Card
+    title="VoicemailDetector 参考"
+    icon="book"
+    href="/zh-CN/api-reference/server/extensions/voicemail"
+  >
+    参数、事件与判定机制
+  </Card>
+  <Card
+    title="Pipecat 分类器"
+    icon="scale-balanced"
+    href="/zh-CN/pipecat/learn/classifiers"
+  >
+    分类器的工作原理与选型方法
+  </Card>
+</CardGroup>

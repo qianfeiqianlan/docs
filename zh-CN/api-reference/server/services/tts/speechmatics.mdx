@@ -1,0 +1,163 @@
+---
+title: "Speechmatics 语音合成（TTS）"
+sidebarTitle: "Speechmatics"
+description: "SpeechmaticsTTSService 语音合成（TTS）：生产级低延迟合成，流式输出 16kHz 单声道音频，为电话语音智能体调优。"
+---
+
+## 概述
+
+`SpeechmaticsTTSService` 提供面向电话与语音智能体优化的生产级低延迟合成。
+它流式输出 16kHz 单声道音频以保证带宽效率，并优先保证发音准确，
+在大规模场景下实现自然、不打断的对话。
+
+<CardGroup cols={2}>
+  <Card
+    title="Speechmatics TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.speechmatics.tts.html"
+  >
+    Speechmatics TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-speechmatics.py"
+  >
+    Speechmatics TTS 的完整示例
+  </Card>
+  <Card
+    title="Speechmatics 文档"
+    icon="book"
+    href="https://docs.speechmatics.com/text-to-speech/quickstart"
+  >
+    Speechmatics 官方 TTS API 文档
+  </Card>
+  <Card
+    title="Speechmatics 门户"
+    icon="microphone"
+    href="https://portal.speechmatics.com"
+  >
+    浏览并试听可用音色
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Speechmatics 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[speechmatics]"
+```
+
+## 前置条件
+
+### Speechmatics 账号设置
+
+使用 Speechmatics TTS 服务前，需要：
+
+1. **Speechmatics 账号**：在 [Speechmatics 门户](https://portal.speechmatics.com) 注册
+2. **API 密钥**：在控制台生成 API 密钥
+3. **音色选择**：从可用的[音色](https://docs.speechmatics.com/text-to-speech/quickstart#voices)中选择
+
+### 必需的环境变量
+
+- `SPEECHMATICS_API_KEY`：用于身份验证的 Speechmatics API 密钥
+
+## 配置
+
+### SpeechmaticsTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Speechmatics API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://preview.tts.speechmatics.com"
+>
+  Speechmatics TTS API 的 base URL。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SpeechmaticsTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="16000">
+  音频采样率（Hz）。Speechmatics TTS 仅支持 16kHz。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SpeechmaticsTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SpeechmaticsTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `SpeechmaticsTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数          | 类型              | 默认值    | 说明                                                              |
+| ------------- | ----------------- | --------- | ----------------------------------------------------------------- |
+| `model`       | `str`             | `None`    | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承。）_  |
+| `voice`       | `str`             | `"sarah"` | 音色标识符。_（继承。）_                                          |
+| `language`    | `Language \| str` | `None`    | 用于把文本切分成句子的语言；不会发送给 Speechmatics。_（继承。）_ |
+| `max_retries` | `int`             | `5`       | Speechmatics 返回 503 时的最大尝试次数（含首次）。                |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.speechmatics.tts import SpeechmaticsTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = SpeechmaticsTTSService(
+        api_key=os.getenv("SPEECHMATICS_API_KEY"),
+        settings=SpeechmaticsTTSService.Settings(
+            voice="sarah",
+        ),
+        aiohttp_session=session,
+    )
+```
+
+### 自定义设置
+
+```python
+import aiohttp
+from pipecat.services.speechmatics.tts import SpeechmaticsTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = SpeechmaticsTTSService(
+        api_key=os.getenv("SPEECHMATICS_API_KEY"),
+        aiohttp_session=session,
+        settings=SpeechmaticsTTSService.Settings(
+            max_retries=3,
+            voice="sarah",
+        ),
+    )
+```
+
+## 注意事项
+
+- **采样率固定**：Speechmatics TTS 仅支持 16kHz 输出。使用其他采样率可能出问题。
+- **自动退避重试**：收到 503（服务不可用）响应时，服务按指数退避自动重试，最多 `max_retries` 次。每次失败尝试都会推送一个 `ErrorFrame`。
+- **基于 HTTP 的服务**：Speechmatics TTS 使用 HTTP 流式，因此没有 WebSocket 连接事件。
+- **需要 aiohttp 会话**：必须自行创建并管理 `aiohttp.ClientSession`，并把它传给构造函数。

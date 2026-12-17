@@ -1,0 +1,102 @@
+---
+title: "唤醒词检查过滤器"
+description: "WakeCheckFilter 检测转写文本中的唤醒词，检测到后才放行帧：唤醒词列表、保活超时与状态机。已弃用，改用 WakePhraseUserTurnStartStrategy。"
+---
+
+<Warning>
+  **已弃用：** `WakeCheckFilter` 已弃用，改用
+  [`WakePhraseUserTurnStartStrategy`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#wakephraseuserturnstartstrategy)。
+  新策略与轮次管理集成得更好，并同时支持超时与单次激活两种模式。
+</Warning>
+
+## 概述
+
+`WakeCheckFilter` 监视 `TranscriptionFrame` 中的指定唤醒词，只有在检测到唤醒词之后才放行帧。它带有一个保活超时，在检测到之后的一段时间内维持唤醒状态，从而无需反复说出唤醒词即可连续对话。
+
+## 构造函数参数
+
+<ParamField path="wake_phrases" type="list[str]" required>
+  要在转写中检测的唤醒词列表。空白条目会被忽略。
+</ParamField>
+
+<ParamField path="keepalive_timeout" type="float" default="3">
+  每次转写之后保持唤醒状态的秒数
+</ParamField>
+
+## 工作原理
+
+过滤器为每个参与者维护状态，并按以下方式处理帧：
+
+1. 检查 `TranscriptionFrame` 对象是否包含唤醒词
+2. 检测到唤醒词后，过滤器进入 "AWAKE" 状态
+3. 处于 "AWAKE" 状态时，所有转写帧都放行
+4. 在保活超时时间内没有活动后，过滤器回到 "IDLE"
+5. 所有非转写帧正常放行
+
+唤醒词通过正则表达式检测，匹配整词并允许灵活的间距，因此检测对轻微的转写差异具有韧性。
+
+## 状态
+
+<ParamField path="IDLE" type="WakeState">
+  默认状态——只有非转写帧放行
+</ParamField>
+
+<ParamField path="AWAKE" type="WakeState">
+  检测到唤醒词后的活动状态——所有帧放行
+</ParamField>
+
+## 输出帧
+
+- 所有非转写帧原样放行
+- 检测到唤醒词后，转写帧放行
+- 唤醒期间，转写帧会重置保活计时器
+
+## 使用示例
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.filters.wake_check_filter import WakeCheckFilter
+
+# Create filter with wake phrases
+wake_filter = WakeCheckFilter(
+    wake_phrases=["hey assistant", "ok computer", "listen up"],
+    keepalive_timeout=5.0  # Stay awake for 5 seconds after each transcription
+)
+
+# Add to pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt_service,
+    wake_filter,  # Only passes transcriptions after wake phrases
+    llm_service,
+    tts_service,
+    transport.output()
+])
+```
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Input Frames] --> B[WakeCheckFilter]
+    B --> C{Transcription Frame?}
+    C -->|No| F[Output Frame]
+    C -->|Yes| D{Wake State}
+    D -->|AWAKE| E{Keepalive Expired?}
+    E -->|No| F
+    E -->|Yes| G[Return to IDLE]
+    D -->|IDLE| H{Contains Wake Phrase?}
+    H -->|Yes| I[Set AWAKE] --> F
+    H -->|No| J[Filtered Out]
+```
+
+## 注意事项
+
+- 为每个参与者 ID 维护独立状态
+- 使用正则模式匹配，唤醒词检测更具韧性
+- 累积转写文本，以检测跨多个帧出现的短语
+- 检测到唤醒词时修剪累积文本
+- 支持多个唤醒词
+- 所有非转写帧原样放行
+- 错误处理会生成 ErrorFrame，保证稳健运行
+- 大小写不敏感匹配，贴合自然语言使用

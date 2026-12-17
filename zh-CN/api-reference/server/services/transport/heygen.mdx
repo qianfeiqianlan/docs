@@ -1,0 +1,199 @@
+---
+title: "HeyGen 传输（Transport）"
+sidebarTitle: "HeyGen"
+description: "HeyGenTransport 让 Pipecat 机器人与 HeyGen 数字人加入同一虚拟房间，用于交互式数字人会话，支持双向音视频、VAD 与打断处理。"
+---
+
+## 概述
+
+`HeyGenTransport` 让你的 Pipecat 机器人与 HeyGen 数字人及人类参与者加入同一虚拟房间。该传输与 HeyGen [LiveAvatar](https://www.liveavatar.com/) 平台集成，创建能在实时对话中自然响应的交互式 AI 视频数字人。服务负责双向音视频流、数字人动画、语音活动检测（VAD）与对话打断，带来具备逼真视觉形象的对话式 AI 体验。
+
+使用时，Pipecat 机器人会与 HeyGen 数字人及用户一起连入一个 LiveKit 房间。机器人接收参与者的音频输入，经你的管道处理后，把 TTS 音频发送给 HeyGen 数字人做同步视频渲染。
+
+<CardGroup cols={2}>
+  <Card
+    title="HeyGen Transport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.heygen.html"
+  >
+    Pipecat 的 HeyGen 视频集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-heygen-transport.py"
+  >
+    包含交互式数字人的完整示例
+  </Card>
+  <Card title="HeyGen 文档" icon="book" href="https://docs.liveavatar.com/">
+    HeyGen 官方 API 文档与指南
+  </Card>
+  <Card
+    title="HeyGen 平台"
+    icon="microphone"
+    href="https://www.liveavatar.com/"
+  >
+    获取交互式数字人与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 HeyGen 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[heygen]"
+```
+
+## 前置条件
+
+### HeyGen 账号设置
+
+使用 HeyGen 视频服务之前，需要：
+
+1. **HeyGen 账号**：在 [HeyGen 平台](https://app.liveavatar.com/signin) 注册
+2. **API 密钥**：在账号控制台中生成 API 密钥
+3. **数字人选择**：从可用的交互式数字人中选择
+4. **流媒体配置**：配置实时数字人流媒体能力
+
+### 必需的环境变量
+
+- `HEYGEN_LIVE_AVATAR_API_KEY`：用于身份验证的 HeyGen LiveAvatar API 密钥
+
+## 配置
+
+### HeyGenTransport
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于向 HeyGen API 发起异步 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 HeyGen API 密钥。
+</ParamField>
+
+<ParamField path="params" type="HeyGenParams | None" default="None">
+  传输配置参数。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+<ParamField
+  path="session_request"
+  type="LiveAvatarNewSessionRequest | NewSessionRequest"
+  default="None"
+>
+  HeyGen 会话的配置，包括数字人选择与相关设置。编码与画质选项参见 [LiveAvatar
+  视频设置](/zh-CN/api-reference/server/services/video/heygen#liveavatar-video-settings)。
+</ParamField>
+
+<ParamField path="service_type" type="ServiceType" default="None">
+  数字人会话的服务类型：`ServiceType.LIVE_AVATAR` 或
+  `ServiceType.INTERACTIVE_AVATAR`。`None` 使用
+  `ServiceType.INTERACTIVE_AVATAR`；要使用 LiveAvatar API 密钥，请设为
+  `ServiceType.LIVE_AVATAR`。
+</ParamField>
+
+### HeyGenParams
+
+继承自 `TransportParams`，以下默认值有改动：
+
+<ParamField path="audio_in_enabled" type="bool" default="True">
+  是否启用来自参与者的音频输入。
+</ParamField>
+
+<ParamField path="audio_out_enabled" type="bool" default="True">
+  是否启用发往参与者的音频输出。
+</ParamField>
+
+## Usage
+
+HeyGenTransport 在你的 Pipecat 机器人、HeyGen 数字人与人类参与者之间建立三方对话。传输会自动管理 HeyGen API 会话与房间连接。
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-heygen-transport.py)，其中涵盖：
+
+- 带 API 密钥与会话配置的 HeyGen 传输配置
+- 数字人选择与流媒体配置
+- 与 TTS 的管道集成
+- 用于参与者管理的事件处理
+
+## Event Handlers
+
+HeyGenTransport 为参与者连接生命周期提供事件处理器。通过传输实例上的 `@event_handler` 装饰器注册处理器。
+
+### 事件总览
+
+| 事件                     | 说明                           |
+| ------------------------ | ------------------------------ |
+| `on_connected`           | 机器人已连接到 LiveKit 房间    |
+| `on_client_connected`    | 参与者（非数字人）已连接到会话 |
+| `on_client_disconnected` | 参与者（非数字人）已从会话断开 |
+
+<Note>
+  HeyGen 数字人参与者会被自动过滤，不触发这些事件。
+  只有人类参与者的连接才会触发事件处理器。
+</Note>
+
+### 房间生命周期
+
+#### on_connected
+
+机器人连接到 LiveKit 房间时触发。
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport):
+    print("Bot connected to LiveKit room")
+```
+
+**参数：**
+
+| 参数        | 类型              | 说明     |
+| ----------- | ----------------- | -------- |
+| `transport` | `HeyGenTransport` | 传输实例 |
+
+### 连接生命周期
+
+#### on_client_connected
+
+人类参与者连接到会话时触发。HeyGen 数字人会被过滤，不触发此事件。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, participant):
+    print(f"Client connected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型              | 说明         |
+| ------------- | ----------------- | ------------ |
+| `transport`   | `HeyGenTransport` | 传输实例     |
+| `participant` | `str`             | 参与者标识符 |
+
+#### on_client_disconnected
+
+人类参与者从会话断开时触发。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, participant):
+    print(f"Client disconnected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型              | 说明         |
+| ------------- | ----------------- | ------------ |
+| `transport`   | `HeyGenTransport` | 传输实例     |
+| `participant` | `str`             | 参与者标识符 |
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件总览

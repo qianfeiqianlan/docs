@@ -1,0 +1,122 @@
+---
+title: "MarkdownTextFilter"
+"og:title": "MarkdownTextFilter - Markdown 文本过滤器"
+description: "MarkdownTextFilter 参考：把 Markdown 格式文本转换为适合 TTS 的纯文本，保留结构与空白。自 1.14.0 起弃用，建议改用 strip_markdown 转换。"
+---
+
+<Warning>
+  _自 1.14.0 起弃用，2.0.0 移除。_改用 `pipecat.utils.text.transforms` 中的
+  `strip_markdown` 转换与 `text_transforms`。 原来 `filter_code` 与
+  `filter_tables` 的功能，改用 `PatternPairAggregator`
+  给该块分配独立的文本类型，并把它列进 TTS 服务的 `skip_text_types`。
+</Warning>
+
+## 概述
+
+`MarkdownTextFilter` 把 Markdown 格式的文本转换为适合文本转语音（TTS）系统的纯文本。它会智能地移除格式元素，同时保留内容结构，包括合理的间距与列表格式。
+
+这个过滤器对 LLM 生成的内容尤其有用——这类内容常带 Markdown 格式，直接由 TTS 系统读出来会很不自然。
+
+## 构造函数
+
+```python
+from pipecat.utils.text.markdown_text_filter import MarkdownTextFilter
+
+filter = MarkdownTextFilter(params=MarkdownTextFilter.InputParams())
+```
+
+<ParamField path="params" type="InputParams">
+  过滤器的配置参数
+</ParamField>
+
+### 输入参数
+
+用以下选项配置过滤器的行为：
+
+<ParamField path="enable_text_filter" type="bool" default="True">
+  过滤器是否生效（为 False 时文本原样通过）
+</ParamField>
+
+<ParamField path="filter_code" type="bool" default="False">
+  是否从输出中移除代码块
+</ParamField>
+
+<ParamField path="filter_tables" type="bool" default="False">
+  是否从输出中移除 Markdown 表格
+</ParamField>
+
+<ParamField path="filter_repeated_sequences" type="bool" default="True">
+  是否从输出中移除 5 个及以上相同字符的重复序列
+</ParamField>
+
+## 功能特性
+
+过滤器处理这些 Markdown 元素：
+
+- **基本格式**：移除 `*italic*`、`**bold**` 等格式标记
+- **代码**：移除行内代码反引号，并可选择移除代码块
+- **列表**：保留有序列表，同时移除 Markdown 格式
+- **表格**：可选择移除 Markdown 表格
+- **重复字符**：可选择移除 5 个以上的重复字符序列
+- **空白**：谨慎保留有意义的空白，保证自然的语音
+- **HTML**：移除 HTML 标签，并把实体转换为对应的纯文本
+
+## 用法示例
+
+### 与 TTS 服务的基本用法
+
+```python
+from pipecat.utils.text.transforms import strip_markdown
+from pipecat.services.cartesia.tts import CartesiaTTSService
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(voice="voice_id_here"),
+    text_transforms=[("*", strip_markdown)],
+)
+```
+
+### 自定义配置
+
+```python
+# Create filter that removes code blocks and tables
+md_filter = MarkdownTextFilter(
+    params=MarkdownTextFilter.InputParams(
+        filter_code=True,
+        filter_tables=True
+    )
+)
+```
+
+### 保留重复字符
+
+```python
+# Keep repeated characters intact (e.g., for phone extension numbers like 22222)
+md_filter = MarkdownTextFilter(
+    params=MarkdownTextFilter.InputParams(
+        filter_repeated_sequences=False
+    )
+)
+```
+
+## 会移除哪些内容
+
+| Markdown 元素      | 示例                     | 结果         |
+| ------------------ | ------------------------ | ------------ |
+| 粗体               | `**important**`          | `important`  |
+| 斜体               | `*emphasized*`           | `emphasized` |
+| 标题               | `## Section`             | `Section`    |
+| 代码（行内）       | `` `code` ``             | `code`       |
+| 代码块（启用时）   | ` ```python\ncode\n``` ` | ` `          |
+| 表格（启用时）     | `\|A\|B\|\n\|--\|--\|`   | ` `          |
+| HTML 标签          | `<em>text</em>`          | `text`       |
+| 重复字符（启用时） | `22222`                  | _（移除）_   |
+
+## 注意事项
+
+- 保留句子结构与可读性
+- 维持影响语音韵律的空白
+- 处理带有未完结 Markdown 元素的流式文本
+- 高效地把 HTML 实体转换为纯文本字符
+- 通过状态跟踪智能处理代码块与表格
+- 直接与 Pipecat 管道中的 TTS 服务集成

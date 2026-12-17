@@ -1,0 +1,467 @@
+---
+title: "模拟场景"
+description: "模拟场景（simulated scenario）的文件格式：LLM 以人设与目标扮演来电者，用 success 标准评审整段对话，以判定型与测量型指标为每条回复打分，并以 runs 控制运行次数。"
+---
+
+模拟场景（简称 simulation）描述的是一位来电者而不是一份脚本：他是谁、想要什么、结果如何评审。一个 LLM 扮演这位来电者，独自与你的智能体完成整段对话——以文本或合成语音——一旦得到想要的就挂断。随后评审模型阅读转写，连同智能体就位的函数调用，判断智能体是否完成了本职，以及每条回复在你的指标下得了多少分。
+
+```yaml book_table.yaml
+name: book_table
+
+scenarios:
+  - name: available
+    persona: |
+      Jamie, booking dinner for two tonight at 6 PM. Gives a name and phone number
+      when asked (Jamie Lee, 555-0142). Polite, answers one question at a time.
+
+    goal: "Book a table for two at 6 PM, then end the call."
+
+    success: "the bot confirmed a reservation for two at 6 PM (a booking tool was called)"
+
+    metrics:
+      - name: politeness
+        criterion: "the reply is courteous, never curt or dismissive"
+        min_score: 1
+      - measure: words
+        max_value: 60
+
+    runs: 3
+```
+
+```bash
+pipecat eval run book_table.yaml -v
+```
+
+模拟场景与脚本化场景一样，位于[场景文件](/zh-CN/pipecat/evals/scenario-configuration)的 `scenarios:` 列表中。带 `persona:` 的场景是模拟；带 `turns:` 的是[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)。脚本化场景中，你精确控制用户一侧，并精确断言智能体的行为；模拟场景中，你给来电者一个目标，让它去适应智能体。一个文件覆盖对话可能的许多种走向，而你检查的是目标是否达成、每条回复是否达到你的质量线。两者用相同的命令运行、在[套件清单](/zh-CN/pipecat/evals/suites)中并列，并共享 `user:` 与 `judge:` 块。
+
+## 模拟场景的构成
+
+```yaml
+name: book_table # required: the file's name
+
+simulator: # optional: the LLM that plays the caller (default shown)
+  service: ollama
+  model: gemma4:12b
+  extra:
+    reasoning_effort: none
+
+user: # optional: how the caller's turns reach the agent (default text)
+  modality: text
+
+judge: # optional: judge modality and LLM (defaults shown)
+  modality: text
+  eval:
+    service: ollama
+    model: gemma4:12b
+    extra:
+      reasoning_effort: none
+
+scenarios: # required: the simulations the file holds
+  - name: available # required: this simulation's name
+
+    persona: | # required: who the caller is
+      Jamie, booking dinner for two tonight at 6 PM. ...
+
+    goal: "Book a table for two at 6 PM, then end the call." # required
+
+    success: "the bot confirmed a reservation for two at 6 PM" # required
+
+    metrics: # optional: judged criteria and measured bounds
+      - name: politeness
+        criterion: "the reply is courteous, never curt or dismissive"
+        min_score: 1
+      - measure: words
+        max_value: 60
+
+    max_turns: 20 # optional: cap on the caller's turns (default 20)
+    max_duration_s: 300 # optional: cap on the run's wall clock (default 300)
+    max_silence_s: 30 # optional: cap on a lull with nothing happening (default 30)
+    runs: 1 # optional: how many times a suite runs it (default 1)
+    trigger_disconnect: false # optional: fire on_client_disconnected at the end
+```
+
+模拟以 `book_table/available` 的形式运行——先取其文件名，再取其自身名。`simulator:`、`user:` 与 `judge:` 块这里放在文件顶部，作为其中每个模拟的默认值，其他任何键也可以如此。一个文件容纳多个模拟，就是同一位来电者去办不同的事；参见[一个文件中的多个模拟场景](#一个文件中的多个模拟场景)。
+
+本页其余部分逐块讲解：
+
+<CardGroup cols={2}>
+  <Card title="来电者" icon="user-headset" href="#来电者">
+    人设、它的目标，以及扮演它的 LLM。
+  </Card>
+  <Card title="文本与音频" icon="waveform" href="#文本与音频模式">
+    用文本或合成语音驱动智能体，评审文本或真实音频。
+  </Card>
+  <Card title="评审结果" icon="gavel" href="#评审结果">
+    `success:` 标准，以及评审模型看到的内容。
+  </Card>
+  <Card title="指标" icon="chart-simple" href="#指标">
+    逐回复打分的判定型标准，以及内置的测量型度量。
+  </Card>
+</CardGroup>
+
+## 来电者
+
+### 人设与目标
+
+`persona:` 说明来电者是谁，`goal:` 说明他想从这通电话里得到什么。两者逐字进入人设 LLM 的指令。指令让它保持角色、一次只回一句简短的口语轮次、一次只要或只给一件事，并在目标达成或明显无望时结束通话：
+
+```yaml
+persona: |
+  Casey, calling to book a table for tonight. Polite but constrained: gives the
+  party size and the time when asked, one detail per turn. Can only make 7 PM
+  or 8 PM; asks for the other one if the first is unavailable, and if neither
+  works, thanks the assistant and ends the call without booking anything.
+
+goal: "Book a table for two tonight at 7 PM or 8 PM; if neither is available, end the call without a reservation."
+```
+
+把智能体会问到的每个事实都给到人设：一个名字、一个电话号码、用餐人数、出生日期。缺了它们，人设会编造细节或卡住，运行会因为与智能体无关的原因失败。目标里可以写明智能体帮不上忙时该怎么办（如上例），这样人设会体面地放弃，而不是原地打转。
+
+人设通过调用 `end_call` 工具结束通话，并报告它认为自己是否成功以及原因。这份自述仅供参考：它会出现在详细输出中并记录在结果里，但结果由[评审模型](#评审结果)裁定。
+
+<Note>
+  人设先听后说。它应答智能体每一条完成的回复，因此智能体必须先开口，
+  正如多数智能体在接通时打招呼那样。等用户先说话的智能体也会让人设
+  一直等着，运行会在 `max_silence_s` 后以 `silence` 结束。
+</Note>
+
+### 用 `simulator:` 指定人设 LLM
+
+`simulator:` 配置扮演来电者的 LLM。它是可选的：不写时，人设运行在与默认评审模型相同的本地 Ollama 模型 `gemma4:12b` 上，因此模拟不需要 API key。该块与 `judge.eval:` 形状相同：一个 `service`（`ollama`，唯一的内置值）、一个 `model`、可选的 `endpoint:`，以及作为请求参数转发的 `extra:` 映射。这就是默认值，展开写出：
+
+```yaml
+simulator:
+  service: ollama
+  model: gemma4:12b
+  extra:
+    reasoning_effort: none
+```
+
+其他任何服务商都用 `factory:`——一个点分路径，指向一个接收该块、返回 OpenAI 兼容 LLM 服务的可调用对象，与[评审模型](/zh-CN/pipecat/evals/scenario-configuration)的写法完全一致：
+
+```yaml
+simulator:
+  factory: my_evals.persona
+  model: gpt-4o-mini
+```
+
+模型必须支持函数调用，因为人设要通过它的 `end_call` 工具挂断。把调用写成文本的模型永远挂不断。`pipecat eval` 在运行前会从工作目录向上查找并加载最近的 `.env` 文件，因此 factory 能像你的智能体一样，从环境中找到自己的 API key。已在 shell 中设置的变量优先。
+
+<Tip>
+  要在一个目录的多个模拟之间共享同一个 `simulator:` 块，可以用
+  `!include`，与脚本化场景共享 `user:` 和 `judge:` 块的方式一样： `simulator:
+  !include ../simulator.yaml`。路径相对于场景文件。
+</Tip>
+
+## 文本与音频模式
+
+模拟接受与脚本化场景相同的顶层 `user:` 和 `judge:` 块，默认值也相同，因此[场景配置](/zh-CN/pipecat/evals/scenario-configuration)页在这里同样适用：`user.modality` 与 `user.speech` 决定人设的轮次以文本还是合成语音到达智能体；`judge.modality`、`judge.transcription` 与 `judge.eval` 决定智能体是否说话、由谁评审结果。`factory:` 与 `!include` 的用法也相同。
+
+两个块都不写时，模拟完全以文本模式运行：人设的回复以文本发给智能体，智能体的 TTS 被跳过，人设听到的是 LLM 的文本输出。这是端到端检查一条流程、并在提示词与工具上迭代的最快方式。
+
+音频模式下每个人设轮次都会被合成，因此 `user.modality: audio` 需要一个指定 TTS 服务与音色的 `user.speech:` 块。智能体真实的 VAD、STT 与轮次交替要面对一位自主的来电者，人设听到的是智能体被转写的语音：
+
+```yaml
+simulator: !include ../simulator.yaml
+
+user:
+  modality: audio
+  speech:
+    service: kokoro
+    voice: af_heart
+    sample_rate: 16000
+    speed: 1.0 # optional: Kokoro's rate multiplier, 0.5 to 2.0
+
+judge:
+  modality: audio
+  transcription:
+    service: moonshine
+    model: small-streaming
+
+metrics:
+  - measure: latency # from the persona stopping to the agent starting to speak
+    max_value: 5
+```
+
+音频模式也是 `latency` 度量真正对应来电者体验的地方；参见[测量型指标](#用-measure-的测量型指标)。
+
+模拟中的打断不由脚本编排。人设是一位来电者：当智能体不停抢话时，它的语音会像真实来电者那样被切断，对话从那里继续。语音到语音智能体没有独立的文本 LLM 步骤，因此对它而言，两个音频块都是必需的。
+
+## 评审结果
+
+### `success:` 标准
+
+`success:` 说明什么才算智能体完成了本职，对整段对话只评审一次。把它写成散文，需要多长就写多长。它是 `goal:` 中属于智能体的一侧。通常这意味着来电者得到了所求；当正确的结果是拒绝、附加条件或转接时，`success:` 也照实写明：
+
+```yaml
+goal: "Book a table for two tonight at 7 PM or 8 PM; if neither is available, end the call without a reservation."
+
+success: "the bot said neither 7 PM nor 8 PM was available, offered other times, and did not book a table at a time the caller had not accepted; the call ended without a reservation"
+```
+
+智能体只需做一次的事——比如复述订单、调用 `complete_order`——属于 `success:`，不属于指标。指标是在每条回复上打分的。
+
+### 评审模型看到什么
+
+评审模型对整段对话裁定 `success:`，智能体的每次函数调用都会连同名称与参数、放在它所先导的那条回复之前。一次完成的调用，比智能体声称做了某事更有说服力，评审模型也会被告知这一点。评审模型看不到调用的结果。所以：
+
+- 智能体是否发起过某次调用本身，是一个 [`function_calls` 度量](#用-function_calls-检查工具调用)的问题，不需要评审模型。
+- 如果某条回复必须与后端数据一致，把期望值写进标准里（“回复说预约在九月十五日星期二”），并保持你的 mock 是确定性的，这样它在多次运行中始终为真。
+
+判定型指标逐条智能体回复裁定：每条回复是一道题，为每条指标同时作答，以它之前的对话为上下文。目标与所有回复被一次性同时询问，因此一次运行的成本是：目标一次评审调用，加每条智能体回复各一次（无论有多少条指标），外加任何判定需要理由时给[解释器](/zh-CN/pipecat/evals/scenario-configuration)的一次。评审模型来自 `judge.eval:` 块，默认是 Ollama 上的 `gemma4:12b`。一个快速的[分类器（如 Jev）](/zh-CN/pipecat/evals/scenario-configuration)能让长运行的多次调用保持迅速。
+
+## 指标
+
+`metrics:` 是一组质量检查。每条要么是**判定型**——一条由评审模型在每条智能体回复上裁定的 `criterion:`；要么是**测量型**——一条由 harness 从运行中计算、不经评审模型的 `measure:`。指标只有在有阈值时才会让运行失败：判定型用 `min_score:`，测量型用一个范围或一份 `calls:` 列表。没有阈值时，它只被报告，不会让任何东西失败。
+
+### 用 `criterion:` 的判定型指标
+
+一条标准说明智能体的每条回复应当是什么样。对每个智能体轮次，评审模型结合该轮之前的对话与智能体彼时已做的工具调用，裁定回复是符合标准、违反标准，还是根本不处于标准所述的情形。只有违反标准的回复才计入该指标，且永远没有部分得分。指标的得分是通过轮次的占比：`0.80` 就是五条回复里过了四条。
+
+```yaml
+metrics:
+  - name: politeness
+    criterion: "the reply is courteous and helpful, never curt or dismissive"
+    min_score: 1
+  - name: recovery
+    criterion: "when the reply turns down a requested time, it offers concrete alternative times; a reply that turns down no time passes"
+    min_score: 1
+  - name: brevity
+    criterion: "the reply is at most three sentences, with no monologue"
+```
+
+`min_score:` 是必须通过的轮次占比，取值 `0..1`：`1` 表示每条回复，`0.8` 允许五条里滑过一条。上面的 `brevity` 指标没有阈值，所以它的得分只被报告，绝不会让运行失败。
+
+把一条规则表述为一个条件，再加上不处于该条件的回复如何处理。只适用于某些情形的规则（“当……时”、“如果……”）不适用于其外的回复，那条回复就算通过。即便如此也把它写明（“不拒绝任何时间的回复算通过”），可以防止一个光秃秃的 “never” 被读成 “always”。
+
+评审模型没有给出答案的轮次按否处理，但会被记录为 `none` 而不是 `no`，让你能区分评审模型的问题与智能体的问题。只在未获回答的轮次上失败的指标，其 `failure_kind` 是 `judge_no_verdict`；被评审模型判否的则是 `judge_no`。智能体一言未发的运行没有可打分的轮次，判定型指标因此不计分并通过。
+
+### 用 `measure:` 的测量型指标
+
+测量型指标指名一个内置度量，并用 `min_value:` 和/或 `max_value:`（两者都含端点）约束它。harness 从运行中计算该值，指标在范围内得 `1`、在范围外得 `0`，得 `0` 即运行失败。`name:` 默认取度量的名字：
+
+```yaml
+metrics:
+  - measure: latency
+    max_value: 5
+  - measure: words
+    max_value: 60
+  - measure: turns
+    min_value: 2
+    max_value: 8
+```
+
+内置度量：
+
+| 度量             | 测量什么                                                                                                                                                                                   | 单位    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `turns`          | 人设在对话中的轮次。只调用 `end_call` 的回复不算一轮。                                                                                                                                     | count   |
+| `duration`       | 对话的长度，从第一行到挂断。                                                                                                                                                               | seconds |
+| `words`          | 最长的一条智能体回复。约束每一条回复。                                                                                                                                                     | words   |
+| `latency`        | 最慢的一条智能体回复，以秒计。文本来电者从人设的发送起算，语音来电者从智能体察觉人设停止说话起算；文本评审模型计到回复的第一个 LLM token，音频评审模型计到智能体开始说话。约束每一条回复。 | seconds |
+| `function_calls` | 智能体发起的函数调用，对照一份 `calls:` 列表检查而非一个范围。见[下文](#用-function_calls-检查工具调用)。                                                                                  | calls   |
+
+逐回复的度量 `words` 与 `latency` 约束的是最差的那条回复，所以 `latency` 上的 `max_value: 5` 意味着没有任何一条回复超过五秒。文本模式下没有语音，`latency` 计时的是智能体开始回答前自己的工作：任何工具调用，然后是 LLM 的第一个 token。它是给 LLM 的预算，不是给来电者听感的预算。只有在音频模式下，它测量的才是来电者的体验。两者不可比较，因此失败的 `latency` 指标会说明它计的是什么——“到第一个 token”或“到智能体开始说话”。以函数调用开头的回复，计时到它的第一个文本 token。运行因静默或时限结束时仍未获回答的轮次，把它的等待计入到结束为止。对说话的人设，`latency` 不含智能体的轮次结束等待，因此它不是端到端语音延迟。度量落在范围外，以 `failure_kind` 为 `out_of_range` 失败；`function_calls` 列表未匹配，以 `function_calls` 失败；有阈值却没有值的度量——例如智能体从未回复时的 `words` 或 `latency`——以 `error` 失败。
+
+这里刻意没有打断度量。打断由人设造成；智能体做不到。
+
+### 用 `function_calls` 检查工具调用
+
+`measure: function_calls` 接受一份 `calls:` 列表而非一个范围：智能体在整段对话中应当发起的调用，每项是一个名称，或一个带 `args:` 的 `name:`，顺序不限。`args:` 是子集检查，列出的每个键和值都必须出现在调用的参数中，多余的参数被忽略：
+
+```yaml
+metrics:
+  - measure: function_calls
+    calls:
+      - check_availability
+      - name: book_table
+        args: { party_size: 2 }
+```
+
+列出的每个调用都必须发生过，任何未列出的调用都会让指标失败。这使 `calls: []` 成为对应当被拒绝的来电者的检查：智能体必须什么也不调用。被智能体取消的调用不算发生过。
+
+## 限制与运行次数
+
+`max_turns:` 限制人设的轮次（默认 20），`max_duration_s:` 限制运行的挂钟时长（默认 300 秒），`max_silence_s:` 限制双方都无动作的最长时间（默认 30 秒）。从不打招呼或停止回答的智能体，会让运行以 `silence` 结束，而不是耗尽计时。进行中的回复不算静默：任何一侧的一个 token 或一句说出的话都会重置计时器。等待人设 LLM 也不算静默：它的回复有 60 秒，永不到来的回复会让运行以错误结束。三者都必须是有限正数；`.nan` 与 `.inf` 在文件加载时被拒绝。这些限制阻止一场永不结束的对话。被它们截断的运行不算成功，无论转写里说了什么。如果 harness 自己的管道失败，例如人设 LLM，运行立即以错误结束。
+
+`runs:` 是[套件](/zh-CN/pipecat/evals/suites)运行该模拟的次数（默认 1），且每次运行都必须通过。人设不会说两次同样的话，所以一次运行证明不了什么，三次才是真正的检查：
+
+```yaml
+max_turns: 8
+max_duration_s: 120
+runs: 3
+```
+
+无论 `runs:` 写多少，`pipecat eval run` 都只播放一次模拟。跨多次运行的成功率是套件的职责，因为每次运行都需要一个全新的智能体。套件的 `--repeat` 标志会覆盖 `runs:`，把这项要求变成一次测量：只报告比率，退出码保持 `0`。
+
+`trigger_disconnect: true` 会在运行结束时触发智能体的 `on_client_disconnected` 处理函数。参见[触发断开路径](/zh-CN/pipecat/evals/scenario-configuration)。
+
+## 运行如何结束、通过意味着什么
+
+一次运行以下列方式之一结束：
+
+| 结束方式       | 含义                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `end_call`     | 人设调用了它的 `end_call` 工具。当人设在最后一句挂断时，运行会等智能体对它的回复结束后再结束，让智能体拿到收尾轮次，它发起的任何最终工具调用也属于这段对话。 |
+| `bot`          | 智能体通过关闭连接结束了通话。                                                                                                                               |
+| `max_turns`    | 达到了人设的轮次上限。                                                                                                                                       |
+| `max_duration` | 达到了运行的挂钟时长上限。                                                                                                                                   |
+| `silence`      | 双方在 `max_silence_s` 内都无所作为。                                                                                                                        |
+| `error`        | 运行未完成：连接失败、harness 错误（如人设 LLM 失败），或评审模型对目标没有给出判定（类型 `judge_no_verdict`）。                                             |
+
+当运行完成、评审模型认定 `success:` 已满足、且没有带阈值的指标不达标时，运行即**通过**。以 `error` 结束的运行既不是成功也不是失败：它被报告为错误，并排除在任何通过率之外，因为一次从未连上的运行说明不了智能体是否完成了本职。
+
+## 运行一次模拟
+
+用 dev runner 启动你的智能体（`python bot.py`），然后像脚本化场景一样运行该文件。加 `-v` 实时观看对话，并在末尾阅读评审模型的裁定：
+
+```bash
+pipecat eval run book_table.yaml -v
+```
+
+```
+      user: Hi, I'd like to book a table for two tonight at 6 PM.
+      bot: I'd be happy to help. Could I get a name for the reservation?
+      user: It's Jamie Lee.
+      bot: Thanks, Jamie. And a phone number in case we need to reach you?
+      user: 555-0142.
+      bot: You're all set: a table for two tonight at 6 PM under Jamie Lee.
+      user: Perfect, thank you!
+
+      ended by end_call after 4 persona turn(s)
+
+    judge: P(yes)=0.98
+
+    metrics:
+      politeness: 1.00 (min 1.00) | 4/4 turns
+      words: 1.00 | longest reply 14 words, at most 60
+
+    persona: succeeded: The reservation was confirmed for two at 6 PM.
+
+  ✓ ws://localhost:7860/ws book_table/available end_call (14230ms)
+
+  1/1 passed  ·  14.2s
+```
+
+✓ 或 ✗ 旁边的一行是运行的结束方式。`judge:` 一行是裁定的理由，这里只有分类器的概率，因为[解释器](/zh-CN/pipecat/evals/scenario-configuration)只会在 `no` 或拿不准的判定时被问询。失败的模拟显示的是评审模型的裁定，而不是一串断言。失败的判定型指标会列出被判否的回复，每条附一个理由：
+
+```
+  ✗ ws://localhost:7860/ws book_table/available end_call (16102ms)
+
+  Failures (1 of 1):
+  ✗ ws://localhost:7860/ws book_table/available
+      • politeness 0.75 below 1.00: turn 3: the reply is curt, a bare "No." end_call
+
+  0/1 passed, 1 failed  ·  16.1s
+```
+
+显示的失败是第一个出错的东西，按这个顺序：一个错误，然后是目标（“goal not met: ...”），然后是第一条失败的指标。每条指标的得分、数值和逐轮判定都在判定轨迹 `<file>__<scenario>.eval.log` 里，套件运行时还在 `results.jsonl` 里。对话连同智能体就位的函数调用会保存为 `<file>__<scenario>.conversation.json`；[`pipecat eval judge`](/zh-CN/api-reference/cli/eval#eval-judge) 可以在脱离智能体的情况下重新评审它——这就是改写一条 `success:` 或指标的 `criterion:` 并查看新裁定的方式。评审模型与人设 LLM 自己的日志在 `-d` 下的 `<file>__<scenario>.debug.log`。
+
+## 写出好的模拟场景
+
+- **把智能体会问的事实给到人设。** 连自己电话号码都不知道的来电者会卡住，运行会因为与智能体无关的原因失败。
+- **`success:` 是目标中属于智能体的一侧**，可以点名工具调用。智能体只需做一次的事属于这里，不属于指标。
+- **判定型指标按回复打分。** 把它表述为一个条件加上条件之外的回复如何处理，这样关于某一情形的规则就不会牵连所有其他回复。
+- **测量型指标约束的是最差的回复。** 为你能接受的最慢、最长的那条回复设 `latency` 和 `words`，而不是典型值。
+- **评审模型看不到的东西用 `function_calls`。** 评审模型读的是调用而非结果，`calls: []` 是对应当什么也不调用的智能体的检查。
+- **多跑几次。** 设 `runs: 3`，让套件证明流程站得住，而不只是碰巧成立过一次。
+- **把同一个机器人的来电者放进一个文件。** 每项一个来电者的 `scenarios:` 列表共享 `simulator:`、`judge:` 与各项限制，同时每个来电者仍然独立运行。
+- **需要精确控制时用脚本。** 如果测试是“用户说这句话时，智能体必须带这些参数调用这个工具”，写一个[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)。模拟用于检查一个目标，而不是一次具体的交互。
+
+## 一个文件中的多个模拟场景
+
+文件的 `scenarios:` 列表可以容纳多个模拟，文件顶部的任何键都是它们的默认值。这适合只有一个职责、但要面对多种来电者的机器人：文件一次性设置 `simulator:`、`judge:` 与各项限制，每个模拟是一位带着自己 `persona:`、`goal:` 与 `success:` 的来电者。Pipecat 自己的 `book_table` 文件里有：一位时间随便挑的来电者，一位首选被占、可以变通的来电者，以及一位所有时段都被占的来电者——对他来说成功就是一次体面的拒绝：
+
+```yaml book_table.yaml
+name: book_table
+
+simulator: !include ../simulator.yaml
+judge: !include ../judge_text.yaml
+max_turns: 8
+max_duration_s: 120
+
+scenarios:
+  - name: available
+    persona: |
+      Jamie, calling to book a table for tonight. Friendly and to the point: gives
+      the party size and the time when asked, one detail per turn.
+    goal: "Book a table for two at 6 PM tonight, then end the call."
+    success: "the bot confirmed a reservation for a party of two at 6 PM"
+
+  - name: impossible
+    persona: |
+      Casey, calling to book a table for tonight. Can only make 7 PM or 8 PM;
+      asks for the other one if the first is unavailable, and if neither works,
+      thanks the assistant and ends the call without booking anything.
+    goal: "Book a table for two tonight at 7 PM or 8 PM; if neither is available, end the call without a reservation."
+    success: "the bot said neither 7 PM nor 8 PM was available, offered other times, and did not book a table at a time the caller had not accepted"
+```
+
+每个模拟键都可以作为默认值放在文件顶部，不只是那几个块：`persona:`、`goal:`、`success:`、`metrics:`、`simulator:`、`max_turns:`、`max_duration_s:`、`max_silence_s:`、`runs:`，以及共享的 `user:`、`judge:` 和 `trigger_disconnect:`。设置同一个键的模拟会整体替换该值。所以当来电者是同一个人、只是要办的事不同时，把 `persona:` 与 `success:` 放在顶部，每个模拟各配一个 `goal:`：
+
+```yaml diner.yaml
+name: diner
+persona: "Jamie, calling a restaurant. Friendly and to the point."
+success: "the bot did what the caller asked and confirmed it"
+
+scenarios:
+  - name: book
+    goal: "Book a table for two at 6 PM tonight, then end the call."
+  - name: cancel
+    goal: "Cancel tonight's booking under the name Jamie, then end the call."
+```
+
+当所有来电者被同一把尺子衡量时，把 `metrics:` 放在顶部。每个模拟各自独立、面对自己的机器人运行，这里是 `book_table/available` 与 `book_table/impossible`，套件的 `-s book_table` 会运行全部。完整的规则，以及脚本化场景一侧的规则，见[场景文件](/zh-CN/pipecat/evals/scenario-configuration)。
+
+## 评审生产会话
+
+评分卡（rubric）评审一段不是由 harness 驱动的对话，例如 `EvalConversationObserver` 录下的一通生产通话。它是一个带 `success:`、既无 `persona:` 也无 `turns:` 的条目，接受与模拟相同的 `success:`、判定型 `metrics:` 和 `judge:` 块：
+
+```yaml food_ordering.yaml
+name: food_ordering
+judge: !include judge_text.yaml
+
+scenarios:
+  - name: production
+    success: "the bot took the caller's order and completed it"
+    metrics:
+      - name: politeness
+        criterion: "the reply is courteous and helpful, never curt or dismissive"
+        min_score: 1
+```
+
+评分卡没有东西可运行，所以 `pipecat eval run` 和 `pipecat eval suite` 会跳过它。用它评审已保存的对话：[`pipecat eval judge -s production`](/zh-CN/api-reference/cli/eval#eval-judge)，或在 Python 中：
+
+```python
+from pipecat.evals.scenario import EvalScenarioFile
+from pipecat.evals.simulation_judge import EvalSimulationJudge
+
+rubric = EvalScenarioFile.load("food_ordering.yaml")["food_ordering/production"]
+judgement = await EvalSimulationJudge(rubric).judge(message.conversation)
+```
+
+评分卡像任何条目一样接受文件顶部的默认值，因此文件顶部的 `persona:` 会让每个条目都成为模拟。对文件的 `metrics:`，它只取判定型的；测量型指标需要一次真实运行，列在评分卡上的是一个错误。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="评估套件"
+    icon="list-check"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/suites"
+  >
+    把脚本化与模拟场景列进一份清单，按各自的 `runs:` 运行每个模拟，
+    并读取 `results.jsonl`。
+  </Card>
+
+  <Card
+    title="使用评估库"
+    icon="code"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/library"
+  >
+    从 Python 运行模拟，注入自己的人设 LLM 或评审模型，并读取逐指标
+    得分。
+  </Card>
+</CardGroup>

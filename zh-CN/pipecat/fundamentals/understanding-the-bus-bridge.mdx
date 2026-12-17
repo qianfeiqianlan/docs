@@ -1,0 +1,128 @@
+---
+title: "理解总线桥接器"
+sidebarTitle: "总线桥接器"
+description: "BusBridgeProcessor 如何在传输管道与智能体总线之间路由帧：占据管道中 LLM 的位置，把外发帧作为 BusFrameMessage 发布到总线，并接收活跃智能体返回的帧，以及命名桥接器与 bridged 智能体的用法。"
+---
+
+## 什么是总线桥接器？
+
+`BusBridgeProcessor` 是一个管道处理器，负责把传输（Transport）管道连接到智能体总线。它位于主智能体管道中原本由 LLM 占据的位置，把帧路由给当前活跃的智能体。
+
+没有桥接器时，主智能体的管道是这样的：
+
+```
+transport.input → STT → context_agg → LLM → TTS → transport.output
+```
+
+有了桥接器，LLM 被替换为：
+
+```
+transport.input → STT → context_agg → BusBridge → TTS → transport.output
+```
+
+桥接器把外发的帧（如转写文本）发送到总线，并从活跃智能体接收传入的帧（如 LLM 生成的文本）。
+
+<Info>
+  上面的示例展示的是语音管道，但 `BusBridgeProcessor` 可以用于任何类型的管道。
+  它适用于任何帧，而不仅仅是音频。
+</Info>
+
+## 工作原理
+
+桥接器在两个方向上工作：
+
+**出站**（管道到总线）：沿管道向下游流动的帧会被桥接器捕获，并作为 `BusFrameMessage` 发布到总线上。活跃智能体会接收这些帧。
+
+**入站**（总线到管道）：当活跃智能体通过总线把帧发回时，桥接器会把它们推入管道。这些帧继续向下游流向 TTS 和传输输出。
+
+某些帧永远不会跨总线发送：
+
+- 生命周期帧（`StartFrame`、`EndFrame`、`CancelFrame`、`StopFrame`）
+- 传输紧急帧（这些帧在桥接器本地直接通过）
+
+## 基本用法
+
+主智能体是一个 `PipelineWorker`，它包装的管道中包含一个 `BusBridgeProcessor`。桥接器从 `runner.bus` 获取总线：
+
+```python
+from pipecat.bus import BusBridgeProcessor
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+MAIN_NAME = "acme"
+
+runner = WorkerRunner()
+
+bridge = BusBridgeProcessor(
+    bus=runner.bus,
+    worker_name=MAIN_NAME,
+    name=f"{MAIN_NAME}::BusBridge",
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    bridge,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+
+main = PipelineWorker(pipeline, name=MAIN_NAME, params=PipelineParams())
+
+await runner.add_workers(main)
+```
+
+Worker 在通过 `runner.add_workers()` 添加时会从 Runner 获取总线。你需要提前用 `runner.bus` 构建 `BusBridgeProcessor`，并把它放在管道中原本由 LLM 占据的位置。
+
+## 命名桥接器
+
+当一个系统中存在多个桥接器时，可以为它们命名，以控制哪些智能体接收来自哪个桥接器的帧。这在与[并行管道](/zh-CN/api-reference/server/pipeline/parallel-pipeline)配合时很有用——每个分支可以有自己的桥接器（例如相互独立的音频分支和视频分支）：
+
+```python
+voice_bridge = BusBridgeProcessor(
+    bus=runner.bus,
+    worker_name=MAIN_NAME,
+    name=f"{MAIN_NAME}::VoiceBridge",
+    bridge="voice",
+)
+```
+
+智能体在创建时通过 `bridged` 参数控制自己监听哪些桥接器：
+
+```python
+# Receives frames from all bridges
+all_bridges_agent = MyLLMWorker("all", llm=llm, bridged=())
+
+# Receives frames only from the "voice" bridge
+voice_only_agent = MyLLMWorker("voice-only", llm=llm, bridged=("voice",))
+```
+
+## 桥接智能体一侧
+
+当智能体设置 `bridged=()`（或一个桥接器名称元组）时，框架会自动用负责总线帧转换的边缘处理器包装其管道。LLM 智能体继承 `LLMWorker` 并传入自己的 LLM 服务：
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.workers.llm import LLMWorker, tool
+
+class MyLLMWorker(LLMWorker):
+    @tool
+    async def my_function(self, params, arg: str):
+        ...
+
+llm = OpenAILLMService(api_key="...")
+agent = MyLLMWorker("greeter", llm=llm, bridged=())
+```
+
+Worker 从不接受 `bus=` 参数。当你用 `runner.add_workers()` 注册它时，它会从 Runner 获取总线。
+
+最终的管道看起来像：
+
+```
+BusEdgeProcessor (upstream) → [your pipeline] → BusEdgeProcessor (downstream)
+```
+
+上游边缘处理器从总线接收 `BusFrameMessage`，并把它们转换回普通的 Pipecat 帧。下游边缘处理器捕获输出帧，并通过总线发回。你无需管理这一切——设置 `bridged` 之后它会自动完成。

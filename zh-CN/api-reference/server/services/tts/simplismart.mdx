@@ -1,0 +1,124 @@
+---
+title: "Simplismart 语音合成（TTS）"
+sidebarTitle: "Simplismart"
+description: "SimplismartHttpTTSService 语音合成（TTS）：从 Simplismart 的 /tts API 端点流式获取原始 PCM 音频，实现低延迟合成。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="simpli-smart"
+  maintainerUrl="https://github.com/simpli-smart"
+  repo="https://github.com/simpli-smart/pipecat-simplismart"
+/>
+
+## 概述
+
+`SimplismartHttpTTSService` 使用 [Simplismart](https://simplismart.ai)
+的流式 `/tts` API 从文本生成语音。音频以 24 kHz 的原始 PCM（s16le、单声道）
+返回，适合实时语音管道。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/simpli-smart/pipecat-simplismart"
+  >
+    Simplismart 集成的源代码、示例与 issue
+  </Card>
+  <Card title="Simplismart" icon="book" href="https://simplismart.ai">
+    进一步了解 Simplismart 及其 AI 服务
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包。
+
+```bash
+uv add pipecat-simplismart
+```
+
+## 前置条件
+
+### Simplismart 账号设置
+
+使用 Simplismart 语音合成服务前，需要 Simplismart 账号与 API 密钥。入门参见
+[Simplismart](https://simplismart.ai)。
+
+### 必需的环境变量
+
+- `SIMPLISMART_API_KEY`：用于 TTS 请求身份验证的 Bearer
+  token。也可改为直接通过 `api_key` 构造参数传入。
+- `SIMPLISMART_TTS_URL`：TTS 端点 URL。未设置时默认为
+  `https://api.simplismart.live/tts`。
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Simplismart Bearer token。未提供时回退到 `SIMPLISMART_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  TTS 端点 URL（如 `https://api.simplismart.live/tts`）。回退到
+  `SIMPLISMART_TTS_URL` 环境变量，再回退到 `https://api.simplismart.live/tts`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的共享 HTTP 客户端会话。未提供时，服务会自行创建并管理会话。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率。要正确播放，应与
+  `SimplismartHttpTTSService.SAMPLE_RATE`（24000）一致。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SimplismartHttpTTSService.Settings"
+  default="None"
+>
+  音色、模型与生成设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `SimplismartHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。
+
+| 参数                 | 类型    | 默认值                           | 说明                            |
+| -------------------- | ------- | -------------------------------- | ------------------------------- |
+| `model`              | `str`   | `"canopylabs/orpheus-3b-0.1-ft"` | Simplismart TTS 模型标识符。    |
+| `voice`              | `str`   | `"tara"`                         | 用于语音生成的音色。            |
+| `temperature`        | `float` | `0.7`                            | 语音生成的采样温度。            |
+| `top_p`              | `float` | `0.9`                            | Top-p 核采样。                  |
+| `repetition_penalty` | `float` | `1.5`                            | 重复惩罚。                      |
+| `max_tokens`         | `int`   | `1000`                           | TTS 模型可生成的新 token 上限。 |
+
+<Note>
+  可用参数与默认值由该集成定义。权威且最新的列表参见
+  [源代码仓库](https://github.com/simpli-smart/pipecat-simplismart)。
+</Note>
+
+## Usage
+
+```python
+from pipecat_simplismart import SimplismartHttpTTSService
+
+tts = SimplismartHttpTTSService(
+    api_key="YOUR_KEY",
+    base_url="https://api.simplismart.live/tts",
+    sample_rate=SimplismartHttpTTSService.SAMPLE_RATE,
+    settings=SimplismartHttpTTSService.Settings(
+        model="canopylabs/orpheus-3b-0.1-ft",
+        voice="tara",
+    ),
+)
+
+# ... add tts to your pipeline.
+```
+
+## 兼容性
+
+已用 Pipecat v1.1.0（`pipecat-ai>=0.0.86`）测试。最新测试版本与变更日志参见
+[源代码仓库](https://github.com/simpli-smart/pipecat-simplismart)。

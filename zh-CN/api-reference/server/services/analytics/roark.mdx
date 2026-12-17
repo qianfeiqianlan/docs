@@ -1,0 +1,149 @@
+---
+title: "Roark 通话分析"
+sidebarTitle: "Roark"
+description: "RoarkObserver 把 Pipecat 通话分析发送到 Roark：一个观察器即可捕获通话生命周期、转写、工具调用与立体声录音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="roarkhq"
+  maintainerUrl="https://github.com/roarkhq"
+  repo="https://github.com/roarkhq/sdk-roark-analytics-python-pipecat"
+/>
+
+## 概述
+
+`RoarkObserver` 是 Pipecat 的 [Roark](https://roark.ai)
+分析观察器。只需往管道里放一个观察器，Roark
+就会捕获通话生命周期、转写、工具调用和一段立体声音频录音——无需改动其他代码。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/roarkhq/sdk-roark-analytics-python-pipecat"
+  >
+    Roark 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-roark/"
+  >
+    PyPI 上的 `pipecat-roark` 包
+  </Card>
+  <Card title="Roark" icon="book" href="https://roark.ai">
+    了解更多 Roark 通话分析
+  </Card>
+  <Card
+    title="文档"
+    icon="book"
+    href="https://docs.roark.ai/documentation/integrations/pipecat"
+  >
+    Roark 的 Pipecat 集成完整设置指南
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-roark
+```
+
+## 前置条件
+
+### Roark 账号设置
+
+使用 Roark 观察器之前，需要：
+
+1. **Roark 账号**：在 [Roark](https://roark.ai) 注册
+2. **API 密钥**：在你 Roark 项目的 API keys 页面创建
+
+### 必需的环境变量
+
+- `ROARK_API_KEY`：你的 Roark API 密钥（例如
+  `rk_live_...`）。也可以作为 `api_key` 参数直接传给
+  `RoarkObserver`。
+
+## 配置
+
+`RoarkObserver` 通过构造函数配置：
+
+<ParamField path="api_key" type="str" required>
+  Roark API 密钥（例如 `rk_live_...`）。以 bearer token 形式发送给 Roark API。
+</ParamField>
+
+<ParamField path="agent_id" type="str" required>
+  客户侧稳定的智能体标识。Roark 第一次看到某个 `agent_id` 时会惰性注册该智能体。
+</ParamField>
+
+<ParamField path="agent_name" type="str" default="None">
+  智能体在 Roark 控制台上的显示名称。
+</ParamField>
+
+<ParamField path="agent_prompt" type="str" default="None">
+  智能体的系统提示词。会持久化为该智能体的提示词修订版本。
+</ParamField>
+
+<ParamField
+  path="audio_buffer_processor"
+  type="AudioBufferProcessor"
+  default="None"
+>
+  自带 `AudioBufferProcessor`
+  以控制采样率、通道数或缓冲区大小。省略时，观察器会创建一个默认的（立体声，约
+  256 KB 分块；采样率沿用管道配置），可通过 `observer.audio_processor` 访问。
+</ParamField>
+
+<ParamField path="pipecat_call_id" type="str" default="random UUID">
+  稳定的通话标识，在 Roark 记录中以 `pipecatCallId` 携带。启用 OpenTelemetry
+  追踪时，把同一个值传给 `PipelineWorker(conversation_id=...)`，即可把 Roark
+  通话与追踪关联起来。
+</ParamField>
+
+## 设置
+
+把 `RoarkObserver` 放进管道的 `observers=[...]`
+列表。把自动创建的 `roark.audio_processor` **拼接在
+`transport.output()` 之后**，这样它听到的是 TTS 之后的机器人音频：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat_roark import RoarkObserver
+
+roark = RoarkObserver(
+    api_key="rk_live_...",
+    agent_id="support-bot-v3",
+    agent_name="Support Bot v3",
+    agent_prompt=SYSTEM_PROMPT,
+)
+
+pipeline = Pipeline([
+    transport.input(), stt, context_aggregator.user(), llm, tts,
+    transport.output(),
+    roark.audio_processor,          # after transport.output() — L=user, R=bot
+    context_aggregator.assistant(),
+])
+
+worker = PipelineWorker(pipeline, observers=[roark])
+```
+
+这就完成了——转写、工具调用与立体声录音会自动流向
+Roark。观察器从不向管道抛出异常；失败会被记录并吞掉，因此即使 Roark
+不可达，你的通话也照常进行。
+
+<Note>
+  `RoarkObserver` 与运行时无关——无论你的 Pipecat 智能体是自托管还是部署到
+  Pipecat Cloud，同样的观察器接线都适用。自带 `AudioBufferProcessor`、用
+  `aflush()` 处理 WebRTC 断连、与 OpenTelemetry
+  追踪关联等进阶主题见[源代码仓库](https://github.com/roarkhq/sdk-roark-analytics-python-pipecat)。
+</Note>
+
+## 兼容性
+
+已在 Pipecat v0.0.108（兼容 `>= 0.0.40, < 1`）与 Python
+3.10+ 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/roarkhq/sdk-roark-analytics-python-pipecat)。

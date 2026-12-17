@@ -1,0 +1,253 @@
+---
+title: "C++ SDK 概览"
+sidebarTitle: "Overview"
+description: "Pipecat C++ SDK：面向 Linux、macOS 与 Windows 原生语音 AI 应用的 PipecatClient，附带 Daily 与 WebSocket 传输。"
+---
+
+Pipecat C++ SDK 构建与 Pipecat 机器人对话的原生客户端应用，例如实体机器人、自助终端、智能设备或游戏。与其他客户端 SDK 一样，它讲 [RTVI 协议](/zh-CN/api-reference/standards/rtvi-standard)，并且能够：
+
+- 通过端点启动机器人（如 Pipecat Cloud 或你自己的服务器），并连接到它们
+- 以 16 位 PCM 把用户音频发给机器人，并接收机器人的音频
+- 通过类型化回调报告对话中的动态：转写、机器人输出、函数调用、指标等
+- 向机器人发送文本和应用自定义消息，并等待其回答
+
+它支持 Linux（`x86_64` 与 `aarch64`）、macOS（`aarch64`）和 Windows（`x86_64`），需要 C++17 编译器。
+
+## 传输
+
+客户端通过传输连接到你的机器人：
+
+<CardGroup cols={2}>
+  <Card
+    title="Daily"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/cpp/transports/daily"
+  >
+    用 WebRTC 连接到机器人的 Daily 房间
+  </Card>
+  <Card
+    title="WebSocket"
+    icon="plug"
+    href="/zh-CN/api-reference/client/cpp/transports/websocket"
+  >
+    连接到机器人的 WebSocket
+  </Card>
+</CardGroup>
+
+你也可以实现 `pipecat::Transport` 编写自己的传输。
+
+## 安装
+
+需要 CMake 3.16 或更新版本以及 C++17 编译器（GCC 9 或更新、Clang、Apple Clang 或 MSVC）。客户端使用 [libcurl](https://curl.se/libcurl/) 发起 HTTP 请求，并使用 [nlohmann/json](https://github.com/nlohmann/json) 3.7 或更新版本（未安装时 CMake 会自动下载）。
+
+### 加入你的 CMake 项目
+
+最简单的方式是用 `FetchContent` 让 CMake 下载一个发布版。在使其可用之前，先打开你需要的传输：
+
+```cmake
+include(FetchContent)
+
+set(PIPECAT_BUILD_WEBSOCKET ON)
+FetchContent_Declare(
+  pipecat
+  URL https://github.com/pipecat-ai/pipecat-client-cxx/releases/download/v1.0.0/pipecat-client-cxx-1.0.0.tar.gz
+  URL_HASH SHA256=329deb59b7868be9447d6211c83b276df8f4d3488666c02166dcbf7ec5d27775
+)
+FetchContent_MakeAvailable(pipecat)
+
+target_link_libraries(my_app PRIVATE pipecat::websocket)
+```
+
+每个传输的目标也会链接客户端。如果只用客户端（例如搭配你自己的传输），链接 `pipecat::pipecat`。
+
+客户端的依赖仍需安装（见下文），传输的依赖同样需要，由其各自的页面说明。
+
+### 构建与安装
+
+你也可以自行构建并安装 SDK：
+
+<Tabs>
+  <Tab title="Linux">
+
+```bash
+sudo apt-get install cmake ninja-build libcurl4-openssl-dev nlohmann-json3-dev
+git clone https://github.com/pipecat-ai/pipecat-client-cxx
+cd pipecat-client-cxx
+cmake . -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=Release
+ninja -C build
+cmake --install build --prefix /path/to/pipecat
+```
+
+  </Tab>
+  <Tab title="macOS">
+
+macOS 已自带 libcurl：
+
+```bash
+brew install cmake ninja nlohmann-json
+git clone https://github.com/pipecat-ai/pipecat-client-cxx
+cd pipecat-client-cxx
+cmake . -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=Release
+ninja -C build
+cmake --install build --prefix /path/to/pipecat
+```
+
+  </Tab>
+  <Tab title="Windows">
+
+依赖来自 [vcpkg](https://vcpkg.io/en/)，配置时会自动下载。按其任一[教程](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started)完成设置，使 `VCPKG_ROOT` 指向它。然后：
+
+```bash
+git clone https://github.com/pipecat-ai/pipecat-client-cxx
+cd pipecat-client-cxx
+cmake --preset vcpkg
+cmake --build build --config Release
+cmake --install build --config Release --prefix C:/path/to/pipecat
+```
+
+  </Tab>
+</Tabs>
+
+配置时加 `-DPIPECAT_BUILD_DAILY=ON` 或 `-DPIPECAT_BUILD_WEBSOCKET=ON` 即可一并构建传输。交叉编译 Linux `aarch64` 见仓库的 [README](https://github.com/pipecat-ai/pipecat-client-cxx#cross-compiling-linux-aarch64)。
+
+然后在你的 CMake 项目中，把 `CMAKE_PREFIX_PATH` 指向安装目录，并以组件形式请求你使用的传输：
+
+```cmake
+find_package(pipecat 1.0 REQUIRED COMPONENTS websocket)
+target_link_libraries(my_app PRIVATE pipecat::websocket)
+```
+
+同时还会安装一个 `pipecat.pc` 文件，供 Meson 及其他使用 pkg-config 的构建系统使用。
+
+## Usage
+
+创建一个带有传输和回调的 `pipecat::PipecatClient`，然后启动机器人并连接到它：
+
+```cpp
+#include <pipecat/daily/transport.h>
+#include <pipecat/pipecat.h>
+
+#include <iostream>
+
+class App : public pipecat::PipecatClientCallbacks {
+   public:
+    void on_bot_ready(const pipecat::rtvi::BotReadyData& data) override {
+        std::cout << "Bot ready" << std::endl;
+    }
+
+    void on_user_transcript(const pipecat::rtvi::TranscriptData& data) override {
+        if (data.final) {
+            std::cout << "User: " << data.text << std::endl;
+        }
+    }
+
+    void on_bot_output(const pipecat::rtvi::BotOutputData& data) override {
+        std::cout << "Bot: " << data.text << std::endl;
+    }
+
+    // Handle an LLM function call. `respond` can also be called later, from
+    // any thread, e.g. when a slow operation finishes.
+    void on_llm_function_call_in_progress(
+            const pipecat::rtvi::LLMFunctionCallInProgressData& data,
+            pipecat::FunctionCallResultCallback respond
+    ) override {
+        if (data.function_name == "get_weather") {
+            respond({{"conditions", "sunny"}, {"temperature", 22}});
+        }
+    }
+};
+
+int main() {
+    App app;
+
+    pipecat::PipecatClientOptions options;
+    options.transport = std::make_unique<pipecat::DailyTransport>();
+    options.callbacks = &app;
+    pipecat::PipecatClient client(std::move(options));
+
+    // Start the bot (e.g. on Pipecat Cloud or your own server) and wait
+    // until it's ready.
+    pipecat::APIRequest request;
+    request.endpoint = "https://example.com/start";
+    client.start_bot_and_connect(request);
+
+    client.send_text("Hello!");
+
+    // Meanwhile, your audio threads send user audio and play bot audio (16-bit
+    // PCM) with client.send_user_audio() and client.read_bot_audio().
+
+    client.disconnect();
+}
+```
+
+客户端还可以向你的机器人发送应用自定义消息并等待其回答，支持回调或 `std::future`：
+
+```cpp
+auto weather = client.send_client_request("get-weather", {{"city", "SF"}}).get();
+```
+
+### 线程
+
+- `start_bot()`、`connect()` 和 `disconnect()` 会阻塞调用线程，其余方法立即返回。所有方法都是线程安全的。
+- 回调和 `send_client_request()` 回调在客户端自己的事件线程上运行，一次一个、按序执行。可以从中调用任何客户端方法，包括 `disconnect()` 或等待 `send_client_request()` 的 future。
+- 回调执行期间事件会等待，因此回调应保持简短。函数调用可以稍后应答，不必阻塞。
+- 回调不得抛出异常，也不得销毁客户端。
+- 从你自己的音频线程调用 `send_user_audio()` 和 `read_bot_audio()`。
+
+## 示例
+
+仓库中有两个示例，均适用于你机器上或 Pipecat Cloud 上的机器人，两种传输皆可：
+
+<CardGroup cols={2}>
+  <Card
+    title="文本"
+    icon="message"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/text"
+  >
+    在终端里与机器人聊天
+  </Card>
+  <Card
+    title="语音"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/voice"
+  >
+    用麦克风和扬声器与机器人对话
+  </Card>
+</CardGroup>
+
+## 从 0.x 迁移
+
+1.0 版是一次重写，把 SDK 升级到 RTVI 协议 2.1，与 0.x 不兼容：`rtvi::RTVIClient` 更名为 `pipecat::PipecatClient`，Daily 传输也移入了同一仓库。0.x API 的去向见[从 0.x 迁移](https://github.com/pipecat-ai/pipecat-client-cxx#-migrating-from-0x)。
+
+## 文档
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/cpp/api-reference"
+  >
+    客户端与传输的 API 参考
+  </Card>
+  <Card
+    title="传输"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/cpp/transports/daily"
+  >
+    Daily 与 WebSocket 传输
+  </Card>
+  <Card
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx"
+  >
+    GitHub 上的 Pipecat Client C++
+  </Card>
+  <Card
+    title="更新日志"
+    icon="list"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx/blob/main/CHANGELOG.md"
+  >
+    每个发布版本的变更内容
+  </Card>
+</CardGroup>

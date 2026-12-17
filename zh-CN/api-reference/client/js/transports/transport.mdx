@@ -1,0 +1,102 @@
+---
+title: "传输概述"
+"og:title": "传输概述 - JavaScript SDK"
+sidebarTitle: "Overview"
+description: "Pipecat JavaScript SDK 的 Transport 基类：每个传输都要实现的设备管理、连接建立与消息传递逻辑。"
+---
+
+传输是 `PipecatClient` 与机器人服务通信的途径。传输实现底层的设备管理、连接、媒体传输与状态逻辑，负责管理会话的生命周期。
+
+所有传输包（如 `DailyTransport`）都继承自 `client-js` 库中定义的 `Transport`
+基类。如果你想自己实现传输或添加额外功能，可以扩展该类。
+
+## 传输生命周期
+
+每个 Pipecat 客户端实例都关联一个传输实例。客户端会在多次 `connect()`
+调用之间复用该传输实例，因此连接不同的机器人服务时无需每次都新建传输或客户端。
+
+```typescript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  ...
+});
+
+await pcClient.startBotAndConnect({ endpoint: "/api/start" });
+await pcClient.disconnect();
+await pcClient.connect(); // re-uses url returned from previous startBotAndConnect call, skipping the endpoint
+```
+
+## 媒体支持
+
+`get mediaSupport(): MediaSupport`
+
+传输在当前环境下可以承载的媒体，连接前即可确定。各传输会覆盖该 getter；默认返回
+`{}`，即不排除任何媒体。`PipecatClient` 会把它与机器人的能力合并为
+[`mediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)。
+
+## 传输状态
+
+`TransportState`
+
+传输实例在其生命周期中会经历一系列状态。这些状态是：
+
+<Steps>
+  <Step title="Disconnected">传输空闲，尚未初始化（默认状态）。</Step>
+  <Step title="Initializing">
+    传输正在初始化。由 `pcClient.initDevices()`
+    调用触发，此时传输正在准备枚举本地媒体设备。`connect()` 和 `startBot()`
+    替你初始化设备时也会经过该状态；如果应用在[连接前已自行完成设置](/zh-CN/api-reference/client/js/client-methods#connect)，它们会跳过这一步。
+  </Step>
+  <Step title="Initialized">
+    传输已初始化，可以连接。成功调用 `pcClient.initDevices()` 后进入该状态，包括
+    `connect()` 和 `startBot()` 替你执行的那次调用。
+  </Step>
+  <Step title="Authenticating">
+    客户端已调用 `pcClient.startBot()` 或
+    `pcClient.startBotAndConnect()`，正在等待你的服务器返回传输所需的连接信息（如会话
+    URL 和令牌）。注意：如果不调用这两个 `startBot` 方法，而是把
+    `TransportConnectionParams` 直接提供给
+    `connect()`，传输会跳过该状态，直接进入 `Connecting`。
+  </Step>
+  <Step title="Authenticated">
+    客户端已调用 `pcClient.startBot()` 或
+    `pcClient.startBotAndConnect()`，并成功收到响应。若使用的是
+    `startBotAndConnect()`，会很快进入 `Connecting` 状态。注意：如果不调用这两个
+    `startBot` 方法，而是把 `TransportConnectionParams` 直接提供给
+    `connect()`，传输会跳过该状态，直接进入 `Connecting`。
+  </Step>
+  <Step title="Connecting">传输正在连接服务器。</Step>
+  <Step title="Connected">
+    传输已成功连接到会话，正在等待客户端就绪信号（表明音频与视频轨道已可发送和接收）。
+  </Step>
+  <Step title="Ready">传输已就绪，会话可以开始。</Step>
+  <Step title="Disconnecting">传输正在与会话断开连接。</Step>
+  <Step title="Error">
+    传输生命周期中发生了错误。这表示致命错误，传输应尽快进入 `Disconnected`
+    状态。
+  </Step>
+</Steps>
+
+可以通过 `pcClient.state` 访问当前传输状态，也可以定义回调或事件：
+
+```typescript
+// Callback
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onTransportStateChanged: (state) => {
+      console.log(state);
+    },
+    //...
+  },
+});
+
+// Event
+pcClient.on(RTVIEvent.TransportStateChanged, (e) => console.log(e));
+
+// Client getter
+console.log(pcClient.state); // "disconnected"
+```

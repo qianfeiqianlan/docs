@@ -1,0 +1,116 @@
+---
+title: "Anannas AI 大语言模型（LLM）"
+sidebarTitle: "Anannas AI"
+description: "AnannasLLMService 经 Anannas AI 统一网关路由对话补全：一个 OpenAI 兼容 API 背后的 500+ 模型，支持流式响应与函数调用。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Anannas-AI"
+  maintainerUrl="https://github.com/Anannas-AI"
+  repo="https://github.com/Anannas-AI/anannas-pipecat-integration"
+/>
+
+## 概述
+
+`AnannasLLMService` 提供 OpenAI 兼容接口，用于访问
+[Anannas AI](https://anannas.ai)
+的统一推理网关——它通过单一 API 路由到 OpenAI、Anthropic、Mistral、Gemini、DeepSeek
+等服务商的 500+ 模型。它扩展自 Pipecat 的 `OpenAILLMService`，因此支持流式响应与函数调用。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Anannas-AI/anannas-pipecat-integration"
+  >
+    Anannas AI 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-anannas/"
+  >
+    PyPI 上的 `pipecat-anannas` 包
+  </Card>
+  <Card title="Anannas AI" icon="book" href="https://docs.anannas.ai">
+    Anannas AI 的文档与支持的模型
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://anannas.ai/dashboard">
+    创建并管理你的 Anannas AI API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-anannas
+```
+
+## 前置条件
+
+### Anannas AI 账号设置
+
+使用 Anannas AI LLM 服务之前，需要：
+
+1. **Anannas AI 账号**：在 [Anannas AI](https://anannas.ai/) 注册
+2. **API 密钥**：在[控制台面板](https://anannas.ai/dashboard)创建密钥
+
+### 必需的环境变量
+
+- `ANANNAS_API_KEY`：用于认证的 Anannas AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Anannas AI API 密钥。未提供时回退到 `ANANNAS_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="model" type="str" default="gpt-4o">
+  要使用的模型标识。支持 Anannas AI 上任何可用模型（例如
+  `"gpt-4o"`、`"claude-3-5-sonnet-20241022"`、`"deepseek-chat"`）。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.anannas.ai/v1">
+  Anannas AI API 的 base URL。
+</ParamField>
+
+<ParamField path="kwargs">
+  透传给底层 `OpenAILLMService` 的其他关键字参数。
+</ParamField>
+
+## Usage
+
+```python
+import os
+
+from pipecat_anannas import AnannasLLMService
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.azure.tts import AzureTTSService
+
+# Create services
+stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
+llm = AnannasLLMService(
+    api_key=os.getenv("ANANNAS_API_KEY"),
+    model="gpt-4o",  # or any supported model
+)
+tts = AzureTTSService(
+    api_key=os.getenv("AZURE_SPEECH_API_KEY"),
+    region=os.getenv("AZURE_SPEECH_REGION"),
+)
+
+# Build pipeline
+pipeline = Pipeline([stt, llm, tts])
+```
+
+完整的函数调用示例见[源代码
+仓库](https://github.com/Anannas-AI/anannas-pipecat-integration)。
+
+## 兼容性
+
+已在 Pipecat v0.0.86+ 上测试。最新测试版本与变更日志见[源代码
+仓库](https://github.com/Anannas-AI/anannas-pipecat-integration)。

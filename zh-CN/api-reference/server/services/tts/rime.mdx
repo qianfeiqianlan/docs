@@ -1,0 +1,498 @@
+---
+title: "Rime 语音合成（TTS）"
+sidebarTitle: "Rime"
+description: "Rime 语音合成（TTS）：RimeTTSService 与 RimeV1TTSService（支持打断的 WebSocket 流式合成）、RimeHttpTTSService 批量合成。"
+---
+
+## 概述
+
+Rime AI 提供三种 TTS 服务实现：`RimeTTSService`（基于 WebSocket），支持词级时间与打断；
+`RimeV1TTSService`（WebSocket v1 API），支持打断但无词级时间；以及面向更简单场景的
+`RimeHttpTTSService`（基于 HTTP）。实时交互应用推荐使用 `RimeTTSService` 与
+`RimeV1TTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Rime TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.rime.tts.html"
+  >
+    Rime TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-rime.py"
+  >
+    带词级时间戳的完整示例
+  </Card>
+  <Card
+    title="Rime 文档"
+    icon="book"
+    href="https://docs.rime.ai/api-reference/coda/websockets-json"
+  >
+    Rime 官方 WebSocket 与 HTTP API 文档
+  </Card>
+  <Card title="音色模型" icon="microphone" href="https://docs.rime.ai/">
+    浏览可用的音色模型与功能
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Rime 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[rime]"
+```
+
+## 前置条件
+
+### Rime 账号设置
+
+使用 Rime TTS 服务前，需要：
+
+1. **Rime 账号**：在 [Rime AI](https://docs.rime.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从可用的音色模型中选择
+
+### 必需的环境变量
+
+- `RIME_API_KEY`：用于身份验证的 Rime API 密钥
+
+## 配置
+
+### RimeTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Rime API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://users-ws.rime.ai/ws3">
+  Rime WebSocket API 端点。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="RimeTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [RimeTTSService
+  Settings](#rimettsservice-settings)。
+</ParamField>
+
+### RimeHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Rime API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeHttpTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="RimeHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [RimeTTSService
+  Settings](#rimettsservice-settings)；HTTP 服务的 `language` 默认为 `"eng"`。
+</ParamField>
+
+### RimeV1TTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Rime API 密钥。
+</ParamField>
+
+<ParamField path="websocket_url" type="str | None" default="None">
+  覆盖 Rime WebSocket v1 端点。为 `None` 时使用 `settings.model`
+  对应的公共端点：`coda` 用 `wss://coda.api.rime.ai/ws`，`mistv3` 用
+  `wss://mist.api.rime.ai/ws`。模型不会从 URL 推断，自定义 URL
+  可使用任意路径。必须是绝对的 `ws` 或 `wss` URL。`coda` 与 `mistv3`
+  之外的模型必须提供。URL 不是绝对的 `ws` 或 `wss`
+  URL，或使用了没有公共端点的模型 且未提供 URL 时，抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="websocket_protocol"
+  type='Literal["binary", "json"]'
+  default='"binary"'
+>
+  与 Rime 交换的 protobuf 消息的编码。取其他值时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode | None"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None` 时的行为）发送整句。`TOKEN`
+  在 LLM token 到达时即发送，由 Rime 自行累积成句。从
+  `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="settings" type="RimeV1TTSService.Settings" required>
+  设置中必须显式给出 `model`（缺失时抛出
+  `ValueError`）。其余字段可在运行时配置； 之后更改 `model`
+  不会切换端点。参见下文 [RimeV1TTSService
+  Settings](#rimev1ttsservice-settings)。
+</ParamField>
+
+### RimeNonJsonTTSService
+
+*自 0.0.102 起弃用，2.0.0 移除。*使用纯文本消息与原始音频响应的非 JSON WebSocket
+服务。改用 `RimeTTSService`。
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Rime API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeNonJsonTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://users.rime.ai/ws">
+  Rime WebSocket API 端点。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeNonJsonTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="audio_format" type="str" default="pcm">
+  音频输出格式。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界。`TOKEN` 直接流式发送 token，延迟更低。从
+  `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=RimeNonJsonTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="RimeNonJsonTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [RimeNonJsonTTSService
+  Settings](#rimenonjsonttsservice-settings)。
+</ParamField>
+
+#### RimeTTSService Settings
+
+通过 `RimeTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                       | 类型              | 默认值   | 说明                                                                                       |
+| -------------------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `model`                    | `str`             | `"coda"` | 模型标识符。_（继承。）_                                                                   |
+| `voice`                    | `str`             | `None`   | 音色标识符。_（继承。）_                                                                   |
+| `language`                 | `Language \| str` | `None`   | 合成语言。_（继承。）_                                                                     |
+| `segment`                  | `str`             | `None`   | 合成用的段落类型。                                                                         |
+| `speedAlpha`               | `float`           | `None`   | 语速 alpha 参数。                                                                          |
+| `reduceLatency`            | `bool`            | `None`   | 是否降低延迟。仅在 `model` 不为 `"coda"` 时发送。                                          |
+| `pauseBetweenBrackets`     | `bool`            | `None`   | 括号之间的停顿。仅在 `model` 不为 `"coda"` 时发送。                                        |
+| `phonemizeBetweenBrackets` | `bool`            | `None`   | 把括号内内容音素化。仅在 `model` 不为 `"coda"` 时发送。                                    |
+| `noTextNormalization`      | `bool`            | `None`   | 禁用文本规范化。仅在 `model` 不为 `"coda"` 时发送。                                        |
+| `saveOovs`                 | `bool`            | `None`   | 保存词表外词汇。仅由 `RimeTTSService` 发送，且仅在 `model` 不为 `"coda"` 时发送。          |
+| `inlineSpeedAlpha`         | `str`             | `None`   | 内联语速 alpha。仅由 `RimeHttpTTSService` 发送。`RimeTTSService` 请改用 `INLINE_SPEED()`。 |
+| `repetition_penalty`       | `float`           | `None`   | token 重复惩罚（仅 coda，1.0-2.0）。                                                       |
+| `temperature`              | `float`           | `None`   | 采样温度（仅 coda，0.0-1.0）。                                                             |
+| `top_p`                    | `float`           | `None`   | 累计概率阈值（仅 coda，0.0-1.0）。                                                         |
+| `timeScaleFactor`          | `float`           | `None`   | 音频播放速度系数，由 `coda` 与 `mistv3` 使用。大于 1.0 减慢音频，小于 1.0 加快。           |
+
+#### RimeV1TTSService Settings
+
+通过 `RimeV1TTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新，每个合成上下文使用它启动时生效的设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                         | 类型              | 默认值   | 说明                                                                                           |
+| ---------------------------- | ----------------- | -------- | ---------------------------------------------------------------------------------------------- |
+| `model`                      | `str`             | Required | 模型标识符，如 `"coda"` 或 `"mistv3"`。未设置 `websocket_url` 时据此选择公共端点。_（继承。）_ |
+| `voice`                      | `str`             | `None`   | 音色标识符，也接受 `speaker` 字段。_（继承。）_                                                |
+| `language`                   | `Language \| str` | `None`   | 合成语言，以基础语言标签发送，如 `"en"`。_（继承。）_                                          |
+| `time_scale_factor`          | `float`           | `None`   | 音频播放速度系数。大于 1.0 减慢音频，小于 1.0 加快。对 `mistv2` 不生效。                       |
+| `text_lookahead_tokens`      | `int`             | `None`   | 音频开始前收集的输入 token 数。仅对 `coda` 生效。                                              |
+| `pause_between_brackets`     | `bool`            | `None`   | 括号之间的停顿。仅对 Mist 模型生效。                                                           |
+| `phonemize_between_brackets` | `bool`            | `None`   | 把括号内内容音素化。仅对 Mist 模型生效。                                                       |
+| `save_oovs`                  | `bool`            | `None`   | 保存词表外词汇。仅对 Mist 模型生效。                                                           |
+
+模型不接受的设置项不会进入请求，并记录警告。为 `None`
+时不发送该项，采用 Rime 的默认值。
+
+#### RimeNonJsonTTSService Settings
+
+通过 `RimeNonJsonTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型              | 默认值   | 说明                     |
+| -------------------- | ----------------- | -------- | ------------------------ |
+| `model`              | `str`             | `"coda"` | 模型标识符。_（继承。）_ |
+| `voice`              | `str`             | `None`   | 音色标识符。_（继承。）_ |
+| `language`           | `Language \| str` | `None`   | 合成语言。_（继承。）_   |
+| `segment`            | `str`             | `None`   | 合成用的段落类型。       |
+| `repetition_penalty` | `float`           | `None`   | token 重复惩罚。         |
+| `temperature`        | `float`           | `None`   | 采样温度。               |
+| `top_p`              | `float`           | `None`   | 累计概率阈值。           |
+
+## Usage
+
+### 基本设置（WebSocket）
+
+```python
+import os
+
+from pipecat.services.rime.tts import RimeTTSService
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    settings=RimeTTSService.Settings(
+        model="coda",
+        voice="luna",
+    ),
+)
+```
+
+### 自定义配置（WebSocket）
+
+```python
+from pipecat.services.rime.tts import RimeTTSService
+from pipecat.transcriptions.language import Language
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    settings=RimeTTSService.Settings(
+        voice="cove",
+        model="mistv2",
+        language=Language.ES,
+        speedAlpha=1.2,
+        reduceLatency=True,
+    ),
+)
+```
+
+### WebSocket v1 服务
+
+```python
+from pipecat.services.rime.tts_v1 import RimeV1TTSService
+
+tts = RimeV1TTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    settings=RimeV1TTSService.Settings(
+        model="coda",
+        voice="luna",
+        text_lookahead_tokens=4,
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.rime.tts import RimeHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = RimeHttpTTSService(
+        api_key=os.getenv("RIME_API_KEY"),
+        settings=RimeHttpTTSService.Settings(
+            model="coda",
+            voice="luna",
+        ),
+        aiohttp_session=session,
+    )
+```
+
+## 语音定制
+
+`RimeTTSService` 提供一组辅助方法，用于实现 Rime
+特有的定制，供文本转换器配合使用，包括逐字拼读文本、插入停顿、设置自定义发音与调整语速。
+用法示例参见语音合成指南中的[面向 TTS 的文本转换器](/zh-CN/pipecat/learn/text-to-speech)一节。
+
+### RimeTTSService.SPELL(text: str) -> str
+
+静态方法，实现 [Rime 的 spell
+功能](https://docs.rime.ai/api-reference/spell)，把文本逐字符拼读出来。在类上调用该方法，
+而不是在实例上。`RimeV1TTSService.SPELL()` 用法相同。
+
+```python
+# Text transformers for TTS
+# This will insert Rime's spell tags around the provided text.
+async def spell_out_text(text: str, type: str) -> str:
+    return RimeTTSService.SPELL(text)
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    text_transforms=[
+        ("phone_number", spell_out_text),
+    ],
+)
+```
+
+### RimeTTSService.PAUSE_TAG(seconds: float) -> str
+
+静态方法，实现 [Rime 的自定义停顿功能](https://docs.rime.ai/api-reference/custom-pauses)，
+生成格式正确的停顿标签，可插入文本中。在类上调用该方法，而不是在实例上。
+`RimeV1TTSService.PAUSE_TAG()` 用法相同。
+
+```python
+# Text transformers for TTS
+# This will insert a one second pause after questions.
+async def pause_after_questions(text: str, type: str) -> str:
+    if text.endswith("?"):
+        return f"{text}{RimeTTSService.PAUSE_TAG(1.0)}"
+    return text
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    text_transforms=[
+        ("sentence", pause_after_questions), # Only apply to sentence aggregations
+    ],
+)
+```
+
+### PRONOUNCE(self, text: str, word: str, phoneme: str) -> str:
+
+支持 Rime
+[自定义发音功能](https://docs.rime.ai/api-reference/custom-pronunciation)的便捷方法。
+它把文本中出现的每个 `word` 替换为用花括号包裹的 `phoneme`，并为下一条消息打开
+`phonemizeBetweenBrackets`。传入的音素串不要带花括号。在服务实例上调用，而不是在类上。
+
+```python
+# Text transformers for TTS
+# This puts a phoneme string in place of the word "potato" to define how
+# it should be pronounced.
+async def maybe_say_potato_all_fancylike(text: str, type: str) -> str:
+    if using_fancy_voice:
+        return tts.PRONOUNCE(text, "potato", "p0xt1at0o")  # po-TAH-to
+    else:
+        return tts.PRONOUNCE(text, "potato", "p0xt1et0o")  # po-TAY-to
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    # Coda doesn't support custom pronunciations
+    settings=RimeTTSService.Settings(model="mistv3"),
+    text_transforms=[
+        ("*", maybe_say_potato_all_fancylike), # Apply to all text
+    ],
+)
+```
+
+### INLINE_SPEED(self, text: str, speed: float) -> str:
+
+支持 Rime
+[内联语速调整功能](https://docs.rime.ai/api-reference/speed)的便捷方法。
+它把给定文本包进 `[]`，并把给定语速追加到下一条消息的 `inlineSpeedAlpha`
+字段。在服务实例上调用，而不是在类上。
+
+```python
+# Text transformers for TTS
+# This will make the word slow always be spoken more slowly.
+async def slow_down_slow_words(text: str, type: str) -> str:
+    return text.replace(
+        "slow",
+        tts.INLINE_SPEED("slow", speed=0.5)
+    )
+
+tts = RimeTTSService(
+    api_key=os.getenv("RIME_API_KEY"),
+    text_transforms=[
+        ("*", slow_down_slow_words), # Apply to all text
+    ],
+)
+```
+
+## 注意事项
+
+- **词级时间戳**：`RimeTTSService` 提供词级时间信息，支持同步文本高亮。
+- **WebSocket 与 HTTP**：WebSocket 服务支持词级时间戳与打断处理，并在一个轮次的各条消息间保持上下文。HTTP 服务更简单，但没有这些功能。
+- **WebSocket v1**：`RimeV1TTSService` 不提供词级时间戳。打断会取消当前合成上下文，而无需重连。
+- **非 JSON WebSocket**：`RimeNonJsonTTSService` 是已弃用的纯文本与原始音频 WebSocket 实现，不支持词级时间戳。
+
+## Event Handlers
+
+Rime WebSocket TTS 服务支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                     |
+| --------------------- | ------------------------ |
+| `on_connected`        | 已连接到 Rime WebSocket  |
+| `on_disconnected`     | 已从 Rime WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误  |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Rime")
+```

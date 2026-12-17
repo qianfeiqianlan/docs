@@ -1,0 +1,474 @@
+---
+title: "文本转语音（TTS）"
+description: "在语音 AI 管道中配置 TTS 语音合成：管道位置、TTSService 基类选项、文本聚合与转换、IPA 发音提示、skip_tts 跳过朗读，以及 TTSSpeakFrame 直接说话的用法。"
+---
+
+**文本转语音（TTS）** 服务负责把文本转换成自然的语音音频。它们接收来自 LLM 和其他来源的文本输入，然后生成用户可以通过所连接设备听到的音频输出。
+
+## 管道中的位置
+
+TTS 处理器必须在管道中放在正确的位置，才能接收文本并生成音频帧：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,                           # Generates LLMTextFrames
+    tts,                           # Processes text → creates TTSAudioRawFrames
+    transport.output(),            # Sends audio to user
+    context_aggregator.assistant(), # Processes TTSTextFrames for context
+])
+```
+
+**位置要求：**
+
+- **在 LLM 处理之后**：TTS 需要语言模型回复中的 `LLMTextFrame`
+- **在传输输出之前**：音频必须在发送给用户之前生成
+- **在助手上下文聚合器之前**：确保说出的文本被记入对话历史
+
+### 帧处理流程
+
+**TTS 通过两种主要机制生成语音：**
+
+1. **流式 LLM token**（通过 `LLMTextFrame`）：
+
+   - 默认情况下，TTS 会把流式 token 聚合成完整句子后再合成（`TextAggregationMode.SENTENCE`）
+   - 句子检测遵循 TTS 的 `language` 设置，未指定时默认按英语处理
+   - 设置 `text_aggregation_mode=TextAggregationMode.TOKEN` 可以直接流式输出 token，获得更低延迟
+   - 音频字节流回并立即播放
+   - 端到端延迟通常低于 200ms
+
+2. **直接语音请求**（通过 `TTSSpeakFrame`）：
+   - 绕过 LLM，立即生成音频
+   - 可通过 `append_to_context` 参数把文本追加到对话上下文
+   - 适用于开发者消息、问候语或注入的语音
+
+**帧输出：**
+
+- `TTSAudioRawFrame`：用于播放的原始音频数据
+- `TTSTextFrame`：实际说出的文本（用于上下文更新）
+- `TTSStartedFrame`/`TTSStoppedFrame`：语音边界标记
+
+## 支持的 TTS 服务
+
+Pipecat 支持众多具备不同能力与性能特征的 TTS 服务商：
+
+<Card
+  title="支持的 TTS 服务"
+  icon="list"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  查看受支持的文本转语音服务商完整列表
+</Card>
+
+### 服务分类
+
+**基于 WebSocket 的服务（推荐）：**
+
+- **Cartesia**：超低延迟，提供词级时间戳
+- **ElevenLabs**：高品质音色，支持情绪控制
+- **Rime**：超逼真音色，功能先进
+
+**基于 HTTP 的服务：**
+
+- **OpenAI TTS**：高品质合成，提供多种音色
+- **Azure Speech**：企业级，语言支持广泛
+- **Google Text-to-Speech**：稳定可靠，提供 WaveNet 音色
+- **Speechify**：通过 Server-Sent Events 同时流式传输音频与词级时间戳
+
+**高级功能：**
+
+- **词级时间戳**：为上下文与字幕提供词级精度
+- **音色克隆**：从样本创建自定义音色
+- **情绪控制**：动态的情绪表达
+- **SSML 支持**：细粒度的发音控制
+
+<Note>
+  WebSocket 服务通常延迟最低，而 HTTP 服务因其请求/响应特性，延迟可能
+  间歇性偏高。
+</Note>
+
+## TTS 配置
+
+### 服务专属配置
+
+每个 TTS 服务都有自己的配置选项。下面以 Cartesia 为例：
+
+```python
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.transcriptions.language import Language
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(
+        model="sonic-3.6",
+        voice="voice-id-here",
+        language=Language.EN,     # Speech language
+    ),
+    # Word timestamps automatically enabled for precise context updates
+)
+```
+
+**词级时间戳：** Cartesia、ElevenLabs 和 Rime 等服务提供词级时间戳，能在打断期间实现精确的上下文更新，并与管道中的其他组件更好地同步。例如，如果机器人在说话时被打断，词级时间戳让你能准确记录截至那一刻已经说出了哪些词，从而带来更好的上下文管理和用户体验。此外，从服务端流式传送到客户端的转写事件可以与音频输出保持同步，实现实时的字幕或说明文字。
+
+<Card
+  title="各个 TTS 服务"
+  icon="settings"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  浏览每个受支持的 TTS 服务商的配置选项
+</Card>
+
+### TTSService 基类配置
+
+每个 TTS 服务都继承自 `TTSService` 基类，因此无论你使用哪个服务类，以下选项都适用：
+
+```python
+tts = YourTTSService(
+    # Service-specific options...
+    stop_frame_timeout_s=3.0,                  # Idle time before TTSStoppedFrame
+    append_trailing_space=False,               # Avoid vocalized trailing punctuation
+    max_consecutive_zero_audio_contexts=3,     # Write off a silently failing provider
+)
+```
+
+**关键选项：**
+
+- **`stop_frame_timeout_s`**（默认 `3.0`）：在启用 `push_stop_frames` 时，推送
+  `TTSStoppedFrame` 之前的空闲秒数。
+- **`push_silence_after_stop`**（默认 `False`）与 **`silence_time_s`**（默认
+  `2.0`）：在 `TTSStoppedFrame` 之后推送静音音频。适用于会截掉话语尾音的
+  transport。
+- **`append_trailing_space`**（默认 `False`）：在合成前为文本追加一个尾随空格，
+  避免某些服务把末尾标点读成“句点”。仅在句子聚合模式下生效；token 流式
+  输出会保留文本自身的空白。
+- **`max_consecutive_zero_audio_contexts`**（默认 `3`）：允许连续多少个上下文
+  在不产出任何音频的情况下结束，之后才判定该服务无法胜任工作。设为 `0`
+  则只报告静音上下文，从不判定服务失效。
+  没有产出音频就结束的上下文，其文本会在给出警告后被丢弃，因此绝不会
+  进入助手上下文。
+- **`pause_frame_processing`**（默认 `False`）：一次回复结束后，暂扣后续传入
+  的帧，直到所有未关闭的音频上下文都结束。上下文在其全部音频到齐时结束；
+  对从不结束上下文的服务，则在 `stop_frame_timeout_s` 无音频后结束。
+- **`transport_destination`**：生成的音频帧的去往目的地。
+
+文本处理相关——`text_aggregation_mode`、`text_transforms` 与
+`skip_text_types`——见下文[文本处理与过滤](#文本处理与过滤)。运行时设置见
+[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+### 管道级音频配置
+
+在整个管道范围内设置一致的音频参数：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=16000,   # Input audio quality
+        audio_out_sample_rate=24000,  # Output audio quality (TTS)
+    ),
+)
+```
+
+<Tip>
+  将 `audio_out_sample_rate` 设置为与你的 TTS 服务的要求一致，以获得最佳
+  品质。这比直接在 TTS 服务里设置 sample_rate 更好，因为 PipelineParam 能
+  确保所有输出 sample_rate 彼此匹配。
+</Tip>
+
+## 文本处理与过滤
+
+### 自定义文本聚合
+
+默认情况下，TTS 服务内置一个文本聚合器，先把流式文本收集成句子再交给底层服务。不过，你可以在管道中 TTS 之前插入一个带不同文本聚合器的
+[`LLMTextProcessor`](/zh-CN/api-reference/server/utilities/frame/llm-text-processor) 来定制这一行为。这样可以把文本归类并组织成简单句子之外的逻辑单元，例如代码块、URL 或自定义标签。随后你可以配置 TTS 恰当地处理这些不同的文本类型，比如跳过代码块，或在朗读前即时转换它们。
+
+### 跳过特定文本聚合
+
+要跳过某些文本聚合（例如代码片段或 URL）、避免它们被朗读出来，可以在
+[`LLMTextProcessor`](/zh-CN/api-reference/server/utilities/frame/llm-text-processor) 中使用
+[`PatternPairAggregator`](/zh-CN/api-reference/server/utilities/text/pattern-pair-aggregator)
+这样的自定义文本聚合器，并配置它识别和处理文本流中的特定模式。然后，把想跳过的文本类型（例如 "code"）传给 TTS 服务的 `skip_text_types` 参数。
+
+```python
+# Create pattern aggregator
+pattern_aggregator = PatternPairAggregator()
+
+# Add pattern for JSON data
+pattern_aggregator.add_pattern(
+    type="code",
+    start_pattern="<code>",
+    end_pattern="</code>",
+    action=MatchAction.AGGREGATE
+)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# Initialize TTS service, and don't speak JSON data
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    skip_text_types=["code"], # The strings here should match the types defined in the PatternPairAggregator
+)
+
+# add the llm_text_processor to your pipeline after the llm and before the tts
+# llm -> llm_text_processor -> tts
+```
+
+### 发音提示
+
+许多 TTS 服务支持发音提示，让你使用国际音标（IPA）控制特定词语的读法。每个服务都提供一个 `pronunciation_transform_ipa()` 类方法，根据“单词 → IPA 发音”的映射字典创建文本转换：
+
+```python
+from pipecat.services.cartesia.tts import CartesiaTTSService
+
+# Define pronunciations for medical terms
+pronunciations = {
+    "Metformin": "mɛtˈfɔɹmɪn",
+    "Adalimumab": "ˌædəˈlɪmumæb"
+}
+
+# Create pronunciation transform
+pronounce = CartesiaTTSService.pronunciation_transform_ipa(pronunciations)
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    text_transforms=[
+        ("*", pronounce),  # Register last so nothing rewrites its markup
+    ],
+)
+```
+
+**工作方式：**
+
+- 每个词按整词匹配，不区分大小写，出现在文本中的任何位置都会命中
+- 命中的词会被替换为该服务的发音标记（例如 Cartesia 的 `<<phoneme>>` 块、ElevenLabs 的 SSML `<phoneme>` 标签）
+- 无法使用的词会在转换构建时报告一次，并按原样朗读
+- 当服务不支持发音标记时，该转换会自动跳过
+
+**重要：** 请把发音转换放在 `text_transforms` 的**最后**注册。转换按顺序执行，排在它之后的转换（如剥离 markdown、替换文本）可能改写发音标记并破坏提示。
+
+**服务支持情况：**
+
+- **Cartesia**：内联音素块（`<<…>>`）
+- **Deepgram Aura-2**：内联发音对象（WebSocket 与 HTTP）
+- **Deepgram Flux**：不支持发音提示
+- **ElevenLabs**：SSML `<phoneme>` 标签（仅 v2 模型，WebSocket 需 `enable_ssml_parsing=True`）
+- **ElevenLabs Dialogue**：斜杠之间的 IPA（v3 模型）
+- **Inworld**：斜杠之间的 IPA（仅限单个词）
+
+其他服务不读取 IPA 标记。在这些服务上，可以用
+[`replace_text`](/zh-CN/api-reference/server/utilities/text/voice-formatter#using-transforms-individually)
+对词语重新拼写，例如 `replace_text([(r"(?i)\bmetformin\b", "met-FOR-min")])`。
+`AzureTTSService` 会对它包进 SSML 的文本做转义，因此由转换插入的
+`<phoneme>` 标签会被当作文本朗读出来。一些服务商还提供词库（lexicon）：
+[AWS Polly](/zh-CN/api-reference/server/services/tts/aws) 的 `lexicon_names`、
+[Cartesia](/zh-CN/api-reference/server/services/tts/cartesia) 的 `pronunciation_dict_id`
+和 [NVIDIA](/zh-CN/api-reference/server/services/tts/nvidia) 的 `custom_dictionary`。
+
+### 文本转换
+
+针对 TTS 特有的文本预处理，你可以提供自定义文本转换，在把文本交给 TTS 服务之前即时修改文本。这对处理需要调整以改善发音或清晰度的特殊文本片段很有用，例如逐字读出电话号码、移除 URL 或展开缩写。这些文本转换可以映射到特定文本类型（与 `skip_text_types` 类似），也可以用 `'*'` 作为类型全局应用到所有文本。
+
+文本转换通过 `add_text_transformer()` 方法直接注册在 TTS 服务实例上，或在初始化时通过 `text_transforms` 参数注册。
+
+一次转换只会看到一个聚合单元。使用默认的 `TextAggregationMode.SENTENCE` 时，就是一个句子。使用 `TextAggregationMode.TOKEN` 时，则是单个 LLM token，因此跨 token 的模式或发音（例如多词短语，或被 LLM 分片流式输出的词）永远不会匹配。
+
+<Note>
+  TTS 服务上的文本转换只改写朗读内容。在所有服务上，上下文始终保留 LLM
+  写下的原始文本。
+</Note>
+
+```python
+# Create pattern aggregator
+pattern_aggregator = PatternPairAggregator()
+
+# Add patterns for different parts of an explanation
+pattern_aggregator.add_pattern(
+    type="phone_number",
+    start_pattern="<pnum>",
+    end_pattern="</pnum>",
+    action=MatchAction.AGGREGATE
+)
+
+# Set the aggregator on an LLMTextProcessor
+llm_text_processor = LLMTextProcessor(text_aggregator=pattern_aggregator)
+
+# Text-to-Speech service
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+)
+
+# Text transformers for TTS
+# This will insert Cartesia's spell tags around the provided text.
+async def spell_out_text(text: str, type: str) -> str:
+    # CartesiaTTSService provides a helper for this along with other common transforms
+    return CartesiaTTSService.SPELL(text)
+
+async def replace_acronyms(text: str, type: str) -> str:
+    # Replace "SEC" with "Southeastern Conference"
+    return text.replace(" SEC ", " Southeastern Conference ")
+
+# Setup the text transformers in TTS to spell out phone numbers and replace
+# acronyms. The string below matches the type defined in the PatternPairAggregator
+# above so that whenever those segments are encountered, this transform
+# is applied
+tts.add_text_transformer(spell_out_text, "phone_number")
+tts.add_text_transformer(replace_acronyms, "*")  # Apply to all text
+
+# add the llm_text_processor to your pipeline after the llm and before the tts
+#   llm -> llm_text_processor -> tts
+```
+
+只返回空白字符的转换会让对应文本不被朗读。要为所有下游组件（包括上下文和客户端）改写文本，请通过
+[`LLMTextProcessor`](/zh-CN/api-reference/server/utilities/frame/llm-text-processor) 的
+`text_transforms` 参数或 `add_text_transformer()` 方法注册转换。
+
+### 文本过滤器
+
+<Warning>
+  _自 1.14.0 起废弃，2.0.0 中移除。_ 请改用 `text_transforms`：来自
+  `pipecat.utils.text.transforms` 的 `strip_markdown` 取代
+  `MarkdownTextFilter`。对于 `filter_code` 与 `filter_tables`，请用
+  `PatternPairAggregator` 为该块分配独立的文本类型，并将其列入
+  `skip_text_types`。
+</Warning>
+
+`text_filters` 参数在合成前对文本进行预处理：
+
+```python
+tts = YourTTSService(
+    # ... other options
+    text_filters=[
+        CustomTextFilter(),       # Your custom processing
+    ],
+)
+```
+
+**常见过滤器：**
+
+- **MarkdownTextFilter**：从 LLM 回复中剥离 markdown 格式
+- **自定义过滤器**：`BaseTextFilter` 的子类
+
+## 跳过 TTS 输出
+
+有时你希望 LLM 的文本流经管道——更新对话上下文、被观察器接收，或由自定义帧处理器处理——但不被 TTS 服务朗读。为此，Pipecat 在文本帧和响应帧上提供了 `skip_tts` 属性。
+
+当帧上的 `skip_tts` 为 `True` 时，TTS 服务不会为它生成音频，但文本仍会到达下游处理器（如助手上下文聚合器）。标记了 `skip_tts` 的 `LLMTextFrame` 会在仍在播放的音频结束之后，以句子的形式（`AggregatedTextFrame`）到达下游。
+
+### 配置全部 LLM 输出
+
+使用 `LLMConfigureOutputFrame` 告诉 LLM 服务为**所有**后续输出帧（`LLMTextFrame`、`LLMFullResponseStartFrame`、`LLMFullResponseEndFrame`）标记 `skip_tts`：
+
+```python
+from pipecat.frames.frames import LLMConfigureOutputFrame
+
+# Tell the LLM to skip TTS for all output
+await worker.queue_frame(LLMConfigureOutputFrame(skip_tts=True))
+
+# ... LLM responses will not be spoken ...
+
+# Re-enable TTS
+await worker.queue_frame(LLMConfigureOutputFrame(skip_tts=False))
+```
+
+当你想对整段对话开启或关闭 TTS 时（例如在语音输入与文本输入模式之间切换），这很有用。
+
+### 在单个帧上设置 skip_tts
+
+需要更细粒度的控制时，可以直接在单个文本帧上设置 `skip_tts=True`。这在构建有选择地屏蔽 LLM 输出某些部分的自定义帧处理器时很有用：
+
+```python
+from pipecat.frames.frames import LLMTextFrame
+
+# In a custom frame processor
+frame = LLMTextFrame(text)
+frame.skip_tts = True
+await self.push_frame(frame)
+```
+
+<Note>
+  `skip_tts` 属性可用于 `TextFrame` 及其所有子类（`LLMTextFrame`、
+  `AggregatedTextFrame`、`TTSTextFrame` 等），以及 `LLMFullResponseStartFrame`
+  和 `LLMFullResponseEndFrame`。
+</Note>
+
+### 常见用例
+
+**编码 LLM 的结构化输出。** 你可以指示 LLM 在回复中包含应由管道逻辑处理但不被朗读的标记或元数据。例如，Pipecat 的[轮次完成检测](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)就采用这种方式——LLM 输出的完成标记（`●`、`◐`、`○`）以 `skip_tts=True` 推送，因此它们会更新上下文但不会被读出来。
+
+**在语音输入与文本输入之间切换。** 当客户端发送文本而非语音时，你可能希望机器人只以文本回应。客户端 SDK 通过 `sendText()` 的 `audio_response: false` 支持这一点，其内部使用 `LLMConfigureOutputFrame` 为该次响应临时禁用 TTS。
+
+**无音频测试。** 构建测试管道时，可以使用 `LLMConfigureOutputFrame(skip_tts=True)` 完全跳过音频生成，同时仍然锻炼管道的其余部分。
+
+## TTS 进阶功能
+
+### 直接语音指令
+
+使用 `TTSSpeakFrame` 进行即时语音合成：
+
+```python
+from pipecat.frames.frames import TTSSpeakFrame
+
+# Make bot speak directly (added to context by default)
+await tts.queue_frame(TTSSpeakFrame("Hello, how can I help you?"))
+
+# Explicitly append spoken text to conversation context
+await tts.queue_frame(
+    TTSSpeakFrame("Welcome! Let's begin.", append_to_context=True)
+)
+
+# Speak without adding to context
+await tts.queue_frame(
+    TTSSpeakFrame("Processing...", append_to_context=False)
+)
+```
+
+`append_to_context` 参数控制说出的文本是否加入对话历史。设为 `append_to_context=True` 时，文本会在说出后自动提交到上下文，非常适合作为对话流程一部分的机器人问候语和注入语音。
+
+<Note>
+  自 Pipecat v1.4.0 起，`append_to_context` 默认为 `True`。一句普通的
+  `TTSSpeakFrame("...")` **会**在说出后加入对话上下文；要不记录地朗读，请传
+  `append_to_context=False`。（`None` 是旧默认值，不再支持。）
+</Note>
+
+### 动态更新设置
+
+使用带类型的设置对象在对话期间更新 TTS 设置：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+from pipecat.services.cartesia.tts import CartesiaTTSSettings, GenerationConfig
+
+# Change voice speed during conversation
+await worker.queue_frames([
+    TTSUpdateSettingsFrame(
+        delta=CartesiaTTSSettings(generation_config=GenerationConfig(speed=1.2))
+    ),
+    TTSSpeakFrame("I'm speaking faster now!")
+])
+```
+
+## 核心要点
+
+- **管道位置很重要** - TTS 必须在 LLM 之后、传输输出之前
+- **服务类型不同** - WebSocket 服务比 HTTP 延迟更低
+- **文本处理影响质量** - 用聚合与过滤器获得更好的效果
+- **词级时间戳带来精确性** - 更好的打断处理与上下文准确性
+- **配置影响性能** - 在质量、延迟与带宽需求之间取得平衡
+- **服务是模块化的** - 无需修改管道代码即可轻松更换服务商
+
+## 下一步
+
+你已经学会了如何构建完整的语音 AI 管道！接下来探索一些进阶主题来完善你的实现——如何在一轮对话结束时正确终止管道。
+
+<Card
+  title="管道终止"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/pipeline-termination"
+>
+  了解如何在对话结束时终止你的语音 AI 管道
+</Card>

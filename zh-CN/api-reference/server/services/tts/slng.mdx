@@ -1,0 +1,201 @@
+---
+title: "SLNG 语音合成（TTS）"
+sidebarTitle: "SLNG"
+description: "SlngTTSService 与 SlngHttpTTSService 语音合成（TTS）：经统一语音 AI 网关 SLNG 路由到多家服务商。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="slng-ai"
+  maintainerUrl="https://github.com/slng-ai"
+  repo="https://github.com/slng-ai/pipecat-slng"
+/>
+
+## 概述
+
+`SlngTTSService` 与 `SlngHttpTTSService` 通过 [SLNG](https://slng.ai)
+合成语音。SLNG 是统一的语音 AI 网关，用单一 API 密钥路由到多家 TTS
+服务商（Deepgram、ElevenLabs、Rime、Sarvam 等）。更换 `model`
+字符串即可切换服务商，无需改动其他代码。低延迟、可打断的流式合成请用 WebSocket 的
+`SlngTTSService`；简单的非流式请求/响应合成请用 HTTP 的 `SlngHttpTTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/slng-ai/pipecat-slng"
+  >
+    SLNG 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-slng/"
+  >
+    PyPI 上的 `pipecat-slng` 包
+  </Card>
+  <Card title="SLNG 网站" icon="globe" href="https://slng.ai">
+    了解 SLNG 统一语音 AI 网关
+  </Card>
+  <Card title="SLNG 文档" icon="book" href="https://docs.slng.ai/">
+    SLNG 平台与 API 的文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-slng
+```
+
+## 前置条件
+
+### SLNG 账号设置
+
+使用 SLNG TTS 服务前，需要：
+
+1. **SLNG 账号**：在 [slng.ai](https://slng.ai) 获取 API 密钥
+2. **API 密钥**：用于对所有发往 SLNG 的请求进行身份验证
+
+### 必需的环境变量
+
+- `SLNG_API_KEY`：用于身份验证的 SLNG API 密钥
+
+## 配置
+
+两个服务共享同一个 `Settings` dataclass（`SlngTTSSettings`）与大多数构造参数。
+关键差异在传输方式：`SlngTTSService` 通过 WebSocket 连接并暴露完整配置面，
+而 `SlngHttpTTSService` 为每句话发起一次 HTTP POST。
+
+### `SlngTTSService`（WebSocket）
+
+<ParamField path="api_key" type="str" required>
+  SLNG API 的身份验证密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="slng/deepgram/aura:2-en">
+  要使用的 TTS 模型。SLNG 托管路由使用 `slng/...` 前缀；外部服务商路由（如
+  `deepgram/aura:2`）则由 SLNG 代理。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None">
+  用于合成的音色标识符（如 `aura-2-thalia-en`）。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="api.slng.ai">
+  API 主机。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。`"linear16"`、`"mp3"`、`"opus"`、`"mulaw"`、`"alaw"` 之一。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道采样率。
+</ParamField>
+
+<ParamField path="region_override" type="str" default="None">
+  把请求固定到特定数据中心。`"ap-southeast-2"`、`"eu-north-1"`、 `"us-east-1"`
+  之一。以 `X-Region-Override` 头发送，优先于 `world_part_override`。
+</ParamField>
+
+<ParamField path="world_part_override" type="str" default="None">
+  把路由限制到大地理区域。`"ap"`、`"eu"`、`"na"` 之一。以
+  `X-World-Part-Override` 头发送。
+</ParamField>
+
+<ParamField path="provider_key" type="str" default="None">
+  你自己的上游服务商 API 密钥（BYOK）。以 `X-Slng-Provider-Key`
+  头发送，服务商直接向你的账号计费。仅外部目录路由（无 `slng/` 前缀）支持。参见
+  [BYOK 文档](https://docs.slng.ai/execution-layer/byok)。
+</ParamField>
+
+<ParamField path="language" type="Language" default="Language.EN">
+  合成语言。未给出时默认 `Language.EN`。
+</ParamField>
+
+<ParamField path="speed" type="float" default="None">
+  语速倍率。`None` 保持服务器默认值。
+</ParamField>
+
+<ParamField path="settings" type="SlngTTSService.Settings" default="None">
+  可在运行时更新的设置覆盖。合并到任何显式关键字参数之上。
+</ParamField>
+
+### `SlngHttpTTSService`（HTTP）
+
+`SlngHttpTTSService` 接受与 `SlngTTSService` 相同的参数，但有以下差异：
+
+<ParamField path="base_url" type="str" default="https://api.slng.ai">
+  SLNG API 的完整 base URL（含协议）。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的 aiohttp 会话。为 `None` 时，会在 `start()` 中创建，并在
+  `stop()`/`cancel()` 中关闭。
+</ParamField>
+
+<Note>
+  HTTP 桥接的请求体只接受 `{text, voice}`——没有 `config`
+  对象——因此 `encoding`、`sample_rate`、`language` 与 `speed`
+  无法通过 HTTP 配置。`region_override`/`world_part_override` 以
+  `region`/`world-part` 查询参数发送。WAV 响应会解码为原始
+  PCM；压缩响应（MP3/Ogg）会产生 `ErrorFrame`。需要控制编解码格式时，请使用流式的
+  `SlngTTSService`。
+</Note>
+
+### Settings
+
+通过 `SlngTTSSettings(...)` 经 `settings` 构造参数传入的运行时可配置设置。
+
+| 参数       | 类型       | 默认值        | 说明                                |
+| ---------- | ---------- | ------------- | ----------------------------------- |
+| `voice`    | `str`      | `None`        | 用于语音合成的音色标识符。          |
+| `language` | `Language` | `Language.EN` | 语音合成语言。                      |
+| `speed`    | `float`    | `None`        | 语速倍率。`None` 使用服务器默认值。 |
+
+<Note>
+  在 WebSocket 服务上会话中途更改 `voice`、`speed` 或 `language`
+  会触发重连并重跑初始化握手——预计会有一次短暂重连。权威且最新的列表参见
+  [源代码仓库](https://github.com/slng-ai/pipecat-slng)。
+</Note>
+
+## Usage
+
+### 流式（WebSocket）
+
+```python
+import os
+from pipecat_slng import SlngTTSService
+
+tts = SlngTTSService(
+    api_key=os.getenv("SLNG_API_KEY"),
+    model="slng/deepgram/aura:2-en",
+    voice="aura-2-thalia-en",
+)
+
+# ... add tts to your pipeline
+```
+
+### 非流式（HTTP）
+
+```python
+import os
+from pipecat_slng import SlngHttpTTSService
+
+tts = SlngHttpTTSService(
+    api_key=os.getenv("SLNG_API_KEY"),
+    model="slng/deepgram/aura:2-en",
+    voice="aura-2-thalia-en",
+)
+
+# ... add tts to your pipeline
+```
+
+## 兼容性
+
+已用 Pipecat v1.3.0 测试。最新测试版本与变更日志参见
+[源代码仓库](https://github.com/slng-ai/pipecat-slng)。

@@ -1,0 +1,348 @@
+---
+title: "事件概览"
+description: "用 Pipecat 事件系统监控框架内的生命周期变化：管道状态切换、服务连接、传输活动、对话轮次与错误等事件，以及如何注册事件处理器。"
+---
+
+## 概述
+
+Pipecat 提供一套事件系统，让你能挂接框架内的各类生命周期变化——管道状态切换、服务连接、传输活动、对话轮次、错误等等。
+
+大多数 Pipecat 对象（任何继承自 `BaseObject` 的对象）都带有事件。用 `@event_handler` 装饰器注册处理器，事件发生时 Pipecat 会自动调用它们。
+
+```python
+@worker.event_handler("on_pipeline_started")
+async def on_pipeline_started(worker, frame):
+    print("Pipeline is running!")
+
+@tts.event_handler("on_connected")
+async def on_tts_connected(service):
+    print(f"TTS service connected: {service}")
+```
+
+## 注册事件处理器
+
+在发出事件的对象上使用 `@event_handler` 装饰器：
+
+```python
+@object.event_handler("event_name")
+async def handler(object, ...):
+    # Handle the event
+    ...
+```
+
+第一个参数始终是发出事件的对象本身，其余参数取决于具体事件。
+
+也可以不用装饰器注册处理器：
+
+```python
+async def my_handler(object, ...):
+    ...
+
+object.add_event_handler("event_name", my_handler)
+```
+
+处理器可以是 `async` 函数，也可以是普通同步函数——Pipecat 会自动识别并按相应方式调用。
+
+### 多个事件处理器
+
+可以为同一事件注册多个处理器，按注册顺序调用。对于[异步事件](#同步与异步事件)，每个处理器都在自己的任务中运行，一个处理器里的 await 不会拖住下一个：
+
+```python
+@worker.event_handler("on_pipeline_finished")
+async def log_finished(worker, frame):
+    print("Pipeline finished (handler 1)")
+
+@worker.event_handler("on_pipeline_finished")
+async def cleanup(worker, frame):
+    print("Cleaning up (handler 2)")
+```
+
+## 同步与异步事件
+
+事件分为**同步**与**异步**两种，取决于组件内部如何注册它：
+
+- **同步事件**（`sync=True`）内联运行处理器——调用方等待处理器执行完毕后再继续。用于必须立即完成的事件，例如帧处理钩子与错误处理。同步事件处理器应快速执行，以免阻塞管道。
+
+- **异步事件**（默认）在后台 `asyncio.Task` 中运行处理器，调用方立即继续。适合你可能会做 I/O、日志记录或其他不应阻塞管道的工作的事件。
+
+<Note>
+  你无需做出选择——同步/异步行为由组件决定，与你的处理器无关。无论哪种情况，处理器都可以写成
+  `async def` 或普通 `def`。
+</Note>
+
+## 事件参考
+
+下表按组件列出 Pipecat 中的全部事件。点击链接进入相应文档，查看包括处理器签名与用法示例在内的完整细节。
+
+### 管道
+
+可在 [`PipelineWorker`](/zh-CN/api-reference/server/pipeline/pipeline-worker#event-handlers) 上监听以下事件。
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_pipeline_started`         | 管道已开始处理                         |
+| `on_pipeline_finished`        | 管道已到达终止状态（停止、结束或取消） |
+| `on_pipeline_error`           | 一个错误帧到达管道 Worker              |
+| `on_pipeline_flushed`         | 一次 flush 走完了通过管道的全程        |
+| `on_frame_reached_upstream`   | 被过滤的帧类型到达了管道源头           |
+| `on_frame_reached_downstream` | 被过滤的帧类型到达了管道末端           |
+| `on_idle_timeout`             | 在空闲超时时间内未检测到任何活动       |
+
+### 帧处理器
+
+每个 [`FrameProcessor`](/zh-CN/api-reference/server/events/frame-processor-events) 上都有这些事件。由于所有服务与处理器——包括传输的 `input()` 与 `output()`——都继承自 `FrameProcessor`，管道中的任何处理器都带有这些事件。传输对象本身不是 `FrameProcessor`，不会发出它们。
+
+| 事件                      | 说明                           |
+| ------------------------- | ------------------------------ |
+| `on_error`                | 该处理器内发生了错误           |
+| `on_usable_changed`       | 处理器完成其工作的能力发生变化 |
+| `on_before_process_frame` | 一帧即将被处理                 |
+| `on_after_process_frame`  | 一帧刚被处理完                 |
+| `on_before_push_frame`    | 一帧即将被推送给下一个处理器   |
+| `on_after_push_frame`     | 一帧刚被推送给下一个处理器     |
+
+### 轮次管理
+
+来自 [`LLMContextAggregatorPair`](/zh-CN/api-reference/server/utilities/turn-management/turn-events) 的上下文聚合器上的事件。
+
+| 事件                               | 发出者                 | 说明                           |
+| ---------------------------------- | ---------------------- | ------------------------------ |
+| `on_user_turn_started`             | `user_aggregator`      | 用户开始说话                   |
+| `on_user_turn_inference_triggered` | `user_aggregator`      | 已有足够信号开始 LLM 推理      |
+| `on_user_turn_stopped`             | `user_aggregator`      | 用户说完（包含转写）           |
+| `on_user_turn_message_added`       | `user_aggregator`      | 一条用户消息已写入 LLM 上下文  |
+| `on_user_turn_stop_timeout`        | `user_aggregator`      | 用户轮次因超时而结束           |
+| `on_user_turn_idle`                | `user_aggregator`      | 用户空闲时长达到配置的超时     |
+| `on_user_waiting`                  | `user_aggregator`      | 后台工作运行期间用户保持安静   |
+| `on_user_mute_started`             | `user_aggregator`      | 用户输入已被静音               |
+| `on_user_mute_stopped`             | `user_aggregator`      | 用户输入已解除静音             |
+| `on_assistant_turn_started`        | `assistant_aggregator` | 助手开始应答                   |
+| `on_assistant_turn_stopped`        | `assistant_aggregator` | 助手应答结束（包含转写）       |
+| `on_assistant_thought`             | `assistant_aggregator` | 助手产生了思考内容（推理模型） |
+
+### STT 服务
+
+STT 服务实例上的事件。基于 WebSocket 的 STT 服务可用，但 `DeepgramSTTService`、`SarvamSTTService` 与 `SpeechmaticsSTTService` 不会发出全部三个。详见[服务事件](/zh-CN/api-reference/server/events/service-events)。
+
+| 事件                  | 说明                    |
+| --------------------- | ----------------------- |
+| `on_connected`        | WebSocket 连接已建立    |
+| `on_disconnected`     | WebSocket 连接已关闭    |
+| `on_connection_error` | 发生 WebSocket 连接错误 |
+
+部分 STT 服务还有额外事件：
+
+**Deepgram Flux STT：**
+
+| 事件                   | 说明                 |
+| ---------------------- | -------------------- |
+| `on_start_of_turn`     | 检测到新轮次开始     |
+| `on_turn_resumed`      | 先前暂停的轮次已恢复 |
+| `on_end_of_turn`       | 检测到轮次结束       |
+| `on_eager_end_of_turn` | 提前的轮次结束预测   |
+| `on_update`            | 转写已更新           |
+
+**Speechmatics STT：**
+
+| 事件                 | 说明                 |
+| -------------------- | -------------------- |
+| `on_speakers_result` | 已收到说话人识别结果 |
+
+**Sarvam STT**（`SarvamSTTService` 在 settings 中设置 `vad_signals=True` 时）：
+
+| 事件                | 说明           |
+| ------------------- | -------------- |
+| `on_speech_started` | 检测到语音     |
+| `on_speech_stopped` | 语音停止       |
+| `on_utterance_end`  | 检测到话语结束 |
+
+### TTS 服务
+
+TTS 服务实例上的事件。所有基于 WebSocket 的 TTS 服务均可用。详见[服务事件](/zh-CN/api-reference/server/events/service-events)。
+
+| 事件                  | 说明                    |
+| --------------------- | ----------------------- |
+| `on_connected`        | WebSocket 连接已建立    |
+| `on_disconnected`     | WebSocket 连接已关闭    |
+| `on_connection_error` | 发生 WebSocket 连接错误 |
+| `on_tts_request`      | 正在发送 TTS 合成请求   |
+
+### LLM 服务
+
+LLM 服务实例上的事件。详见[服务事件](/zh-CN/api-reference/server/events/service-events)。
+
+| 事件                          | 说明                        |
+| ----------------------------- | --------------------------- |
+| `on_function_calls_started`   | LLM 已开始发起函数/工具调用 |
+| `on_function_calls_cancelled` | 进行中的函数调用已被取消    |
+| `on_completion_timeout`       | LLM 响应超时                |
+
+**OpenAI Realtime / Grok Realtime：**
+
+| 事件                           | 说明             |
+| ------------------------------ | ---------------- |
+| `on_conversation_item_created` | 创建了新的对话项 |
+| `on_conversation_item_updated` | 一个对话项已更新 |
+
+### Daily 传输
+
+[`DailyTransport`](/zh-CN/api-reference/server/services/transport/daily#event-handlers) 实例上的事件。
+
+| 事件                          | 说明                 |
+| ----------------------------- | -------------------- |
+| `on_joined`                   | 机器人已加入房间     |
+| `on_left`                     | 机器人已离开房间     |
+| `on_error`                    | 发生传输错误         |
+| `on_call_state_updated`       | 通话状态已变更       |
+| `on_client_connected`         | 一名参与者已连接     |
+| `on_client_disconnected`      | 一名参与者已断开     |
+| `on_first_participant_joined` | 第一名参与者加入房间 |
+| `on_participant_joined`       | 一名参与者加入       |
+| `on_participant_left`         | 一名参与者离开       |
+| `on_participant_updated`      | 参与者的状态已更新   |
+| `on_active_speaker_changed`   | 当前说话人已变更     |
+| `on_app_message`              | 已收到应用消息       |
+| `on_transcription_message`    | 已收到转写消息       |
+| `on_transcription_stopped`    | 转写已停止           |
+| `on_transcription_error`      | 发生转写错误         |
+| `on_recording_started`        | 录制已开始           |
+| `on_recording_stopped`        | 录制已停止           |
+| `on_recording_error`          | 发生录制错误         |
+| `on_dialin_connected`         | 呼入通话已连接       |
+| `on_dialin_ready`             | 呼入 SIP 端点就绪    |
+| `on_dialin_stopped`           | 呼入通话已停止       |
+| `on_dialin_error`             | 发生呼入错误         |
+| `on_dialin_warning`           | 呼入警告             |
+| `on_dialout_answered`         | 呼出通话已应答       |
+| `on_dialout_connected`        | 呼出通话已连接       |
+| `on_dialout_stopped`          | 呼出通话已停止       |
+| `on_dialout_error`            | 发生呼出错误         |
+| `on_dialout_warning`          | 呼出警告             |
+| `on_before_leave`             | 即将离开房间（同步） |
+
+### LiveKit 传输
+
+[`LiveKitTransport`](/zh-CN/api-reference/server/services/transport/livekit#event-handlers) 实例上的事件。
+
+| 事件                          | 说明               |
+| ----------------------------- | ------------------ |
+| `on_connected`                | 已连接到房间       |
+| `on_disconnected`             | 已从房间断开       |
+| `on_participant_connected`    | 一名参与者已连接   |
+| `on_participant_disconnected` | 一名参与者已断开   |
+| `on_first_participant_joined` | 第一名参与者加入   |
+| `on_audio_track_subscribed`   | 已订阅音频轨道     |
+| `on_audio_track_unsubscribed` | 已取消订阅音频轨道 |
+| `on_video_track_subscribed`   | 已订阅视频轨道     |
+| `on_video_track_unsubscribed` | 已取消订阅视频轨道 |
+| `on_data_received`            | 已收到数据消息     |
+| `on_before_disconnect`        | 即将断开（同步）   |
+
+### WebSocket 传输
+
+WebSocket 传输实例上的事件。
+
+**WebSocketServerTransport：**
+
+| 事件                     | 说明                   |
+| ------------------------ | ---------------------- |
+| `on_client_connected`    | 客户端已连接           |
+| `on_client_disconnected` | 客户端已断开           |
+| `on_session_timeout`     | 会话超时               |
+| `on_websocket_ready`     | WebSocket 服务器已就绪 |
+
+**FastAPIWebsocketTransport：**
+
+| 事件                     | 说明         |
+| ------------------------ | ------------ |
+| `on_client_connected`    | 客户端已连接 |
+| `on_client_disconnected` | 客户端已断开 |
+| `on_session_timeout`     | 会话超时     |
+
+**WebSocketClientTransport：**
+
+| 事件              | 说明           |
+| ----------------- | -------------- |
+| `on_connected`    | 已连接到服务器 |
+| `on_disconnected` | 已从服务器断开 |
+
+### 其他传输
+
+**SmallWebRTCTransport：**
+
+| 事件                     | 说明           |
+| ------------------------ | -------------- |
+| `on_client_connected`    | 客户端已连接   |
+| `on_client_disconnected` | 客户端已断开   |
+| `on_app_message`         | 已收到应用消息 |
+
+**HeyGenTransport / TavusTransport：**
+
+| 事件                     | 说明         |
+| ------------------------ | ------------ |
+| `on_client_connected`    | 客户端已连接 |
+| `on_client_disconnected` | 客户端已断开 |
+
+### 工具库
+
+**ContextSummarizer：**
+
+| 事件                 | 说明                     |
+| -------------------- | ------------------------ |
+| `on_summary_applied` | 摘要已成功应用到上下文。 |
+
+**ServiceSwitcherStrategy**（`ServiceSwitcher` 上的 `switcher.strategy`）：
+
+| 事件                  | 说明           |
+| --------------------- | -------------- |
+| `on_service_switched` | 活动服务已切换 |
+
+**AudioBufferProcessor：**
+
+| 事件                      | 说明                                     |
+| ------------------------- | ---------------------------------------- |
+| `on_audio_data`           | 有音频数据可用                           |
+| `on_track_audio_data`     | 每条轨道的音频数据可用                   |
+| `on_user_turn_audio_data` | 用户轮次音频数据可用                     |
+| `on_bot_turn_audio_data`  | 机器人轮次音频数据可用                   |
+| `on_recording_started`    | 录制已开始（状态切换为活跃）             |
+| `on_recording_stopped`    | 录制已停止（在最后一段缓冲音频发出之后） |
+
+**RTVIProcessor：**
+
+| 事件                | 说明             |
+| ------------------- | ---------------- |
+| `on_bot_started`    | 机器人已启动     |
+| `on_client_ready`   | 客户端已就绪     |
+| `on_client_message` | 已收到客户端消息 |
+
+### 观察器
+
+**TurnTrackingObserver：**
+
+| 事件              | 说明             |
+| ----------------- | ---------------- |
+| `on_turn_started` | 一个对话轮次开始 |
+| `on_turn_ended`   | 一个对话轮次结束 |
+
+**UserBotLatencyObserver：**
+
+| 事件                  | 说明             |
+| --------------------- | ---------------- |
+| `on_latency_measured` | 延迟测量结果可用 |
+
+### 扩展
+
+**VoicemailDetector：**
+
+| 事件                       | 说明                           |
+| -------------------------- | ------------------------------ |
+| `on_conversation_detected` | 检测到真人对话（非语音信箱）   |
+| `on_voicemail_detected`    | 检测到语音信箱且问候语已播放完 |
+
+**IVRNavigator：**
+
+| 事件                       | 说明               |
+| -------------------------- | ------------------ |
+| `on_conversation_detected` | 检测到真人对话     |
+| `on_ivr_status_changed`    | IVR 导航状态已变更 |

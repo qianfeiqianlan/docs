@@ -1,0 +1,135 @@
+---
+title: "Finchvox 会话回放"
+sidebarTitle: "Finchvox"
+description: "Finchvox 是面向语音 AI 的本地会话回放：统一呈现对话时间线、音频、日志与追踪，突出打断、用户与机器人高延迟等语音专属问题。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="finchvox"
+  maintainerUrl="https://github.com/finchvox"
+  repo="https://github.com/finchvox/finchvox"
+/>
+
+## 概述
+
+Finchvox 是专为语音 AI 应用打造的本地会话回放工具。它把对话音频、日志、追踪与指标统一在一个 UI 中，突出语音特有的问题，例如打断和用户 ↔ 机器人高延迟。它把你的 Pipecat 应用的 OpenTelemetry 追踪导出到本地 Finchvox 服务器，并通过 `FinchvoxProcessor` 录制对话音频。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/finchvox/finchvox"
+  >
+    Finchvox 集成的源代码、示例与 issue
+  </Card>
+  <Card title="PyPI 包" icon="cube" href="https://pypi.org/project/finchvox/">
+    PyPI 上的 `finchvox` 包
+  </Card>
+  <Card title="Finchvox 网站" icon="book" href="https://finchvox.dev/">
+    注册使用可用于生产的自托管方案
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包。Finchvox 依赖 Pipecat 的追踪支持，因此请与
+`tracing` extra 一起安装：
+
+```bash
+uv add finchvox "pipecat-ai[tracing]"
+```
+
+## 前置条件
+
+- Python 3.11 到 3.14
+- Pipecat 0.0.68 或更高
+
+Finchvox 目前为本地开发用途设计，通过 gRPC 把遥测数据发送到本地 Finchvox
+服务器（采集器）。本地使用无需外部账号或 API 密钥。访问
+[Finchvox.dev](https://finchvox.dev/) 注册可用于生产的自托管方案。
+
+## 设置
+
+在 Pipecat 应用中启用可观测性分三步：初始化 Finchvox、把 `FinchvoxProcessor`
+加入管道，以及在 `PipelineWorker` 上启用指标、追踪与轮次跟踪。
+
+1. 在机器人顶部（例如 `bot.py`）初始化 Finchvox：
+
+```python
+import finchvox
+from finchvox import FinchvoxProcessor
+
+finchvox.init(service_name="my-voice-app")
+```
+
+2. 把 `FinchvoxProcessor` 加入管道，确保它位于 `transport.output()` 之后：
+
+```python
+pipeline = Pipeline([
+    # STT, LLM, TTS, etc. processors
+    transport.output(),
+    FinchvoxProcessor(),  # Must come after transport.output()
+    context_aggregator.assistant(),
+])
+```
+
+3. 初始化 `PipelineWorker` 时启用指标、追踪与轮次跟踪：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True),
+    enable_tracing=True,
+    enable_turn_tracking=True,
+)
+```
+
+### 运行 Finchvox 服务器
+
+启动本地 Finchvox 服务器以接收和查看会话：
+
+```bash
+uv run finchvox start
+```
+
+可用选项列表请运行 `uv run finchvox --help`。
+
+## 配置
+
+`finchvox.init()` 函数接受以下可选参数：
+
+| 参数           | 类型   | 默认值                    | 说明                                     |
+| -------------- | ------ | ------------------------- | ---------------------------------------- |
+| `service_name` | `str`  | `"pipecat-app"`           | 在追踪中标识本应用的名称。               |
+| `endpoint`     | `str`  | `"http://localhost:4317"` | Finchvox 采集器的 gRPC 端点。            |
+| `insecure`     | `bool` | `True`                    | 使用不加密（非 TLS）的 gRPC 连接。       |
+| `capture_logs` | `bool` | `True`                    | 把日志与追踪一起发送给采集器。           |
+| `log_modules`  | `list` | `None`                    | 额外捕获的模块前缀（例如 `["myapp"]`）。 |
+| `app_root`     | `str`  | `None`                    | 应用源码的根目录。默认为 `cwd()`。       |
+
+默认捕获来自 `pipecat.*`、`finchvox.*`、`__main__` 以及项目目录中任何源文件的日志。用
+`log_modules` 加入其他第三方模块。
+
+`FinchvoxProcessor` 构造函数接受以下可选参数：
+
+<ParamField path="endpoint" type="str" default="http://localhost:3000">
+  用于上传对话音频的 Finchvox HTTP 服务器 URL。
+</ParamField>
+
+<ParamField path="chunk_duration_seconds" type="int" default="5">
+  每个上传音频分块的时长。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="16000">
+  音频采样率（Hz）。
+</ParamField>
+
+<Note>
+  可用参数与默认值由该集成定义。权威且最新的列表见[源代码仓库](https://github.com/finchvox/finchvox)。
+</Note>
+
+## 兼容性
+
+需要 Pipecat 0.0.68 或更高。最新测试版本与变更日志见[源代码仓库](https://github.com/finchvox/finchvox)。

@@ -1,0 +1,142 @@
+---
+title: "Voice.ai 语音合成（TTS）"
+sidebarTitle: "Voice.ai"
+description: "VoiceAiTTSService 通过 Voice.ai 的 Multi-Context WebSocket API，在单条持久连接上流式合成语音（TTS）。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="voice-ai"
+  maintainerUrl="https://github.com/voice-ai"
+  repo="https://github.com/voice-ai/voice-ai-pipecat-tts"
+/>
+
+## 概述
+
+`VoiceAiTTSService` 使用 [Voice.ai](https://voice.ai/) 的 Multi-Context
+WebSocket API 将文本转换为语音。它维护一条持久 WebSocket 连接，流式输出原始
+PCM 音频（32 kHz 单声道），支持多语言、自定义音色选择以及 temperature/top_p
+生成控制。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/voice-ai/voice-ai-pipecat-tts"
+  >
+    Voice.ai 集成的源代码、示例与 issue
+  </Card>
+  <Card title="Voice.ai 官网" icon="book" href="https://voice.ai/">
+    注册并获取 Voice.ai API 密钥
+  </Card>
+  <Card
+    title="API 文档"
+    icon="book"
+    href="https://voice.ai/docs/api-reference/text-to-speech/multi-context-websocket"
+  >
+    Voice.ai Multi-Context WebSocket TTS API 参考
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包，未发布到 PyPI，请从源码安装：
+
+```bash
+git clone https://github.com/voice-ai/voice-ai-pipecat-tts.git
+cd voice-ai-pipecat-tts
+pip install -e .
+```
+
+## 前置条件
+
+### Voice.ai 账号设置
+
+使用 Voice.ai TTS 服务前，需要：
+
+1. **Voice.ai 账号**：在 [Voice.ai](https://voice.ai/) 注册
+2. **API 密钥**：从 Voice.ai 获取 API 密钥（格式：`vk_*`）
+
+### 必需的环境变量
+
+- `VOICEAI_API_KEY`：用于身份验证的 Voice.ai API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Voice.ai API 密钥（格式：`vk_*`）。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None">
+  用于合成的音色标识符。未提供时使用内置默认音色。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://dev.voice.ai/api/v1/tts/multi-stream"
+>
+  Voice.ai multi-context TTS API 的 WebSocket URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率。未设置时默认 32000 Hz（Voice.ai 原生采样率）。
+</ParamField>
+
+<ParamField path="params" type="VoiceAiTTSService.InputParams" default="None">
+  语音合成设置。参见下文[输入参数](#输入参数)。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="True">
+  是否在 TTS 前按句子聚合文本。为 `True` 时逐句发送，延迟更低；为 `False` 时
+  批量发送较大的文本块，语流更自然，但延迟更高。
+</ParamField>
+
+### 输入参数
+
+通过 `VoiceAiTTSService.InputParams(...)` 经 `params` 构造参数传入的合成设置。
+
+| 参数           | 类型       | 默认值        | 说明                                                                              |
+| -------------- | ---------- | ------------- | --------------------------------------------------------------------------------- |
+| `language`     | `Language` | `Language.EN` | 目标语言。支持 `en`、`ca`、`sv`、`es`、`fr`、`de`、`it`、`pt`、`pl`、`ru`、`nl`。 |
+| `model`        | `str`      | `None`        | TTS 模型。未提供时按语言自动选择。                                                |
+| `audio_format` | `str`      | `"pcm"`       | 音频输出格式（原始 PCM）。                                                        |
+| `temperature`  | `float`    | `1.0`         | 生成温度参数（0.0–2.0）。值越高随机性越强。                                       |
+| `top_p`        | `float`    | `0.8`         | Top-p 采样（0.0–1.0）。控制输出多样性。                                           |
+
+<Note>
+  可用参数与默认值由该集成及 Voice.ai API 定义。权威且最新的清单见
+  [源代码仓库](https://github.com/voice-ai/voice-ai-pipecat-tts)。
+</Note>
+
+## Usage
+
+```python
+from pipecat_voice_ai import VoiceAiTTSService
+from pipecat.transcriptions.language import Language
+
+tts = VoiceAiTTSService(
+    api_key="vk_your-api-key",
+    voice_id="your-voice-id",  # Optional: uses default if not provided
+    params=VoiceAiTTSService.InputParams(
+        language=Language.EN,
+        temperature=1.0,
+        top_p=0.8,
+    ),
+)
+
+# Add tts to your pipeline:
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    # ... other processors ...
+    tts,
+    transport.output(),
+])
+```
+
+## 兼容性
+
+已在 Pipecat v0.0.100+ 上测试。最新测试过的版本与变更日志见
+[源代码仓库](https://github.com/voice-ai/voice-ai-pipecat-tts)。

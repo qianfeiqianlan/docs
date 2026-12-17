@@ -1,0 +1,210 @@
+---
+title: "选择传输（Transport）"
+description: "为 Pipecat 客户端应用选择合适的传输（Transport）：对比 SmallWebRTC、Daily、LiveKit、WebSocket 与 MoQ，并说明实时语音为何应选 WebRTC 而非 WebSocket。"
+---
+
+传输（Transport）是客户端与你的 Pipecat 机器人之间的连接层。它负责设备管理、底层连接、媒体流传输与会话状态。你在创建 `PipecatClient` 时选定一种传输，它会在该客户端实例的整个生命周期内保持不变。
+
+传输的选择有一个重要约束：**客户端传输与服务端传输必须是相互匹配的一对**。如果你的客户端使用 `DailyTransport`，你的 Pipecat 管道就必须使用服务端的 `DailyTransport`。服务端一侧请参见[服务端传输文档](/zh-CN/pipecat/learn/transports)。
+
+## 可用的传输
+
+<CardGroup cols={2}>
+  <Card
+    title="SmallWebRTC"
+    icon="link"
+    href="/zh-CN/api-reference/client/js/transports/small-webrtc"
+  >
+    无需第三方账号的无服务器点对点 WebRTC。
+  </Card>
+  <Card
+    title="Daily"
+    icon="tower-broadcast"
+    href="/zh-CN/api-reference/client/js/transports/daily"
+  >
+    经由 Daily 全球基础设施的 WebRTC，推荐用于生产环境。
+  </Card>
+  <Card
+    title="LiveKit"
+    icon="tower-cell"
+    href="/zh-CN/api-reference/client/js/transports/livekit"
+  >
+    经由 LiveKit 基础设施的 WebRTC，可自托管，也可使用云服务。
+  </Card>
+  <Card
+    title="WebSocket"
+    icon="plug"
+    href="/zh-CN/api-reference/client/js/transports/websocket"
+  >
+    直连 WebSocket，仅适用于服务器对服务器场景。
+  </Card>
+  <Card
+    title="MoQ"
+    icon="bolt"
+    href="/zh-CN/api-reference/client/js/transports/moq"
+  >
+    通过 Media over QUIC 承载音频与 RTVI，可经由中继（relay），也可直连机器人。
+  </Card>
+</CardGroup>
+
+要使用 Gemini Live 或 OpenAI Realtime，请运行一个带有 [`GeminiLiveLLMService`](/zh-CN/api-reference/server/services/s2s/gemini-live) 或 [`OpenAIRealtimeLLMService`](/zh-CN/api-reference/server/services/s2s/openai) 的 Pipecat 机器人，并用上述任意传输连接到它。
+
+## WebRTC 与 WebSocket
+
+对任何客户端到服务器的语音应用而言，**WebRTC 都是正确的选择**。WebSocket 看上去更简单，但它建立在 TCP 之上，并不适合实时音频：
+
+- **队头阻塞（Head-of-line blocking）**：TCP 会重传丢失的数据包，并让排在后面的所有数据一起等待。对音频来说，丢掉的包直接丢弃远比干等它更好——短暂的声音空隙听起来远好于卡顿。
+- **Opus 编解码器耦合**：Opus 的前向纠错与丢包隐藏（packet loss concealment）是为 UDP 的投递模型设计的。在 TCP 上，这些机制要么帮不上忙，要么反而有害。
+- **没有自动时间戳**：WebRTC 会自动处理 RTP 时间戳与抖动缓冲（jitter buffering），WebSocket 则把这些工作留给你。
+- **没有内建的回声消除与噪声抑制**：浏览器的回声消除（AEC）内置于 WebRTC 技术栈，任意的 WebSocket 流无法使用它。
+- **重连复杂度**：WebRTC 会处理 ICE 重启与网络变化；而移动端 WebSocket 在休眠/唤醒周期或网络切换时的重连，需要你自己重建这套逻辑。
+
+WebSocket 适用于**服务器对服务器**通信（双方都处于稳定、可控的网络中），或没有音频的**纯文本**机器人。
+
+## 无服务器 WebRTC 与 WebRTC 云服务
+
+确定使用 WebRTC 之后，下一个问题是媒体如何路由。有两种方式：
+
+**无服务器 WebRTC（SmallWebRTC）** 在浏览器与你的 Pipecat 服务器之间建立直接的点对点连接。没有中继基础设施——媒体走最直接的路径。这种方式在延迟本来就很低时（本地开发、同区域部署）效果很好，同时保持技术栈简单。如果你在自托管 Pipecat，这是推荐做法。
+
+**WebRTC 云服务（Daily、LiveKit）** 让媒体经由全球接入点（Point of Presence，PoP）网络路由。客户端不再是单跳直连，而是先连接到最近的 PoP，再由服务商的路由从那里找到通往你机器人的最佳路径。Daily 的网络覆盖约 75 个 PoP，首跳 P50 延迟约 13ms。对网络状况不佳、距离服务器较远或使用移动网络的用户而言，这种方案在可靠性与音质上的优势非常显著。
+
+一个实用的判断思路：如果你在自托管，就用 SmallWebRTC——它比自己搭建一套 WebRTC 基础设施更简单，也避免了第三方依赖。如果你想要托管式基础设施，由它替你处理全球路由、音频处理和扩缩容，就用 Daily 或 LiveKit（LiveKit 既可自托管，也可用云服务）。
+
+<Note>
+  想更深入地了解这一取舍，可以阅读 Daily 的博客文章 [You don't need a WebRTC
+  server for your voice
+  agents](https://www.daily.co/blog/you-dont-need-a-webrtc-server-for-your-voice-agents/)。
+</Note>
+
+---
+
+## 如何选择
+
+### SmallWebRTC——自托管与本地开发
+
+SmallWebRTC 是所有 Pipecat 快速开始模板的默认选项。无需账号，无需第三方服务——只是客户端与机器人之间一条直接的点对点 WebRTC 连接。
+
+**适用场景：**
+
+- 本地开发或测试
+- 运行自托管部署
+- 构建重视简洁性的嵌入式或边缘部署
+
+**避免使用的场景：**
+
+- 用户在地理上分布分散
+- 需要内建的回声消除、降噪或规模化场景下的网络韧性
+- 并发会话规模超出少量水平
+
+```tsx
+import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
+
+const client = new PipecatClient({
+  transport: new SmallWebRTCTransport(),
+  enableMic: true,
+});
+
+await client.connect({
+  webrtcRequestParams: { endpoint: "http://localhost:7860/api/offer" },
+});
+```
+
+---
+
+### Daily——生产环境的 Web 与移动应用
+
+Daily 提供全球 WebRTC 网络，具备网状路由、内建音频处理（回声消除、噪声抑制、自动增益控制）以及对网络变化的适应能力。生产环境中任何面向用户的应用都推荐使用它。
+
+**适用场景：**
+
+- 向真实用户发布生产应用
+- 用户分布在多样的网络、设备或地区
+- 想要托管式基础设施，而无需自行运维
+- 正在部署到 Pipecat Cloud（已内置 Daily）
+
+```tsx
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+});
+
+// startBotAndConnect calls your server endpoint, which creates a Daily room
+// and returns the connection credentials
+await client.startBotAndConnect({ endpoint: "/api/start" });
+```
+
+---
+
+### WebSocket——服务器对服务器与纯文本
+
+WebSocket 传输连接到 WebSocket 服务器，而不是使用 WebRTC。它适用于双方都在稳定网络上的可控服务器对服务器场景，也适用于没有音频需求的纯文本机器人。
+
+**适用场景：**
+
+- 对接电话媒体流（Twilio、Telnyx）。这是最常见的生产级 WebSocket 用例：电话服务商通过 WebSocket 把音频流推送到你的服务器——这是服务商到服务器的连接，而不是浏览器客户端。
+- 构建纯文本交互（无音频）
+- 连接两台服务器（而非浏览器客户端）
+- 特定环境的网络限制使 WebRTC 不可行
+
+**不要将它用于浏览器到服务器的语音交互。**参见上文[WebRTC 与 WebSocket](#webrtc-与-websocket)。电话场景有所不同：音频来自电话网络，经由服务商的媒体流 WebSocket 传入，而不是来自浏览器，因此 WebRTC 对浏览器音频的优势在这里并不适用。
+
+---
+
+### LiveKit——可自托管的生产级 WebRTC
+
+LiveKit 提供的 WebRTC 基础设施既可自托管，也可作为托管云服务使用。它提供生产级特性，包括网状路由、音频处理与网络韧性。
+
+**适用场景：**
+
+- 想要生产级 WebRTC 基础设施，同时保留自托管选项
+- 应用的其他部分已经在使用 LiveKit
+- 需要录制、转写或多参会者房间等特性
+- 想要专有 WebRTC 服务商之外的开源替代品
+
+```tsx
+import { LiveKitTransport } from "@pipecat-ai/livekit-transport";
+
+const client = new PipecatClient({
+  transport: new LiveKitTransport(),
+  enableMic: true,
+});
+
+await client.connect({
+  url: "wss://your-livekit-server.com",
+  token: "your-livekit-token",
+});
+```
+
+---
+
+## 更换传输
+
+各传输之间可以互换——应用的其余代码保持不变。唯一变化的是导入语句与构造函数：
+
+```tsx
+// Development / self-hosted
+import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
+const transport = new SmallWebRTCTransport();
+
+// Production / managed
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+const transport = new DailyTransport();
+
+// Everything else is identical
+const client = new PipecatClient({ transport, enableMic: true });
+```
+
+Pipecat CLI 会生成一个 `config.ts`，根据环境变量选择传输，因此你可以在本地使用 SmallWebRTC、在生产环境使用 Daily，而无需改动应用代码。
+
+## 总结
+
+| 传输        | 最适合                 | 需要                                     |
+| ----------- | ---------------------- | ---------------------------------------- |
+| SmallWebRTC | 本地开发、自托管       | 无                                       |
+| Daily       | 生产应用、全球用户     | Daily 账号                               |
+| LiveKit     | 生产应用、可自托管     | LiveKit 服务器与令牌                     |
+| WebSocket   | 纯文本、服务器对服务器 | 自建服务器                               |
+| MoQ         | QUIC 传输、NAT 穿透    | 中继（relay），或处于 serve 模式的机器人 |

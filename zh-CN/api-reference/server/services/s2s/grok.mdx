@@ -1,0 +1,362 @@
+---
+title: "Grok Realtime 语音到语音（LLM）"
+description: "GrokRealtimeLLMService 基于 xAI Grok Realtime API 提供实时多模态语音到语音对话，内置函数调用、服务端 VAD 与会话配置。"
+---
+
+## 概述
+
+`GrokRealtimeLLMService` 使用 xAI 的 Grok Voice Agent API 提供实时多模态对话能力。它支持语音到语音交互，集成 LLM 处理与函数调用，并具备高级对话管理与低延迟响应。
+
+<CardGroup cols={2}>
+  <Card
+    title="Grok Realtime API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.xai.realtime.llm.html"
+  >
+    Grok Realtime 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-grok.py"
+  >
+    完整的 Grok Realtime 对话示例
+  </Card>
+  <Card
+    title="异步工具示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-grok-async-tool.py"
+  >
+    Grok 异步函数调用（cancel_on_interruption=False）
+  </Card>
+  <Card
+    title="Grok Voice 官方文档"
+    icon="book"
+    href="https://docs.x.ai/docs/guides/voice/agent"
+  >
+    xAI Grok Voice Agent API 官方文档
+  </Card>
+  <Card title="xAI 控制台" icon="external-link" href="https://console.x.ai/">
+    访问 Grok 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Grok Realtime 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[grok]"
+```
+
+## 前置条件
+
+### xAI 账号设置
+
+使用 Grok Realtime 服务之前，需要：
+
+1. **xAI 账号**：在 [xAI 控制台](https://console.x.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 Grok API 密钥
+3. **模型访问权限**：确保可以使用 Grok Voice Agent 模型
+4. **用量限制**：配置合适的用量限制与计费
+
+### 必需的环境变量
+
+- `XAI_API_KEY`：用于身份验证的 xAI API 密钥
+
+### 主要特性
+
+- **实时语音到语音**：直接处理音频，低延迟
+- **多语言支持**：支持多种语言
+- **语音活动检测**：服务端 VAD 自动检测语音
+- **函数调用**：无缝支持外部函数与工具集成
+- **多种语音可选**：提供多种语音风格
+- **WebSocket 支持**：实时双向音频流
+
+## 配置
+
+### GrokRealtimeLLMService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 xAI API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="wss://api.x.ai/v1/realtime">
+  Grok Realtime API 的 WebSocket base URL。自定义部署时可覆盖。
+</ParamField>
+
+<ParamField
+  path="session_properties"
+  type="SessionProperties"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GrokRealtimeLLMService.Settings(session_properties=...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="GrokRealtimeLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `GrokRealtimeLLMService.Settings(...)` 传入的运行时可配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值                | 说明                                                                                                             |
+| -------------------- | ------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `model`              | `str`               | `"grok-voice-latest"` | 模型标识符。默认为 xAI 推荐的 Voice Agent 别名。在建立连接时设置，因此运行时变更不会生效。_（继承自基础设置。）_ |
+| `system_instruction` | `str`               | `None`                | 系统指令/提示词。_（继承自基础设置。）_                                                                          |
+| `session_properties` | `SessionProperties` | `SessionProperties()` | 会话级配置（语音、音频配置、工具等）。                                                                           |
+
+<Note>
+  `NOT_GIVEN` 和 `None`
+  值会被省略，让服务使用自己的默认值。只有显式设置的参数才会包含在内。
+</Note>
+
+### SessionProperties
+
+| 参数             | 类型                                                                              | 默认值                             | 说明                                                                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `instructions`   | `str`                                                                             | `None`                             | 助手的系统指令。                                                                                                                                                  |
+| `voice`          | `str`                                                                             | `"eve"`                            | 模型回答使用的语音。接受任何内置语音 ID（参见 [xAI 语音目录](https://docs.x.ai/docs/guides/voice/agent)）或来自 Custom Voices API 的自定义语音 ID。不区分大小写。 |
+| `turn_detection` | `TurnDetection`                                                                   | `TurnDetection(type="server_vad")` | 轮次检测配置。设为 `None` 可进行手动轮次检测。                                                                                                                    |
+| `audio`          | `AudioConfiguration`                                                              | `None`                             | 输入与输出音频格式的配置。                                                                                                                                        |
+| `tools`          | `ToolsSchema \| list[FunctionSchema \| DirectFunction] \| list[GrokTool] \| None` | `None`                             | 可用工具：`web_search`、`x_search`、`file_search`、`mcp` 或自定义 `function` 工具。                                                                               |
+| `reasoning`      | `Reasoning`                                                                       | `None`                             | 推理力度控制。设 `effort="high"` 启用推理，`effort="none"` 禁用。                                                                                                 |
+| `resumption`     | `SessionResumption`                                                               | `None`                             | 会话恢复的可选项。设 `enabled=True` 可缓存对话历史供重连使用。                                                                                                    |
+| `replace`        | `dict[str, str]`                                                                  | `None`                             | 在 TTS 之前应用的发音替换映射（如 `{"Acme": "Ack-mee"}`）。                                                                                                       |
+
+### TurnDetection
+
+`SessionProperties` 中的 `turn_detection` 字段配置语音活动检测与轮次管理：
+
+| 参数                  | 类型                            | 默认值         | 说明                                                       |
+| --------------------- | ------------------------------- | -------------- | ---------------------------------------------------------- |
+| `type`                | `Literal["server_vad"] \| None` | `"server_vad"` | 检测类型：`"server_vad"` 为自动检测，`None` 为手动控制。   |
+| `threshold`           | `float`                         | `None`         | VAD 触发阈值（0.1–0.9）。值越高要求的音频越响。            |
+| `silence_duration_ms` | `int`                           | `None`         | 服务器结束用户轮次前所需的静音时长（毫秒）。               |
+| `prefix_padding_ms`   | `int`                           | `None`         | 检测到语音开始前包含的音频（毫秒）。                       |
+| `idle_timeout_ms`     | `int`                           | `None`         | 助手响应结束后，用户静默多久即触发服务器主动询问（毫秒）。 |
+
+### AudioConfiguration
+
+`SessionProperties` 中的 `audio` 字段接受 `AudioConfiguration`，含 `input` 与 `output` 子配置：
+
+**AudioInput**（`audio.input`）：
+
+| 参数            | 类型                        | 默认值 | 说明                                                                                                       |
+| --------------- | --------------------------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+| `format`        | `AudioFormat`               | `None` | 输入音频格式。支持 `PCMAudioFormat`（采样率可配）、`PCMUAudioFormat`（8kHz）或 `PCMAAudioFormat`（8kHz）。 |
+| `transcription` | `InputAudioTranscription`   | `None` | 转写设置。设 `model="grok-transcribe"` 可流式输出用户字幕。                                                |
+| `transport`     | `Literal["json", "binary"]` | `None` | 输入音频的传输通道。                                                                                       |
+
+**AudioOutput**（`audio.output`）：
+
+| 参数        | 类型                        | 默认值 | 说明                                 |
+| ----------- | --------------------------- | ------ | ------------------------------------ |
+| `format`    | `AudioFormat`               | `None` | 输出音频格式。与输入相同的格式选项。 |
+| `speed`     | `float`                     | `None` | 播放速度倍率（0.7–1.5）。            |
+| `transport` | `Literal["json", "binary"]` | `None` | 助手音频的传输通道。                 |
+
+Grok PCM 音频支持的采样率：8000、11025、16000、22050、24000、32000、44100 和 48000 Hz。
+
+**InputAudioTranscription**（`audio.input.transcription`）：
+
+| 参数            | 类型        | 默认值 | 说明                                                   |
+| --------------- | ----------- | ------ | ------------------------------------------------------ |
+| `model`         | `str`       | `None` | 转写模型。流式输出用户字幕时使用 `"grok-transcribe"`。 |
+| `language_hint` | `str`       | `None` | 偏置 ASR 方向的 BCP-47 语言代码（如 `"en-US"`）。      |
+| `keyterms`      | `list[str]` | `None` | 偏置转写方向的领域术语（最多 100 个，每个 ≤50 字符）。 |
+
+### 内置工具
+
+除自定义函数工具外，Grok 还提供若干内置工具：
+
+| 工具             | 类型          | 说明                                                       |
+| ---------------- | ------------- | ---------------------------------------------------------- |
+| `WebSearchTool`  | `web_search`  | 搜索网络获取最新信息                                       |
+| `XSearchTool`    | `x_search`    | 搜索 X（Twitter）上的帖子。支持 `allowed_x_handles` 过滤。 |
+| `FileSearchTool` | `file_search` | 按 `vector_store_ids` 搜索已上传的文档集合                 |
+| `McpTool`        | `mcp`         | 由 xAI 管理的远程 MCP 工具配置                             |
+
+## Usage
+
+### 基础配置
+
+```python
+import os
+from pipecat.services.xai.realtime.llm import GrokRealtimeLLMService
+
+llm = GrokRealtimeLLMService(
+    api_key=os.getenv("XAI_API_KEY"),
+)
+```
+
+### 使用会话配置
+
+```python
+from pipecat.services.xai.realtime.llm import GrokRealtimeLLMService
+from pipecat.services.xai.realtime.events import (
+    SessionProperties,
+    TurnDetection,
+    AudioConfiguration,
+    AudioInput,
+    AudioOutput,
+    PCMAudioFormat,
+)
+
+session_properties = SessionProperties(
+    instructions="You are a helpful assistant.",
+    voice="rex",
+    turn_detection=TurnDetection(type="server_vad"),
+    audio=AudioConfiguration(
+        input=AudioInput(format=PCMAudioFormat(rate=16000)),
+        output=AudioOutput(format=PCMAudioFormat(rate=16000)),
+    ),
+)
+
+llm = GrokRealtimeLLMService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=GrokRealtimeLLMService.Settings(
+        session_properties=session_properties,
+    ),
+)
+```
+
+### 使用内置工具
+
+```python
+from pipecat.services.xai.realtime.llm import GrokRealtimeLLMService
+from pipecat.services.xai.realtime.events import (
+    SessionProperties,
+    WebSearchTool,
+    XSearchTool,
+)
+
+llm = GrokRealtimeLLMService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=GrokRealtimeLLMService.Settings(
+        session_properties=SessionProperties(
+            instructions="You are a helpful assistant with access to web search.",
+            voice="eve",
+            tools=[
+                WebSearchTool(),
+                XSearchTool(allowed_x_handles=["@elonmusk"]),
+            ],
+        ),
+    ),
+)
+```
+
+### 运行时更新 Settings
+
+`session_properties` 增量会整体替换已存储的 `SessionProperties`，未设置的字段（如工具、轮次检测与转写）会回落到默认值。请复制完整会话配置并只修改所需字段：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.xai.realtime.llm import GrokRealtimeLLMSettings
+
+session_properties = session_properties.model_copy(update={"voice": "eve"})
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=GrokRealtimeLLMSettings(
+            system_instruction="Now speak in Spanish.",
+            session_properties=session_properties,
+        )
+    )
+)
+```
+
+## Methods
+
+### delete_conversation_item
+
+```python
+await service.delete_conversation_item(item_id: str)
+```
+
+按 ID 删除对话条目。向服务器发送 `conversation.item.delete` 事件。
+
+**参数：**
+
+- `item_id`（`str`）：要删除的对话条目 ID
+
+### force_message
+
+```python
+await service.force_message(text: str)
+```
+
+让模型播报一条硬编码的 TTS 文本，不经过 LLM。发送一个 `force_message` 对话条目。服务器会自动注入响应生命周期，因此无需调用 `response.create`。
+
+**参数：**
+
+- `text`（`str`）：逐字合成并播放的文本
+
+### set_audio_input_paused()
+
+```python
+def set_audio_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送输入音频。
+
+## 注意事项
+
+- **模型版本**：默认模型 `"grok-voice-latest"` 跟随 xAI 推荐的 Voice Agent。为了稳定，请在设置中固定具体版本（如 `model="grok-voice-think-fast-1.0"`）。
+- **音频格式自动配置**：如果 `session_properties` 中未设置 `audio.input` 或 `audio.output`，服务会用管道的采样率为其配置 PCM，该采样率必须是受支持的 PCM 采样率之一。设置 `audio.input` 或 `audio.output` 时（例如为了 `transcription` 或 `speed`），也要一并设置其 `format`。输入音频不做重采样直接发送，因此配置的输入采样率必须与管道的 `audio_in_sample_rate` 一致。
+- **服务端 VAD**：默认启用。VAD 启用时，服务器自动处理语音检测与轮次管理。设 `turn_detection` 为 `None` 可进行手动轮次检测。
+- **音频流入时机**：会话配置完成后用户音频即开始流入，无需等待第一个上下文，因此用户可以先说话，不需要 `LLMRunFrame`。
+- **打断处理**：打断时会发送 `response.cancel` 停止线上正在播放的助手音频，并发送 `conversation.item.truncate` 让服务器侧历史与用户实际听到的内容对齐。启用服务端 VAD 时，输入缓冲区会被保留（不清空），因此打断的用户语音保持完整。手动轮次模式会在打断时清空输入缓冲区。
+- **语音 ID**：接受 [xAI 语音目录](https://docs.x.ai/docs/guides/voice/agent)中的任何内置语音 ID，或来自 Custom Voices API 的自定义语音 ID。语音 ID 不区分大小写。默认为 `"eve"`。
+- **G.711 格式**：PCMU 与 PCMA 固定为 8000 Hz。服务不转换音频直接透传，而管道音频帧是 16 位 PCM，因此请使用 `PCMAudioFormat`；电话场景由传输的序列化器完成与 G.711 的相互转换。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中的初始系统消息。两者都设置时会记录警告。
+- **异步工具支持**：支持以 `cancel_on_interruption=False` 注册的函数。异步函数完成后，最终工具结果通过正式的工具结果通道投递。中间结果（`is_final=False`）以对话消息的形式送达模型。
+
+## Event Handlers
+
+| 事件                             | 参数                                       | 说明                                                          |
+| -------------------------------- | ------------------------------------------ | ------------------------------------------------------------- |
+| `on_conversation_item_created`   | `item_id`, `item`                          | 会话中创建新对话条目时调用                                    |
+| `on_conversation_item_updated`   | `item_id`, `item`                          | 对话条目被更新或完成时调用。用户转写完成时 `item` 为 `None`。 |
+| `on_conversation_item_deleted`   | `item_id`                                  | 对话条目被删除时调用                                          |
+| `on_conversation_item_truncated` | `item_id`, `content_index`, `audio_end_ms` | 对话条目被截断时调用                                          |
+| `on_idle_timeout`                | `item_id`                                  | 空闲超时触发时调用（主动询问）                                |
+| `on_dtmf_received`               | `button`                                   | 收到 DTMF 按键时调用（SIP 会话）                              |
+| `on_mcp_event`                   | `event_type`, `event`                      | MCP 发现与调用生命周期事件时调用                              |
+
+```python
+@llm.event_handler("on_conversation_item_created")
+async def on_item_created(service, item_id, item):
+    print(f"New conversation item: {item_id}")
+
+@llm.event_handler("on_conversation_item_updated")
+async def on_item_updated(service, item_id, item):
+    print(f"Conversation item updated: {item_id}")
+
+@llm.event_handler("on_conversation_item_deleted")
+async def on_item_deleted(service, item_id):
+    print(f"Conversation item deleted: {item_id}")
+
+@llm.event_handler("on_idle_timeout")
+async def on_idle_timeout(service, item_id):
+    print(f"Idle timeout triggered")
+
+@llm.event_handler("on_dtmf_received")
+async def on_dtmf(service, button):
+    print(f"DTMF digit received: {button}")
+
+@llm.event_handler("on_mcp_event")
+async def on_mcp(service, event_type, event):
+    print(f"MCP event: {event_type}")
+```

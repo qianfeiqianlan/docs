@@ -1,0 +1,560 @@
+---
+title: "Data Frames（数据帧）"
+description: "DataFrame 类型参考：音频、图像、文本、转写与传输消息帧，以及 LLM 上下文管理、工具配置与函数调用结果帧。"
+---
+
+## 概述
+
+DataFrames 承载流经管道的主要内容：音频块、文本、图像、转写和消息。它们与其他 DataFrame 和 ControlFrame 一起排队、按序处理；用户打断时，任何挂起的 DataFrame 都会被丢弃。基类细节、mixin 字段和所有帧共有的属性参见[帧总览](/zh-CN/api-reference/server/frames/overview)。
+
+## 音频帧
+
+这些帧把原始音频沿管道送往输出传输。每一帧都从
+[`AudioRawFrame`](/zh-CN/api-reference/server/frames/overview#audiorawframe)
+mixin 继承 `audio`、`sample_rate`、`num_channels` 和 `num_frames` 字段。
+
+### OutputAudioRawFrame
+
+送往输出传输的一段原始音频。当你的传输支持多条音频轨道时，使用继承的 `transport_destination` 字段。
+
+继承自 `AudioRawFrame`。
+
+### TTSAudioRawFrame
+
+TTS 服务生成的音频，可直接播放。
+
+继承自 `OutputAudioRawFrame`。
+
+<ParamField path="context_id" type="str | None" default="None">
+  生成这段音频的 TTS 上下文的标识符。
+</ParamField>
+
+### SpeechOutputAudioRawFrame
+
+来自连续语音流的音频。流中可能混有静音帧与语音帧，下游处理器可能需要区分两者。
+
+继承自 `OutputAudioRawFrame`。
+
+## 图像帧
+
+把图像数据送往输出传输的帧。每一帧都从
+[`ImageRawFrame`](/zh-CN/api-reference/server/frames/overview#imagerawframe)
+mixin 继承 `image`、`size` 和 `format`。
+
+### OutputImageRawFrame
+
+供输出传输显示的图像。支持 `transport_destination` 字段，用于带多条视频轨道的传输。
+
+继承自 `ImageRawFrame`。
+
+<Note>
+  `sync_with_audio` 字段（默认 `False`）由内部设置，不经构造函数传入。为 `True`
+  时，图像与音频帧一起排队，只在之前所有音频发送完毕后才显示。为 `False`
+  时，传输立即显示它。
+</Note>
+
+### URLImageRawFrame
+
+带关联下载 URL 的输出图像，通常来自第三方图像生成服务。
+
+继承自 `OutputImageRawFrame`。
+
+<ParamField path="url" type="str | None" default="None">
+  可下载图像的 URL。
+</ParamField>
+
+### AssistantImageRawFrame
+
+助手生成的图像，既用于显示，也用于纳入 LLM 上下文。显示由超类处理；这里的额外字段以适合直接用于 LLM 上下文消息的格式携带原始图像数据。
+
+继承自 `OutputImageRawFrame`。
+
+<ParamField path="original_data" type="bytes | None" default="None">
+  用于 LLM 上下文消息的原始图像数据，无需再次编码。
+</ParamField>
+
+<ParamField path="original_mime_type" type="str | None" default="None">
+  原始图像数据的 MIME 类型。
+</ParamField>
+
+### SpriteFrame
+
+由多个图像帧组成的动画精灵（sprite）。传输按其 `video_out_framerate` 参数指定的帧率播放这些图像，且仅在设置了 `video_out_enabled` 时播放。
+
+<ParamField path="images" type="List[OutputImageRawFrame]" required>
+  构成精灵动画的图像帧的有序列表。
+</ParamField>
+
+## 文本帧
+
+处于不同处理阶段的文本内容：原始文本、LLM 输出、聚合结果、TTS 输入和转写。
+
+### TextFrame
+
+最基础的文本容器。由 LLM 服务发出，由上下文聚合器、TTS 服务和其他处理器消费。
+
+<ParamField path="text" type="str" required>
+  文本内容。
+</ParamField>
+
+<Note>
+  几个非构造函数字段控制下游行为：- `skip_tts`（默认 `None`）：设置后告诉 TTS
+  服务跳过这段文本 - `includes_inter_frame_spaces`（默认
+  `False`）：指示首尾空格是否已包含在内 - `append_to_context`（默认
+  `True`）：这段文本是否应追加到 LLM 上下文
+</Note>
+
+### LLMTextFrame
+
+LLM 服务生成的文本。行为相当于 `includes_inter_frame_spaces` 为 `True` 的 `TextFrame`，因为 LLM 服务自带全部必要的空格。
+
+继承自 `TextFrame`。
+
+### LLMMarkerFrame
+
+LLM 服务发出的旁路标记（sideband marker）——被持久化到对话上下文、但不进入标准文本路径（TTS、转写）的简短结构化助手输出。主要用途是[过滤不完整用户轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)协议，其中 LLM 发出轮次完成标记 `●` / `◐` / `○`。
+
+继承自 `DataFrame`。
+
+<ParamField path="marker" type="str" required>
+  标记载荷（通常是一个单字符之类的短字符串）。
+</ParamField>
+
+<ParamField path="append_to_context_immediately" type="bool" default="True">
+  为 `True` 时，标记一收到就作为独立的助手消息写入上下文。为
+  `False` 时，它会追加到正在进行的助手聚合中，并与后续文本合并为一条消息一起写入上下文（例如
+  `"● <response>"`）。
+</ParamField>
+
+### LLMMarkerResponseFrame
+
+读取标记的 LLM 服务对一整次响应的判定结果。在响应结束、`LLMMarkerFrame` 和口播文本之后推送：读到的标记、它的含义，以及 LLM 在扣留任何内容之前产出的原始文本。因作为静默标记而被丢弃的回复会在读到标记时立即上报，双向广播：用户聚合器据此重新开始空闲或等待计时器，助手聚合器对该回复不作任何记录。其余情况下它只是诊断信息，供检查 LLM 遵循标记协议程度的消费方使用；它不参与对话本身。
+
+继承自 `DataFrame`。
+
+<ParamField path="raw" type="str" required>
+  LLM 产出的原始响应文本，包含标记。静默回复则为开头到标记为止的部分。
+</ParamField>
+
+<ParamField path="marker" type="str | None" default="None">
+  读到的标记，响应未携带标记时为 `None`。
+</ParamField>
+
+<ParamField path="kind" type="str | None" default="None">
+  标记的含义，用发出方自己的词汇表示，供不应依赖标记文本（标记文本可配置）的消费方使用。轮次完成
+  mixin 使用 `"complete"`、`"short"` 和
+  `"long"`；[等待安抚](/zh-CN/api-reference/server/utilities/turn-management/wait-reassurance)
+  扩展对被当作静默标记丢弃的回复使用 `"silent"`。
+</ParamField>
+
+<ParamField path="markers" type="list[str]" default="[]">
+  发出方认识的全部标记，消费方无需了解发出方的配置即可在 `raw` 中找到它们。
+</ParamField>
+
+### AggregatedTextFrame
+
+多个文本帧合并成的单帧，用于处理或输出。
+
+继承自 `TextFrame`。
+
+<ParamField path="text_type" type="TextType | str" required>
+  聚合文本代表的类型，例如句子、单词，或 `"code"`
+  之类的自定义类型。`aggregated_by` 是该字段的已弃用别名。
+</ParamField>
+
+<ParamField path="context_id" type="str | None" default="None">
+  与这段文本关联的 TTS 上下文的标识符。
+</ParamField>
+
+<ParamField path="raw_text" type="str | None" default="None">
+  含首尾定界符的完整匹配文本，在该帧由模式匹配产出时设置（例如一个 `
+  <code>...</code>` 块）。普通句子聚合为 `None`。
+</ParamField>
+
+### VisionTextFrame
+
+视觉模型的文本输出。功能上与 `LLMTextFrame` 相同，但类型不同，以便路由。
+
+继承自 `LLMTextFrame`。
+
+### TTSTextFrame
+
+TTS 服务生成的文本：它要说出的文本。
+
+继承自 `AggregatedTextFrame`。
+
+<ParamField path="context_id" type="str | None" default="None">
+  生成这段文本的 TTS 上下文的标识符。
+</ParamField>
+
+<ParamField path="segment_id" type="int | None" default="None">
+  这段文本所口播的 `AggregatedTextFrame` 的 ID。TTS
+  服务在带时间戳上报的单词上、以及整段口播的文本上设置它。
+</ParamField>
+
+### 转写
+
+语音转文本服务在识别的不同阶段产出的帧。除 `TranscriptionFinalizedFrame` 外都继承自
+`TextFrame`，因此会流过文本聚合器和其他 `TextFrame` 处理器。
+
+#### TranscriptionFrame
+
+STT 服务的一条非中间（non-interim）转写结果：服务对用户所说内容的最佳识别，与
+`InterimTranscriptionFrame` 中的流式部分结果相对。
+
+<ParamField path="user_id" type="str" required>
+  音频被转写的参与者的标识符，由输入传输上报。传输不识别参与者时为空。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  转写发生的时间。
+</ParamField>
+
+<ParamField path="language" type="Language | None" default="None">
+  检测到或指定的语音语言。
+</ParamField>
+
+<ParamField path="result" type="Any | None" default="None">
+  STT 服务的原始结果对象。
+</ParamField>
+
+<ParamField path="speaker" type="TranscriptionSpeaker | None" default="None">
+  STT
+  服务的说话人分离（diarization）分给这段文本的说话人，分离关闭或服务未给标签时为
+  `None`。`TranscriptionSpeaker` 有一个 `label`（服务商的标签，如 `"A"`）和一个
+  `number`（说话人在会话中首次出现的次序，从 `1`
+  开始）。说话人只在同一条转写流内区分不同的人，不是参与者身份。
+</ParamField>
+
+<ParamField path="finalized" type="bool" default="False">
+  STT 服务是否已通过 finalize 信号显式提交这条转写。轮次检测策略用这个标志关闭轮次，不必等 STT 的兜底计时器走完。
+
+服务以两种方式之一上报它：当其服务商的响应本身就是最终结果时直接标记该帧；或调用
+`request_finalize()`，并在服务商确认后调用 `confirm_finalize()`——此时该标志针对的是那次请求的 finalize，而不是每条最终转写。某个服务是否这样做、在什么条件下这样做，记录在它自己的页面上。两者都不做的服务让它保持
+`False`。
+
+</ParamField>
+
+#### TranscriptionFinalizedFrame
+
+一条话语的转写已完成的确认，由 STT 服务在 finalize 得到确认但没有剩余文本可携带时推送。当服务自己的端点检测在被告知 finalize 之前就已交付最后一条转写时会出现这种情况。这一帧的含义等同于 `TranscriptionFrame` 上的 `finalized=True`，只是针对在它之前推送的转写：用户轮次停止策略把它当作已定案的转写，STT TTFB 也会上报。一次话语由两者之一定案，绝不会两者都发生。
+
+<ParamField path="user_id" type="str" default='""'>
+  音频被转写的参与者的标识符，与它确认的那些转写一致。
+</ParamField>
+
+<ParamField path="timestamp" type="str" default='""'>
+  确认到达的时间。
+</ParamField>
+
+#### UserBackchannelFrame
+
+机器人在说话时用户说出的一句简短附和，例如"嗯"。它代替转写被推送，因此机器人继续说话，附和也不会进入 LLM 上下文。
+
+<ParamField path="text" type="str" required>
+  用户说了什么。
+</ParamField>
+
+<ParamField path="user_id" type="str" required>
+  说话用户的标识符。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  用户说这句话的时间。
+</ParamField>
+
+#### InterimTranscriptionFrame
+
+部分的、进行中的转写。用户还在说话时这些帧频繁更新，并在 STT 服务产出结果后被一条
+`TranscriptionFrame` 取代。
+
+<ParamField path="user_id" type="str" required>
+  音频被转写的参与者的标识符，由输入传输上报。传输不识别参与者时为空。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  中间转写发生的时间。
+</ParamField>
+
+<ParamField path="language" type="Language | None" default="None">
+  检测到或指定的语音语言。
+</ParamField>
+
+<ParamField path="result" type="Any | None" default="None">
+  STT 服务的原始结果对象。
+</ParamField>
+
+<ParamField path="speaker" type="TranscriptionSpeaker | None" default="None">
+  STT 服务的说话人分离分给这段文本的说话人，分离关闭或服务未给标签时为
+  `None`。参见 [`TranscriptionFrame`](#transcriptionframe)。
+</ParamField>
+
+#### EagerTranscriptionFrame
+
+服务预测已结束、但尚未提交的轮次的转写。一些 STT 服务会在真正的轮次结束之前发出一个临时的轮次结束信号，让响应能在间隙中生成。该预测可能被撤回（`UserTurnResponseCancelFrame`），提交的转写也可能与这条不同，因此在确认之前，由它产出的任何内容都不得到达用户或上下文。参见
+[`EagerUserTurnStopStrategy`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstopstrategy)。
+
+<ParamField path="user_id" type="str" required>
+  音频被转写的参与者的标识符，由输入传输上报。传输不识别参与者时为空。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  急切轮次结束发生的时间。
+</ParamField>
+
+<ParamField path="language" type="Language | None" default="None">
+  检测到或指定的语音语言。
+</ParamField>
+
+<ParamField path="result" type="Any | None" default="None">
+  STT 服务的原始结果对象。
+</ParamField>
+
+<ParamField path="speaker" type="TranscriptionSpeaker | None" default="None">
+  STT 服务的说话人分离分给这段文本的说话人，分离关闭或服务未给标签时为
+  `None`。参见 [`TranscriptionFrame`](#transcriptionframe)。
+</ParamField>
+
+#### TranslationFrame
+
+翻译后的转写，通常在参与者使用不同语言说话时被放入传输的接收队列。
+
+<ParamField path="user_id" type="str" required>
+  说话用户的标识符。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  翻译发生的时间。
+</ParamField>
+
+<ParamField path="language" type="Language | None" default="None">
+  翻译的目标语言。
+</ParamField>
+
+## TTS 帧
+
+### TTSSpeakFrame
+
+把文本作为一段独立话语发给管道的 TTS 服务，独立于任何 LLM 响应轮次。TTS 服务为每个
+`TTSSpeakFrame` 创建全新的音频上下文，而 LLM 响应期间产生的 `TextFrame`
+则归入同一个轮次上下文。
+
+<ParamField path="text" type="str" required>
+  要口播的文本。
+</ParamField>
+
+<ParamField path="append_to_context" type="bool" default="True">
+  口播文本是否追加到 LLM 上下文。
+</ParamField>
+
+<ParamField path="text_type" type="TextType | str" default="sentence">
+  口播文本的类型。像 `"status"` 这样的自定义类型可让 RTVI 通过
+  `RTVIObserverParams(skip_text_types=["status"])` 把文本留在客户端。
+</ParamField>
+
+在帧上设置 `interruptible=False` 可让它的合成以及生成的音频和文本在打断中得以保留。
+
+### BotBackchannelFrame
+
+用户说话时让机器人说的一句简短附和，例如"嗯嗯"。TTS 服务像对待任何 `TTSSpeakFrame`
+一样口播它，其文本帧的文本类型为 `TextType.BACKCHANNEL`。它不进入 LLM 上下文，除非在帧上设置
+`interruptible=True`，打断不会把它截断。
+
+继承自 `TTSSpeakFrame`。
+
+<ParamField path="append_to_context" type="bool" default="False">
+  口播文本是否追加到 LLM 上下文。
+</ParamField>
+
+## 传输消息帧
+
+### OutputTransportMessageFrame
+
+用于通过输出传输发送数据的传输专属消息载荷。消息格式取决于传输实现。
+
+<ParamField path="message" type="Any" required>
+  传输消息载荷。
+</ParamField>
+
+## DTMF 帧
+
+### OutputDTMFFrame
+
+排队等待输出的 DTMF（双音多频）按键。设置 `buttons` 或 `button`；两者都未设置时抛出
+`ValueError`。
+
+继承自 `DTMFFrame`。
+
+<ParamField path="button" type="KeypadEntry | None" default="None">
+  要发送的单个 DTMF 按键，等价于 `buttons=[button]`。设置 `buttons` 时忽略。
+</ParamField>
+
+<ParamField path="buttons" type="list[KeypadEntry] | None" default="None">
+  要发送的一个或多个 DTMF 按键。`OutputDTMFFrame.from_string("123#")`
+  可以从拨号字符串构建。
+</ParamField>
+
+<Note>
+  对支持多个拨出目的地的传输，设置 `transport_destination` 字段（继承自
+  `Frame`）来指定哪个目的地接收 DTMF 音。
+</Note>
+
+## LLM 上下文管理
+
+修改或触发 LLM 对话上下文处理的帧。
+
+### LLMMessagesAppendFrame
+
+向当前对话上下文追加消息，不替换已有消息。
+
+<ParamField path="messages" type="list[LLMContextMessage]" required>
+  要追加的消息字典列表。
+</ParamField>
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  LLM 是否应立即处理更新后的上下文。为 `None` 时应用上下文聚合器的默认行为。
+</ParamField>
+
+### LLMMessagesUpdateFrame
+
+用一组新消息整体替换当前上下文消息。
+
+<ParamField path="messages" type="list[LLMContextMessage]" required>
+  用于替换当前上下文的消息字典列表。
+</ParamField>
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  LLM 是否应立即处理更新后的上下文。为 `None` 时应用上下文聚合器的默认行为。
+</ParamField>
+
+### LLMRunFrame
+
+用当前上下文触发 LLM 处理。想让 LLM 用已组装好的上下文生成一次响应时，推送这一帧。
+
+### LLMContextAssistantTimestampFrame
+
+记录一条助手消息的创建时间。内部用于在对话上下文中跟踪助手响应的时序。
+
+<ParamField path="timestamp" type="str" required>
+  助手消息创建时的时间戳。
+</ParamField>
+
+### LLMContextUserTurnFrame
+
+由用户聚合器双向广播，携带该轮次写入上下文的用户聚合转写。聚合器未纳入的转写（例如用户被静音期间的转写）不在其中。发生急切轮次结束时，早答所针对的那个轮次会先以
+`speculation=True` 广播、先于响应到达，让 LLM 之后的处理器在扣留的响应释放之前先了解这个轮次。轮次结束时，写入上下文的最终轮次会再次广播，因此保留对话的处理器应跳过投机轮次。`UserTurnResponseCancelFrame`
+会撤回一个投机轮次，最终轮次也可能与之不同。
+
+<ParamField path="text" type="str" required>
+  该轮次的用户聚合转写。
+</ParamField>
+
+<ParamField path="timestamp" type="str" required>
+  用户轮次开始时的 ISO-8601 时间戳。
+</ParamField>
+
+<ParamField path="speculation" type="bool" default="False">
+  这是否是一次投机推理所回答的轮次，尚未成为对话的一部分。
+</ParamField>
+
+## LLM 思考
+
+### LLMThoughtTextFrame
+
+来自 LLM 的一段思考或推理文本。它是 `DataFrame` 而非 `TextFrame`
+的子类——TTS 服务和文本聚合器不会处理它。
+
+<ParamField path="text" type="str" required>
+  思考的文本（或文本片段）。
+</ParamField>
+
+## LLM 工具配置
+
+运行时配置 LLM 函数调用行为与输出设置的帧。
+
+### LLMSetToolsFrame
+
+在对话进行中更改向 LLM 提供的工具集合。
+
+<ParamField
+  path="tools"
+  type="list[FunctionSchema | DirectFunction] | ToolsSchema | NotGiven"
+  required
+>
+  要提供的工具。可以是 `ToolsSchema`、由直接函数和/或 `FunctionSchema`
+  对象组成的普通列表，或用于清空所有工具的 `NOT_GIVEN`。服务商专属的工具字典放在
+  `ToolsSchema` 的 `custom_tools` 中；普通列表里出现字典会抛出
+  `TypeError`。带内置 `handler` 的直接函数和 `FunctionSchema` 会自动向 LLM
+  服务注册，无需手动注册 handler。任何被移出工具集的此类工具都会被自动注销。
+</ParamField>
+
+### LLMSetToolChoiceFrame
+
+配置 LLM 在函数调用期间如何选择工具。
+
+<ParamField
+  path="tool_choice"
+  type='"none" | "auto" | "required" | dict'
+  required
+>
+  工具选择设置：`"none"` 禁用工具使用，`"auto"` 让 LLM 自行决定，`"required"`
+  强制一次工具调用，或用字典指定某个具体工具。
+</ParamField>
+
+### LLMEnablePromptCachingFrame
+
+为支持提示词缓存（prompt caching）的 LLM 开启或关闭提示词缓存。
+
+<ParamField path="enable" type="bool" required>
+  是否启用提示词缓存。
+</ParamField>
+
+### LLMConfigureOutputFrame
+
+配置 LLM 产出输出的方式。适用于希望 LLM 生成更新上下文、但不应被念出来的 token
+的场景。
+
+<ParamField path="skip_tts" type="bool" required>
+  为 `True` 时，LLM token 会加入上下文，但不传给 TTS。
+</ParamField>
+
+## 函数调用结果
+
+### FunctionCallResultFrame
+
+包含一次已完成的函数调用执行的结果。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`），确保结果总能到达上下文聚合器。
+
+<ParamField path="function_name" type="str" required>
+  被执行的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  该函数调用的唯一标识符。
+</ParamField>
+
+<ParamField path="arguments" type="Any" required>
+  传给函数的参数。
+</ParamField>
+
+<ParamField path="result" type="Any" required>
+  函数返回的结果。
+</ParamField>
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  是否在该结果之后运行 LLM。覆盖默认行为。
+</ParamField>
+
+<ParamField
+  path="properties"
+  type="FunctionCallResultProperties | None"
+  default="None"
+>
+  结果处理的附加属性。
+</ParamField>
+
+<ParamField path="error" type="str | None" default="None">
+  出了什么问题——调用因其 handler 抛出异常而结束时设置。此时 `result` 是一段写给
+  LLM 看的替代消息，而不是 handler 返回的任何东西。
+</ParamField>

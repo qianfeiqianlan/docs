@@ -1,0 +1,198 @@
+---
+title: "Mistral 语音合成（TTS）"
+sidebarTitle: "Mistral"
+description: "MistralTTSService 使用 Mistral 的 Voxtral TTS API 合成语音，经 HTTP Server-Sent Events 流式传输 PCM 音频。"
+---
+
+## 概述
+
+`MistralTTSService` 使用 Mistral 的 Voxtral TTS API
+提供语音合成。它通过 HTTP 流式与 Server-Sent Events 生成 24kHz 的 PCM
+编码音频。
+
+主要特性：
+
+- 实时生成音频的流式 TTS
+- 自动重采样到管道采样率
+- 内置指标支持
+- 多种音色可选
+
+<CardGroup cols={2}>
+  <Card
+    title="Mistral TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.mistral.tts.html"
+  >
+    Mistral TTS 的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-mistral.py"
+  >
+    Mistral STT 与 TTS 的完整示例
+  </Card>
+  <Card title="Mistral 文档" icon="book" href="https://docs.mistral.ai/">
+    Mistral API 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Mistral TTS 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[mistral]"
+```
+
+## 前置条件
+
+使用 `MistralTTSService` 前，需要：
+
+1. **Mistral 账号**：在 [Mistral AI](https://mistral.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **模型访问权限**：确保能访问 Voxtral TTS API
+
+### 必需的环境变量
+
+- `MISTRAL_API_KEY`：用于身份验证的 Mistral API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于身份验证的 Mistral API 密钥。为 `None` 时，Mistral SDK 会从环境变量读取
+  `MISTRAL_API_KEY`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。请求其他采样率时会从 Mistral 原生的 24kHz 重采样。为
+  `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="settings" type="MistralTTSService.Settings" default="None">
+  TTS 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `MistralTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数           | 类型              | 默认值                    | 说明                                                                                    |
+| -------------- | ----------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| `model`        | `str`             | `"voxtral-mini-tts-2603"` | 要使用的 Mistral TTS 模型。_（继承自基础 TTS 设置。）_                                  |
+| `voice`        | `str`             | `None`                    | 音色标识符。_（继承自基础 TTS 设置。）_                                                 |
+| `language`     | `Language \| str` | `None`                    | 分句时使用的语言；不会发送给 Mistral。_（继承自基础 TTS 设置。）_                       |
+| `watermarking` | `bool \| None`    | `None`                    | Mistral 是否为生成的音频打上其音频水印。为 `None` 时不发送该参数，使用 Mistral 默认值。 |
+
+## 可用音色
+
+Mistral 提供按语言分组的内置音色。`voice` 设置既接受 **slug**（如
+`fr_marie_neutral`），也接受 **UUID**。
+
+随时可以通过 Mistral API 获取最新的音色列表：
+
+```bash
+curl "https://api.mistral.ai/v1/audio/voices?limit=200&offset=0" \
+  -H "Authorization: Bearer $MISTRAL_API_KEY"
+```
+
+需要从响应中提取每个音色的 'slug' 或 'id' 字段用于 `voice` 设置，例如：
+
+```json
+{
+  "name": "Marie - Neutral",
+  "slug": "fr_marie_neutral",
+  "languages": ["fr_fr"],
+  "gender": "female",
+  "age": 30,
+  "tags": ["composed", "steady", "neutral"],
+  "color": "#77778B",
+  "description": null,
+  "appearance": null,
+  "retention_notice": 30,
+  "id": "5a271406-039d-46fe-835b-fbbb00eaf08d",
+  "created_at": "2026-03-12T09:46:53.411124Z",
+  "user_id": null,
+  "trimmed_seconds": null
+}
+```
+
+slug 示例 `fr_marie_neutral` 与 UUID 示例
+`5a271406-039d-46fe-835b-fbbb00eaf08d` 都可以用作服务设置中的 `voice`
+标识符。
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+from pipecat.services.mistral.tts import MistralTTSService
+
+tts = MistralTTSService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    settings=MistralTTSService.Settings(
+        voice="c69964a6-ab8b-4f8a-9465-ec0925096ec8",
+    ),
+)
+```
+
+### 使用内置音色
+
+```python
+tts = MistralTTSService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    settings=MistralTTSService.Settings(
+        model="voxtral-mini-tts-2603",
+        voice="fr_marie_neutral",  # see Available Voices section for all slugs
+    ),
+)
+```
+
+### 使用自定义音色
+
+如果你在 Mistral 账号中创建了自定义音色，用其 UUID 作为 `voice` 标识符：
+
+```python
+import os
+from pipecat.services.mistral.tts import MistralTTSService
+
+tts = MistralTTSService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    settings=MistralTTSService.Settings(
+        voice="your-custom-voice-uuid",  # UUID from your Mistral account dashboard
+    ),
+)
+```
+
+### 使用自定义采样率
+
+```python
+import os
+from pipecat.services.mistral.tts import MistralTTSService
+
+tts = MistralTTSService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    sample_rate=16000,  # Resample from 24kHz to 16kHz
+    settings=MistralTTSService.Settings(
+        voice="c69964a6-ab8b-4f8a-9465-ec0925096ec8",
+    ),
+)
+```
+
+## 注意事项
+
+- **音频格式转换**：Mistral API 经 Server-Sent Events 返回 base64 编码的
+  float32 PCM 块。服务会自动把它们转换为 int16 PCM 供 Pipecat 管道使用。
+- **原生采样率**：Mistral 的 TTS API 输出 24kHz
+  音频。指定其他采样率时，服务会自动重采样。
+- **流式**：服务使用带 Server-Sent Events 的 HTTP 流式实时生成音频，实现低延迟合成。
+- **音色标识符**：slug（如 `fr_marie_neutral`）与 UUID
+  都可用。内置音色的 slug 列在[可用音色](#可用音色)一节。在 Mistral
+  账号控制台创建的自定义音色通过其 UUID 引用。
+
+## Event Handlers
+
+该服务目前没有暴露连接事件处理器，因为它使用 HTTP 流式而非持久 WebSocket 连接。

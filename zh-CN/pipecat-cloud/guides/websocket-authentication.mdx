@@ -1,0 +1,147 @@
+---
+title: "Pipecat Cloud WebSocket 鉴权"
+sidebarTitle: "WebSocket 鉴权"
+description: "使用 HMAC 令牌鉴权保护 Pipecat Cloud 智能体的 WebSocket 连接：websocket_auth 配置、通过 /start 获取会话令牌，适用于电话与自定义客户端。"
+---
+
+Pipecat Cloud 为 WebSocket 连接提供可选的 HMAC 令牌鉴权。启用后，客户端必须先通过 `/start` 端点获取短时效的会话令牌才能连接，从而防止未经授权的会话启动。
+
+## 工作原理
+
+<Steps>
+  <Step title="客户端调用 /start">
+    你的客户端携带 `transport: "websocket"` 与你的公开 API 密钥调用 `/start`
+    端点。Pipecat Cloud 生成一个经签名的 HMAC 令牌，并连同 WebSocket URL
+    一起返回。
+  </Step>
+  <Step title="客户端携带令牌连接">
+    客户端连接返回的 WebSocket URL，令牌以请求头、查询参数或 URL 路径段的
+    形式附带。在客户端连接之前，不会启动机器人。
+  </Step>
+  <Step title="Pipecat Cloud 校验">
+    WebSocket 连接被接受之前会先校验令牌。无效、过期或重放的令牌会收到 HTTP 403
+    拒绝——不会分配任何机器人资源。
+  </Step>
+</Steps>
+
+## 配置
+
+WebSocket 鉴权由部署配置中的 `websocket_auth` 设置控制。有效取值为：
+
+| 取值    | 行为                                       |
+| ------- | ------------------------------------------ |
+| `none`  | 无需鉴权（默认）                           |
+| `token` | 要求持有通过 `/start` 获取的 HMAC 会话令牌 |
+
+在 `pcc-deploy.toml` 中设置：
+
+```toml pcc-deploy.toml
+agent_name = "my-agent"
+websocket_auth = "token"
+
+[scaling]
+min_agents = 1
+```
+
+## 获取令牌
+
+调用 `/start` 端点，并把 `transport` 设为 `"websocket"`：
+
+```bash
+curl -X POST "https://api.pipecat.daily.co/v1/public/my-agent/start" \
+  -H "Authorization: Bearer pk_your_public_key" \
+  -H "Content-Type: application/json" \
+  -d '{"transport": "websocket"}'
+```
+
+响应：
+
+```json
+{
+  "token": "eyJzaCI6Im15LWFnZW50Lm15LW9yZy...",
+  "wsUrl": "wss://us-west.api.pipecat.daily.co/ws/generic/my-agent.my-org",
+  "sessionId": "639f91d8-d511-4677-a83b-bd7564d5d92f"
+}
+```
+
+<Info>
+  与其他传输类型不同，`transport: "websocket"` 不会立即启动机器人。机器人在
+  客户端连接到 WebSocket URL 时才启动。
+</Info>
+
+## 携带令牌连接
+
+使用 `/start` 响应中的 `wsUrl` 作为你的 WebSocket 端点。请始终使用这个 URL，而不要自行拼接——其格式未来可能变化。
+
+令牌可以用三种方式附加到 `wsUrl` 上，按以下顺序依次检查：
+
+### Authorization 请求头
+
+```
+Authorization: Bearer <token>
+```
+
+### 查询参数
+
+在 `wsUrl` 后追加 `?token=<token>`：
+
+```
+{wsUrl}?token=<token>
+```
+
+如果你还要传递会话 `body`，请用 `&` 追加：`{wsUrl}?token=<token>&body=<URL-encoded body>`。
+
+### URL 路径
+
+在 `wsUrl` 后追加 `/<token>`：
+
+```
+{wsUrl}/<token>
+```
+
+对于不支持查询参数的电话服务商（如 Twilio），这是推荐的方式。
+
+## 令牌细节
+
+- **有效期**：自生成起 5 分钟。调用 `/start` 后请尽快连接。
+- **一次性使用**：每个令牌只能用一次。重放的令牌会被拒绝。
+- **作用域限定**：令牌绑定到特定智能体与组织，不能用于其他智能体。
+
+## 与电话服务商配合使用
+
+Twilio、Plivo、Telnyx 等电话服务商会直接发起 WebSocket 连接——它们无法自行调用 `/start`。要在这些服务商上使用令牌鉴权，请在你现有的 Webhook 处理程序中调用 `/start`，并把令牌嵌入你返回给服务商的 WebSocket URL 中。
+
+### 示例：Twilio Function
+
+这个 Twilio Function 调用 `/start` 获取令牌，然后返回带有已鉴权 WebSocket URL 的 TwiML：
+
+```javascript
+exports.handler = async function (context, event, callback) {
+  // Call PCC /start to get a websocket auth token
+  const startResponse = await fetch(
+    "https://api.pipecat.daily.co/v1/public/my-agent/start",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${context.PCC_PUBLIC_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ transport: "websocket" }),
+    },
+  );
+  const { token, wsUrl } = await startResponse.json();
+
+  // Return TwiML with the authenticated WebSocket URL
+  const twiml = new Twilio.twiml.VoiceResponse();
+  const connect = twiml.connect();
+  connect.stream({ url: `${wsUrl}/${token}` });
+  callback(null, twiml);
+};
+```
+
+<Tip>
+  请把你的 Pipecat Cloud 公开 API 密钥作为环境变量存放在 Twilio Function
+  设置中（例如 `PCC_PUBLIC_KEY`），而不要硬编码在代码里。
+</Tip>
+
+同样的模式适用于任何服务商——在 Webhook 处理程序中调用 `/start`，取得令牌，并把它放入服务商特定的 XML 响应中。令牌放在 URL 路径里，所有服务商都支持这种方式。

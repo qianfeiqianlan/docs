@@ -1,0 +1,186 @@
+---
+title: "Bandwidth 帧序列化器"
+sidebarTitle: "Bandwidth"
+description: "BandwidthFrameSerializer 在 Pipecat 帧与 Bandwidth Programmable Voice WebSocket 媒体流之间互转，支持 PCMU/PCM 与自动挂断。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Bandwidth"
+  maintainerUrl="https://github.com/Bandwidth"
+  repo="https://github.com/Bandwidth/pipecat-bandwidth"
+/>
+
+## 概述
+
+`BandwidthFrameSerializer` 是一个 `FrameSerializer`，在 Pipecat
+帧与 [Bandwidth Programmable Voice](https://dev.bandwidth.com/docs/voice/)
+的双向 WebSocket 媒体流协议之间互转。把它接入
+`FastAPIWebsocketTransport`，即可用 Bandwidth 作为 Pipecat
+语音机器人的电话层。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Bandwidth/pipecat-bandwidth"
+  >
+    Bandwidth 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-bandwidth/"
+  >
+    PyPI 上的 `pipecat-bandwidth` 包
+  </Card>
+  <Card
+    title="Bandwidth StartStream BXML"
+    icon="book"
+    href="https://dev.bandwidth.com/docs/voice/programmable-voice/bxml/startStream/"
+  >
+    Bandwidth 的媒体流协议参考
+  </Card>
+  <Card
+    title="Bandwidth Voice API"
+    icon="key"
+    href="https://dev.bandwidth.com/apis/voice/"
+  >
+    通过 Bandwidth Voice API 管理凭据与通话
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-bandwidth
+```
+
+## 前置条件
+
+### Bandwidth 账号设置
+
+使用 `BandwidthFrameSerializer` 前，需要：
+
+1. **Bandwidth 账号**：在 [Bandwidth](https://www.bandwidth.com/) 注册
+2. **Programmable Voice**：一个电话号码和一个为 Programmable Voice 配置好的应用，带 `<StartStream mode="bidirectional">` BXML 响应
+3. **OAuth 2.0 凭据**：Bandwidth Voice API 的 Client ID 与 Client Secret（自动挂断需要）
+
+### 必需的环境变量
+
+- `BANDWIDTH_CLIENT_ID`：用于 Bandwidth API 认证的 OAuth 2.0 Client ID
+- `BANDWIDTH_CLIENT_SECRET`：用于 Bandwidth API 认证的 OAuth 2.0 Client Secret
+
+<Warning>
+  自动挂断时，`call_id` 与 `account_id` 会流入一次对 Bandwidth Voice API
+  的已认证 POST。它们必须来自服务器可信的来源—— 通常是已认证的入站语音 webhook
+  请求体——而**不是** WebSocket `start`
+  事件元数据，后者未经验证且可被攻击者控制。
+</Warning>
+
+## 配置
+
+<ParamField path="stream_id" type="str" required>
+  Bandwidth Stream ID，可在 `start` 事件元数据中获取。
+</ParamField>
+
+<ParamField path="call_id" type="str" default="None">
+  Bandwidth Call ID。启用 `auto_hang_up` 时必填。必须来自
+  服务器可信的来源（例如已签名的入站语音 webhook）。
+</ParamField>
+
+<ParamField path="account_id" type="str" default="None">
+  Bandwidth 账号 ID。启用 `auto_hang_up` 时必填。信任要求 与 `call_id` 相同。
+</ParamField>
+
+<ParamField path="client_id" type="str" default="None">
+  用于 Bandwidth API 认证的 OAuth 2.0 Client ID。启用 `auto_hang_up` 时必填。
+</ParamField>
+
+<ParamField path="client_secret" type="str" default="None">
+  用于 Bandwidth API 认证的 OAuth 2.0 Client Secret。启用 `auto_hang_up`
+  时必填。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None">
+  音频编码与挂断行为的配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+通过 `BandwidthFrameSerializer.InputParams(...)` 经 `params` 构造参数传入的配置。
+
+| 参数                       | 类型   | 默认值   | 说明                                                                                              |
+| -------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------- |
+| `bandwidth_sample_rate`    | `int`  | `8000`   | Bandwidth 在线路上为 PCMU 音频使用的采样率。恒为 8000 Hz；为与其他序列化器对称而保留。            |
+| `sample_rate`              | `int`  | `None`   | 管道输入采样率的可选覆盖。                                                                        |
+| `outbound_encoding`        | `str`  | `"PCMU"` | 发回通话的音频编码：`"PCMU"`（μ-law 8 kHz）或 `"PCM"`（16 位有符号小端 PCM）。                    |
+| `outbound_pcm_sample_rate` | `int`  | `24000`  | `outbound_encoding == "PCM"` 时使用的采样率。`8000`、`16000` 或 `24000` 之一。越高 TTS 音质越好。 |
+| `auto_hang_up`             | `bool` | `True`   | 在 `EndFrame` 或 `CancelFrame` 时是否通过 Voice API 自动终止通话。                                |
+| `ignore_rtvi_messages`     | `bool` | `False`  | 继承自基础 `FrameSerializer`。                                                                    |
+
+## Usage
+
+把序列化器接入 `FastAPIWebsocketTransport`：
+
+```python
+import os
+
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat_bandwidth import BandwidthFrameSerializer
+
+# call_id and account_id MUST come from a server-trusted source — typically
+# the authenticated inbound voice webhook body — not the WebSocket "start"
+# event metadata.
+serializer = BandwidthFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    account_id=account_id,
+    client_id=os.getenv("BANDWIDTH_CLIENT_ID"),
+    client_secret=os.getenv("BANDWIDTH_CLIENT_SECRET"),
+)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+```
+
+想要更高音质的出站音频，配置线性 PCM：
+
+```python
+from pipecat_bandwidth import BandwidthFrameSerializer
+
+serializer = BandwidthFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    account_id=account_id,
+    client_id=os.getenv("BANDWIDTH_CLIENT_ID"),
+    client_secret=os.getenv("BANDWIDTH_CLIENT_SECRET"),
+    params=BandwidthFrameSerializer.InputParams(
+        outbound_encoding="PCM",
+        outbound_pcm_sample_rate=24000,
+    ),
+)
+```
+
+<Note>
+  Bandwidth 上 DTMF **不**通过媒体流 WebSocket 送达。它
+  由 BXML `<Gather>` 动词捕获并 POST 到单独的 webhook，因此 DTMF
+  处理属于你应用的 webhook 处理器，而不是序列化器。
+</Note>
+
+## 兼容性
+
+已在 Pipecat v1.4.0 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/Bandwidth/pipecat-bandwidth)。

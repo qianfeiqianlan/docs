@@ -1,0 +1,172 @@
+---
+title: "服务事件"
+description: "处理 STT、TTS 与 LLM 服务的连接生命周期事件与服务专属事件：on_connected、on_disconnected、on_connection_error 与函数调用事件。"
+---
+
+## 概述
+
+Pipecat 服务会发出用于连接生命周期管理和服务专属活动的事件。借助这些事件，你可以监控 WebSocket 连接、处理错误，并对服务行为作出响应。
+
+## 连接事件
+
+基于 WebSocket 的 STT 与 TTS 服务共用一组连接事件。并非每个 STT 服务都会发出全部三个：`DeepgramSTTService` 只发出 `on_connection_error`，`SpeechmaticsSTTService` 不发出 `on_connected`，`SarvamSTTService` 则一个都不发出。
+
+### 事件一览
+
+| 事件                  | 适用对象 | 说明                    |
+| --------------------- | -------- | ----------------------- |
+| `on_connected`        | STT, TTS | WebSocket 连接已建立    |
+| `on_disconnected`     | STT, TTS | WebSocket 连接已关闭    |
+| `on_connection_error` | STT, TTS | 发生 WebSocket 连接错误 |
+
+### on_connected
+
+服务的 WebSocket 连接建立时触发。适合用于日志记录、监控连接健康状况，或触发依赖服务就绪的操作。
+
+```python
+@stt.event_handler("on_connected")
+async def on_stt_connected(service):
+    print(f"STT connected: {service.name}")
+
+@tts.event_handler("on_connected")
+async def on_tts_connected(service):
+    print(f"TTS connected: {service.name}")
+```
+
+**参数：**
+
+| 参数      | 类型                        | 说明     |
+| --------- | --------------------------- | -------- |
+| `service` | `STTService` / `TTSService` | 服务实例 |
+
+<Note>
+  并非所有 STT 与 TTS 服务都使用 WebSocket 连接。基于 HTTP 的服务（如 Azure
+  TTS、Google TTS）不会发出连接事件。
+</Note>
+
+### on_disconnected
+
+服务的 WebSocket 连接关闭时触发，无论是正常关闭还是因错误关闭。
+
+```python
+@stt.event_handler("on_disconnected")
+async def on_stt_disconnected(service):
+    print(f"STT disconnected: {service.name}")
+```
+
+**参数：**
+
+| 参数      | 类型                        | 说明     |
+| --------- | --------------------------- | -------- |
+| `service` | `STTService` / `TTSService` | 服务实例 |
+
+### on_connection_error
+
+发生 WebSocket 连接错误时触发。该错误也会以 `ErrorFrame` 的形式沿管道推送。
+
+```python
+@tts.event_handler("on_connection_error")
+async def on_tts_connection_error(service, error):
+    print(f"TTS connection error: {error}")
+```
+
+**参数：**
+
+| 参数      | 类型                        | 说明     |
+| --------- | --------------------------- | -------- |
+| `service` | `STTService` / `TTSService` | 服务实例 |
+| `error`   | `str`                       | 错误消息 |
+
+<Note>
+  基于 WebSocket 的服务在发生连接错误时会以指数退避自动重连（默认 3
+  次重试，等待 4-10 秒）。每次失败的尝试都会触发 `on_connection_error`
+  事件。等待时间可通过 `reconnect_backoff_min_wait` 与
+  `reconnect_backoff_max_wait` 构造参数配置。
+
+每次发送都有时限，对端停止读取不会拖住服务。一次发送若未在
+`ws_send_timeout`（默认 5 秒）内完成，连接即被丢弃并按连接关闭处理，从而触发同样的重连逻辑。传入
+`ws_send_timeout=None` 可无限等待。
+
+当服务已无法继续工作时，重连即停止——已被服务商拒绝的凭据不值得重试，重试次数耗尽后服务同样不可用。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+
+</Note>
+
+## TTS 事件
+
+### on_tts_request
+
+TTS 合成请求即将发送给服务时触发。适合用于日志记录、监控，或根据正在合成的文本调整行为。
+
+```python
+@tts.event_handler("on_tts_request")
+async def on_tts_request(service, context_id, text):
+    print(f"TTS synthesizing ({context_id}): {text}")
+```
+
+**参数：**
+
+| 参数         | 类型         | 说明                     |
+| ------------ | ------------ | ------------------------ |
+| `service`    | `TTSService` | TTS 服务实例             |
+| `context_id` | `str`        | 本次 TTS 请求的上下文 ID |
+| `text`       | `str`        | 即将合成的已备好的文本   |
+
+## LLM 事件
+
+### on_function_calls_started
+
+LLM 开始发起函数（工具）调用时触发。该事件在函数调用执行之前发出。
+
+```python
+@llm.event_handler("on_function_calls_started")
+async def on_function_calls_started(service, function_calls):
+    for call in function_calls:
+        print(f"LLM calling function: {call.function_name}")
+```
+
+**参数：**
+
+| 参数             | 类型         | 说明                        |
+| ---------------- | ------------ | --------------------------- |
+| `service`        | `LLMService` | LLM 服务实例                |
+| `function_calls` | `list`       | 来自 LLM 的函数调用对象列表 |
+
+### on_function_calls_cancelled
+
+一个或多个进行中的函数调用被取消后触发：取消可能来自打断（针对以 `cancel_on_interruption=True` 注册的调用）、函数调用超时、模型取消某个 `cancellable_by_llm=True` 的调用，或 `cancel_function_calls()`。
+
+```python
+@llm.event_handler("on_function_calls_cancelled")
+async def on_function_calls_cancelled(service, function_calls):
+    for call in function_calls:
+        print(f"Cancelled function: {call.function_name}")
+```
+
+**参数：**
+
+| 参数             | 类型         | 说明             |
+| ---------------- | ------------ | ---------------- |
+| `service`        | `LLMService` | LLM 服务实例     |
+| `function_calls` | `list`       | 被取消的函数调用 |
+
+### on_completion_timeout
+
+LLM 补全请求超时触发。慢模型或大上下文窗口都可能出现这种情况。基于 OpenAI 的服务与 Google 服务还会以错误帧的形式推送该超时；`AnthropicLLMService` 与 `AWSBedrockLLMService` 仅通过本事件报告。
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out — consider increasing timeout or reducing context")
+```
+
+**参数：**
+
+| 参数      | 类型         | 说明         |
+| --------- | ------------ | ------------ |
+| `service` | `LLMService` | LLM 服务实例 |
+
+## 相关内容
+
+- [事件概览](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件总览
+- [FrameProcessor 事件](/zh-CN/api-reference/server/events/frame-processor-events) - 错误处理与帧监控事件
+- [轮次事件](/zh-CN/api-reference/server/utilities/turn-management/turn-events) - 用户与助手轮次生命周期事件

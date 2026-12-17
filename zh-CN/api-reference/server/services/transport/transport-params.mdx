@@ -1,0 +1,262 @@
+---
+title: "TransportParams"
+"og:title": "TransportParams - 传输参数参考"
+description: "TransportParams 是所有 Pipecat 传输共享的基础配置类：音频输入、音频输出与视频设置。"
+---
+
+## 概述
+
+`TransportParams` 是所有 Pipecat 传输的基础配置类，控制音频输入/输出设置与视频设置。每个传输的参数类（`DailyParams`、`LiveKitParams`、`SingleClientWebsocketServerParams` 等）都继承自 `TransportParams`。
+
+通常通过传输的 `params` 参数传入：
+
+```python
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    params=DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_out_sample_rate=24000,
+        video_out_enabled=True,
+        video_out_width=1280,
+        video_out_height=720,
+    ),
+)
+```
+
+## 音频输出
+
+<ParamField path="audio_out_enabled" type="bool" default="False">
+  启用音频输出流式传输。
+</ParamField>
+
+<ParamField path="audio_out_sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用
+  `PipelineParams.audio_out_sample_rate`（默认 24000）。
+</ParamField>
+
+<ParamField path="audio_out_channels" type="int" default="1">
+  输出音频通道数。
+</ParamField>
+
+<ParamField path="audio_out_bitrate" type="int" default="96000">
+  输出音频码率（比特/秒）。仅 `DailyTransport` 使用。
+</ParamField>
+
+<ParamField path="audio_out_10ms_chunks" type="int" default="4">
+  发送输出音频前缓冲的 10ms 块数量。值越大延迟越高，但开销越低。
+</ParamField>
+
+<ParamField path="audio_out_filter" type="BaseAudioFilter" default="None">
+  应用到默认目的地输出音频上的音频滤波器，位于混音器之前。传输自身生成的音频（混音器音频、结束静音、
+  DTMF
+  音）不经滤波。如果滤波器在启动或滤波过程中抛出异常，传输会推送一个非致命的
+  `ErrorFrame`（由
+  [`on_pipeline_error`](/zh-CN/api-reference/server/pipeline/pipeline-worker#on_pipeline_error)
+  处理），并在会话剩余时间直接放行未经滤波的音频。对已构建的传输，在传输启动前用
+  `transport.input().set_audio_in_filter()` 设置滤波器，并通过 `audio_in_filter`
+  属性读取。
+</ParamField>
+
+<ParamField path="audio_out_volume" type="float" default="1.0">
+  输出音频的音量，作为其采样值的乘数，在滤波器之后、混音器之前应用。传输运行期间可用
+  `VolumeFrame` 更改，用 `VolumeGainFrame` 对某段音频调整。
+</ParamField>
+
+<ParamField
+  path="audio_out_mixer"
+  type="BaseAudioMixer | Mapping[str | None, BaseAudioMixer]"
+  default="None"
+>
+  用于合并音频流的音频混音器实例，或目的地名称到混音器实例的映射。映射中 `None`
+  键设置默认目的地的混音器。
+</ParamField>
+
+<ParamField path="audio_out_destinations" type="List[str]" default="[]">
+  音频输出目的地标识符列表，用于把音频路由到特定参与者或端点。
+</ParamField>
+
+<ParamField path="audio_out_end_silence_secs" type="int" default="2">
+  `EndFrame` 之后发送的静音秒数。设为 `0` 禁用。
+</ParamField>
+
+<ParamField path="audio_out_auto_silence" type="bool" default="True">
+  音频输出队列为空时插入静音帧。为 `False`
+  时，传输等待音频数据而不是插入静音，适用于需要不间断音频播放、没有人工间隙的场景。仅
+  `DailyTransport` 和 `SmallWebRTCTransport` 使用。
+</ParamField>
+
+<ParamField
+  path="audio_out_write_timeout_secs"
+  type="float | None"
+  default="None"
+  deprecated
+>
+  _自 1.19.0 起弃用，2.0.0 移除。_改用 `write_timeout_secs`。
+</ParamField>
+
+## 音频输入
+
+<ParamField path="audio_in_enabled" type="bool" default="False">
+  启用音频输入流式传输。
+</ParamField>
+
+<ParamField path="audio_in_sample_rate" type="int" default="None">
+  输入音频采样率（Hz）。为 `None` 时使用
+  `PipelineParams.audio_in_sample_rate`（默认 16000）。
+</ParamField>
+
+<ParamField path="audio_in_channels" type="int" default="1">
+  输入音频通道数。
+</ParamField>
+
+<ParamField path="audio_in_filter" type="BaseAudioFilter" default="None">
+  应用到输入音频的音频滤波器（如噪声抑制）。如果滤波器在启动或滤波过程中抛出异常，传输会推送一个非致命的
+  `ErrorFrame`（由
+  [`on_pipeline_error`](/zh-CN/api-reference/server/pipeline/pipeline-worker#on_pipeline_error)
+  处理），并在会话剩余时间直接放行未经滤波的音频。
+</ParamField>
+
+<ParamField path="audio_in_stream_on_start" type="bool" default="True">
+  传输启动时立即开始音频输入流。为 `False` 时，音频输入在
+  `InputTransportStartAudioStreamingFrame` 到达输入传输时开始；客户端就绪后 RTVI
+  处理器会推送该帧。仅 `DailyTransport` 使用。
+</ParamField>
+
+<ParamField path="audio_in_passthrough" type="bool" default="True">
+  把输入音频帧沿管道向下游传递。为 `False`
+  时，输入音频不会向下游推送，输入传输之后的处理器（如 STT）将收不到音频。
+</ParamField>
+
+## 视频输出
+
+<ParamField path="video_out_enabled" type="bool" default="False">
+  启用视频输出流式传输。
+</ParamField>
+
+<ParamField path="video_out_is_live" type="bool" default="False">
+  启用实时视频输出。为 `True` 时，每个 `OutputImageRawFrame` 入队并按
+  `video_out_framerate` 发送。为 `False` 时，最新图像按 `video_out_framerate`
+  反复重绘。
+</ParamField>
+
+<ParamField path="video_out_width" type="int" default="1024">
+  视频输出宽度（像素）。
+</ParamField>
+
+<ParamField path="video_out_height" type="int" default="768">
+  视频输出高度（像素）。
+</ParamField>
+
+<ParamField
+  path="video_out_bitrate"
+  type="int | None"
+  default="None"
+  deprecated
+>
+  _自 1.1.0 起弃用，2.0.0 移除。_改用服务商专用设置（如 Daily 的
+  `DailyParams.camera_out_send_settings`）。
+</ParamField>
+
+<ParamField path="video_out_framerate" type="int" default="30">
+  视频输出帧率（帧/秒）。
+</ParamField>
+
+<ParamField path="video_out_color_format" type="str" default="RGB">
+  视频输出颜色格式字符串。
+</ParamField>
+
+<ParamField path="video_out_codec" type="str" default="None">
+  首选的输出视频编解码器（如 `VP8`、`H264`、`H265`）。
+</ParamField>
+
+<ParamField path="video_out_destinations" type="List[str]" default="[]">
+  视频输出目的地标识符列表。
+</ParamField>
+
+<ParamField path="write_timeout_secs" type="float" default="10.0">
+  对传输的单次写入允许的最长时间（秒），超过即认为对端已离开。适用于所有写入（音频、视频、消息与
+  DTMF）。停止读取的客户端会让写入一直等待、无从失败，因此超过该超时会把传输标记为不可用。
+</ParamField>
+
+## 视频输入
+
+<ParamField path="video_in_enabled" type="bool" default="False">
+  启用视频输入流式传输。
+</ParamField>
+
+<ParamField
+  path="video_in_sources"
+  type="dict[str, VideoInSourceParams]"
+  default="{}"
+>
+  每个用户连接时要捕获的视频源，以源为键（`"camera"`、`"screenVideo"`
+  或传输特定的自定义源）。`DailyTransport`
+  在每个参与者加入时捕获，`SmallWebRTCTransport`
+  在对端连接时捕获，`LiveKitTransport`
+  在参与者的轨道被订阅时捕获。未列出的源只在应用主动请求时捕获，例如用传输的
+  `capture_participant_video()`。需要
+  `video_in_enabled=True`。其他传输会记录警告并忽略该项。
+</ParamField>
+
+### VideoInSourceParams
+
+控制传输如何捕获用户的一个视频源。
+
+<ParamField path="framerate" type="int" default="30">
+  从该源向下传递的帧率。至少为 1。不能与 `on_request_only=True` 同时设置。
+</ParamField>
+
+<ParamField path="on_request_only" type="bool" default="False">
+  只为响应 `UserImageRequestFrame` 而传递帧，而不是按 `framerate` 持续传递。
+</ParamField>
+
+```python
+from pipecat.transports.base_transport import VideoInSourceParams
+from pipecat.transports.daily.transport import DailyParams
+
+params = DailyParams(
+    video_in_enabled=True,
+    video_in_sources={
+        "camera": VideoInSourceParams(framerate=1),
+        "screenVideo": VideoInSourceParams(on_request_only=True),
+    },
+)
+```
+
+### 按需捕获视频
+
+`BaseTransport.capture_participant_video(participant_id, framerate=30, video_source="camera", *, on_request_only=False)`
+按需捕获用户的视频源，并对该源优先于 `video_in_sources`。由 `DailyTransport`、`SmallWebRTCTransport`
+和 `LiveKitTransport` 实现。其他传输（包括 `TavusTransport` 与 `LemonSliceTransport`）会记录警告。`framerate`
+为 `None` 表示传递每一帧，`on_request_only=True` 表示只传递响应图像请求的帧。传 `framerate=0`
+自 1.13.0 起弃用，改用 `on_request_only=True`。
+
+`BaseTransport.get_client_id(client)` 返回传给 `on_client_connected`
+的客户端对应的 `participant_id`：Daily 上为参与者 ID，LiveKit
+上为参与者身份（identity），SmallWebRTC 上为对端连接 ID，Vonage
+上为流 ID。其他传输记录警告并返回空字符串。
+
+```python
+client_id = transport.get_client_id(client)
+await transport.capture_participant_video(client_id, framerate=1, video_source="screenVideo")
+```
+
+在 `SmallWebRTCTransport` 上，不带 `participant_id` 调用
+`capture_participant_video()` 自 1.13.0 起弃用。
+
+## 传输子类
+
+每个传输都在 `TransportParams` 基础上增加了服务商专用字段：
+
+| 传输                                                                                                    | 参数类                              | 新增字段                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [DailyTransport](/zh-CN/api-reference/server/services/transport/daily)                                  | `DailyParams`                       | `api_key`, `api_url`, `audio_in_user_tracks`, `camera_out_enabled`, `camera_out_send_settings`, `custom_audio_track_params`, `custom_video_track_params`, `dialin_settings`, `microphone_out_enabled`, `transcription_enabled`, `transcription_settings` |
+| [LiveKitTransport](/zh-CN/api-reference/server/services/transport/livekit)                              | `LiveKitParams`                     | `audio_in_user_tracks`, `audio_out_queue_size_ms`, `video_out_max_bitrate`                                                                                                                                                                               |
+| [SmallWebRTCTransport](/zh-CN/api-reference/server/services/transport/small-webrtc)                     | `TransportParams`                   | 直接使用基类                                                                                                                                                                                                                                             |
+| [SingleClientWebsocketServerTransport](/zh-CN/api-reference/server/services/transport/websocket-server) | `SingleClientWebsocketServerParams` | `add_wav_header`, `serializer`, `session_timeout`, `allowed_origins`                                                                                                                                                                                     |
+| [FastAPIWebsocketTransport](/zh-CN/api-reference/server/services/transport/fastapi-websocket)           | `FastAPIWebsocketParams`            | `add_wav_header`, `serializer`, `session_timeout`, `fixed_audio_packet_size`, `allowed_origins`, `ws_close_timeout`                                                                                                                                      |

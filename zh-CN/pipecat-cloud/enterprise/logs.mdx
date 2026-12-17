@@ -1,0 +1,80 @@
+---
+title: "Pipecat Enterprise 日志"
+sidebarTitle: "日志与可观测性"
+description: "自托管区域的智能体日志与会话指标：启用可选的 OpenSearch 日志存储、dailyco/pipecat-base 基础镜像要求、节点 cgroup v2 采样要求，以及 Prometheus 平台指标与告警信号。"
+---
+
+import {
+  productName,
+  productNameSingular,
+  hostedName,
+} from "/snippets/self-hosted-vars.mdx";
+
+在 {productNameSingular}（自托管区域）中，智能体日志存储在你的区域内，绝不会发送到 Pipecat Cloud 存储。日志采集**可选，且默认关闭**；启用后，`pipecat cloud project logs`、控制台和[日志 API](/api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-logs) 会按需经由你的区域查询你的存储，并只返回你请求的内容。
+
+会话记录与 CPU、内存指标独立于日志，始终可用——参见下文[会话指标](#会话指标)。
+
+## 启用日志存储
+
+日志采集关闭时，对该区域中的智能体运行 `pipecat cloud project logs` 会返回“Log retrieval is not available for this region.”。你的智能体仍会写入标准输出，你可以用自己的工具采集。
+
+要启用平台的日志通道，请提供一个 OpenSearch 兼容的存储，并按[配置 → 日志存储](/zh-CN/pipecat-cloud/enterprise/configuration)的说明设置相应的值。安装随后会：
+
+- 将日志索引模板和保留策略（`logging.retentionDays`，默认 7）应用到你的存储——没有手动的 schema 步骤；
+- 在每个智能体旁增加一个日志采集器（log shipper），读取智能体自身的输出并写入你的存储；
+- 启用经由你的区域的日志查询路由。
+
+首次安装之后修改 `retentionDays`，需要直接在你的存储中更新保留策略；安装包只应用一次。
+
+<Note>
+  安装包还可以为评估环境捆绑一个单节点存储（`logging.bundled.enabled`）。它没有鉴权、没有
+  TLS，默认把数据放在临时存储上——日志历史随 Pod
+  一起消失。请只在笔记本电脑上使用，不要用于生产。
+</Note>
+
+## 采集哪些内容
+
+每个智能体的日志行按会话采集，并与平台自身的按会话行（激活、生命周期）交错存放，因此一次按会话过滤的查询即可返回该会话中发生的全部内容：
+
+- 你的智能体用 `loguru` 写出的行（推荐的日志库——参见[会话日志](/zh-CN/pipecat-cloud/fundamentals/logging)）；
+- 你的代码打印到标准输出或标准错误的任何内容；
+- 会话中途退出的智能体的最后几行，因此崩溃前的最终输出事后仍可查询。
+
+要按会话标记采集智能体自身的输出，镜像必须基于 **`dailyco/pipecat-base` 0.1.23 或更高版本**构建。较旧基础镜像上的智能体仍能运行，平台自身的行也仍会被采集，但智能体的输出不会与会话关联。
+
+所有常规过滤器都可用——`--level`、会话 ID、部署、文本搜索和时间范围——且日志行只返回给查询它们的你组织成员。
+
+## 会话指标
+
+按会话的 CPU 与内存指标显示在控制台的会话详情和 `pipecat cloud project sessions --id <session>` 中，在每个智能体的 Pod 内采样，并随会话记录一起上报给 Pipecat Cloud。它们不依赖日志存储。
+
+采样要求节点具备 **cgroup v2**。在 cgroup v1 节点上，会话正常运行，但会话详情会报告资源指标不可用。要确认你属于哪种情况，可查看任意智能体 Pod 中 `queue-sidecar` 容器的日志里的 `metrics_discovery_ok` 或 `metrics_discovery_failed` 行（`kubectl -n pipecat-agents logs <pod> -c queue-sidecar`）；失败那行会准确说明检测到的问题。
+
+## 平台指标
+
+每个平台组件都暴露 Prometheus 指标，安装包可以为 [Prometheus Operator](https://prometheus-operator.dev/) 套件渲染抓取配置：
+
+```yaml
+pipecat-cloud-operator:
+  serviceMonitor:
+    enabled: true
+region-agent:
+  podMonitor:
+    enabled: true
+keda:
+  prometheus:
+    operator:
+      serviceMonitor:
+        enabled: true
+```
+
+安装时若 Prometheus Operator 的 CRD 已存在，激活服务会自动渲染它的 `ServiceMonitor`（如果之后才安装 Operator，请再运行一次 `helm upgrade`）。没有 Prometheus 套件时，这些都不会渲染，安装不受影响；region agent 仍会在 `9090` 端口提供 `/metrics`，供你指向它的任何抓取器使用。
+
+需要关注的信号：
+
+- **区域连通性**——region agent 的连接状态及其 TLS 证书过期时间（`region_agent_tls_cert_expiry_timestamp_seconds`）。证书会自动轮换；需要告警的是不再前进的 gauge 指标。
+- **遥测积压**——`region_agent_telemetry_buffer_pending` 与 `region_agent_telemetry_oldest_pending_age_seconds`。会话记录会先在区域内缓冲，连接恢复后投递，因此积压增长只说明区域断开了一段时间，并不意味着数据丢失。
+- **激活服务 CPU**——它逐帧转发每一条 WebSocket 数据，因此随着 WebSocket 会话量增长，它是第一个需要增加副本的平台组件。
+- **自动扩缩器与节点供给延迟**——如果你按需扩容智能体节点：冷启动时间主要由节点启动和镜像拉取决定，而不是 Pipecat Cloud。
+
+[EKS 参考架构](/zh-CN/pipecat-cloud/enterprise/reference/aws-eks)包含一个可选的 Prometheus 与 Grafana 套件，接好了上述所有信号。

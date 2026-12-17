@@ -1,0 +1,223 @@
+---
+title: "Google Vertex AI 大语言模型（LLM）"
+sidebarTitle: "Google Vertex AI"
+description: "GoogleVertexLLMService 扩展 GoogleLLMService，以 Vertex AI 身份验证在 Google Cloud 上运行 Gemini 模型。"
+---
+
+## 概述
+
+`GoogleVertexLLMService` 通过 Vertex AI 提供 Google 大语言模型的访问。它在
+`GoogleLLMService` 的基础上加入 Vertex AI 身份验证，以增强的安全与合规能力连接
+Google 的企业级 AI 服务。
+
+<CardGroup cols={2}>
+  <Card
+    title="Vertex AI LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.vertex.llm.html"
+  >
+    Google Vertex AI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-google-vertex.py"
+  >
+    浏览使用 Vertex AI 模型的示例
+  </Card>
+  <Card
+    title="Vertex AI 文档"
+    icon="book"
+    href="https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference"
+  >
+    Google Vertex AI 官方文档
+  </Card>
+  <Card
+    title="Google Cloud 控制台"
+    icon="microphone"
+    href="https://console.cloud.google.com/vertex-ai"
+  >
+    访问 Vertex AI 并管理凭据
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Google Vertex AI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google Cloud 设置
+
+使用 Google Vertex AI LLM 服务之前，需要：
+
+1. **Google Cloud 账号**：在 [Google Cloud 控制台](https://console.cloud.google.com/) 注册
+2. **项目设置**：创建项目并启用 Vertex AI API
+3. **服务账号**：创建具有 Vertex AI 权限的服务账号
+4. **身份验证**：通过服务账号密钥或应用默认凭据（ADC）配置凭据
+
+### 必需的环境变量
+
+- `GOOGLE_APPLICATION_CREDENTIALS`：服务账号密钥文件路径（推荐）
+- 云端部署也可以使用应用默认凭据（ADC）
+
+## 配置
+
+<ParamField path="credentials" type="str" default="None">
+  用于身份验证的 Google 服务账号凭据 JSON 字符串。
+</ParamField>
+
+<ParamField path="credentials_path" type="str" default="None">
+  服务账号 JSON 密钥文件路径。以字符串形式提供凭据的替代方式。
+</ParamField>
+
+<ParamField path="project_id" type="str" required>
+  Google Cloud 项目 ID。
+</ParamField>
+
+<ParamField path="location" type="str" default="global">
+  Vertex AI 端点所在位置。默认为 `"global"`，这是唯一提供 Gemini 3 系列的
+  位置；区域端点（如 `"us-east4"`、`"us-central1"`）提供 Gemini 2.5 系列。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleVertexLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="GoogleLLMService.InputParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleVertexLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="GoogleVertexLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。完整参数参考参见 [Google Gemini
+  Settings](/zh-CN/api-reference/server/services/llm/google#settings)。
+</ParamField>
+
+<ParamField path="system_instruction" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleVertexLLMService.Settings(system_instruction=...)`。
+</ParamField>
+
+<ParamField path="tools" type="list" default="None">
+  模型可用的工具/函数列表。仅在上下文不带工具时使用，且被 `run_inference()`
+  忽略。
+</ParamField>
+
+<ParamField path="tool_config" type="dict" default="None">
+  工具使用行为的配置。被 `run_inference()` 忽略。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions" default="None">
+  Google AI 客户端的 HTTP 选项。
+</ParamField>
+
+<ParamField path="stream_idle_timeout_secs" type="float | None" default="20.0">
+  等待流式响应下一个数据块的最长时间，超时即放弃该响应。用于约束 API 已接受
+  请求却不产出也不关闭流的情况。这是数据块之间的间隔上限，不限制整个响应的
+  总耗时。第一个数据块最慢，因为它的等待覆盖整个往返，包括模型产出任何内容
+  之前的思考；对配置为长时间思考的模型应调大该值。设为 `None` 表示无限等待。
+  继承自 `GoogleLLMService`。
+</ParamField>
+
+<ParamField path="retry_timeout_secs" type="float | None" default="5.0">
+  设置了 `retry_on_timeout` 时，等待第一个数据块的最长时间，超时即放弃请求并
+  重新发出。与上面的首块等待一样，这个窗口覆盖包括思考在内的整个往返，因此
+  只适合快速开始产出的模型。继承自 `GoogleLLMService`。
+</ParamField>
+
+<ParamField path="retry_on_timeout" type="bool | None" default="False">
+  第一个数据块未在 `retry_timeout_secs` 内到达时，是否重新发出请求一次。只
+  重试第一个数据块：一旦有数据块已向下游推送，重新发出会重复响应。继承自
+  `GoogleLLMService`。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.google.vertex.llm import GoogleVertexLLMService
+
+llm = GoogleVertexLLMService(
+    credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+    project_id="my-gcp-project",
+    settings=GoogleVertexLLMService.Settings(
+        model="gemini-3.8-flash",
+    ),
+)
+```
+
+### 使用凭据 JSON 字符串
+
+```python
+from pipecat.services.google.vertex.llm import GoogleVertexLLMService
+
+llm = GoogleVertexLLMService(
+    credentials=os.getenv("GOOGLE_CREDENTIALS_JSON"),
+    project_id="my-gcp-project",
+    settings=GoogleVertexLLMService.Settings(
+        model="gemini-3.8-flash",
+        temperature=0.7,
+        top_p=0.9,
+    ),
+)
+```
+
+### 使用应用默认凭据
+
+```python
+from pipecat.services.google.vertex.llm import GoogleVertexLLMService
+
+# Uses ADC when neither credentials nor credentials_path is provided
+llm = GoogleVertexLLMService(
+    project_id="my-gcp-project",
+    settings=GoogleVertexLLMService.Settings(
+        model="gemini-3.8-flash",
+    ),
+)
+```
+
+### 使用安全设置
+
+```python
+from google.genai.types import HarmBlockThreshold, HarmCategory, SafetySetting
+from pipecat.services.google.vertex.llm import GoogleVertexLLMService
+
+llm = GoogleVertexLLMService(
+    credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+    project_id="my-gcp-project",
+    settings=GoogleVertexLLMService.Settings(
+        model="gemini-3.8-flash",
+        safety_settings=[
+            SafetySetting(
+                category=HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+                threshold=HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+            ),
+        ],
+    ),
+)
+```
+
+## 注意事项
+
+- 本服务**不接受** `api_key` 参数：传入会抛出 `ValueError`。改用 `credentials`、`credentials_path` 或应用默认凭据（ADC）。
+- `GoogleVertexLLMService` 扩展 `GoogleLLMService`，使用带 Vertex AI 身份验证的 Google AI Python SDK。
+- 身份验证支持三种方式：直接的 JSON 凭据字符串、服务账号密钥文件路径，或应用默认凭据（ADC）。三者都拿不到凭据时构造函数抛出 `ValueError`。
+- `project_id` 参数必需。默认 `location` 为 `"global"`，提供 Gemini 3 系列。区域端点（如 `"us-east4"`、`"us-central1"`）提供 Gemini 2.5 系列。要使用 Gemini 2.5 模型，请显式传入 `location="us-east4"` 或其他区域端点。
+- 默认模型为 `gemini-3.8-flash`，默认思考级别为 `low`。要使用 Gemini 2.5 模型，传 `settings=GoogleVertexLLMService.Settings(model="gemini-2.5-flash")` 与 `location="us-east4"`。

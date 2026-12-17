@@ -1,0 +1,90 @@
+---
+title: "JavaScript SDK 概述"
+sidebarTitle: "Overview"
+description: "Pipecat JavaScript 客户端 SDK：设备与媒体流管理、机器人连接，以及面向 Web 语音 AI 应用的事件。"
+---
+
+Pipecat JavaScript SDK 提供一个轻量级客户端实现，负责：
+
+- 设备与媒体流管理
+- 连接 Pipecat 机器人
+- 遵循 RTVI 标准与 Pipecat 机器人通信并处理响应
+- 管理会话状态与错误
+
+## 安装
+
+安装 SDK 和一个传输实现（例如 WebRTC 的 Daily）：
+
+```bash
+npm install @pipecat-ai/client-js
+npm install @pipecat-ai/[daily-transport, small-webrtc-transport, etc.]
+```
+
+## 示例
+
+下面是一个以 Daily 作为传输层的简单示例：
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+// Handle incoming audio from the bot
+function handleBotAudio(track, participant) {
+  if (participant?.local || track.kind !== "audio") return;
+
+  const audioElement = document.createElement("audio");
+  audioElement.srcObject = new MediaStream([track]);
+  document.body.appendChild(audioElement);
+  audioElement.play();
+}
+
+// Create and configure the client
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+  callbacks: {
+    onTrackStarted: handleBotAudio,
+  },
+});
+
+// Connect to your bot
+pcClient.connect({
+  url: "https://your-daily-room-url",
+  token: "your-daily-token",
+});
+```
+
+## 探索 SDK
+
+<CardGroup cols={2}>
+  <Card
+    title="客户端构造函数"
+    icon="cube"
+    href="/zh-CN/api-reference/client/js/client-constructor"
+  >
+    用传输和回调配置你的客户端实例
+  </Card>
+  <Card
+    title="客户端方法"
+    icon="code"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    与机器人交互的核心方法
+  </Card>
+  <Card
+    title="回调与事件"
+    icon="bell"
+    href="/zh-CN/api-reference/client/js/callbacks"
+  >
+    处理机器人事件、消息与状态变化
+  </Card>
+  <Card
+    title="传输包"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/js/transports/transport"
+  >
+    Daily、SmallWebRTC、WebSocket 等传输
+  </Card>
+</CardGroup>
+
+Pipecat JavaScript SDK 实现了用于实时 AI 推理的 [RTVI 标准](/zh-CN/api-reference/standards/rtvi-standard)，可与任何兼容 RTVI 的服务器和传输层配合使用。

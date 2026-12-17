@@ -1,0 +1,422 @@
+---
+title: "Cartesia 语音识别（STT）"
+sidebarTitle: "Cartesia"
+description: "CartesiaSTTService 与轮次感知的 CartesiaTurnsSTTService 通过 Cartesia 的流式转写 API 进行实时语音识别（STT）。"
+---
+
+## 概述
+
+Cartesia 提供两种 STT 服务实现：
+
+- `CartesiaSTTService`：使用 Cartesia 的 WebSocket API 与 `ink-whisper` 模型进行实时语音识别，支持带中间结果与最终结果的流式转写，面向低延迟应用
+- `CartesiaTurnsSTTService`：使用 Cartesia 的 v2 WebSocket API 与 `ink-2` 模型进行基于轮次的语音识别，由服务端驱动轮次边界并推送结构化事件管理轮次生命周期，包括开始、更新、急切结束预测、恢复与最终轮次完成
+
+<CardGroup cols={2}>
+  <Card
+    title="Cartesia STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.cartesia.stt.html"
+  >
+    Cartesia STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="Cartesia Turns STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.cartesia.turns.stt.html"
+  >
+    Cartesia Turns STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="标准 STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-cartesia.py"
+  >
+    带转写日志的完整示例
+  </Card>
+  <Card
+    title="Turns STT 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-cartesia-turns.py"
+  >
+    基于轮次转写的完整示例
+  </Card>
+  <Card
+    title="Cartesia 文档"
+    icon="book"
+    href="https://docs.cartesia.ai/api-reference/stt/stt"
+  >
+    Cartesia STT 官方文档与功能说明
+  </Card>
+  <Card title="Cartesia 平台" icon="microphone" href="https://cartesia.ai/">
+    获取 API 密钥与转写模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Cartesia 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[cartesia]"
+```
+
+## 前置条件
+
+### Cartesia 账号设置
+
+使用 Cartesia STT 服务之前，需要：
+
+1. **Cartesia 账号**：在 [Cartesia](https://cartesia.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **模型权限**：确保有计划使用的转写模型权限（`CartesiaSTTService` 用 `ink-whisper`，`CartesiaTurnsSTTService` 用 `ink-2`）
+
+### 必需的环境变量
+
+- `CARTESIA_API_KEY`：用于认证的 Cartesia API 密钥
+
+## CartesiaSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Cartesia API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="">
+  自定义 API 端点，可以是裸主机名（`"api.cartesia.ai"`）或带协议的 URL
+  （`"ws://localhost:8000"`）。`ws://` 协议改用普通 WebSocket 而非默认的
+  `wss://`，本地或经代理的端点需要它。为空时使用默认值。
+</ParamField>
+
+<ParamField path="extra_headers" type="dict[str, str] | None" default="None">
+  WebSocket
+  握手时额外发送的请求头，供自带认证或路由头的部署使用。在默认头之后合并，因此可以覆盖它们。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="pcm_s16le">
+  音频编码格式。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道采样率。
+</ParamField>
+
+<ParamField
+  path="live_options"
+  type="CartesiaLiveOptions | None"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_模型/语言改用
+  `settings=CartesiaSTTService.Settings(...)`，编码/采样率直接用初始化参数。
+</ParamField>
+
+<ParamField path="settings" type="CartesiaSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="CARTESIA_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `CartesiaSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新，会以新参数自动重连。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                        | 类型                | 默认值          | 说明                                                                                                                                                                                                                                                               |
+| --------------------------- | ------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                     | `str`               | `"ink-whisper"` | 使用的转写模型。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                        |
+| `language`                  | `Language \| str`   | `"en"`          | 转写目标语言。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                          |
+| `keyterm`                   | `list[str] \| None` | `None`          | 用于偏置转写的关键术语或短语（如产品名、行话）。仅 `ink-2` 与 `ink-preview` 模型支持；其他模型忽略并警告。Cartesia 把关键术语绑定到连接，因此通过 `STTUpdateSettingsFrame` 更新该项会触发重连。列表超过 Cartesia 的 100 条关键术语或 1200 总字符上限时截断并警告。 |
+| `min_volume`                | `float \| None`     | `None`          | 音量阈值（0.0 到 1.0），低于该值的音频视为静音，用于自动定稿转写。仅 `ink-whisper` 模型支持；其他模型忽略并警告。通过 `STTUpdateSettingsFrame` 更新该项会触发重连。                                                                                                |
+| `max_silence_duration_secs` | `float \| None`     | `None`          | 静音持续多少秒后 Cartesia 自行定稿转写。仅 `ink-whisper` 模型支持；其他模型忽略并警告。通过 `STTUpdateSettingsFrame` 更新该项会触发重连。                                                                                                                          |
+
+### Usage
+
+#### 基本设置
+
+```python
+import os
+
+from pipecat.services.cartesia.stt import CartesiaSTTService
+
+stt = CartesiaSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+)
+```
+
+#### 使用自定义选项
+
+```python
+from pipecat.services.cartesia.stt import CartesiaSTTService
+
+stt = CartesiaSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaSTTService.Settings(
+        model="ink-whisper",
+        language="es",
+    ),
+    sample_rate=16000,
+)
+```
+
+#### 使用关键术语（ink-2 与 ink-preview）
+
+```python
+from pipecat.services.cartesia.stt import CartesiaSTTService
+
+stt = CartesiaSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaSTTService.Settings(
+        model="ink-2",
+        keyterm=["Pipecat", "Ink 2", "Cartesia"],
+    ),
+)
+```
+
+### 注意事项
+
+- **不活动超时**：Cartesia 会在 3 分钟不活动后断开 WebSocket 连接。每发送一条消息都会重置超时。基于静音的 keepalive 默认启用，以防断连。
+- **自动重连**：连接断开（如因超时）时服务自动重连，最多重试三次。断连期间到达的音频会被丢弃。
+- **运行时设置更新**：通过 `STTUpdateSettingsFrame` 更改设置（如 `language`、`model` 或 `keyterm`）会触发携带新参数的重连。为避免丢失音频，重连会推迟到当前用户轮次结束（即收到 `UserStoppedSpeakingFrame`）后进行；重连期间到达的音频帧会被缓冲，新连接就绪后回放。因此可以在对话中途安全地动态切换语言与更新关键术语。
+- **关键术语的模型支持**：关键术语仅 `ink-2` 与 `ink-preview` 模型支持。为其他模型（如 `ink-whisper`）设置关键术语时会被忽略并警告。
+- **VAD 停止时 finalize**：当管道的 VAD 检测到用户停止说话时，服务会发送 `"finalize"` 命令，清空转写会话并产出最终结果。
+
+### Event Handlers
+
+Cartesia STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                         |
+| --------------------- | ---------------------------- |
+| `on_connected`        | 已连接到 Cartesia WebSocket  |
+| `on_disconnected`     | 已从 Cartesia WebSocket 断开 |
+| `on_connection_error` | 发生连接错误                 |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Cartesia STT")
+```
+
+## CartesiaTurnsSTTService
+
+服务端用 `ink-2` 模型驱动轮次边界，推送结构化事件管理轮次生命周期，包括开始、更新、急切结束预测、恢复与最终轮次完成。
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Cartesia API 密钥。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://api.cartesia.ai/stt/turns/websocket"
+>
+  Cartesia Streaming ASR v2 端点的 WebSocket URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道采样率。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  服务端发出新轮次开始信号时是否打断机器人。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField path="watchdog_min_timeout" type="float" default="0.5">
+  为防止轮次悬空而发送静音前的最小空闲超时（秒）。实际阈值为 `max(chunk_duration
+  * 2, watchdog_min_timeout)`。
+</ParamField>
+
+<ParamField path="enable_eager_end_of_turn" type="bool" default="False">
+  是否在服务端提交的轮次结束之前先回答其预测的轮次结束（`turn.eager_end`），把两者的时间差用来生成响应而不是等待。响应会保持挂起直到轮次被确认；如果用户继续说话或提交的转写与预测的不一致，响应即被丢弃。启用后改为请求
+  `EagerUserTurnStrategies` 而非
+  `ExternalUserTurnStrategies`。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="eager_match_policy"
+  type="EagerMatchPolicy | None"
+  default="None"
+>
+  `enable_eager_end_of_turn`
+  开启时，决定提交的转写与预测的转写接近到什么程度可以保留响应。`None` 使用
+  `NormalizedMatch()`。该值会传给推荐的
+  `EagerUserTurnStrategies`，因此如果你传入自己的
+  `user_turn_strategies`，它不生效——除非 `stop_merge_mode=MergeMode.EXTEND`
+  把服务推荐的策略追加到你的之后。参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)。
+</ParamField>
+
+<ParamField path="extra_headers" type="dict[str, str] | None" default="None">
+  WebSocket 握手时随请求发送的可选附加 HTTP 头。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="CartesiaTurnsSTTService.Settings"
+  default="None"
+>
+  运行时可更新的设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+### Settings
+
+通过 `CartesiaTurnsSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。`language_hints` 可以在运行时更新。模型与 `language` 不能在运行时更改，尝试更新会被报告为未处理。
+
+四个 `turn_*` 字段调优服务端轮次检测。Cartesia 把它们绑定到连接，因此运行时更新其中任何一个都会触发重连，且要求三个阈值保持顺序：`turn_start_threshold` > `turn_eager_end_threshold` > `turn_end_threshold`。Balanced、Responsive 与 Patient 三种起始配置参见 [Cartesia 的轮次检测文档](https://docs.cartesia.ai/use-the-api/stt/turns)。
+
+| 参数                       | 类型                     | 默认值    | 说明                                                                                                                                                                                                                                                     |
+| -------------------------- | ------------------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                    | `str`                    | `"ink-2"` | 使用的转写模型。_（继承自基础 STT 设置。）_                                                                                                                                                                                                              |
+| `language`                 | `Language \| str`        | `None`    | 不发送给 Cartesia；用 `language_hints` 偏置转写。_（继承自基础 STT 设置。）_                                                                                                                                                                             |
+| `keyterm`                  | `list[str] \| None`      | `None`    | 用于偏置转写的关键术语或短语（如产品名、行话）。Cartesia 把关键术语绑定到连接，因此通过 `STTUpdateSettingsFrame` 更新该项会触发重连。列表超过 Cartesia 的 100 条关键术语或 1200 总字符上限时截断并警告。                                                 |
+| `language_hints`           | `list[Language] \| None` | `None`    | 偏置转写方向的语言列表，会归约为不同的基础代码（`Language.PT_BR` 归约为 `pt`）。最多接受 6 个，更多会抛出 `ValueError`。hints 不会阻止模型转写其他语言，也不是每个模型都接受。通过 `STTUpdateSettingsFrame` 更新该项会在现有连接上替换 hints，无需重连。 |
+| `turn_start_threshold`     | `float \| None`          | `None`    | 服务端发出 `turn.start` 的似然上限。范围 0.5–0.9；未设置时 Cartesia 默认 0.8。                                                                                                                                                                           |
+| `turn_eager_end_threshold` | `float \| None`          | `None`    | 服务端发出 `turn.eager_end` 的似然下限。范围 0.3–0.8；未设置时 Cartesia 默认 0.6。                                                                                                                                                                       |
+| `turn_end_threshold`       | `float \| None`          | `None`    | 服务端发出 `turn.end` 的似然下限。范围 0.05–0.5；未设置时 Cartesia 默认 0.3。                                                                                                                                                                            |
+| `turn_end_timeout_ms`      | `int \| None`            | `None`    | 用户停止说话后等待多少毫秒才发出 `turn.end`。范围 640–11200；未设置时 Cartesia 默认 5600。                                                                                                                                                               |
+
+### Usage
+
+#### 基本设置
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+)
+```
+
+#### 使用自定义配置
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    sample_rate=16000,
+    should_interrupt=True,
+    watchdog_min_timeout=1.0,
+)
+```
+
+#### 使用关键术语
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTurnsSTTService.Settings(
+        keyterm=["Pipecat", "Ink 2", "Cartesia"],
+    ),
+)
+```
+
+#### 使用语言 hints
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+from pipecat.transcriptions.language import Language
+
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTurnsSTTService.Settings(
+        language_hints=[Language.ES, Language.EN],
+    ),
+)
+```
+
+#### 调优轮次检测
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+
+# Configure for more responsive turn detection
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTurnsSTTService.Settings(
+        turn_start_threshold=0.7,
+        turn_eager_end_threshold=0.5,
+        turn_end_threshold=0.3,
+        turn_end_timeout_ms=3000,
+    ),
+)
+```
+
+#### 使用事件处理器
+
+```python
+from pipecat.services.cartesia.turns.stt import CartesiaTurnsSTTService
+
+stt = CartesiaTurnsSTTService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+)
+
+@stt.event_handler("on_turn_start")
+async def on_turn_start(service, transcript):
+    print(f"User started speaking: {transcript}")
+
+@stt.event_handler("on_turn_end")
+async def on_turn_end(service, transcript):
+    print(f"Final transcript: {transcript}")
+```
+
+### 基于轮次的协议
+
+该服务使用 v2 基于轮次的线路协议：
+
+```
+connected → turn.start → turn.update* → (turn.eager_end → turn.resume?)* → turn.end → ...
+```
+
+- **`turn.start`**：服务端检测到轮次开始。提出一个轮次开始，由用户轮次策略解析为 `UserStartedSpeakingFrame`，开启打断时还会触发打断。
+- **`turn.update`**：增量转写更新。推送 `InterimTranscriptionFrame`。
+- **`turn.eager_end`**：服务端急切预测轮次结束。通过事件处理器获得，用于下游投机处理。
+- **`turn.resume`**：急切结束后用户继续说话。通过事件处理器获得。
+- **`turn.end`**：已完成轮次的最终转写。推送 `TranscriptionFrame`（转写为空时除外）并提出轮次停止，由用户轮次策略解析为 `UserStoppedSpeakingFrame`。
+
+转写按轮次累计。没有 `is_final` 标志，也没有 `finalize` 命令：关闭 socket 即结束会话。
+
+### 注意事项
+
+- **检测到的语言**：急切与最终转写帧携带服务端为该轮检测到的最强语言，未报告时不带语言。中间转写帧不设置语言。
+- **连接处理**：如果 Cartesia 的 `connected` 消息 10 秒内未到达，服务会放弃该连接。连接断开或首次连接失败时，服务会在后台重连，音频与其他帧继续在管道中流动。连接中断期间到达的音频不会被转写。连续三次尝试都未能建立已确认的连接后，服务会报告自己无法继续工作，使用 `ServiceSwitcherStrategyFailover` 的 [`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher) 因此切换到下一个服务。
+- **被拒绝的设置**：如果 Cartesia 拒绝连接的设置（如未知模型或超出范围的轮次阈值），服务会报告携带 Cartesia 消息的永久性无效请求错误，而不是重试。
+- **轮次中途断连**：如果连接在用户轮次中途结束，该轮次以已收到的转写结束——一个未定稿的 `TranscriptionFrame` 加一个提议的轮次停止。如果服务重连后用户继续说话，剩余部分作为新轮次转写。
+- **运行时更新**：模型不能在运行时切换。`language_hints` 可在运行时更新；`keyterm` 与轮次检测阈值（`turn_start_threshold`、`turn_eager_end_threshold`、`turn_end_threshold`、`turn_end_timeout_ms`）通过 `STTUpdateSettingsFrame` 更新时会触发重连。
+- **轮次悬空看门狗**：如果 `turn.start` 之后音频停止流动，服务会发送静音防止轮次无限挂起。用 `watchdog_min_timeout` 配置阈值。
+- **服务端驱动轮次**：服务端控制轮次边界并自动请求 `ExternalUserTurnStrategies`（`enable_eager_end_of_turn` 开启时为 `EagerUserTurnStrategies`），无需手动配置轮次策略。仅当需要覆盖时才传入自己的 `user_turn_strategies`。没有客户端 `finalize` 命令。
+- **急切轮次结束**：`enable_eager_end_of_turn=True` 时，服务会在服务端提交的轮次结束之前先回答其预测（`turn.eager_end` 事件），推送一个 `EagerTranscriptionFrame` 触发投机推理。响应保持挂起直到轮次被确认；如果用户继续说话（`turn.resume` 事件）或提交的转写与急切转写不一致，响应即被丢弃。
+- **打断支持**：`should_interrupt`（默认 `True`）决定用户开始说话时是否打断机器人。如果你传入自己的 `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+
+### Event Handlers
+
+Cartesia Turns STT 支持以下事件处理器：
+
+| 事件                  | 处理器签名                            | 说明                         |
+| --------------------- | ------------------------------------- | ---------------------------- |
+| `on_connected`        | `async def(service)`                  | 已连接到 Cartesia WebSocket  |
+| `on_disconnected`     | `async def(service)`                  | 已从 Cartesia WebSocket 断开 |
+| `on_connection_error` | `async def(service, error_msg)`       | 发生连接错误                 |
+| `on_turn_start`       | `async def(service, transcript: str)` | 服务端检测到轮次开始         |
+| `on_turn_update`      | `async def(service, transcript: str)` | 增量转写更新                 |
+| `on_turn_eager_end`   | `async def(service, transcript: str)` | 服务端急切预测轮次结束       |
+| `on_turn_resume`      | `async def(service)`                  | 急切结束后用户继续说话       |
+| `on_turn_end`         | `async def(service, transcript: str)` | 已完成轮次的最终转写         |
+
+示例：
+
+```python
+@stt.event_handler("on_turn_eager_end")
+async def on_turn_eager_end(service, transcript):
+    print(f"Eager end prediction: {transcript}")
+    # Optionally start processing speculatively
+
+@stt.event_handler("on_turn_resume")
+async def on_turn_resume(service):
+    print("User resumed speaking, discard speculative processing")
+```

@@ -1,0 +1,994 @@
+---
+title: "媒体管理"
+description: "管理 Pipecat 客户端应用中的麦克风、摄像头、扬声器与媒体轨道（track）：enableMic、enableCam、initDevices 等设备方法，以及媒体轨道访问与音频可视化。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="React Native" icon="mobile">
+  <Callout icon="mobile" color="#FFC107">
+    你当前查看的是本页面的 React Native 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="iOS" icon="apple">
+  <Callout icon="apple" color="#FFC107">
+    你当前查看的是本页面的 iOS 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="Android" icon="android">
+  <Callout icon="android" color="#FFC107">
+    你当前查看的是本页面的 Android 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+Pipecat 客户端在两个层面处理媒体：**本地设备**（用户的麦克风、摄像头与扬声器）和**媒体轨道（track）**（在客户端与机器人之间流动的实时音频/视频流）。本页介绍如何使用这两者。
+
+## 机器人音频输出
+
+<View title="React" icon="react">
+
+把 [`PipecatClientAudio`](/zh-CN/api-reference/client/react/components#pipecatclientaudio) 放进 [`PipecatClientProvider`](/zh-CN/api-reference/client/react/components#pipecatclientprovider) 内部，其余事情它都会处理好——它会挂载一个隐藏的 `<audio>` 元素，并自动接好机器人的音频轨道：
+
+```tsx
+import {
+  PipecatClientAudio,
+  PipecatClientProvider,
+} from "@pipecat-ai/client-react";
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <PipecatClientProvider client={client}>
+    <App />
+    <PipecatClientAudio /> {/* bot voice plays through this */}
+  </PipecatClientProvider>,
+);
+```
+
+不需要任何 props，只需保证它位于 provider 内部。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+你需要手动把机器人的音频轨道挂接到 `<audio>` 元素上。监听 `TrackStarted`，并挂接每一个到达的机器人音频轨道：
+
+```ts
+import { RTVIEvent } from "@pipecat-ai/client-js";
+
+const audioEl = document.createElement("audio");
+audioEl.autoplay = true;
+document.body.appendChild(audioEl);
+
+client.on(RTVIEvent.TrackStarted, (track, participant) => {
+  if (!participant?.local && track.kind === "audio") {
+    audioEl.srcObject = new MediaStream([track]);
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+音频输出由平台通过 `DailyMediaManager` 自动处理——无需额外设置。会话一连接，机器人的音频就会从设备扬声器播出。
+
+```tsx
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { RNSmallWebRTCTransport } from "@pipecat-ai/react-native-small-webrtc-transport";
+import { DailyMediaManager } from "@pipecat-ai/react-native-daily-media-manager";
+
+const client = new PipecatClient({
+  transport: new RNSmallWebRTCTransport({
+    mediaManager: new DailyMediaManager(),
+  }),
+  enableMic: true,
+});
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+音频输出由 SDK 自动处理——无需额外设置。会话一连接，机器人的音频就会从设备扬声器播出。
+
+</View>
+
+<View title="Android" icon="android">
+
+音频输出由传输自动处理——无需额外设置。会话一连接，机器人的音频就会从设备扬声器播出。
+
+</View>
+
+---
+
+## 麦克风
+
+### 启用与静音
+
+<View title="React" icon="react">
+
+在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中设置 `enableMic: true`，让会话以麦克风开启的状态启动。这是默认值：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+});
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中设置 `enableMic: true`，让会话以麦克风开启的状态启动。这是默认值：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中设置 `enableMic: true`，让会话以麦克风开启的状态启动。这是默认值：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+});
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+给 `PipecatClientOptions` 传入 `enableMic: true`，让会话以麦克风开启的状态启动。这是默认值：
+
+```swift
+// Inside a @MainActor function (e.g. your connect() method)
+let options = PipecatClientOptions(transport: SmallWebRTCTransport(), enableMic: true)
+let client = PipecatClient(options: options)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+给 `PipecatClientOptions` 传入 `enableMic = true`，让会话以麦克风开启的状态启动。这是默认值：
+
+```kotlin
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientSmallWebRTC(SmallWebRTCTransport(context), options)
+```
+
+</View>
+
+<View title="React" icon="react">
+
+在组件内用 [`usePipecatClientMicControl`](/zh-CN/api-reference/client/react/hooks#usepipecatclientmiccontrol) 静音和取消静音：
+
+```tsx
+import { usePipecatClientMicControl } from "@pipecat-ai/client-react";
+
+function MicButton() {
+  const { enableMic, isMicEnabled } = usePipecatClientMicControl();
+
+  return (
+    <button onClick={() => enableMic(!isMicEnabled)}>
+      {isMicEnabled ? "Mute" : "Unmute"}
+    </button>
+  );
+}
+```
+
+也可以使用无 UI 的 [`PipecatClientMicToggle`](/zh-CN/api-reference/client/react/components#pipecatclientmictoggle) 组件，它通过 render prop 提供相同的状态。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+调用 [`enableMic()`](/zh-CN/api-reference/client/js/client-methods#enablemic-enable-boolean) 静音和取消静音。用 [`isMicEnabled`](/zh-CN/api-reference/client/js/client-methods#ismicenabled) 查看当前状态：
+
+```ts
+client.enableMic(false); // mute
+client.enableMic(true); // unmute
+
+const muted = !client.isMicEnabled;
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+调用 [`enableMic()`](/zh-CN/api-reference/client/js/client-methods#enablemic-enable-boolean) 静音和取消静音。用 `useState` 跟踪状态：
+
+```tsx
+import { useState } from "react";
+import { Button } from "react-native";
+
+function MicButton() {
+  const [isMicEnabled, setIsMicEnabled] = useState(true);
+
+  const toggle = () => {
+    const next = !isMicEnabled;
+    client.enableMic(next);
+    setIsMicEnabled(next);
+  };
+
+  return <Button title={isMicEnabled ? "Mute" : "Unmute"} onPress={toggle} />;
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+调用 `enableMic(enable:completion:)` 静音和取消静音。给所在函数标注 `@MainActor`，这样就能在 completion 内直接读写已发布状态：
+
+```swift
+@MainActor
+func toggleMic() {
+  client.enableMic(enable: !isMicEnabled) { [weak self] result in
+    switch result {
+    case .success():
+      self.isMicEnabled = self.client.isMicEnabled ?? false
+    case .failure(let error):
+      print("Mic toggle error: \(error)")
+    }
+  }
+}
+```
+
+用 `client.isMicEnabled` 查看当前状态。
+
+</View>
+
+<View title="Android" icon="android">
+
+调用 `enableMic()` 静音和取消静音。它返回一个可以链式调用的 `Future`：
+
+```kotlin
+fun toggleMic() {
+    client.enableMic(!client.isMicEnabled).withCallback { result ->
+        result.errorOrNull?.let { Log.e("Bot", "Mic error: ${it.description}") }
+    }
+}
+```
+
+用 `client.isMicEnabled` 查看当前状态。
+
+</View>
+
+### 切换麦克风
+
+<View title="React" icon="react">
+
+[`usePipecatClientMediaDevices`](/zh-CN/api-reference/client/react/hooks#usepipecatclientmediadevices) 提供响应式的设备列表和对应的设置方法：
+
+```tsx
+import { usePipecatClientMediaDevices } from "@pipecat-ai/client-react";
+
+function MicSelector() {
+  const { availableMics, selectedMic, updateMic } =
+    usePipecatClientMediaDevices();
+
+  return (
+    <select
+      value={selectedMic?.deviceId}
+      onChange={(e) => updateMic(e.target.value)}
+    >
+      {availableMics.map((mic) => (
+        <option key={mic.deviceId} value={mic.deviceId}>
+          {mic.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+用 [`getAllMics()`](/zh-CN/api-reference/client/js/client-methods#getallmics) 枚举可用设备，再用 [`updateMic()`](/zh-CN/api-reference/client/js/client-methods#updatemic) 按 `deviceId` 切换：
+
+```ts
+const mics = await client.getAllMics();
+client.updateMic(mics[1].deviceId);
+```
+
+监听 `AvailableMicsUpdated`，在设备插入或移除时做出响应：
+
+```ts
+client.on(RTVIEvent.AvailableMicsUpdated, (mics) => {
+  renderMicList(mics);
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+用 [`getAllMics()`](/zh-CN/api-reference/client/js/client-methods#getallmics) 枚举可用设备，再用 [`updateMic()`](/zh-CN/api-reference/client/js/client-methods#updatemic) 按 `deviceId` 切换：
+
+```tsx
+const mics = await client.getAllMics();
+client.updateMic(mics[1].deviceId);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+用 `getAllMics()` 枚举可用麦克风，用 `updateMic(micId:completion:)` 切换：
+
+```swift
+let mics = client.getAllMics() // [MediaDeviceInfo]
+client.updateMic(micId: mics[1].id, completion: nil)
+```
+
+通过委托监听设备变化：
+
+```swift
+func onAvailableMicsUpdated(mics: [MediaDeviceInfo]) {
+  Task { @MainActor in
+    self.availableMics = mics
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+用 `getAllMics()` 枚举可用麦克风，用 `updateMic()` 切换：
+
+```kotlin
+client.getAllMics().withCallback { result ->
+    val mics = result.valueOrNull ?: return@withCallback
+    client.updateMic(mics[1].id)
+}
+```
+
+通过回调监听设备变化：
+
+```kotlin
+override fun onAvailableMicsUpdated(mics: List<MediaDeviceInfo>) {
+    this@MyManager.availableMics.value = mics
+}
+```
+
+</View>
+
+---
+
+## 摄像头
+
+<View title="React" icon="react">
+
+摄像头默认关闭。在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中启用：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableCam: true,
+});
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+摄像头默认关闭。在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中启用：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableCam: true,
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+摄像头默认关闭。在[构造函数](/zh-CN/api-reference/client/js/client-constructor)中启用：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  enableCam: true,
+});
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+摄像头默认关闭。给 `PipecatClientOptions` 传入 `enableCam: true`，即可在会话启动时启用：
+
+```swift
+// Inside a @MainActor function (e.g. your connect() method)
+let options = PipecatClientOptions(
+  transport: SmallWebRTCTransport(),
+  enableMic: true,
+  enableCam: true
+)
+let client = PipecatClient(options: options)
+```
+
+</View>
+
+<Note>
+  并非所有传输都支持视频。对不支持视频的传输（例如 WebSocket），`enableCam`
+  不起作用。
+</Note>
+
+<View title="React" icon="react">
+
+用 [`usePipecatClientCamControl`](/zh-CN/api-reference/client/react/hooks#usepipecatclientcamcontrol) 开关摄像头，用 [`PipecatClientVideo`](/zh-CN/api-reference/client/react/components#pipecatclientvideo) 渲染画面：
+
+```tsx
+import { usePipecatClientCamControl } from "@pipecat-ai/client-react";
+
+const { enableCam, isCamEnabled } = usePipecatClientCamControl();
+```
+
+```tsx
+import { PipecatClientVideo } from "@pipecat-ai/client-react";
+
+<PipecatClientVideo participant="local" fit="cover" mirror />;
+```
+
+用 `participant="bot"` 则渲染机器人的视频画面。通过 [`usePipecatClientMediaDevices`](/zh-CN/api-reference/client/react/hooks#usepipecatclientmediadevices) 提供的 `availableCams` / `updateCam` 切换摄像头。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+用 [`enableCam()`](/zh-CN/api-reference/client/js/client-methods#enablecam-enable-boolean) 开关摄像头，用 [`isCamEnabled`](/zh-CN/api-reference/client/js/client-methods#iscamenabled) 查看状态：
+
+```ts
+client.enableCam(true);
+const isOn = client.isCamEnabled;
+```
+
+要渲染本地视频画面，在会话开始后把轨道挂接到 `<video>` 元素上：
+
+```ts
+client.on(RTVIEvent.TrackStarted, (track, participant) => {
+  if (participant?.local && track.kind === "video") {
+    const videoEl = document.getElementById("local-video") as HTMLVideoElement;
+    videoEl.srcObject = new MediaStream([track]);
+  }
+});
+```
+
+用 [`getAllCams()`](/zh-CN/api-reference/client/js/client-methods#getallcams) / [`updateCam()`](/zh-CN/api-reference/client/js/client-methods#updatecam) 切换摄像头。
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+用 [`enableCam()`](/zh-CN/api-reference/client/js/client-methods#enablecam-enable-boolean) 开关摄像头：
+
+```tsx
+client.enableCam(true);
+const isOn = client.isCamEnabled;
+```
+
+用 [`getAllCams()`](/zh-CN/api-reference/client/js/client-methods#getallcams) / [`updateCam()`](/zh-CN/api-reference/client/js/client-methods#updatecam) 切换摄像头。渲染视频时，请按照 React Native Daily SDK 文档使用 `DailyMediaManager` 的视频渲染能力。
+
+</View>
+
+<View title="iOS" icon="apple">
+
+会话进行中，用 `enableCam(enable:completion:)` 开关摄像头：
+
+```swift
+@MainActor
+func toggleCam() {
+  client.enableCam(enable: !isCamEnabled) { [weak self] result in
+    switch result {
+    case .success():
+      self.isCamEnabled = self.client.isCamEnabled ?? false
+    case .failure(let error):
+      print("Cam toggle error: \(error)")
+    }
+  }
+}
+```
+
+用 `getAllCams()` 与 `updateCam(camId:completion:)` 切换摄像头：
+
+```swift
+let cams = client.getAllCams() // [MediaDeviceInfo]
+client.updateCam(camId: cams[1].id, completion: nil)
+```
+
+接收轨道事件，保存视频轨道供渲染使用：
+
+```swift
+func onTrackStarted(track: MediaStreamTrack, participant: Participant?) {
+  Task { @MainActor in
+    if track.kind == .video {
+      if participant?.local ?? true {
+        self.localCamTrackId = track.id
+      } else {
+        self.botCamTrackId = track.id
+      }
+    }
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+通过 `PipecatClientOptions` 启用摄像头，并用 `enableCam()` 开关：
+
+```kotlin
+val options = PipecatClientOptions(callbacks = callbacks, enableCam = true)
+
+client.enableCam(true)
+val isOn = client.isCamEnabled
+```
+
+通过 `onTracksUpdated` 获取摄像头画面：
+
+```kotlin
+override fun onTracksUpdated(tracks: Tracks) {
+    this@MyManager.tracks.value = tracks
+    // tracks.local?.video — local camera track
+    // tracks.bot?.video — bot video track
+}
+```
+
+用 `getAllCams()` / `updateCam()` 切换摄像头：
+
+```kotlin
+client.getAllCams().withCallback { result ->
+    val cams = result.valueOrNull ?: return@withCallback
+    client.updateCam(cams[1].id)
+}
+```
+
+</View>
+
+---
+
+## 扬声器
+
+<View title="React" icon="react">
+
+通过 [`usePipecatClientMediaDevices`](/zh-CN/api-reference/client/react/hooks#usepipecatclientmediadevices) 枚举并切换输出设备：
+
+```tsx
+const { availableSpeakers, selectedSpeaker, updateSpeaker } =
+  usePipecatClientMediaDevices();
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+用 [`getAllSpeakers()`](/zh-CN/api-reference/client/js/client-methods#getallspeakers) / [`updateSpeaker()`](/zh-CN/api-reference/client/js/client-methods#updatespeaker) 枚举并切换输出设备：
+
+```ts
+const speakers = await client.getAllSpeakers();
+client.updateSpeaker(speakers[0].deviceId);
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+音频路由（用扬声器还是听筒）由平台和 `DailyMediaManager` 管理。要在扬声器与听筒之间切换，可用 `updateSpeaker()` 或 `updateMic()`——移动端上音频输入与输出是联动的，两种方法效果相同：
+
+```tsx
+const speakers = await client.getAllSpeakers();
+client.updateSpeaker(speakers[0].deviceId);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+要在扬声器与听筒之间切换，可用 `updateSpeaker()` 或 `updateMic()`——移动端上音频输入与输出是联动的，两种方法效果相同：
+
+```swift
+const speakers = await self.client.getAllSpeakers();
+self.client.updateSpeaker(speakers[0].deviceId);
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+音频路由（免提扬声器还是听筒）通过麦克风设备 API 控制——与 iOS 一样，输入和输出是联动的，切换"麦克风"就是在切换音频路由。SmallWebRTC、Gemini 与 OpenAI 传输为这两种路由提供了静态常量：
+
+```kotlin
+client.updateMic(SmallWebRTCTransport.AudioDevices.Speakerphone.id)
+client.updateMic(SmallWebRTCTransport.AudioDevices.Earpiece.id)
+```
+
+`GeminiLiveWebsocketTransport` 与 `OpenAIRealtimeWebRTCTransport` 上也有同样的 `AudioDevices` 常量。使用 Daily 传输时，先用 `getAllMics()` 枚举可用的音频路由（包括蓝牙和有线耳机），再把选中的设备 id 传给 `updateMic()`。
+
+</View>
+
+---
+
+## 连接前的设备初始化
+
+默认情况下，设备访问权限在调用 `connect()` 时才请求。如果你想在会话开始前枚举或测试设备——例如在呼叫开始前显示设备选择器——请先调用 [`initDevices()`](/zh-CN/api-reference/client/js/client-methods#initdevices)：
+
+```tsx
+await client.initDevices();
+// devices are now available; user hasn't connected yet
+const mics = await client.getAllMics();
+```
+
+---
+
+## 媒体轨道
+
+对于进阶用例——自定义渲染、音频处理、录制——你可以直接访问原始的 `MediaStreamTrack` 对象。
+
+<View title="React" icon="react">
+
+使用 [`usePipecatClientMediaTrack`](/zh-CN/api-reference/client/react/hooks#usepipecatclientmediatrack)：
+
+```tsx
+import { usePipecatClientMediaTrack } from "@pipecat-ai/client-react";
+
+function CustomAudioViz() {
+  const botAudio = usePipecatClientMediaTrack("audio", "bot");
+
+  useEffect(() => {
+    if (!botAudio) return;
+    // attach to Web Audio API, recorder, etc.
+  }, [botAudio]);
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+会话就绪后，用 [`tracks()`](/zh-CN/api-reference/client/js/client-methods#tracks) 同步访问轨道：
+
+```ts
+const { local, bot } = client.tracks();
+// local.audio, local.video, bot.audio, bot.video
+```
+
+或者监听 [`TrackStarted`](/zh-CN/api-reference/client/js/callbacks)，在轨道变为可用时收到通知：
+
+```ts
+client.on(RTVIEvent.TrackStarted, (track, participant) => {
+  // attach to Web Audio API, recorder, etc.
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+会话就绪后，用 [`tracks()`](/zh-CN/api-reference/client/js/client-methods#tracks) 同步访问轨道：
+
+```tsx
+const { local, bot } = client.tracks();
+// local.audio, local.video, bot.audio, bot.video
+```
+
+或者监听 `TrackStarted`，在轨道变为可用时收到通知：
+
+```tsx
+useEffect(() => {
+  const handler = (track, participant) => {
+    // process track as needed
+  };
+  client.on(RTVIEvent.TrackStarted, handler);
+  return () => client.off(RTVIEvent.TrackStarted, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+会话就绪后，可用 `client.tracks()` 同步获取当前轨道；也可以在委托中实现 `onTrackStarted`，在轨道到达时收到通知：
+
+```swift
+// Synchronous access once connected
+let tracks = client.tracks
+// tracks?.local.audio, tracks?.local.video, tracks?.bot?.audio, tracks?.bot?.video
+
+// Or via delegate
+func onTrackStarted(track: MediaStreamTrack, participant: Participant?) {
+  Task { @MainActor in
+    switch (track.kind, participant?.local) {
+    case (.audio, false):
+      // bot audio track — handled automatically
+      break
+    case (.video, true):
+      self.localCamTrackId = track.id
+    case (.video, _):
+      self.botCamTrackId = track.id
+    default:
+      break
+    }
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+重写 `onTracksUpdated`，在轨道变化时收到通知：
+
+```kotlin
+override fun onTracksUpdated(tracks: Tracks) {
+    this@MyManager.tracks.value = tracks
+    // tracks.local?.audio — local mic track
+    // tracks.local?.video — local camera track
+    // tracks.bot?.audio — bot audio track
+    // tracks.bot?.video — bot video track
+}
+```
+
+</View>
+
+---
+
+## 音频可视化
+
+<View title="React" icon="react">
+
+React SDK 内置 [`VoiceVisualizer`](/zh-CN/api-reference/client/react/components#voicevisualizer)——一个基于 canvas 的组件，可为任意参与者渲染音量条：
+
+```tsx
+import { VoiceVisualizer } from "@pipecat-ai/client-react";
+
+<VoiceVisualizer
+  participantType="local"
+  barColor="#3b82f6"
+  barCount={5}
+  barWidth={4}
+  barMaxHeight={24}
+/>;
+```
+
+设置 `participantType="bot"` 则可视化机器人的音频。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+监听 `ClientUserAudioLevel` 与 `ClientBotAudioLevel` 事件——它们会以 0 到 1 之间的增益值持续触发——并用它驱动你自己的可视化：
+
+```ts
+const canvas = document.getElementById("viz") as HTMLCanvasElement;
+const ctx = canvas.getContext("2d")!;
+
+client.on(RTVIEvent.ClientUserAudioLevel, (level) => {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#3b82f6";
+  ctx.fillRect(0, 0, canvas.width * level, canvas.height);
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+监听 `LocalAudioLevel` 与 `RemoteAudioLevel` 事件，用 `Animated` 或任意绘图库实现你自己的可视化：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useState, useEffect } from "react";
+import { View } from "react-native";
+
+function AudioViz() {
+  const [level, setLevel] = useState(0);
+
+  useEffect(() => {
+    const handler = (l) => setLevel(l);
+    client.on(RTVIEvent.LocalAudioLevel, handler);
+    return () => client.off(RTVIEvent.LocalAudioLevel, handler);
+  }, []);
+
+  return (
+    <View style={{ width: 200, height: 8, backgroundColor: "#eee" }}>
+      <View
+        style={{ width: 200 * level, height: 8, backgroundColor: "#3b82f6" }}
+      />
+    </View>
+  );
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+通过委托接收音量回调，并驱动你自己的 SwiftUI 可视化：
+
+```swift
+@Published var localAudioLevel: Float = 0
+@Published var remoteAudioLevel: Float = 0
+
+func onLocalAudioLevel(level: Float) {
+  Task { @MainActor in
+    self.localAudioLevel = level
+  }
+}
+
+func onRemoteAudioLevel(level: Float, participant: Participant) {
+  Task { @MainActor in
+    self.remoteAudioLevel = level
+  }
+}
+```
+
+```swift
+// In your SwiftUI view
+GeometryReader { geo in
+  Rectangle()
+    .fill(Color.blue)
+    .frame(width: geo.size.width * CGFloat(model.localAudioLevel))
+}
+.frame(height: 8)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+重写音量回调，并驱动你自己的 Compose 可视化：
+
+```kotlin
+val localAudioLevel = mutableFloatStateOf(0f)
+val remoteAudioLevel = mutableFloatStateOf(0f)
+
+// In PipecatEventCallbacks:
+override fun onUserAudioLevel(level: Float) {
+    localAudioLevel.floatValue = level
+}
+
+override fun onRemoteAudioLevel(level: Float, participant: Participant) {
+    remoteAudioLevel.floatValue = level
+}
+```
+
+```kotlin
+// In your Composable:
+@Composable
+fun AudioViz(manager: MyManager) {
+    val level = manager.localAudioLevel.floatValue
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .background(Color.LightGray)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(level)
+                .fillMaxHeight()
+                .background(Color.Blue)
+        )
+    }
+}
+```
+
+</View>
+
+---
+
+## API 参考
+
+<View title="React" icon="react">
+
+<CardGroup cols={2}>
+  <Card
+    title="客户端方法——设备"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    `initDevices`、`getAllMics`、`enableMic` 等
+  </Card>
+  <Card
+    title="React Hooks"
+    icon="react"
+    href="/zh-CN/api-reference/client/react/hooks"
+  >
+    `usePipecatClientMediaDevices`、`usePipecatClientMicControl`、
+    `usePipecatClientCamControl`、`usePipecatClientMediaTrack`
+  </Card>
+  <Card
+    title="React 组件"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/client/react/components"
+  >
+    `PipecatClientAudio`、`PipecatClientVideo`、`PipecatClientMicToggle`、
+    `PipecatClientCamToggle`、`VoiceVisualizer`
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+<CardGroup cols={1}>
+  <Card
+    title="客户端方法——设备"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    `initDevices`、`getAllMics`、`updateMic`、`enableMic`、`tracks` 等
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+<CardGroup cols={1}>
+  <Card
+    title="客户端方法——设备"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    `initDevices`、`getAllMics`、`updateMic`、`enableMic`、`tracks` 等
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="iOS" icon="apple">
+
+<CardGroup cols={1}>
+  <Card
+    title="iOS SDK 参考"
+    icon="apple"
+    href="/zh-CN/api-reference/client/ios/overview"
+  >
+    完整 API 参考，包括 `PipecatClientDelegate` 与设备管理
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="Android" icon="android">
+
+<CardGroup cols={1}>
+  <Card
+    title="Android SDK 参考"
+    icon="android"
+    href="/zh-CN/api-reference/client/android/overview"
+  >
+    完整 API 参考，包括 `PipecatEventCallbacks` 与设备管理
+  </Card>
+</CardGroup>
+
+</View>

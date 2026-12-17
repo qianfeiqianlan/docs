@@ -1,0 +1,117 @@
+---
+title: "LLM 文本处理器"
+description: "LLMTextProcessor 将 LLMTextFrame 聚合为完整的文本单元再交给下游服务：文本聚合器、文本变换与 TTS、RTVI 场景应用。"
+---
+
+## 概述
+
+`LLMTextProcessor` 用于在把 `LLMTextFrame` 传给下游服务（如 TTS）之前，把它们聚合为连贯的文本单元。借助文本聚合器，它确保文本得到妥善的分段与结构化，从而提升后续处理的质量。该处理器接受 `LLMTextFrame` 作为输入，输出包含聚合文本的 `AggregatedTextFrame`。
+
+<Note>
+  使用 `LLMTextProcessor` 时，文本聚合在上游完成，TTS 服务内置的聚合器会被
+  绕过。
+</Note>
+
+预聚合 LLM 文本帧的好处是文本合成可以更可控、更有意义。下游服务可以基于完整的句子或逻辑文本块工作。对 TTS 服务而言，这意味着可以自定义某些类型文本的读法（例如逐字读出电话号码、去掉 URL 协议前缀，或插入其他 TTS 专有标注），甚至完全跳过某些文本段（例如代码片段或标记）。对 RTVI 等其他服务而言，这意味着可以把这些逻辑文本单元作为独立的 `bot-output` 消息发送，支持客户端自定义处理与渲染（例如可折叠的代码块、可点击的链接等）。
+
+<CardGroup cols={2}>
+  <Card
+    title="LLMTextProcessor API Reference"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.processors.aggregators.llm_text_processor.html"
+  >
+    Pipecat 的 LLMTextProcessor API 方法
+  </Card>
+  <Card
+    title="Example Implementation"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/blob/main/code-helper"
+  >
+    LLMTextProcessor 配合自定义 TTS 与 RTVI 处理的完整示例
+  </Card>
+</CardGroup>
+
+## 构造函数参数
+
+<ParamField path="text_aggregator" type="BaseTextAggregator" default="None">
+  用于聚合 `LLMTextFrame` 传入文本的文本聚合器实例（例如 `PatternPairAggregator`
+  或自定义聚合器类型）。为 `None` 时默认使用
+  `SimpleTextAggregator`，按句子边界聚合文本。
+</ParamField>
+
+<ParamField
+  path="text_transforms"
+  type="list[tuple[TextType | str, TextTransform]]"
+  default="None"
+>
+  重写每个聚合结果的回调，以 `(text_type | "*", transform)` 对给出。 transform
+  接收文本及其类型并返回重写后的文本，`"*"` 匹配所有类型。重写 结果会到达 TTS
+  服务、上下文和客户端。只留下空白的 transform 会丢弃该 聚合。注册在 TTS
+  服务上的 transform 只重写朗读的内容。`TextTransform` 位于
+  `pipecat.utils.text.transforms`。
+</ParamField>
+
+## 方法
+
+### add_text_transformer
+
+```python
+processor.add_text_transformer(transform_function, text_type="*")
+```
+
+为 `text_type` 类型的聚合注册 transform，`"*"` 表示所有类型。
+
+### remove_text_transformer
+
+```python
+processor.remove_text_transformer(transform_function, text_type="*")
+```
+
+移除以相同函数与 `text_type` 注册的 transform。
+
+## Usage
+
+`LLMTextProcessor` 应集成在管道中 LLM 服务之后、任何消费文本的服务（如
+TTS）之前。它处理传入的 `LLMTextFrame`，聚合其文本内容，并输出
+`AggregatedTextFrame`。
+
+<Tip>
+  更多用法示例请查看
+  [PatternPairAggregator](/zh-CN/api-reference/server/utilities/text/pattern-pair-aggregator#usage-examples)
+  的文档。
+</Tip>
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_text_processor import LLMTextProcessor
+from pipecat.utils.text.pattern_pair_aggregator import MatchAction, PatternPairAggregator
+
+...
+
+llm_text_aggregator = PatternPairAggregator()
+llm_text_aggregator.add_pattern(
+    type="code",
+    start_pattern="<code>",
+    end_pattern="</code>",
+    action=MatchAction.AGGREGATE,
+)
+llm_text_processor = LLMTextProcessor(text_aggregator=llm_text_aggregator)
+
+...
+
+# Pipeline - The following pipeline is typical for a STT->LLM->TTS bot + RTVI
+#            with the addition of the LLMTextProcessor to handle special text segments.
+pipeline = Pipeline(
+    [
+        transport.input(),
+        rtvi,
+        stt,
+        context_aggregator.user(),
+        llm,
+        llm_text_processor,
+        tts,
+        transport.output(),
+        context_aggregator.assistant(),
+    ]
+)
+```

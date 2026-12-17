@@ -1,0 +1,342 @@
+---
+title: "MCPClient"
+"og:title": "MCPClient - MCP 客户端"
+description: "MCPClient 把 Pipecat 机器人接入 MCP（Model Context Protocol）服务器，并将其工具注册到你的 LLM。"
+---
+
+## 概述
+
+MCP 是让 AI 智能体与外部数据和工具交互的开放标准。`MCPClient` 提供了通过 MCP 访问和调用工具的方式。例如，与其为某个外部 API 编写定制的函数调用实现，不如使用一个为该 API 提供桥接的 MCP 服务器。*请注意这可能带来安全隐患。*详情参见 [MCP 文档](https://github.com/modelcontextprotocol)。
+
+客户端与 MCP 服务器保持持久连接。连接在首次调用 `tools()` 时自动打开，并在管道拆除时关闭：
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.services.mcp_service import MCPClient
+
+mcp = MCPClient(server_params=...)
+context = LLMContext(messages=[...], tools=await mcp.tools())
+```
+
+你也可以用 `async with MCPClient(...)` 限定客户端的作用域，或显式调用 `start()` 和 `close()`。
+
+## 安装
+
+要使用 `MCPClient`，请安装所需依赖：
+
+```bash
+uv add "pipecat-ai[mcp]"
+```
+
+`MCPClient` 需要 MCP SDK 2.x（2.1.1 或更高版本）。
+
+你可能还需要按所连接的具体 MCP 服务器的要求设置环境变量。
+
+## 配置
+
+### 构造函数参数
+
+你可以通过 Stdio、SSE 或 Streamable HTTP 传输连接 MCP 服务器。更多关于 MCP 传输的文档见[此处](https://modelcontextprotocol.io/docs/concepts/transports#built-in-transport-types)。
+
+<ParamField path="server_params" type="StdioServerParameters | SseServerParameters | StreamableHttpParameters" required>
+
+MCP 服务器的连接参数。必须是以下之一：
+
+- `StdioServerParameters`（来自 `mcp`）：通过 stdio 连接本地 MCP 服务器进程。
+
+```python
+from mcp import StdioServerParameters
+
+StdioServerParameters(
+    command="python",       # Executable
+    args=["server.py"],     # Optional command line arguments
+    env=None,               # Optional environment variables
+)
+```
+
+- `SseServerParameters`（来自 `mcp.client.session_group`）：通过 Server-Sent Events 连接远程 MCP 服务器。
+
+```python
+from mcp.client.session_group import SseServerParameters
+
+SseServerParameters(
+    url="https://your.mcp.server/sse",  # Server URL
+    headers=None,                        # Optional HTTP headers
+    timeout=5,                           # Connection timeout in seconds
+    sse_read_timeout=300,                # SSE read timeout in seconds
+)
+```
+
+- `StreamableHttpParameters`（来自 `mcp.client.session_group`）：通过 Streamable HTTP 连接远程 MCP 服务器。
+
+```python
+from mcp.client.session_group import StreamableHttpParameters
+
+StreamableHttpParameters(
+    url="https://your.mcp.server/mcp/",  # Server URL
+    headers=None,                         # Optional HTTP headers
+    timeout=5,                            # Connection timeout in seconds
+    sse_read_timeout=300,                 # SSE read timeout in seconds
+    terminate_on_close=True,              # Terminate session on close
+)
+```
+
+</ParamField>
+
+<ParamField path="tools_filter" type="List[str] | None" default="None">
+  可选的要注册工具名列表。为 `None` 时注册 MCP 服务器的全部工具。用它限制暴露给
+  LLM 的工具范围。
+</ParamField>
+
+<ParamField path="tools_output_filters" type="Dict[str, Callable] | None" default="None">
+  可选字典，把工具名映射到对工具输出做后处理的过滤函数。每个过滤函数接收原始工具输出并返回处理后的输出。无论过滤函数的返回值是什么类型，都会原样交付给 LLM，包括空字符串。过滤函数抛出异常时，LLM 收到的将是一条错误消息。
+
+```python
+mcp = MCPClient(
+    server_params=server_params,
+    tools_output_filters={
+        "search": lambda result: result[:500],  # Truncate long results
+    },
+)
+```
+
+</ParamField>
+
+<ParamField path="tools_arguments" type="Dict[str, Dict[str, Any]] | None" default="None">
+  可选字典，把工具名映射到固定参数，这些参数会合并进该工具的每次调用。用于 LLM 不应自行选择的参数——固定的搜索模式、账号 ID 或调用方提供的过滤条件。固定参数会覆盖模型提供的值，并对 LLM 可见的 schema 隐藏。
+
+```python
+mcp = MCPClient(
+    server_params=server_params,
+    tools_arguments={
+        "search": {"mode": "realtime"},  # LLM only sees search(query=...), server gets search(query=..., mode="realtime")
+    },
+)
+```
+
+</ParamField>
+
+### 输入参数
+
+更多关于 server params 的信息见[此处](https://github.com/modelcontextprotocol/python-sdk?tab=readme-ov-file#writing-mcp-clients)。
+
+## 用法示例
+
+### MCP Stdio 传输
+
+```python
+import shutil
+
+from mcp import StdioServerParameters
+from pipecat.services.mcp_service import MCPClient
+
+# Initialize an LLM
+llm = ...
+
+# Initialize MCPClient with server parameters
+mcp = MCPClient(
+    server_params=StdioServerParameters(
+        command=shutil.which("npx"),
+        args=["-y", "@name/mcp-server-name@latest"],
+        env={"ENV_API_KEY": "<env_api_key>"},
+    )
+)
+
+# Create context with developer message and tools
+context = LLMContext(
+    messages=[
+        {
+            "role": "developer",
+            "content": "You are a helpful assistant in a voice conversation. You have access to MCP tools. Keep responses concise."
+        }
+    ],
+    tools=await mcp.tools()
+)
+```
+
+### MCP SSE 传输
+
+```python
+from mcp.client.session_group import SseServerParameters
+from pipecat.services.mcp_service import MCPClient
+
+# Initialize an LLM
+llm = ...
+
+# Initialize MCPClient with SSE server parameters
+mcp = MCPClient(
+    server_params=SseServerParameters(
+        url="https://your.mcp.server/sse",
+    )
+)
+
+# Create context with developer message and tools
+context = LLMContext(
+    messages=[
+        {
+            "role": "developer",
+            "content": "You are a helpful assistant in a voice conversation. You have access to MCP tools. Keep responses concise."
+        }
+    ],
+    tools=await mcp.tools()
+)
+```
+
+### MCP Streamable HTTP 传输
+
+```python
+import os
+
+from mcp.client.session_group import StreamableHttpParameters
+from pipecat.services.mcp_service import MCPClient
+
+# Initialize an LLM
+llm = ...
+
+# Initialize MCPClient with Streamable HTTP parameters
+mcp = MCPClient(
+    server_params=StreamableHttpParameters(
+        url="https://api.githubcopilot.com/mcp/",
+        headers={"Authorization": f"Bearer {os.getenv('GITHUB_PERSONAL_ACCESS_TOKEN')}"},
+    )
+)
+
+# Create context with tools
+context = LLMContext(tools=await mcp.tools())
+```
+
+### 供构造时传入工具参数的 LLM 使用的工具
+
+某些 LLM 服务（如 Gemini Live）要求在构造时传入工具。`tools()` 方法返回已附带处理器的 `ToolsSchema`，因此可以直接传给 LLM 构造函数。
+
+```python
+from mcp.client.session_group import StreamableHttpParameters
+from pipecat.services.mcp_service import MCPClient
+
+# Initialize MCPClient
+mcp = MCPClient(
+    server_params=StreamableHttpParameters(
+        url="https://api.githubcopilot.com/mcp/",
+        headers={"Authorization": f"Bearer {os.getenv('GITHUB_PERSONAL_ACCESS_TOKEN')}"},
+    )
+)
+
+# Get tools schema (handlers are attached automatically)
+tools = await mcp.tools()
+
+# Create LLM with tools
+llm = GeminiLiveLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    system_instruction="You are a helpful assistant.",
+    tools=tools,
+)
+```
+
+### 多个 MCP 服务器
+
+你可以合并多个 MCP 服务器的 `ToolsSchema` 对象，从而组合它们的工具。
+
+```python
+from mcp import StdioServerParameters
+from mcp.client.session_group import StreamableHttpParameters
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+from pipecat.services.mcp_service import MCPClient
+
+# Initialize an LLM
+llm = ...
+
+# Set up multiple MCP clients
+server_a = MCPClient(
+    server_params=StdioServerParameters(
+        command=shutil.which("npx"),
+        args=["-y", "mcp-server-a"],
+        env={"API_KEY": os.getenv("SERVER_A_API_KEY")},
+    )
+)
+server_b = MCPClient(
+    server_params=StreamableHttpParameters(
+        url="https://api.githubcopilot.com/mcp/",
+        headers={"Authorization": f"Bearer {os.getenv('GITHUB_PERSONAL_ACCESS_TOKEN')}"},
+    )
+)
+
+# Get tools from each server
+tools_a = await server_a.tools()
+tools_b = await server_b.tools()
+
+# Merge tools into a single schema
+all_tools = ToolsSchema(
+    standard_tools=tools_a.standard_tools + tools_b.standard_tools
+)
+
+# Create context with combined tools
+context = LLMContext(tools=all_tools)
+```
+
+## 方法
+
+<ResponseField name="tools" type="async method">
+  获取已附带处理器的可用 MCP 工具，可直接交给 LLM
+  自动注册。必要时会启动服务器连接；连接在管道拆除时自动关闭。这是使用 MCP
+  工具的推荐方式——把结果传给 `LLMContext(tools=...)`，处理器会自动注册。
+</ResponseField>
+
+```python
+async def tools(self) -> ToolsSchema
+```
+
+<ResponseField name="start" type="async method">
+  打开与 MCP
+  服务器的持久连接并初始化会话。该会话会复用于后续所有工具调用，直到调用
+  `close()`。幂等，且会被 `tools()`
+  自动调用。也可以改用异步上下文管理器，而不直接调用它。
+</ResponseField>
+
+```python
+async def start(self) -> None
+```
+
+<ResponseField name="close" type="async method">
+  关闭持久的 MCP 连接。当客户端的工具已注册到某个 LLM
+  服务后，管道拆除时会自动调用它。只有想提前释放连接（例如客户端断开）时才需直接调用。多次调用、未调用过
+  `start()` 时调用，以及从调用 `start()` 的任务之外的其他任务调用，都是安全的。
+</ResponseField>
+
+```python
+async def close(self) -> None
+```
+
+<ResponseField name="register_tools" type="async method">
+  _自 1.8.0 起弃用，2.0.0 移除。_改用
+  `tools()`。从活动会话发现可用工具，把它们的 schema 转换为 Pipecat
+  格式，并注册到 LLM 服务。
+</ResponseField>
+
+```python
+async def register_tools(self, llm: LLMService | LLMSwitcher) -> ToolsSchema
+```
+
+<ResponseField name="get_tools_schema" type="async method">
+  _自 1.8.0 起弃用，2.0.0 移除。_改用
+  `tools()`。从活动会话发现可用工具，并把它们的 schema 转换为 Pipecat 格式。
+</ResponseField>
+
+```python
+async def get_tools_schema(self) -> ToolsSchema
+```
+
+<ResponseField name="register_tools_schema" type="async method">
+  _自 1.8.0 起弃用，2.0.0 移除。_改用 `tools()`。把先前获取的 `ToolsSchema`
+  注册到某个 LLM 服务。
+</ResponseField>
+
+```python
+async def register_tools_schema(self, tools_schema: ToolsSchema, llm: LLMService | LLMSwitcher) -> None
+```
+
+## 更多文档
+
+<Note>
+  MCP 相关更新请参见 [MCP
+  的文档](https://github.com/modelcontextprotocol/python-sdk)。
+</Note>

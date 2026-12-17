@@ -1,0 +1,242 @@
+---
+title: "AIC Quail 语音活动检测（VAD）"
+sidebarTitle: "AIC Quail"
+description: "AICQuailVADAnalyzer 由 ai-coustics Quail 专用 VAD 模型驱动的独立语音活动检测（VAD）分析器，可放在管道任意位置，独立于音频增强。"
+---
+
+## 概述
+
+`AICQuailVADAnalyzer` 是一个独立的语音活动检测（VAD）分析器，由 ai-coustics 的
+专用 VAD 模型驱动。与依赖 `AICFilter` 内部 VAD 的已弃用 `AICVADAnalyzer` 不同，
+这个分析器拥有自己的专用 VAD 实例，可以放在管道中的任意位置，独立于音频增强
+工作。
+
+该分析器上报模型的连续原始语音概率（范围 `0.0` 到 `1.0`），再由 Pipecat 的
+`VADParams` 门限判定语音开始与结束事件。这意味着语音检测的阈值与时序由你的
+`VADParams` 配置（`confidence`、`start_secs`、`stop_secs`）控制，而不是由 SDK
+的内部后处理控制。
+
+使用 AIC 需要许可证密钥。在
+[ai-coustics.com](https://docs.ai-coustics.com/tutorials/pipecat-quickstart)
+开始使用。
+
+## 安装
+
+AIC Quail VAD 分析器需要额外的依赖：
+
+```bash
+uv add "pipecat-ai[aic]"
+```
+
+## 构造函数参数
+
+<ParamField path="license_key" type="str" required>
+  用于身份验证的 ai-coustics SDK 许可证密钥。在
+  [developers.ai-coustics.io](https://developers.ai-coustics.io) 获取密钥。
+</ParamField>
+
+<ParamField path="model_id" type="str | None" default='"vad-ms-2.1-xxs-16khz"'>
+  专用 VAD 模型标识符。默认 `"vad-ms-2.1-xxs-16khz"`。模型目录见
+  [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)。提供了
+  `model_path` 时忽略此项。SDK 会拒绝增强类模型。
+</ParamField>
+
+<ParamField path="model_path" type="Path | None" default="None">
+  可选的本地 `.aicmodel` 文件路径。设置后覆盖 `model_id`。适用于离线部署或
+  自定义模型。
+</ParamField>
+
+<ParamField path="model_download_dir" type="Path | None" default="None">
+  下载模型的目录。默认 `~/.cache/pipecat/aic-models`。
+</ParamField>
+
+<ParamField
+  path="speech_hold_duration"
+  type="float | None"
+  default="None"
+  deprecated
+>
+  _自 1.5.0 起弃用，2.0.0 移除。_该参数已被忽略。语音时序现由 `VADParams`
+  （`start_secs`/`stop_secs`）控制。改用这些参数。
+</ParamField>
+
+<ParamField
+  path="minimum_speech_duration"
+  type="float | None"
+  default="None"
+  deprecated
+>
+  _自 1.5.0 起弃用，2.0.0 移除。_该参数已被忽略。语音时序现由 `VADParams`
+  （`start_secs`/`stop_secs`）控制。改用这些参数。
+</ParamField>
+
+<ParamField path="sensitivity" type="float | None" default="None" deprecated>
+  _自 1.5.0 起弃用，2.0.0 移除。_该参数已被忽略。语音概率阈值现由
+  `VADParams.confidence` 控制。改用该参数。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  初始采样率；一旦传输采样率已知，管道会通过 `set_sample_rate` 设置它。
+</ParamField>
+
+<ParamField path="params" type="VADParams | None" default="None">
+  可选的 `VADParams`，用于基础 VAD 状态机配置。
+</ParamField>
+
+## 用法示例
+
+### 基本用法
+
+使用 AIC 驱动语音检测的推荐方式：
+
+```python
+import os
+from pipecat.audio.filters.aic_filter import AICFilter
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+# Create the AIC filter for audio enhancement
+aic_filter = AICFilter(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_id="quail-vf-2.0-l-16khz",
+)
+
+# Create standalone Quail VAD 2.0 analyzer
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+)
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_in_filter=aic_filter,
+    ),
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=aic_vad,
+    ),
+)
+```
+
+### 使用自定义 VAD 参数
+
+用 `VADParams` 微调 VAD 行为：
+
+```python
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    params=VADParams(
+        confidence=0.7,      # Speech probability threshold (0.0-1.0)
+        start_secs=0.1,     # Seconds of speech before triggering
+        stop_secs=0.5,      # Seconds of silence before stopping
+    ),
+)
+```
+
+### 仅 VAD（不做增强）
+
+不用音频增强，单独使用 Quail VAD：
+
+```python
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+# Just VAD, no enhancement filter
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+)
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        # No audio_in_filter - raw audio goes directly to VAD
+    ),
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=aic_vad,
+    ),
+)
+```
+
+### 使用本地模型
+
+适用于离线部署或自定义 Quail VAD 模型：
+
+```python
+from pathlib import Path
+from pipecat.audio.vad.aic_quail_vad import AICQuailVADAnalyzer
+
+aic_vad = AICQuailVADAnalyzer(
+    license_key=os.environ["AIC_SDK_LICENSE"],
+    model_path=Path("/path/to/your/quail-vad-model.aicmodel"),
+)
+```
+
+<Info>
+  带详细日志的完整可运行示例见 [AIC Quail VAD
+  example](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-aicoustics-vad-only.py)。
+</Info>
+
+## 与已弃用的 AICVADAnalyzer 对比
+
+| 特性           | AICQuailVADAnalyzer（推荐）                                    | AICVADAnalyzer（已弃用，已移除） |
+| -------------- | -------------------------------------------------------------- | -------------------------------- |
+| **模型**       | 专用 VAD 模型（如 `vad-ms-2.1-xxs-16khz`）                     | 增强模型的内部 VAD               |
+| **独立性**     | 拥有自己的 VAD 实例                                            | 绑定到 `AICFilter` 实例          |
+| **音频路径**   | 处理管道喂给它的任何音频                                       | 读取增强后的 VAD 状态            |
+| **输出**       | 由 Pipecat 的 `VADParams.confidence` 门限的连续原始概率        | 二值语音标志（0.0/1.0）          |
+| **配置**       | 由 `VADParams` 控制（`confidence`、`start_secs`、`stop_secs`） | 能量阈值（1.0-15.0）             |
+| **摆放位置**   | 可放在管道中的任意位置                                         | 必须跟在 `AICFilter` 之后        |
+| **用例**       | 以抗噪 VAD 为主要差异点                                        | 与增强管道的旧式耦合             |
+| **移除时间线** | 不适用（当前推荐方式）                                         | 已在 Pipecat 1.6.0 移除          |
+
+该分析器可以配合或不配合 AIC 增强滤镜使用，为你的管道架构提供灵活性。
+
+## 注意事项
+
+- 需要 ai-coustics 许可证密钥（在
+  [developers.ai-coustics.io](https://developers.ai-coustics.io) 获取）
+- **环境变量**：使用 `AIC_SDK_LICENSE` 进行身份验证
+- **需要 aic-sdk 3.x**：`pipecat-ai[aic]` 内含 3.4+ 版本
+- 默认模型为 `vad-ms-2.1-xxs-16khz`，针对 16kHz 音频优化
+- **模型兼容性**：旧默认模型 `quail-vad-2.0-xxs-16khz` 无法在 aic-sdk 3.0 上
+  工作；请使用 [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/)
+  中的模型
+- 模型在首次使用时下载并缓存
+- 独立于 `AICFilter` 工作——可配合或不配合音频增强使用
+- 在具有挑战性的声学环境中提供抗噪语音检测
+- 处理 PCM_16 音频格式（int16 采样）
+- 管道处理中线程安全
+- 管道停止时，分析器会关闭其 ai-coustics 会话
+
+<Warning>
+  **Pipecat 1.5.0 中的行为变更**：分析器现在上报模型的连续原始 VAD 概率，而不是
+  二值语音标志。这意味着 `VADParams.confidence` 现在决定语音阈值（此前由于
+  二值输出而不起作用）。升级后，现有用户应检查自己的 `VADParams.confidence`
+  设置。
+</Warning>

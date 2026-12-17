@@ -1,0 +1,121 @@
+---
+title: "deAPI 语音合成（TTS）"
+sidebarTitle: "deAPI"
+description: "DeAPITTSService 语音合成（TTS）：使用 deAPI 的文本转语音模型与音色，包括 Kokoro 音色与音色设计。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="deapi-ai"
+  maintainerUrl="https://github.com/deapi-ai"
+  repo="https://github.com/deapi-ai/pipecat-deapi"
+/>
+
+## 概述
+
+`DeAPITTSService` 通过 [deAPI](https://deapi.ai) 的 OpenAI 兼容语音端点，使用其文本转语音模型生成语音。默认模型为 Kokoro，提供多种语言的命名音色；音色设计与其他模型也可通过同一服务使用。每个句子合成为一个完整音频文件，并作为音频帧推送。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/deapi-ai/pipecat-deapi"
+  >
+    deAPI 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="演示"
+    icon="play"
+    href="https://github.com/deapi-ai/pipecat-deapi/blob/main/demo/demo.mp4"
+  >
+    运行在 deAPI 上的智能体对话录屏
+  </Card>
+  <Card
+    title="deAPI 文档"
+    icon="book"
+    href="https://docs.deapi.ai/openai-compatibility#text-to-speech"
+  >
+    该端点的 deAPI 文档
+  </Card>
+  <Card
+    title="API 密钥"
+    icon="key"
+    href="https://app.deapi.ai/settings/api-keys"
+  >
+    创建并管理你的 deAPI API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-deapi
+```
+
+## 前置条件
+
+1. **deAPI 账号**：在 [deAPI](https://deapi.ai) 注册
+2. **API 密钥**：在 [deAPI 面板](https://app.deapi.ai/settings/api-keys) 创建密钥
+
+### 必需的环境变量
+
+- `DEAPI_API_KEY`：你的 deAPI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  deAPI API 密钥。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://oai.deapi.ai/v1/audio/speech"
+>
+  语音端点的 URL。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的 HTTP 请求会话。未提供时服务会自行创建并关闭。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率（Hz）。未提供时使用管道的采样率。
+</ParamField>
+
+<ParamField path="settings" type="DeAPITTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+| 参数           | 类型            | 默认值      | 说明                                                          |
+| -------------- | --------------- | ----------- | ------------------------------------------------------------- |
+| `model`        | `str`           | `"Kokoro"`  | 文本转语音模型。                                              |
+| `voice`        | `str`           | `"af_nova"` | 模型的音色。在 Kokoro 上，前缀决定语言；OpenAI 音色名也可用。 |
+| `speed`        | `float \| None` | `None`      | 语速倍率（Kokoro：0.5 到 2.0）。                              |
+| `instructions` | `str \| None`   | `None`      | 音色描述，用于音色设计（voice-design）模型。                  |
+| `language`     | `str \| None`   | `None`      | 覆盖由音色确定的语言。                                        |
+
+## Usage
+
+```python
+import os
+
+from pipecat_deapi import DeAPITTSService
+
+tts = DeAPITTSService(
+    api_key=os.environ["DEAPI_API_KEY"],
+    settings=DeAPITTSService.Settings(voice="af_nova"),
+)
+```
+
+完整语音智能体参见[源代码仓库](https://github.com/deapi-ai/pipecat-deapi)。
+
+## 兼容性
+
+已用 Pipecat v1.17.0 测试。最新测试版本与变更日志请查看
+[源代码仓库](https://github.com/deapi-ai/pipecat-deapi)。

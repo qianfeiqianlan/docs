@@ -1,0 +1,184 @@
+---
+title: "ChatFX Avatar 数字人视频"
+sidebarTitle: "ChatFX Avatar"
+description: "ChatFXVideoService 为 Pipecat 机器人提供实时、口型同步的 ChatFX Avatar 人脸，说出你的 TTS 输出。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="ChatFX"
+  maintainerUrl="https://github.com/ChatRep"
+  repo="https://github.com/ChatRep/pipecat-chatfx"
+/>
+
+## 概述
+
+`ChatFXVideoService` 来自 [ChatFX
+Avatar](https://chatfx.com/avatar/)，为你的机器人提供一张实时说话的人脸。把它放在 TTS
+服务之后：它把每条回复的音频发给数字人，数字人的人脸与声音一起渲染回来、口型对齐，作为机器人自己的视频（`OutputImageRawFrame`）与音频（`SpeechOutputAudioRawFrame`）进入管道。你保留自己的
+STT、LLM 与 TTS。
+
+它可以与任何支持音视频输出的 Pipecat 传输一起使用。幕后，数字人与你的机器人会合在你自己
+Daily 账号的一个私有 Daily
+房间里，房间为每次通话创建、通话结束后删除（与 Pipecat 的 Tavus 服务连接方式相同）。
+
+- **等待画面**：在实时人脸到达前（几秒钟），机器人的视频显示数字人的静态图片。
+- **人脸优先**：机器人的第一句话最多等待人脸 10 秒，让问候语与人脸一同出现。
+- **打断**：收到 `InterruptionFrame` 时，数字人话说一半就停下。
+- **绝不阻塞通话**：如果数字人无法启动或中途离开，机器人会继续用自己的 TTS 语音。
+- **计费随管道停止**：结束或取消管道即结束数字人会话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/ChatRep/pipecat-chatfx"
+  >
+    源代码、基础示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-chatfx/"
+  >
+    PyPI 上的 `pipecat-chatfx` 包
+  </Card>
+  <Card
+    title="ChatFX Avatar Pipecat 指南"
+    icon="book"
+    href="https://chatfx.com/support/avatar-pipecat/"
+  >
+    分步设置与该集成的工作方式
+  </Card>
+  <Card title="ChatFX Avatar" icon="key" href="https://avatar.chatfx.com">
+    选择或构建数字人并创建 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-chatfx
+```
+
+它会带上 `pipecat-ai[daily]`。你的传输与 AI 服务所需的 extra 请单独安装。
+
+## 前置条件
+
+### ChatFX Avatar 账号设置
+
+使用 ChatFX Avatar 视频服务前，你需要：
+
+1. **ChatFX Avatar API 密钥**：在
+   [avatar.chatfx.com](https://avatar.chatfx.com)
+   注册，并在 **API keys** 下创建一个密钥
+2. **Avatar ID**：在 **Avatars**
+   页面挑选现成的数字人或构建自己的数字人，并复制其 ID（例如
+   `chatfx-lois`）
+3. **Daily API 密钥**：来自你的
+   [Daily 控制台](https://dashboard.daily.co/developers)。在 Pipecat Cloud
+   上你已经有了一个。
+
+你还需要管道中所用 STT、LLM 与 TTS 服务的 API 密钥。
+
+### 必需的环境变量
+
+- `CHATFX_AVATAR_API_KEY`：你的 ChatFX Avatar API 密钥
+- `DAILY_API_KEY`：你的 Daily API 密钥（每次通话的私有房间会创建在你的账号里）
+
+## 配置
+
+`ChatFXVideoService` 的构造函数参数：
+
+<ParamField path="avatar_id" type="str" required>
+  要显示的数字人 ID，来自 Avatars 页面。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  ChatFX Avatar API 密钥。默认取 `CHATFX_AVATAR_API_KEY`。
+</ParamField>
+
+<ParamField path="daily_api_key" type="str" default="None">
+  用于创建和删除通话私有房间的 Daily API 密钥。默认取 `DAILY_API_KEY`。
+</ParamField>
+
+<ParamField path="face_first_seconds" type="float" default="10.0">
+  机器人的第一句话等待实时人脸的时长。
+</ParamField>
+
+<ParamField path="start_timeout" type="float" default="120.0">
+  在机器人改用自己的语音继续之前，持续尝试启动数字人的时长。
+</ParamField>
+
+<ParamField path="waiting_picture" type="bool" default="True">
+  在实时人脸到达前显示数字人的静态图片。
+</ParamField>
+
+<ParamField path="waiting_text" type="str" default="Video starting...">
+  等待画面上的文字，使用你的语言。`None` 表示不显示文字。
+</ParamField>
+
+<ParamField path="api_url" type="str" default="https://api.chatfx.com">
+  ChatFX Avatar API 的 URL。大多数用户可以省略。
+</ParamField>
+
+该服务没有运行时设置。数字人无法启动时（例如密钥错误或没有剩余时长），`avatar.failure` 会持有带 API
+错误 `code` 的 `ChatFXException`。
+
+<Note>
+  最新示例与配置选项参见[源代码仓库](https://github.com/ChatRep/pipecat-chatfx)。
+</Note>
+
+## Usage
+
+### 基本设置
+
+把 `ChatFXVideoService` 加在 TTS 服务之后，并按数字人的尺寸开启传输的视频输出（912 x 512
+横屏、512 x 512 方形或 384 x 512 竖屏）：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.transports.daily.transport import DailyParams
+from pipecat_chatfx import ChatFXVideoService
+
+# Reads CHATFX_AVATAR_API_KEY and DAILY_API_KEY from the environment
+avatar = ChatFXVideoService(avatar_id="chatfx-lois")
+
+params = DailyParams(
+    audio_in_enabled=True,
+    audio_out_enabled=True,
+    video_out_enabled=True,
+    video_out_is_live=True,
+    video_out_width=912,
+    video_out_height=512,
+    video_out_framerate=25,
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    llm,
+    tts,
+    avatar,  # Avatar face and voice (emits synchronized video and audio)
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+你的客户端照常显示机器人的视频：数字人就是机器人。
+
+<Note>
+  本地测试与生产环境请使用 Daily 传输。使用 SmallWebRTC
+  时，浏览器显示的数字人口型会比声音慢约三分之一秒。
+</Note>
+
+带 Deepgram、OpenAI 与 Cartesia
+的完整机器人（`uv run bot.py -t daily`）参见源代码仓库中的[基础示例](https://github.com/ChatRep/pipecat-chatfx/blob/main/examples/bot.py)。
+
+## 兼容性
+
+已在 Pipecat v1.15.0 与 v1.16.0（Python 3.12）上测试。要求 Pipecat 1.8.0 或更新版本。最新测试版本与变更日志请查看[源代码仓库](https://github.com/ChatRep/pipecat-chatfx)。

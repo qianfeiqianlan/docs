@@ -1,0 +1,99 @@
+---
+title: "Giggy 语音识别（STT）"
+sidebarTitle: "Giggy"
+description: "GiggySTTService 把 VAD 切分的 PCM 音频流式发送到 Giggy，返回可替换的中间快照与规范的最终转写。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="giggy-ai"
+  maintainerUrl="https://github.com/giggy-ai"
+  repo="https://github.com/giggy-ai/pipecat-giggy"
+/>
+
+## 概述
+
+`GiggySTTService` 把实时输入音频流式发送到 Giggy 的付费转写
+API。它在采集期间发出可替换的中间转写快照，并在确认持久完成后发出一份最终转写。开发者保留现有的语言模型、上下文聚合器与
+transport，输出侧可搭配 Giggy TTS。
+
+该集成由 Giggy 维护。它需要上游 VAD、16 kHz 的单声道 PCM16 LE 以及自动语言检测。不提供词级时间戳、说话人分离、音频重采样或服务端轮次检测。
+
+## 安装与兼容性
+
+从 PyPI 安装 Giggy 维护的集成：
+
+```sh
+uv add "pipecat-giggy>=0.2.0"
+```
+
+要求 Python 3.11 到 3.14。0.2.0 版本已在 Python 3.12 与 Pipecat
+1.12.0 上验证；依赖仍固定在该 Pipecat 版本上。
+
+实时线路格式已用离线 worker/storage 替身、针对 Giggy 当前的 V17
+准入与麦克风输入处理器做过验证。准入使用 JSON `mode:"streaming", microphone:true`。适配器为每段话语提供一个全新的有效请求
+UUID；V17 也接受省略并自行生成 UUID。两种形式都不能恢复已断开的会话。就绪响应会提供用于按序 PCM 帧 POST
+的准入 UUID、attempt 与输入能力。
+
+## 前置条件
+
+- 创建 [Giggy 账号](https://giggy.ai)和你自己的 API 密钥。
+- 充值付费 Streaming 额度。参见 [Giggy 定价](https://giggy.ai/pricing)。
+- 把 `GIGGY_API_KEY` 保留在你的应用服务器上。STT 不需要 voice UUID。
+- 把 transport 输入配置为 16 kHz 单声道 PCM16。
+- 在 STT 上游提供 `VADUserStartedSpeakingFrame` 和
+  `VADUserStoppedSpeakingFrame`，VAD 起止检测总延迟不超过一秒。
+
+实时 PCM 协议与账号/密钥设置参见 [Giggy Speech API
+参考](https://giggy.ai/docs/speech-api?utm_source=pipecat&utm_medium=referral&utm_campaign=pipecat_integration&utm_content=pipecat_stt_docs)。
+
+## Usage
+
+```python
+import os
+import aiohttp
+from pipecat_giggy import GiggySTTService
+
+async with aiohttp.ClientSession() as session:
+    stt = GiggySTTService(
+        api_key=os.environ["GIGGY_API_KEY"],
+        aiohttp_session=session,
+    )
+    # Supply transport/VAD, your existing context aggregators and LLM, and TTS.
+    # Keep the session open for the entire pipeline lifetime.
+```
+
+会话由应用持有并关闭。不要在会话上配置默认认证请求头。Giggy TTS 输出为 24
+kHz，与 16 kHz 的 STT 输入相互独立。
+
+## 转写处理与话语长度限制
+
+每条 `InterimTranscriptionFrame` 都包含一份完整的临时快照。应替换已显示的文本，不要追加修订内容，也不要把修订提交进 LLM
+上下文。只有规范的最终产物才会成为已 finalize 的 `TranscriptionFrame`。
+
+每段 VAD 切分采集到的话语——包括真实音频的前置部分和停止静音——必须包含 0.5–30
+秒音频。更短的分段会在付费准入前报告错误；更长的分段会失败并关闭流。服务不会伪造静音，也不会自动 rollover、重连或重试。
+
+上一段话语 finalize 的同时可以采集一段新话语。网络操作与最终转写保持有序。finalize
+缓慢会推迟下一次准入；第三个待处理话语会明显失败，而不是积压成无界队列。每段话语都是一次独立的付费 Streaming 操作，沿用
+Giggy 现有的按实际时长结算与取消/退款规则。
+
+## 取消与错误
+
+`InterruptionFrame` 会直接透传，不会取消对用户新语音的转写。机器人播放的打断由应用的输出
+transport 处理。`CancelFrame`、静音与清理会关闭未完成的 STT 流与发送任务。`EndFrame`
+会冲刷采集并等待完成。
+
+就绪身份/attempt、转写顺序、输入确认、完成状态与产物时长均会校验。失败或有歧义的请求绝不重试。适配器不会切换到已完成 WAV
+上传或别的 STT 服务商。错误信息不会包含 API 密钥、输入能力或服务商响应体。不承诺实测的 STT 延迟保证。
+
+## 示例与演示
+
+[源代码仓库](https://github.com/giggy-ai/pipecat-giggy)中的
+`examples/transcribe.py` 会按采集节奏、通过实时输入协议重放一段已有的 0.5–30 秒单声道 PCM16 16 kHz
+WAV。它需要 Giggy 密钥、付费 Streaming 额度和 `GIGGY_ALLOW_BILLABLE_EXAMPLE=1`；不需要 LLM 或 TTS。
+
+[观看双说话人 STT 对话演示](https://github.com/giggy-ai/pipecat-giggy/releases/download/v0.2.0/giggy-pipecat-stt-live-chat.mp4)。它展示了真实的中间/最终转写、多轮对话，以及
+VAD 驱动的助手播放打断。用户话语由预录的 Giggy TTS 生成；助手回复为脚本内容并用 Giggy TTS
+合成。显示的助手文本时间不严格精确。该录像不构成对实体麦克风硬件的验证。生产环境的录制输入对话与独立的取消/退款检查均已通过。

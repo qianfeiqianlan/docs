@@ -1,0 +1,117 @@
+---
+title: "DuplexJev 轮次分析器"
+description: "DuplexJevTurnAnalyzer 音频轮次结束检测：同一请求还可返回情绪、非语言声音与插话信息。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="adventists-ai"
+  maintainerUrl="https://github.com/adventists-ai"
+  repo="https://github.com/adventists-ai/duplexjev/tree/main/integrations/pipecat"
+/>
+
+## 概述
+
+`DuplexJevTurnAnalyzer` 是一个由 [DuplexJev](https://github.com/adventists-ai/duplexjev) 驱动的轮次分析器。DuplexJev
+是开源权重的语音模型，一次前向即可回答关于原始音频的多选题。它不用是否结束的打分，而是从用户音频中读出四种轮次状态——**已说完**、**还在说**、**只是附和**（"mm-hmm"）或**请求稍等**——因此附和声或"等一下"不会触发回复。
+
+同一请求还可返回用户的**情绪**、**非语言声音**（笑声、呼吸、咳嗽、叹气）与**插话**，或你自定义的多选题。判定不需要转写文本。
+
+<Note>
+  不要与 TypeSafe 的 Jev 分类器（`pipecat-ai[jev]`）混淆——DuplexJev 是
+  Adventists.ai 出品的另一个开源权重语音模型。
+</Note>
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/adventists-ai/duplexjev/tree/main/integrations/pipecat"
+  >
+    DuplexJev 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-duplexjev/"
+  >
+    PyPI 上的 `pipecat-duplexjev` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-duplexjev
+```
+
+## 前置条件
+
+- **Pipecat 1.0 或更高版本**（在 `pipecat-ai` 1.12.0 上测试）
+- **一个 DuplexJev 网关**：默认使用免费的限量试用 API（每分钟 30
+  次请求）。生产机器人请把模型部署在你的智能体旁边；DuplexJev-4B-Para 约需 10 GB 显存：
+
+```bash
+pip install "vllm[audio]>=0.29" duplexjev-vllm "duplexjev[server]>=0.4.1"
+vllm serve adventists-ai/DuplexJev-4B-Para --max-model-len 4096 --port 8000 &
+duplexjev gateway --vllm http://localhost:8000/v1 --port 8420
+```
+
+插件代码为 BSD-2-Clause；模型权重为 CC BY-NC 4.0（非商业使用；商业许可可向维护者获取）。
+
+## Usage
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat_duplexjev import DuplexJevTurnAnalyzer
+
+turn = DuplexJevTurnAnalyzer(
+    url="http://localhost:8420",          # your own gateway; omit to use the hosted trial API
+    extra_questions=["emotion", "sound"],
+    on_answers=lambda a: print({k: v["answer"] for k, v in a.items()}),
+)
+
+aggregators = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
+    vad_analyzer=SileroVADAnalyzer(),
+    user_turn_strategies=UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=turn)]),
+))
+```
+
+## 配置
+
+<ParamField path="url" type="str" default="hosted trial API">
+  `duplexjev gateway` 的 base URL。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  Bearer 密钥（若你的网关要求）。
+</ParamField>
+
+<ParamField path="lang" type="str" default='"en"'>
+  `"en"` 或 `"zh"`：问题的措辞（无论哪种，模型都能听懂两种语言）。
+</ParamField>
+
+<ParamField path="threshold" type="float" default="0.5">
+  "finished" 的概率达到多少即视为轮次结束。
+</ParamField>
+
+<ParamField path="extra_questions" type="list" default="[]">
+  `"emotion"`、`"sound"`、`"barge_in"`，或字典 `{"id", "text", "options"}`。答案通过
+  `last_answers` 与 `on_answers` 返回，与轮次判定来自同一次前向。
+</ParamField>
+
+<ParamField path="on_answers" type="Callable" default="None">
+  收到每个答案字典时的回调。
+</ParamField>
+
+<ParamField path="params" type="SmartTurnParams" default="SmartTurnParams()">
+  Pipecat 常规的 `stop_secs`、`pre_speech_ms` 与 `max_duration_secs`。
+</ParamField>
+
+网关不可达时，分析器会记录错误并报告"未说完"，Pipecat 因此回落到静音超时，对话永远不会卡住。

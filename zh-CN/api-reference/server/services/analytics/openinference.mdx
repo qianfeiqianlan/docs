@@ -1,0 +1,126 @@
+---
+title: "OpenInference 追踪"
+sidebarTitle: "OpenInference"
+description: "基于 OpenTelemetry 的自动插桩：把 Pipecat 追踪转换为 OpenInference 格式，在 Arize Phoenix 或 Arize AX 中查看 LLM、TTS、STT span。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Arize-ai"
+  maintainerUrl="https://github.com/Arize-ai"
+  repo="https://github.com/Arize-ai/openinference"
+/>
+
+## 概述
+
+`PipecatInstrumentor` 是一个自动插桩库，把 Pipecat
+追踪转换为 [OpenInference](https://github.com/Arize-ai/openinference)——一种兼容
+OpenTelemetry 的追踪格式。它会自动包装你的 `PipelineWorker`
+以观察帧流，并为 LLM、TTS 与 STT 服务创建 span，随后即可在
+[Arize Phoenix](https://github.com/Arize-ai/phoenix) 或 Arize AX 中查看。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat"
+  >
+    OpenInference Pipecat 插桩的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/openinference-instrumentation-pipecat/"
+  >
+    PyPI 上的 `openinference-instrumentation-pipecat` 包
+  </Card>
+  <Card
+    title="OpenInference"
+    icon="book"
+    href="https://arize-ai.github.io/openinference/"
+  >
+    OpenInference 规范与文档
+  </Card>
+  <Card
+    title="Arize Phoenix"
+    icon="chart-line"
+    href="https://github.com/Arize-ai/phoenix"
+  >
+    查看追踪的开源 LLM 可观测性平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add openinference-instrumentation-pipecat
+```
+
+## 前置条件
+
+该插桩以 OpenInference 格式发出 OpenTelemetry 追踪，因此需要一个接收它们的后端。仓库的快速开始使用
+[Arize Phoenix](https://github.com/Arize-ai/phoenix)（开源）或 Arize AX：
+
+- **Phoenix**：本地运行 Phoenix 或使用托管实例，然后用
+  `phoenix.otel.register(...)` 注册 tracer provider。
+- **Arize AX**：提供 `ARIZE_SPACE_ID` 与 `ARIZE_API_KEY`，并用
+  `arize.otel.register(...)` 注册。
+
+由于追踪是标准 OpenTelemetry，任何兼容 OTLP
+的后端都可以使用。权威的设置细节见[源代码仓库](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat)。
+
+## Usage
+
+在应用顶部、构建 Pipecat 管道之前，设置 tracer provider 并启用插桩：
+
+```python
+from phoenix.otel import register
+from openinference.instrumentation.pipecat import PipecatInstrumentor
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+
+# Set up the tracer provider
+tracer_provider = register(
+    project_name="default",  # Phoenix project name
+)
+
+# Add the auto-instrumentor at the top of the application
+PipecatInstrumentor().instrument(tracer_provider=tracer_provider)
+
+# Build your Pipecat pipeline as usual
+pipeline = Pipeline(...)
+
+worker = PipelineWorker(
+    pipeline,
+    conversation_id=conversation_id,  # used for session tracking in Arize or Phoenix
+)
+
+runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+await runner.add_workers(worker)
+await runner.run()
+```
+
+插桩后，该库会向每个 `PipelineWorker`
+注入一个观察器，应用运行中发生的交换（exchange）会记录到你在 Phoenix 或 Arize AX 的项目中。
+
+<Note>
+  该插桩包装 `PipelineWorker`。已弃用的 `PipelineTask` 别名是 `PipelineWorker`
+  的薄子类，会被透明覆盖。完整示例见[源代码仓库](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat)。
+</Note>
+
+## 兼容性
+
+该插桩对 Pipecat 版本的适配如下：
+
+| `openinference-instrumentation-pipecat` | `pipecat-ai`           | Python   |
+| --------------------------------------- | ---------------------- | -------- |
+| `>=2.0`                                 | `>=1.3`                | `>=3.11` |
+| `>=1.0, <2.0`                           | `>=1.0, <1.3`          | `>=3.11` |
+| `<=0.1.4`                               | `<1.0` (例如 `0.0.99`) | `>=3.10` |
+
+Pipecat 1.3 弃用了 `PipelineTask`，改用
+`PipelineWorker`；`pipecat-ai>=1.3` 请使用 `>=2.0`。最新测试版本与变更日志见[源代码仓库](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat)。

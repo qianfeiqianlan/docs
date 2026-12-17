@@ -1,0 +1,92 @@
+---
+title: "Quickdial 语音识别（STT）"
+sidebarTitle: "Quickdial"
+description: "QuickdialSTTService 继承 SegmentedSTTService，用 Quickdial 基于 whisper.cpp 的语音识别（STT）API 转写语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Quickdial AI"
+  maintainerUrl="https://github.com/samay-ai"
+  repo="https://github.com/samay-ai/pipecat-quickdial"
+/>
+
+## 概述
+
+`QuickdialSTTService` 使用 [Quickdial](https://quickdial.ai/) 的语音转文本 API（由
+whisper.cpp 驱动）把语音转写成文本。它继承 Pipecat 的
+`SegmentedSTTService`：上游 VAD 把语音切分成话语，每段话语转写后作为
+`TranscriptionFrame` 向下游推送。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/samay-ai/pipecat-quickdial"
+  >
+    Quickdial 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-quickdial/"
+  >
+    PyPI 上的 `pipecat-quickdial` 包
+  </Card>
+  <Card title="Quickdial" icon="book" href="https://quickdial.ai/">
+    了解更多 Quickdial 并获取 API 密钥
+  </Card>
+  <Card title="文档" icon="file-lines" href="https://quickdial.ai/docs">
+    Quickdial API 参考（REST + WebSocket）
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-quickdial
+```
+
+## 前置条件
+
+1. **Quickdial 账号** —— 在 [web.quickdial.ai](https://web.quickdial.ai) 注册（免费 100,000 字符，无需绑卡）。
+2. **API 密钥** —— 在控制面板创建。
+
+### 必需的环境变量
+
+```bash
+QUICKDIAL_API_KEY=qtts_live_your_key
+```
+
+## 配置
+
+| 参数          | 类型   | 默认值                       | 说明                               |
+| ------------- | ------ | ---------------------------- | ---------------------------------- |
+| `api_key`     | `str`  | `QUICKDIAL_API_KEY` 环境变量 | 你的 Quickdial API 密钥。          |
+| `language`    | `str`  | `"en"`                       | 转写语言。                         |
+| `base_url`    | `str`  | `https://api.quickdial.ai`   | API base URL。                     |
+| `sample_rate` | `int`  | 管道默认值                   | 输入采样率（Hz）。                 |
+| `params`      | `dict` | `None`                       | 可选的模型调节参数，原样传给 API。 |
+
+## Usage
+
+```python
+import os
+
+from pipecat_quickdial import QuickdialSTTService
+
+stt = QuickdialSTTService(
+    api_key=os.getenv("QUICKDIAL_API_KEY"),
+    language="en",
+)
+
+# ...add `stt` to your Pipecat Pipeline([...]) (with a VAD upstream)
+```
+
+## 其他资源
+
+- [pipecat-quickdial on GitHub](https://github.com/samay-ai/pipecat-quickdial) —— 源代码、示例与 issue
+- [Quickdial API 文档](https://quickdial.ai/docs)

@@ -1,0 +1,106 @@
+---
+title: "Pipecat Cloud 日志与可观测性"
+sidebarTitle: "日志与可观测性"
+description: "获取 Pipecat Cloud 智能体与会话的日志和指标：PIPECAT_LOG_LEVEL 日志级别、日志保留期、CPU 与内存指标及内置管道可观测性数据。"
+---
+
+<Warning>本文档的这一部分目前仍在编写中。请稍后再回来查看更新。</Warning>
+
+## 配置日志级别
+
+你可以使用 `PIPECAT_LOG_LEVEL` 环境变量，控制已部署智能体的 Pipecat 日志级别。它可以通过[密钥](/zh-CN/pipecat-cloud/fundamentals/secrets)设置，也可以直接在部署配置中设置。
+
+可用日志级别：
+
+| 级别      | 描述                                    |
+| --------- | --------------------------------------- |
+| `TRACE`   | 用于调试的最详细信息（包括 Frame 日志） |
+| `DEBUG`   | 用于调试的详细输出（默认）              |
+| `INFO`    | 一般运行信息                            |
+| `WARNING` | 针对潜在问题的警告消息                  |
+| `ERROR`   | 仅错误消息                              |
+
+## 智能体日志
+
+智能体日志可通过 CLI 和控制台获取。你可以运行以下命令查看特定智能体的日志：
+
+```bash
+pipecat cloud project logs my-agent
+```
+
+该命令接受多种过滤器，帮助你缩小要查找的日志范围。例如，你可以按严重级别过滤日志：
+
+```bash
+pipecat cloud project logs my-agent -l ERROR
+```
+
+<Note>
+  对于[自托管区域](/zh-CN/pipecat-cloud/enterprise/overview)中的智能体，日志
+  存储在你自己的区域中，且日志收集默认关闭。参见 [Pipecat Enterprise
+  日志](/zh-CN/pipecat-cloud/enterprise/logs)。
+</Note>
+
+### 日志保留期
+
+智能体日志默认保留 30 天。超过 30 天的日志会被删除且无法恢复。要更长时间保留日志，请把它们转发到你自己的日志服务。示例参见[使用 Datadog](../guides/using-datadog)。
+
+### 会话日志
+
+我们建议在智能体中使用 `loguru` 库进行日志记录。这可以确保智能体中的任何日志都会关联到它正在运行的会话。
+
+```python
+from loguru import logger
+
+async def bot():
+	logger.info("Hello, world!") # will be associated with the session id
+```
+
+如果你是手动处理日志，可以从传给你的 `bot()` 方法的 `RunnerArguments` 对象（或其子类）中获取活动会话 ID：
+
+```python
+from pipecat.runner.types import RunnerArguments
+
+async def bot(args: RunnerArguments):
+	session_id = args.session_id
+```
+
+<Note>
+  更多 SessionArgument 类型参见[会话参数
+  参考](/zh-CN/api-reference/pipecat-cloud/sdk-reference/session-arguments)。
+</Note>
+
+## CPU 与内存指标
+
+Pipecat Cloud 会跟踪每个会话的 CPU 和内存使用情况，这有助于排查性能问题。你可以通过两种方式查看这些指标：
+
+### 控制台
+
+在 Pipecat Cloud 控制台中导航到你的智能体，然后进入 **Sessions** 并点击具体的 **Session ID**，即可查看 CPU 和内存使用图表。
+
+### CLI
+
+使用 `sessions` 命令并带上具体会话 ID，可以查看带迷你图（sparkline）可视化和百分位摘要的 CPU 与内存使用情况：
+
+```bash
+pipecat cloud project sessions my-agent --id <session-id>
+```
+
+更多细节参见 [CLI 参考](/zh-CN/api-reference/cli/cloud/project#sessions)。
+
+## 内置管道可观测性
+
+基础镜像会自动为每个 `PipelineWorker` 添加 [StartupTimingObserver](/zh-CN/api-reference/server/utilities/observers/startup-timing-observer) 和 [UserBotLatencyObserver](/zh-CN/api-reference/server/utilities/observers/user-bot-latency-observer)。这些观测器会记录结构化的计时数据，帮助你了解智能体的性能：
+
+- **启动耗时**——每个处理器初始化需要多长时间
+- **传输耗时**——机器人与客户端连接到传输所需的时间
+- **用户到机器人延迟**——用户说完话到机器人开始回应之间的时间
+- **延迟分解**——按服务细分的延迟去向（例如 LLM TTFB、TTS 文本聚合）
+- **机器人首次发言**——客户端连接后到机器人第一次说话所需的时间
+
+所有事件都以 `[pcc-observability]` 前缀记录，可在你的[智能体日志](#智能体日志)中查看。
+
+<Note>
+  此功能需要 `pipecat-ai>=0.0.104` 和 `pipecat-base>=0.1.16`。
+  当依赖可用时，该功能会自动启用。
+  无需任何配置。
+</Note>

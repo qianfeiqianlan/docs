@@ -1,0 +1,151 @@
+---
+title: "Pipecat Cloud 的 Media over QUIC（MoQ）"
+sidebarTitle: "Media over QUIC（MoQ）"
+description: "通过 Media over QUIC（MoQ）连接浏览器与 Pipecat Cloud 智能体：在 /start 中使用 transport moq、JavaScript 的 MoqTransport，以及 bot 中的 MOQSessionArguments。"
+---
+
+Media over QUIC（MoQ）通过智能体所在区域的 MoQ 中继（relay）把浏览器连接到你的 Pipecat Cloud 智能体。浏览器的音频与 RTVI 消息经由 WebTransport 传输（带 WebSocket 回退），你的智能体则从 Pipecat Cloud 内部连接到该区域的中继。Pipecat Cloud 负责运行中继并为每个会话签发凭据，因此你无需部署中继，也无需签发令牌。
+
+MoQ 是一种面向浏览器的传输。电话与服务器间链路请使用[通用 WebSocket 端点](/zh-CN/pipecat-cloud/guides/generic-websocket)；Daily 房间请参见 [Daily WebRTC](/zh-CN/pipecat-cloud/guides/daily-webrtc)。
+
+## 环境要求
+
+你的智能体镜像需要：
+
+- `pipecat-ai[moq]` 1.13.0 或更新版本。
+- Pipecat Cloud 基础镜像 `dailyco/pipecat-base` 0.2.7 或更新版本。请在 Dockerfile 的 `FROM` 中写明版本号，而不要依赖 `latest`：新版本发布后最长一天内，云端构建仍可能拿到上一个基础镜像。
+- 如果你的镜像自行安装 `pipecatcloud`（而不使用基础镜像自带的版本），需要 1.3.0 或更新版本。
+
+你的浏览器客户端需要 `@pipecat-ai/client-js` 1.16 与 `@pipecat-ai/moq-transport` 0.3.3 或更新版本。
+
+<Note>
+  只有当智能体当前的部署能够承载 MoQ 会话时，Pipecat Cloud 才会启动 MoQ
+  会话。在新部署上线或上报能力的过程中，携带 `transport: "moq"` 的 `/start`
+  可能返回 `409 Conflict`：请重试。无法承载 MoQ 的镜像会得到 `400 Bad
+  Request`，消息中会说明需要重新构建什么。参见[错误](#错误)。
+</Note>
+
+## 机器人代码
+
+在依赖中加入 `moq` extra：
+
+```text requirements.txt
+pipecat-ai[moq]>=1.13.0
+```
+
+对于 MoQ 会话，基础镜像会给你的 `bot()` 传入一个 `MOQSessionArguments`，它继承自 `pipecat-ai` 的 `MOQRunnerArguments`。`create_transport` 会使用其中的 `"moq"` 条目并拨号到中继，因此同一个智能体可以在服务 MoQ 的同时保留其他传输：
+
+```python bot.py
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
+from pipecat.transports.moq.transport import MOQParams
+
+transport_params = {
+    "moq": lambda: MOQParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+}
+
+
+async def bot(runner_args: RunnerArguments):
+    transport = await create_transport(runner_args, transport_params)
+    # Build and run your pipeline with `transport`, as with any other transport.
+```
+
+机器人拨号的中继 URL 中携带该会话的凭据。`MOQSessionArguments` 不会把它包含在自己的 `repr` 中；你也不要把它写进自己的日志。字段说明参见[会话参数](/zh-CN/api-reference/pipecat-cloud/sdk-reference/session-arguments#moqsessionarguments)。
+
+## 启动会话
+
+使用 `transport: "moq"` 启动会话。与其他传输一样，`body` 会作为 `runner_args.body` 传给你的机器人：
+
+```bash
+curl -X POST "https://api.pipecat.daily.co/v1/public/my-agent/start" \
+  -H "Authorization: Bearer pk_your_public_key" \
+  -H "Content-Type: application/json" \
+  -d '{"transport": "moq", "body": {"greeting": "hello"}}'
+```
+
+响应在 `moq` 键下携带浏览器传输所需的全部信息：
+
+```json
+{
+  "sessionId": "639f91d8-d511-4677-a83b-bd7564d5d92f",
+  "moq": {
+    "relayUrl": "https://us-west.moq.pipecat.daily.co/?jwt=eyJhbGciOiJFUzI1NiIs...",
+    "certHash": null,
+    "namespace": "pcc/639f91d8-d511-4677-a83b-bd7564d5d92f",
+    "clientId": "request",
+    "botId": "response",
+    "transcriptTrack": "transcript.json.z"
+  }
+}
+```
+
+- `relayUrl` 指向你智能体所在区域的 MoQ 中继，查询串中带有该会话的浏览器凭据。请将其视为机密。它在智能体的最大会话时长内保持有效。
+- `certHash` 为 `null`：中继使用公信 CA 签发的证书，因此无需证书固定（pinning）。
+- `namespace`、`clientId` 和 `botId` 把浏览器与机器人放入同一个会话：浏览器向 `<namespace>/<clientId>` 发布、订阅 `<namespace>/<botId>`，机器人则相反。
+
+MoQ 会话没有 Daily 房间，也没有 ICE 服务器，因此在 `transport: "moq"` 下不能把 `createDailyRoom` 或 `enableDefaultIceServers` 设为 `true`。传 `false`（默认值）没有问题。
+
+## 从浏览器连接
+
+JavaScript SDK 的 `MoqTransport` 会自行读取 `/start` 响应中的 `moq` 块，因此 `startBotAndConnect()` 可以一步完成 `/start` 调用与连接：
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { MoqTransport } from "@pipecat-ai/moq-transport";
+
+const client = new PipecatClient({
+  // relayUrl is required by the type; the /start response replaces it
+  transport: new MoqTransport({ relayUrl: "" }),
+});
+
+await client.startBotAndConnect({
+  endpoint: "https://api.pipecat.daily.co/v1/public/my-agent/start",
+  headers: new Headers({ Authorization: "Bearer pk_your_public_key" }),
+  requestData: { transport: "moq", body: { greeting: "hello" } },
+});
+```
+
+其选项与事件参见 [MoQ 传输参考](/zh-CN/api-reference/client/js/transports/moq)。
+
+## 重连
+
+Pipecat Cloud 会在替换中继之前先将其排空（drain），因此中继更新不会中断会话。
+
+如果某个中继发生故障，双方会各自重连到该区域的另一个中继，会话通常得以延续：浏览器传输默认最多尝试 60 秒（`relayRetryTimeoutMs`），机器人的传输则按其 `connection_timeout` 尝试。在双方都恢复之前音频会中断，通常持续约 15 秒；期间发送的 RTVI 消息会按顺序各送达一次。
+
+## 错误
+
+携带 `transport: "moq"` 的 `/start` 可能在会话启动之前被拒绝。消息会说明需要修改什么。
+
+`409 Conflict` 意味着可以重试：
+
+- 智能体最新部署尚未完成能力上报。部署后这可能需要几分钟；请以退避方式重试。
+- 新部署仍在上线过程中，或最新一次部署失败而前一次部署仍在服务。请等某次部署完成后重试。
+
+`400 Bad Request` 意味着需要修改智能体或请求：
+
+- 智能体当前部署无法承载 MoQ：例如镜像比 `pipecat-base` 0.2.7 旧、`pipecat-ai` 比 1.13.0 旧，或未安装 `moq` extra。请按上面的[环境要求](#环境要求)重新构建并再次部署。
+- 请求同时把 `createDailyRoom` 或 `enableDefaultIceServers` 设为了 `true`。
+- 智能体所在区域不提供 MoQ。请将智能体部署到 Daily 托管的[区域](/zh-CN/pipecat-cloud/guides/regions)。
+
+## 相关内容
+
+<CardGroup cols={2}>
+  <Card
+    title="MoQ 传输（JavaScript）"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/transports/moq"
+  >
+    JavaScript 的 `MoqTransport`：选项、事件与连接状态。
+  </Card>
+  <Card
+    title="MoQ 传输（服务端）"
+    icon="python"
+    href="/zh-CN/api-reference/server/services/transport/moq"
+  >
+    Pipecat 框架中的 `MOQTransport` 与 `MOQParams`。
+  </Card>
+</CardGroup>

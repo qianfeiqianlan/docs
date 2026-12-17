@@ -1,0 +1,493 @@
+---
+title: "使用 Evals 库"
+description: "用 pipecat.evals 库以 Python 运行脚本化场景与模拟场景：EvalSession 会话与结果对象、自定义 judge 与 persona LLM、用代码构建场景，以及套件编排。"
+---
+
+`pipecat eval` CLI 的一切能力都以库的形式提供在 `pipecat.evals` 下。用它从你自己的测试运行器（pytest、CI 脚本、自定义仪表盘）运行评估，用代码而非 YAML 构建场景，或自定义评审模型、人设 LLM 这类部件。
+
+**会话**（session）是与一个机器人的一次对话，被驱动到一个结果。`EvalSession.from_scenario()` 为已加载的任一类型场景构建会话：[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)对应 `EvalScriptSession`，返回 `EvalScriptResult`；[模拟](/zh-CN/pipecat/evals/simulated-scenarios)对应 `EvalSimulationSession`，返回 `EvalSimulationResult`。`EvalSession` 是两者的基类，`EvalSessionParams` 决定一次运行的行为，无论哪种类型。
+
+<Note>
+  `pipecat.evals` 本身不导出任何名字。请从定义名字的子模块导入，
+  正如下面的示例所做的那样。
+</Note>
+
+## 运行一个脚本化场景
+
+`EvalScenarioFile.load()` 读取一个[场景文件](/zh-CN/pipecat/evals/scenario-configuration)并装载其中的每个场景，`EvalSession.from_scenario()` 为其中一个构建可直接运行的会话，并按场景的要求构建评审模型、用户语音与转写器：
+
+```python
+import asyncio
+
+from pipecat.evals.scenario import EvalScenarioFile
+from pipecat.evals.session import EvalSession
+
+
+async def main():
+    for scenario in EvalScenarioFile.load("scenarios/capital_question.yaml"):
+        session = EvalSession.from_scenario(scenario, "ws://localhost:7860/ws")
+        result = await session.run()
+
+        if result.passed:
+            print(f"{scenario.name}: PASS ({result.duration_ms}ms)")
+        else:
+            for failure in result.failures:
+                print(f"  {failure}")
+
+
+asyncio.run(main())
+```
+
+智能体必须已经在 dev runner 下运行（`python bot.py`），与 `pipecat eval run` 相同。`from_scenario()` 以传入的场景为类型：类型检查器会把由 `EvalScriptScenario` 构建的会话看作 `EvalScriptSession`，无需收窄。`pipecat.evals.script_session` 里的 `EvalScriptSession.from_scenario()` 接受相同的参数。要从文件中挑出一个场景，参见[加载场景文件](#加载场景文件)。
+
+### 脚本化场景的结果
+
+`run()` 返回一个 `EvalScriptResult`：
+
+| 字段            | 描述                                                                                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scenario_name` | 运行的场景名。                                                                                                                                                                                                                             |
+| `passed`        | 是否全部断言通过。                                                                                                                                                                                                                         |
+| `failures`      | 失败的断言，各带轮次下标、期望下标、事件名、原因与 `kind`。                                                                                                                                                                                |
+| `turns`         | 每个场景轮次一个 `EvalScriptTurnResult`，按顺序。见下文。                                                                                                                                                                                  |
+| `duration_ms`   | 运行耗费的挂钟时间。                                                                                                                                                                                                                       |
+| `events_seen`   | 除指标外观察到的每个语义事件，按到达顺序，用于诊断。每个是一个字典，含 `type` 与 `at`（距流开始的秒数），以及随类型而定的键，例如 `text`、`transcript`，或 `name` 与 `args`。每个类型的键列在 `pipecat.evals.events` 模块的 docstring 里。 |
+| `bot_metrics`   | 运行期间智能体发出的每份指标报告，各是一个字典，含其时间（`at`）与 `data`。                                                                                                                                                                |
+| `debug_log`     | harness 带时间戳的判定轨迹（CLI 写入 `<scenario>.eval.log` 的内容）。                                                                                                                                                                      |
+| `skipped`       | 场景未运行时被设置（附原因）；这样的结果既不是通过也不是失败。                                                                                                                                                                             |
+
+每个 `EvalScriptTurnResult` 携带它的 `turn_index`、一个 `passed`、`failed` 或 `not_run` 的 `status`、它产生的 `failures`、它的 `expectations`，以及 `duration_ms`。`EvalScriptResult.failures` 是这些轮次失败的展平，外加不属于任何轮次的失败，例如一次失败的连接。
+
+`expectations` 是该轮解析的每条期望一个 `EvalExpectationResult`，按顺序直到超时的那一条：它的 `expectation_index`、`event_name`、是否 `passed`，以及通过时它 `matched` 了什么的简述。那可能是 `llm_marker` 的标记、一次函数调用的签名，或一条回复或转写的文本；对不携带文本的事件则为空。通过的运行匹配到了什么只记录在这里；失败的原因在轮次的 `failures` 里。
+
+`not_run` 被刻意与通过区分开，因此场景从未走到的轮次不会虚增通过率：
+
+```python
+result = await EvalSession.from_scenario(scenario, "ws://localhost:7860/ws").run()
+
+scored = [t for t in result.turns if t.status != "not_run"]
+print(f"{sum(1 for t in scored if t.status == 'passed')}/{len(scored)} turns")
+```
+
+`failures` 在原因之外还带一个 `kind`（`timeout`、`judge_no`、评审调用失败时的 `judge_no_verdict`、`text_mismatch`、`missing_function_call`、连接被拒时的 `connect_failed`、机器人在 `bot-ready` 之前关闭连接时的 `closed_before_ready`、机器人的 `bot-ready` 报告其传输对运行所需音频未开启时的 `audio_unsupported`（参见 `audio_support_check`）、在轮次期望满足之前就结束通话的 `bot_ended`、harness 自身某项服务失败的 `error`，等等），它是在给一次扫测打分而非阅读单次运行时用来分组的稳定键。
+
+它直接映射到一条 pytest 测试：
+
+```python
+import pytest
+
+from pipecat.evals.scenario import EvalScenarioFile
+from pipecat.evals.session import EvalSession
+
+
+@pytest.mark.asyncio
+async def test_capital_question():
+    file = EvalScenarioFile.load("scenarios/capital_question.yaml")
+    scenario = file["capital_question/capital_question"]
+    result = await EvalSession.from_scenario(scenario, "ws://localhost:7860/ws").run()
+    assert result.passed, "\n".join(str(f) for f in result.failures)
+```
+
+## 运行一个模拟场景
+
+模拟以同样的方式加载和运行。对模拟，`EvalSession.from_scenario()` 构建一个 `EvalSimulationSession`，从文件的 `simulator:` 块构建人设 LLM、从 `judge:` 块构建评审模型，音频模式下再加上用户 TTS 与转写器：
+
+```python
+import asyncio
+
+from pipecat.evals.scenario import EvalScenarioFile
+from pipecat.evals.session import EvalSession
+
+
+async def main():
+    file = EvalScenarioFile.load("scenarios/simulated/book_table.yaml")
+    simulation = file["book_table/available"]
+    session = EvalSession.from_scenario(simulation, "ws://localhost:7860/ws")
+    result = await session.run()
+
+    if result.passed:
+        print(f"PASS: {result.reason}")
+    else:
+        print(f"FAIL: {result.failure}")
+    for metric in result.metrics:
+        print(f"  {metric.name}: {metric.score} ({metric.reason})")
+
+
+asyncio.run(main())
+```
+
+一个会话运行该模拟一次。`runs:` 字段由[套件](#编排套件)尊重，它为每次运行拉起一个全新的智能体。`pipecat.evals.simulation_session` 里的 `EvalSimulationSession.from_scenario()` 是同一调用在该类型自身类上的形式。
+
+### 模拟场景的结果
+
+`run()` 返回一个 `EvalSimulationResult`：
+
+| 字段              | 描述                                                                                                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `simulation_name` | 运行的模拟名。                                                                                                                                                                                                                                                               |
+| `passed`          | 运行是否完成、评审模型是否认定 `success:` 已满足，且没有带阈值的指标不达标。                                                                                                                                                                                                 |
+| `succeeded`       | 评审模型单就 `success:` 给出的裁定。                                                                                                                                                                                                                                         |
+| `reason`          | 评审模型给出裁定的理由，或错误。                                                                                                                                                                                                                                             |
+| `failure`         | 运行未通过的原因，或 `None`：先是错误，然后 `goal not met: ...`，然后第一条失败的指标。                                                                                                                                                                                      |
+| `error`           | 运行未完成时被设置（连接失败、harness 错误）。这样的运行既不是目标成功也不是目标失败。                                                                                                                                                                                       |
+| `failure_kind`    | 是什么结束了一次未完成的运行：无法连接的机器人的 `connect_failed`、harness 服务失败的 `error`、`audio_unsupported` 等等。运行得出裁定时为 `None`。                                                                                                                           |
+| `metrics`         | 每条指标一个 `EvalSimulationMetricScore`，按文件列出的顺序。见下文。                                                                                                                                                                                                         |
+| `messages`        | 对话，人设的轮次为 `user` 消息，智能体的为 `assistant`。`assistant` 消息是指标打分所依据的轮次。                                                                                                                                                                             |
+| `conversation`    | 以对话文件形式保存的对话：`messages` 连同智能体就位的函数调用。套件或 `pipecat eval run` 会把它保存为 `<stem>.conversation.json`。                                                                                                                                           |
+| `success`         | 该对话被评审所依据的 `success:` 措辞。                                                                                                                                                                                                                                       |
+| `confidence`      | 评审模型对其 `success:` 裁定的把握程度，0 到 1；它未给出时为 `None`。                                                                                                                                                                                                        |
+| `probabilities`   | 目标问题每个答案的概率；评审模型未给出时为空。                                                                                                                                                                                                                               |
+| `turns`           | 人设的轮次数。                                                                                                                                                                                                                                                               |
+| `ended_by`        | 运行如何结束：`end_call`、`bot`、`max_turns`、`max_duration`、`silence` 或 `error`。                                                                                                                                                                                         |
+| `end_call`        | 人设自己的 `end_call` 声明（`success`、`reason`），如果它作出过。仅供参考：`succeeded` 由评审模型裁定。                                                                                                                                                                      |
+| `duration_ms`     | 运行耗费的挂钟时间。                                                                                                                                                                                                                                                         |
+| `events_seen`     | 除指标外观察到的每个语义事件，按到达顺序，用于诊断。每个是一个字典，含 `type` 与 `at`（距流开始的秒数），以及随类型而定的键。harness 还会添加 `bot_ended`、`harness_error`、`persona_turn` 与 `end_call` 事件。每个类型的键列在 `pipecat.evals.events` 模块的 docstring 里。 |
+| `bot_metrics`     | 运行期间智能体发出的每份指标报告，各是一个字典，含其时间（`at`）与 `data`。                                                                                                                                                                                                  |
+| `debug_log`       | harness 带时间戳的判定轨迹。                                                                                                                                                                                                                                                 |
+
+每个 `EvalSimulationMetricScore` 携带指标的 `name`、它的 `score`（判定型指标为评审模型判是的轮次占比，测量型为 `1.0` 或 `0.0`，无从判定或测量时为 `None`）、是否 `passed`、它的 `reason`、`min_score`、判定型指标逐轮打分所依据的 `criterion`、它的测量 `value`（秒数、词数、轮次或调用数），以及一个 `failure_kind`（`judge_no`、`judge_no_verdict`、`out_of_range`、`function_calls` 或 `error`；通过时为 `None`）。判定型指标还为每个智能体轮次携带一个 `EvalSimulationTurnVerdict`，含从 1 起算的 `turn`、是否 `passed`、评审模型的 `verdict`（`yes`、`no`，或评审模型未给出时按否计的 `none`）、它的 `reason`，以及它的 `confidence` 与 `probabilities`：
+
+```python
+bot_turns = [m["content"] for m in result.messages if m["role"] == "assistant"]
+for metric in result.metrics:
+    for verdict in metric.verdicts:
+        if not verdict.passed:
+            said = bot_turns[verdict.turn - 1]
+            print(f"{metric.name} turn {verdict.turn}: {said!r}: {verdict.reason}")
+```
+
+## 加载场景文件
+
+`pipecat.evals.scenario` 的 `EvalScenarioFile.load()` 读取一个文件，把 `scenarios:` 列表中的每个场景按其所属类型解析，文件顶层键作为默认值套用。结果持有文件的 `name`、它的 `path`，以及按文件顺序排列的 `scenarios`，每个是一个命名为 `<file>/<scenario>` 的 `EvalScriptScenario` 或 `EvalSimulationScenario`。可以遍历它、取它的 `len()`，或按场景全名索引它。`EvalSession.from_scenario()` 为每个构建匹配的会话，因此混合两种类型的文件，每个场景一次调用即可跑完：
+
+```python
+from pipecat.evals.results import EvalScriptResult
+from pipecat.evals.scenario import EvalScenarioFile
+from pipecat.evals.session import EvalSession
+
+
+async def run_file(path: str, bot_url: str) -> bool:
+    passed = True
+    for scenario in EvalScenarioFile.load(path):
+        result = await EvalSession.from_scenario(scenario, bot_url).run()
+        if isinstance(result, EvalScriptResult):
+            passed &= result.passed and result.skipped is None
+        else:
+            passed &= result.passed
+    return passed
+```
+
+`load()` 对下列文件抛出指名问题的 `ValueError`：没有 `name:` 的文件、空的 `scenarios:` 列表、没有 `name:` 或名字重复的场景，或既有 `turns:` 又有 `persona:`、或两者皆无的场景。索引文件不存在的名字会抛出列出所有现存名字的 `KeyError`。处于 1.11.0 之前形状的文件——顶层是 `turns:` 或 `persona:`、没有 `scenarios:`——会作为该文件 `name:` 下的那一个场景加载，并发出一条 `DeprecationWarning`。
+
+同一模块的 `EvalKind` 为两种类型命名，`script` 与 `simulation`，与套件运行或结果记录中报告的一致。
+
+<Warning>
+  `EvalScriptScenario.load()`、`EvalSimulationScenario.load()` 与
+  `load_scenario_file()` 自 1.11.0 起已弃用，将在 2.0.0 移除。它们各自
+  只返回一个场景，因此对容纳多个场景的文件抛出 `ValueError`。请改用
+  `EvalScenarioFile.load()`。
+</Warning>
+
+## 运行参数
+
+一次运行的行为——无论哪种类型——由 `pipecat.evals.session` 的一个 `EvalSessionParams` 描述，以 `params=` 传给 `from_scenario()` 或会话的构造函数。它是普通的配置对象，因此一个实例可以服务多次运行：
+
+```python
+from pipecat.evals.session import EvalSession, EvalSessionParams
+
+params = EvalSessionParams(
+    record_path="recordings/capital_question.wav",
+    bot_ready_timeout_s=90,
+)
+result = await EvalSession.from_scenario(scenario, "ws://localhost:7860/ws", params=params).run()
+```
+
+| 字段                         | 默认值  | 描述                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect_timeout_s`          | `5.0`   | 等待机器人接受 WebSocket 连接的时长。                                                                                                                                                                                                                                       |
+| `default_timeout_ms`         | `60000` | 仅脚本化场景：没有自身 `within_ms` 的期望的延迟预算。                                                                                                                                                                                                                       |
+| `record_path`                | `None`  | 对话音频的保存位置。只有音频模式的运行会录音。                                                                                                                                                                                                                              |
+| `cache_dir`                  | `None`  | 缓存合成用户音频的目录；`None` 用用户缓存目录下的默认位置。                                                                                                                                                                                                                 |
+| `use_cache`                  | `True`  | 为 `False` 时忽略缓存的用户音频并逐轮重新合成，不读也不写缓存。                                                                                                                                                                                                             |
+| `bot_ready_timeout_s`        | `60.0`  | 连接之后等待机器人 RTVI `bot-ready` 的时长，涵盖机器人的启动。                                                                                                                                                                                                              |
+| `audio_support_check`        | `"off"` | `"when_advertised"` 会在机器人 `bot-ready` 报告其传输对运行所需音频未开启（`audio_in_enabled` 或 `audio_out_enabled`）时，以 `audio_unsupported` 拒绝一次音频运行。什么都不报告的机器人（例如 1.13 之前的 Pipecat）不受检查地运行。                                         |
+| `function_call_report_level` | `None`  | 仅脚本化场景：`"name"` 或 `"full"` 让机器人以该层级在 `events_seen` 中报告它的函数调用，若场景的期望需要更细的层级则取更细者。`"name"` 记录每次调用的名称；`"full"` 额外记录其参数。该层级作用于机器人的所有函数，替换机器人自己设置的层级。`None` 只要求期望所需要的东西。 |
+| `stop_bot`                   | `False` | 已弃用，无效果：harness 总会在一次运行后结束机器人的会话。                                                                                                                                                                                                                  |
+| `trigger_disconnect`         | `False` | 已弃用：只影响以服务端 `EvalTransport` 方式服务的机器人，仅在设置时才触发 `on_client_disconnected`。                                                                                                                                                                        |
+
+<Warning>
+  把这些作为单独的关键字参数传给 `from_scenario()`
+  （`connect_timeout_s=`、`stop_bot=` 等）自 1.9.0 起已弃用，将在 2.0.0
+  移除。它们仍然可用、覆盖同名 `params` 字段，并发出一条 `DeprecationWarning`。
+</Warning>
+
+## 用代码构建场景
+
+场景是普通的数据类，因此可以以编程方式构造：从数据集生成轮次、参数化模板，或干脆不用 YAML：
+
+```python
+from pipecat.evals.script import EvalExpectation, EvalScriptScenario, EvalScriptTurn
+
+scenario = EvalScriptScenario(
+    name="capital_question",
+    turns=[
+        EvalScriptTurn(
+            user="What is the capital of Germany?",
+            expect=[
+                EvalExpectation(
+                    event="llm_response",
+                    eval="the response says the capital of Germany is Berlin",
+                )
+            ],
+        )
+    ],
+)
+```
+
+<Note>
+  与模态无关的 `response` 事件在解析 YAML 时解析。用代码构建场景时，
+  文本模式请直接用 `llm_response`（只有在你同时配置了音频评审时才用
+  `response`）。
+</Note>
+
+模拟以同样的方式构建。每条指标是一个带 `criterion` 或 `measure` 之一的 `EvalSimulationMetric`，当人设不该运行在默认本地模型上时，`simulator=` 接受一个与 YAML 块同形的普通映射：
+
+```python
+from pipecat.evals.simulation import EvalSimulationMetric, EvalSimulationScenario
+
+simulation = EvalSimulationScenario(
+    name="book_table",
+    persona="Jamie, booking dinner for two tonight at 6 PM. Gives a name and phone number when asked.",
+    goal="Book a table for two at 6 PM, then end the call.",
+    success="the bot confirmed a reservation for two at 6 PM",
+    metrics=[
+        EvalSimulationMetric(
+            name="politeness",
+            criterion="the reply is courteous, never curt or dismissive",
+            min_score=1.0,
+        ),
+        EvalSimulationMetric(name="latency", measure="latency", max_value=5.0),
+    ],
+    max_turns=8,
+)
+```
+
+## 自定义评审模型与人设
+
+`from_scenario()` 从场景的 `judge:` 块构建评审模型，但你可以注入自己的。`EvalJudge` 接受裁定各判定的[分类器](/zh-CN/pipecat/learn/classifiers)，并以 `explainer=` 接受被问询 `no` 或拿不准判定背后原因的 LLM。对 LLM 评审模型，两个角色是同一个服务。`judge=` 参数对两种类型都适用：
+
+```python
+import os
+
+from pipecat.classifiers.llm.classifier import LLMClassifier
+from pipecat.evals.judge import EvalJudge
+from pipecat.evals.session import EvalSession
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.environ["OPENAI_API_KEY"],
+    settings=OpenAILLMService.Settings(model="gpt-4o-mini"),
+)
+
+session = EvalSession.from_scenario(
+    scenario,
+    "ws://localhost:7860/ws",
+    judge=EvalJudge(LLMClassifier(llm=llm), explainer=llm),
+)
+```
+
+要用 [Jev](/zh-CN/pipecat/evals/scenario-configuration) 评审，传一个 `JevClassifier` 并保留一个 LLM 作为解释器，或传 `explainer=None` 让裁定只带概率：
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+judge = EvalJudge(
+    JevClassifier(api_key=os.environ["TYPESAFE_API_KEY"]),
+    explainer=llm,
+    explain_below=0.75,  # also explain a verdict less sure than this
+    allow_continue=False,  # every judged reply is a final answer
+)
+```
+
+`explain_below` 与 `allow_continue` 对应 `judge.eval:` 块的 [`explain_below:`](/zh-CN/pipecat/evals/scenario-configuration) 和 [`allow_continue:`](/zh-CN/pipecat/evals/scenario-configuration) 键。评审模型会在第一个问题前把分类器设置好，运行结束时由会话关闭它。
+
+<Note>
+  把 LLM 服务直接传给 `EvalJudge`（`EvalJudge(llm)` 或
+  `EvalJudge(service=llm)`）自 1.12.0 起已弃用，将在 2.0.0 移除。请改用
+  `EvalJudge(LLMClassifier(llm=llm), explainer=llm)`，这正是旧写法所做的事。
+</Note>
+
+对模拟，`persona_llm=` 是扮演来电者的 LLM。它运行在 harness 自己的管道内，因此可以是任何支持函数调用的 Pipecat `LLMService`——人设需要它用 `end_call` 工具挂断。为脚本化场景传它会抛出 `ValueError`：
+
+```python
+session = EvalSession.from_scenario(
+    simulation,
+    "ws://localhost:7860/ws",
+    persona_llm=OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(model="gpt-4o-mini"),
+    ),
+    judge=EvalJudge(LLMClassifier(llm=llm), explainer=llm),
+)
+```
+
+向 `EvalSimulationSession` 构造函数显式传 `judge=None` 会在没有评审模型的情况下运行对话：测量型指标照常计算，运行对目标不报告裁定。
+
+评审模型保存它所评审的对话。脚本化会话向它喂入每条用户轮次与智能体回复，模拟会话随发生喂入每一行与每次工具调用，并以 `evaluate()` 问询一条回复的裁定、`evaluate_call()` 问询一次函数调用的 [`eval:`](/zh-CN/pipecat/evals/scripted-scenarios)、`evaluate_run(criteria, success)` 问询整场模拟。手工驱动 `EvalJudge` 的代码在问询前用 `add_user_message()`、`add_assistant_message()` 与 `add_tool_call()` 填充它，结束后调用 `close()`，让分类器释放它保持打开的东西。
+
+`JudgeVerdict` 携带 `verdict`、它的 `reason`、分类器的 `raw_response`、一个 0 到 1 的 `confidence`、所选答案的概率，以及每个答案的 `probabilities`。Jev 的把握度是校准的；LLM 的是它自己的猜测。`evaluate_run()` 返回一个 `RunVerdicts`，含 `goal` 的裁定，以及在 `turns` 下每条标准对每个智能体轮次的裁定。
+
+要从 Python 再次评审一份已保存的对话，把它的消息传给 `pipecat.evals.simulation_judge` 的 `EvalSimulationJudge(simulation).judge(messages)`。凡接受模拟的位置它都接受一个 `EvalRubric`，因此 `EvalConversationObserver` 录下的通话可以同样评审；参见[评审生产会话](/zh-CN/pipecat/evals/simulated-scenarios)。
+
+### 自定义音频服务
+
+`from_scenario()` 还为任一类型接受 `user_tts=`（用户合成语音）与 `bot_stt=`（转写智能体的语音）。`bot_stt` 必须是 `SegmentedSTTService`；其他任何 STT 都会在会话连接前抛出 `ValueError`。`user_tts` 是一个 `CachingTTSService`，它包裹一个 `TTSService` 并把音频缓存到磁盘，重复的轮次不会重新合成；给它一个标识音色配置的 `cache_key`：
+
+```python
+import os
+
+from pipecat.evals.session import EvalSession
+from pipecat.evals.tts import CachingTTSService
+from pipecat.services.cartesia.tts import CartesiaHttpTTSService
+from pipecat.services.fal.stt import FalSTTService
+
+user_tts = CachingTTSService(
+    CartesiaHttpTTSService(
+        api_key=os.environ["CARTESIA_API_KEY"],
+        settings=CartesiaHttpTTSService.Settings(
+            voice="71a7ad14-091c-4e8e-a314-022ece01c121"
+        ),
+        sample_rate=16000,
+    ),
+    cache_key="cartesia-71a7ad14-16000",
+)
+
+session = EvalSession.from_scenario(
+    scenario,
+    "ws://localhost:7860/ws",
+    user_tts=user_tts,
+    bot_stt=FalSTTService(api_key=os.environ["FAL_KEY"]),
+)
+```
+
+被包裹的服务可以是本地模型或基于 HTTP 的；WebSocket 流式服务会被拒绝，因为它们需要一个运行中的管道来管理连接生命周期。只要 YAML 的路线，[场景配置](/zh-CN/pipecat/evals/scenario-configuration)页的 `factory:` 逃生舱不用代码就能到达同样的服务。
+
+## 观察进度
+
+每个会话都随对话推进发出 `on_progress` 事件。脚本化会话在每轮和每条期望解析时报告一个 `EvalScriptTurnProgress`；模拟会话在每句话说出时报一个 `EvalSimulationProgress`，`status` 为 `bot` 或 `user`，带 `text` 和迄今的人设 `turn` 数，然后是一个 `status` 为 `ended` 的报告，其 `text` 说明对话如何结束：
+
+```python
+from pipecat.evals.results import EvalSimulationProgress
+from pipecat.evals.session import EvalSession
+
+session = EvalSession.from_scenario(simulation, url)
+
+
+@session.event_handler("on_progress")
+async def on_progress(session, progress: EvalSimulationProgress):
+    if progress.status == "ended":
+        print(f"ended by {progress.text} after {progress.turn} turn(s)")
+    else:
+        print(f"{progress.status}: {progress.text}")
+```
+
+脚本化会话的记录带 `turn_index`、`status`、`event_name` 与 `detail`：
+
+```python
+from pipecat.evals.session import EvalSession
+
+session = EvalSession.from_scenario(scenario, url)
+
+
+@session.event_handler("on_progress")
+async def on_progress(session, progress):
+    print(f"turn {progress.turn_index} [{progress.status}] {progress.event_name} {progress.detail}")
+```
+
+<Warning>
+  `on_progress` 回调参数自 1.9.0 起已弃用，将在 2.0.0 移除。请改用 `on_progress`
+  事件处理器。它本来就只作用于脚本化场景，因此为模拟传它会抛出 `ValueError`。
+</Warning>
+
+## 编排套件
+
+`EvalManifest` 与 `EvalSuite` 是 `pipecat eval suite` 背后的库：套件在独立端口上拉起每个智能体、运行它两种类型的场景——每个在各自的进程里——并并发执行多个运行：
+
+```python
+import asyncio
+from pathlib import Path
+
+from pipecat.evals.scenario import EvalKind
+from pipecat.evals.session import EvalSessionParams
+from pipecat.evals.suite import EvalManifest, EvalSuite
+
+
+async def main():
+    manifest = EvalManifest.load("manifest.yaml")
+    suite = EvalSuite(manifest)
+
+    # Optionally narrow the runs, like the CLI's -p / -s / -k flags.
+    suite.filter(pattern="support", kind=EvalKind.SIMULATION)
+
+    @suite.event_handler("on_update")
+    async def on_update(suite, run):
+        print(run.label, run.scenario, run.kind, run.status)
+
+    await suite.run(Path("eval-runs/logs"), params=EvalSessionParams(use_cache=False))
+
+    for run in suite.runs:
+        verdict = run.error or ("passed" if run.result and run.result.passed else "failed")
+        print(f"{run.label} / {run.scenario} #{run.attempt}: {verdict}")
+
+
+asyncio.run(main())
+```
+
+每个运行在执行时被就地修改（`status`、`stopping`、`result`、`error`、`duration_ms`），因此实时展示可以直接渲染自 `suite.runs`。运行的 `scenario` 是它的 `<file>/<scenario>` 名，`suite.filter(scenario=...)` 接受该全名或其中一半。它的 `bot` 是清单条目的机器人路径，`name` 是条目的 `name:`（如果设了），`label` 是展示采用的那一个；`suite.filter(pattern=...)` 对两者都匹配。`entry` 是该条目在清单 `suite:` 列表中的从零下标。运行的 `kind` 是 `script` 或 `simulation`，`result` 是匹配的结果类型。模拟每个尝试出现一次：`attempts` 是清单的 `repeat` 或模拟自身的 `runs`，`sweep` 说明属于哪一种。一次扫测（sweep）是测量，失败是数据；模拟自己的多次运行是要求，每次尝试都必须通过。
+
+<Warning>
+  传给 `suite.run()` 的 `on_update` 回调参数自 1.9.0 起已弃用，将在 2.0.0
+  移除。请改用 `on_update` 事件处理器。它的 `use_cache` 与 `default_timeout_ms`
+  关键字参数同样弃用：传 `params=EvalSessionParams(...)`。
+</Warning>
+
+`EvalManifest.load()` 为每个清单值接受关键字覆盖（`concurrency`、`base_port`、`spawn`、`scenarios_dir`、`repeat` 等），与 CLI 标志一一对应。
+
+## 从 1.11 迁移
+
+自 1.12.0 起，评审模型用分类器做出每个裁定。场景的 `judge:` 块无需改动：在那里指名的 LLM 会经由一个 `LLMClassifier` 分类并解释自己的 `no` 判定，与之前一样。LLM 评审模型现在从一组固定的答案中选一个，而不是回答一道自由提问，因此一条边界回复可能得到与之前不同的裁定；并且模拟改为每次调用评审一个智能体轮次，而不是一次调用评审整个运行，所以调用次数更多。旧构造函数在 2.0.0 之前保持可用，并发出 `DeprecationWarning`：
+
+| 已弃用                                     | 请改用                                             |
+| ------------------------------------------ | -------------------------------------------------- |
+| `EvalJudge(llm)`, `EvalJudge(service=llm)` | `EvalJudge(LLMClassifier(llm=llm), explainer=llm)` |
+
+## 从 1.10 迁移
+
+自 1.11.0 起，场景文件容纳一个场景列表，因此每文件只返回一个场景的加载器、以及接受一份转写的评审 API 都已弃用。旧名字在 2.0.0 之前保持可用，并发出 `DeprecationWarning`：
+
+| 已弃用                                                       | 请改用                                                                                                                       |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `EvalScriptScenario.load()`, `EvalSimulationScenario.load()` | `EvalScenarioFile.load()`（在 `pipecat.evals.scenario` 中），它装载文件中的每个场景                                          |
+| `load_scenario_file()`                                       | `EvalScenarioFile.load()`                                                                                                    |
+| 文件顶层的 `turns:` 或 `persona:`                            | 一份 `scenarios:` 列表，每项有自己的 `name:`；见[场景文件](/zh-CN/pipecat/evals/scenario-configuration)                      |
+| `EvalJudge.evaluate_run(transcript, criteria, success)`      | 用 `add_user_message()`、`add_assistant_message()` 与 `add_tool_call()` 喂入评审模型，然后 `evaluate_run(criteria, success)` |
+| `EvalSimulationDriver.transcript()`                          | 无替代：评审模型保存它所评审的对话                                                                                           |
+| 清单条目的裸 `runner_body: <file>`                           | `runner_body: { path: <file> }`；见[条目选项](/zh-CN/pipecat/evals/suites)                                                   |
+
+## 从 1.8 迁移
+
+模拟在 1.9.0 到来，并对脚本化 API 做了一次改名，让两种类型并列。`EvalSession` 保持不变。它现在是两种类型的基类、也是构建任一会话的 `from_scenario()` 的家，并移到了 `pipecat.evals.session`。不再支持直接构造 `EvalSession(...)`；请用该类型自己的类。旧名字在 2.0.0 之前保持可用，并发出 `DeprecationWarning`：
+
+| 已弃用                                          | 请改用                                                    |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| `pipecat.evals.harness`                         | `pipecat.evals.session` 与 `pipecat.evals.script_session` |
+| `EvalScenario`                                  | `EvalScriptScenario`（在 `pipecat.evals.script` 中）      |
+| `EvalTurn`                                      | `EvalScriptTurn`                                          |
+| `EvalResult`                                    | `EvalScriptResult`（在 `pipecat.evals.results` 中）       |
+| `EvalTurnResult`                                | `EvalScriptTurnResult`                                    |
+| `EvalTurnProgress`                              | `EvalScriptTurnProgress`                                  |
+| `RTVIEvalSerializer`                            | `EvalSerializer`                                          |
+| `on_progress=` / `on_update=`                   | `on_progress` / `on_update` 事件处理器                    |
+| `bot_ready_timeout_s=`、`use_cache=` 等运行参数 | `params=EvalSessionParams(...)`，见[运行参数](#运行参数)  |
+
+`EvalSpeech` 与 `EvalTranscriber` 已被移除：按[上文](#自定义音频服务)所示传 `user_tts=` 与 `bot_stt=`。`SEND_CHUNK_MS` 已随之下线、没有替代，因为 harness 现在经它自己的输出传输来为用户音频把控节奏。

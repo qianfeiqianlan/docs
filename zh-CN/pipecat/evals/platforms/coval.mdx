@@ -1,0 +1,182 @@
+---
+title: "Coval 评估平台"
+description: "Coval 是面向语音智能体的 AI 原生仿真与评估平台：用人设与测试集驱动对话，以延迟、轮次交替、STT 准确率等语音级指标与 LLM 评审打分，支持 CLI、MCP、CI 集成与生产监控。"
+---
+
+## 概述
+
+[Coval](https://www.coval.dev) 是面向语音智能体的 AI 原生仿真、评估与生产监控平台——QA、工程、运营、AI 与管理团队都借助它在语音 AI 上线前后进行测试与改进。
+
+<Frame>
+  <img
+    className="block dark:hidden rounded-xl"
+    src="/images/coval/sim-light.png"
+    alt="Coval 仿真视图，展示最近的运行与语音指标"
+  />
+  <img
+    className="hidden dark:block rounded-xl"
+    src="/images/coval/sim-dark.png"
+    alt="Coval 仿真视图，展示最近的运行与语音指标"
+  />
+</Frame>
+
+借助 Coval，你可以：
+
+- 针对你的 Pipecat 智能体发起逼真的语音仿真，并用语音级指标打分
+- 从 Claude Code、Cursor 或任何兼容 MCP 的客户端端到端地驱动评估
+- 用与仿真相同的指标套件监控生产通话
+- 通过定时运行、CI 集成与实时控制台捕获回退
+
+## 智能体原生设计
+
+Coval 的设计让你的 AI 编码助手可以代你运行、检查并迭代评估，而无需你离开编辑器。三个入口协同工作：
+
+<CardGroup cols={3}>
+  <Card
+    title="CLI"
+    icon="terminal"
+    iconType="duotone"
+    href="https://docs.coval.dev/cli/overview"
+  >
+    以结构化的 JSON 输出从终端驱动所有 Coval 资源。为脚本和 CI 管道而
+    构建。
+  </Card>
+
+<Card
+  title="MCP Server"
+  icon="diagram-project"
+  iconType="duotone"
+  href="https://docs.coval.dev/mcp/overview"
+>
+  把 Coval 以 MCP 工具的形式暴露给 Claude Code、Cursor 和任何兼容 MCP
+  的客户端。你的智能体可以读取状态、启动运行并就地呈现失败。
+</Card>
+
+  <Card
+    title="Agent Skills"
+    icon="microchip"
+    iconType="duotone"
+    href="https://docs.coval.dev/agents/skills"
+  >
+    供你的编码智能体调用的预置技能，用于接入新的 Pipecat 智能体、配置
+    指标和分诊失败的对话。
+  </Card>
+</CardGroup>
+
+<Frame>
+  <img
+    className="rounded-xl"
+    src="/images/coval/mcp.png"
+    alt="Claude Desktop 调用 Coval MCP 工具检查评估运行"
+  />
+</Frame>
+
+实际使用中，你的智能体可以创建人设、针对新的 Pipecat 构建发起运行、识别哪些对话未通过哪些指标、获取失败案例的转写文本与音频，并提出提示词修改建议——全程无需你离开编辑器。更偏爱网页界面？同样的工作流也可以在 [Coval 控制台](https://app.coval.dev)完成，适合更喜欢点击而非打字的团队成员。
+
+## 连接你的 Pipecat 智能体
+
+根据你的部署方式，Coval 支持两条接入 Pipecat 的路径：
+
+- **Pipecat Cloud 智能体** —— Coval 的一等公民级 [Pipecat Cloud 连接](https://docs.coval.dev/concepts/agents/connections/pipecat)用你的 Pipecat API 密钥完成认证，直接呼叫你的智能体，并端到端地运行仿真。只需配置——无需代码改动。
+- **自托管 Pipecat 智能体** —— 通过 [WebSocket 传输](https://docs.coval.dev/concepts/agents/connections/websocket)暴露你的智能体，并把 Coval 指向该端点。
+
+无论哪种方式，连接之后的工作流都一样：选一个人设，指向一个测试集，然后从控制台、CLI、MCP 或 Agent Skills 发起运行。
+
+## 人设与场景
+
+逼真的语音评估需要逼真的用户。Coval 内置[人设系统](https://docs.coval.dev/concepts/personas/overview)，可配置语音、背景环境、打断率和情绪推进——这样你既可以测试安静房间里心态平和的来电者，也同样能轻松地对嘈杂咖啡馆里不耐烦的来电者做压力测试。
+
+[测试集](https://docs.coval.dev/concepts/test-sets/overview)告诉你的模拟用户要做什么、说什么、如何表现。你可以把测试集写成自由格式的提示词用于生成式仿真，或写成精确的转写文本和预录音频用于确定性的回归运行。
+
+## 语音原生指标
+
+Coval 的[内置指标目录](https://docs.coval.dev/concepts/metrics/built-in-metrics)专为语音而构建。可以从以下维度评估对话：
+
+- **延迟** —— LLM、STT 与 TTS 的首字节时间，外加端到端轮次延迟
+- **轮次交替** —— 打断率、智能体未响应、重复轮次
+- **音频质量** —— 自然语气检测、停顿分析、语速
+- **STT 准确率** —— 相对参考转写文本的词错误率（WER）
+- **情感** —— 逐段落的音频情感与转写层面的语气
+- **对话流程** —— 结束原因分类（已完成、挂断、达到最大轮次、错误）
+- **[链路指标](https://docs.coval.dev/concepts/metrics/built-in-metrics#trace-metrics)** —— 从你的 OpenTelemetry trace 中提取的 LLM、STT 与 TTS span 数据、工具调用计数与 token 用量
+- **LLM 评审与复合评估** —— 按你自己的标准进行行为检查
+- **[自定义指标](https://docs.coval.dev/concepts/metrics/prompting)与[自定义链路指标](https://docs.coval.dev/concepts/metrics/custom-trace-metrics)** —— 编写你自己的 LLM 评审标准，或直接从任意 OTel span 提取数值
+
+<Frame>
+  <img
+    className="block dark:hidden rounded-xl"
+    src="/images/coval/runs-light.png"
+    alt="Coval 运行结果，展示单通对话的语音指标细分"
+  />
+  <img
+    className="hidden dark:block rounded-xl"
+    src="/images/coval/runs-dark.png"
+    alt="Coval 运行结果，展示单通对话的语音指标细分"
+  />
+</Frame>
+
+## CI 与定时运行
+
+把 Coval 接入你的发布流程，让每次 Pipecat 变更在上线前都经过评估。Coval 提供 [GitHub Actions 集成](https://docs.coval.dev/getting-started/github-actions-tutorial)，可在拉取请求、推送或合并时运行评估套件；此外还有[定时运行](https://docs.coval.dev/guides/scheduled-runs)，用于周期性的每夜或每周回归覆盖。两者都由 [Coval CLI](https://docs.coval.dev/cli/overview) 驱动，因此相同的命令可以在本地、CI 以及你的 AI 编码智能体中使用。
+
+## 生产监控与告警
+
+Coval 用与仿真相同的指标套件[监控](https://docs.coval.ai/agents/overview)线上 Pipecat 流量。推送已完成的对话——仅转写文本或带立体声音频——Coval 会自动为其打分。你可以配置在每通通话上运行的默认指标，也可以配置条件规则，在结果或元数据异常时触发额外指标。随监控通话一起发送 [OpenTelemetry trace](https://docs.coval.dev/concepts/simulations/traces/opentelemetry#tracing-for-monitoring-calls)，同样的链路指标也会在真实生产流量上点亮。
+
+当监控器越过告警阈值时，Coval 可以在 Slack 或 Microsoft Teams 中通知你的团队，在 Linear 中为失败的对话建立工单，或通过 [Webhook](https://docs.coval.ai/welcome) 向任意 HTTP 端点发起 POST。失败的生产通话会直接回流到你的测试集，因此下次发布时会覆盖同样的回归问题。
+
+<Note>
+  立体声录音（智能体在左声道、用户在右声道）可解锁完整的音频指标集。
+  摄入选项参见 [Coval 监控指南](https://docs.coval.ai/agents/overview)。
+</Note>
+
+## 人工审核与持续改进
+
+自动化指标能捕获大部分问题；剩下的长尾则需要人工介入。Coval 提供[人工审核工作流](https://docs.coval.dev/concepts/metrics/human-review/human-review)，供 QA 与运营团队标注对话、修正自动评分，并把真值反馈到你的指标中：
+
+- 手动标注，支持二元、数值、分类、情感以及逐消息标签
+- 协作式审核队列或按审核人分配任务，支持键盘快捷键以应对高流量的分诊
+- 通过 [Human Review API](https://docs.coval.dev/guides/human-review-api) 以编程方式创建审核项目
+- 标注过的通话回流到你的指标定义，随时间推移收紧一致度得分
+
+QA、工程、运营、AI 与管理团队围绕同一个共享的反馈闭环协同：自动评分驱动人工修正，人工修正改进指标并强化回归覆盖。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Coval 文档"
+    icon="book"
+    iconType="duotone"
+    href="https://docs.coval.dev"
+  >
+    完整的配置指南、API 参考与配置选项。
+  </Card>
+
+<Card
+  title="Pipecat Cloud 连接"
+  icon="cloud"
+  iconType="duotone"
+  href="https://docs.coval.dev/concepts/agents/connections/pipecat"
+>
+  将 Pipecat Cloud 智能体连接到 Coval，运行端到端的语音仿真。
+</Card>
+
+<Card
+  title="Coval MCP Server"
+  icon="diagram-project"
+  iconType="duotone"
+  href="https://docs.coval.dev/mcp/overview"
+>
+  在 Claude Code、Cursor 或任何 MCP 客户端中把 Coval 接入为 MCP 工具。
+</Card>
+
+  <Card
+    title="人工审核"
+    icon="user-check"
+    iconType="duotone"
+    href="https://docs.coval.dev/concepts/metrics/human-review/human-review"
+  >
+    标注对话、修正自动评分，并把真值反馈到你的指标中。
+  </Card>
+</CardGroup>

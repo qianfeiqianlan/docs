@@ -1,0 +1,45 @@
+---
+title: "托管智能体运行时"
+description: "把 Pipecat 机器人的执行、扩缩容与调度交给外部智能体运行时（如 AWS Bedrock AgentCore 或 Pipecat Cloud）：代理服务器加容器化 bot 文件的形态、适用场景与低运维、厂商锁定之间的取舍。"
+---
+
+你编写机器人文件和一个轻量代理服务器。代理接收来自客户端的会话启动请求，并转发给一个外部智能体运行时；运行时负责机器人的执行环境、扩缩容、生命周期，以及（通常还包括）WebRTC offer/answer 的管道工作。你不维护实例池、不拉起子进程、不管理虚拟机级资源——这些都是运行时的事。
+
+这正是 [`aws-agentcore-webrtc`](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-agentcore-webrtc) 示例采用的形态：代理是一个小型 FastAPI 应用，调用 `bedrock-agentcore` 来调用智能体；智能体则是部署到 AgentCore Runtime 的一个容器化机器人文件。
+
+[Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 在架构上也属于这一族的托管运行时。使用 PCC 与自己搭建的差别，主要在于运行时中有多少部分你想自己运营、又有多少只想消费。
+
+## 适用场景
+
+- 你根本不想运维调度、机群或实例池基础设施。
+- 你已经深度投入某个提供智能体运行时服务的云平台（AWS Bedrock AgentCore、GCP Vertex AI agents 等）。
+- 你的机器人可以轻松满足运行时的约束（容器大小、网络出站流量、以及需要的 GPU 是否可用）。
+- 你愿意用一些灵活性换取更低的运维负担。
+
+## 不适用场景
+
+- 运行时的功能上限或计费模型与你的机器人不匹配。智能体运行时对机器人如何与外界通信往往很有主见；如果你的机器人需要特殊的网络配置、自定义传输（Transport）或特定算力形态，就可能撞墙。
+- 你需要跨云厂商的可移植性，不想要运行时形态的锁定。
+- 运行时的冷启动行为满足不了你的延迟要求。大多数运行时提供热实例选项，但要额外花钱。
+
+## 典型形态
+
+一共两块：
+
+1. **一个代理服务器**，对外暴露客户端期望的会话启动 API（通常是 `POST /start`，以及 `/sessions/{id}/...` 下的每会话代理）。它对请求做认证，然后转发给运行时的调用 API。
+2. **机器人文件**，以容器形式部署到运行时。它经由运行时提供的通道接收会话输入（例如一个 WebRTC offer），并运行管道。
+
+在 AgentCore 示例中，代理把 WebRTC offer 和 ICE 候选作为 JSON 载荷经 `bedrock.invoke_agent_runtime()` 转发，智能体容器通过流式响应返回一个 WebRTC answer。容器内的机器人文件就是一个标准的 Pipecat 机器人。
+
+## 值得明说的取舍
+
+- **低运维 vs 锁定。** 你要运维的基础设施更少，但你在赌运行时的路线图和定价。
+- **功能上限。** 运行时不原生支持的一切——自定义传输、特殊网络配置、特定 GPU 型号、持久卷——都是摩擦。值得确认运行时支持你机器人的真实形态，而不只是示例形态。
+- **冷启动。** 运行时通常从零扩容，首次调用要支付冷启动成本。许多运行时提供“最小实例数”设置，以固定成本保持容量常热。
+- **可观测性。** 日志和指标都存放在运行时的界面里，而不是你自己的。如果你已有日志体系，要规划好怎么把机器人的输出接进去（或者接受在运行时的界面里查看）。
+
+## 参见
+
+- [`aws-agentcore-webrtc` 示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-agentcore-webrtc) —— 在 Bedrock AgentCore 上以 WebRTC 走通该模式的实战示例。
+- [`aws-agentcore-websocket`](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-agentcore-websocket) 与 [`aws-agentcore-webrtc-kvs`](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-agentcore-webrtc-kvs) —— 同一模式的其他 AgentCore 传输形态。
+- [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) —— Daily 为 Pipecat 量身打造的托管运行时。

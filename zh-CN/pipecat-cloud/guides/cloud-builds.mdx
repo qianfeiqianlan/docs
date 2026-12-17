@@ -1,0 +1,207 @@
+---
+title: "Pipecat Cloud 云构建"
+sidebarTitle: "使用 CLI 部署"
+description: "用 Pipecat Cloud 托管构建服务直接从源码构建并部署智能体，无需自建容器镜像仓库：Dockerfile 要求、构建缓存、排除模式与 CI/CD 用法。"
+---
+
+Pipecat Cloud Build 让你可以直接从源码部署智能体。无需在本地构建 Docker 镜像再推送到镜像仓库，只需运行 `pipecat cloud deploy`，其余工作全部由 CLI 完成。
+
+<Tip>
+  同一套构建服务也支撑着 [GitHub
+  集成](/zh-CN/pipecat-cloud/guides/deploy-from-github)，它会在每次向已连接分支推送时构建并部署你的智能体。
+</Tip>
+
+## 前提条件
+
+- 一个拥有活跃组织的 [Pipecat Cloud 账号](/zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations)
+- 已安装并通过认证（`pipecat cloud auth login`）的 [Pipecat CLI](/zh-CN/api-reference/cli/overview)
+- 一个使用 uv、pip 或 poetry 的 Python 项目
+
+## 快速开始
+
+1. 在项目根目录创建 `pcc-deploy.toml`：
+
+```toml
+agent_name = "my-agent"
+secret_set = "my-secrets"
+```
+
+2. 部署你的智能体：
+
+```shell
+pipecat cloud deploy
+```
+
+CLI 将会：
+
+- 根据你的项目文件创建构建上下文
+- 把你的智能体镜像上传到云端并构建
+- 部署生成的镜像
+
+## Dockerfile 要求
+
+你的项目必须包含一个 `Dockerfile`。如果没有，可以用 `pipecat init` 生成一个自带 Dockerfile 的新项目。
+
+## 工作原理
+
+在不指定镜像的情况下部署时，CLI 会执行以下流程：
+
+1. **Dockerfile 检查** — 确认构建上下文目录中存在 `Dockerfile`。
+2. **构建上下文** — 把你的项目文件打包为确定性的 tar 包，排除常见的非必需文件（`.git`、`.env`、`__pycache__`、`.venv` 等）。如果存在 `.dockerignore` 文件，则改用它来决定排除项。
+3. **缓存检查** — 计算构建上下文的内容哈希，并检查是否已存在完全相同的构建。如果存在，则立即复用已有构建。
+4. **上传与构建** — 把上下文上传到云存储并触发构建。
+5. **部署** — 构建成功后，使用生成的镜像进行部署。
+
+## 构建缓存
+
+云构建通过确定性的内容哈希来实现缓存。部署时，CLI 会：
+
+1. 收集构建上下文中的所有文件（遵循排除规则）
+2. 以确定的顺序和元数据创建 tar 包
+3. 计算 tar 包内容的哈希
+
+如果已存在相同哈希的成功构建，CLI 会完全跳过上传和构建，直接复用缓存的构建。这意味着对未变更代码的重复部署几乎是即时完成的。
+
+### 排除模式
+
+以下模式默认会从构建上下文中排除：
+
+- 版本控制：`.git`、`.gitignore`、`.gitattributes`
+- CI/CD：`.github`
+- Python：`__pycache__`、`*.pyc`、`*.pyo`、`*.pyd`、`*.so`、`.Python`
+- 虚拟环境：`.venv`、`venv`、`ENV`、`env`
+- 环境变量与密钥：`.env`、`.env.*`、`*.pem`、`*.key`
+- 测试：`.pytest_cache`、`.coverage`、`htmlcov`、`.tox`、`.nox`
+- 类型检查 / 代码检查：`.mypy_cache`、`.ruff_cache`
+- IDE：`.vscode`、`.idea`、`*.swp`、`*.swo`
+- AI 工具：`.claude`、`.codex`、`.cursor`
+- 操作系统：`.DS_Store`、`Thumbs.db`
+- 构建产物：`node_modules`、`dist`、`build`、`*.egg-info`、`*.egg`、`.eggs`
+- Jupyter：`.ipynb_checkpoints`
+- 缓存：`.cache`
+- Pipecat 配置：`pcc-deploy.toml`
+- 其他：`*.log`
+
+<Note>
+  `.github` 和 `pcc-deploy.toml` 是最让人意外的两项。如果你的 `Dockerfile`
+  会把其中之一复制进镜像，它将不会出现在镜像里。
+</Note>
+
+你可以在 `pcc-deploy.toml` 中添加自定义排除模式：
+
+```toml
+[build.exclude]
+patterns = ["*.md", "tests/", "docs/", "data/"]
+```
+
+## 在 CI/CD 中使用
+
+使用 `--yes` 标志跳过所有确认提示，让云构建适用于自动化管道：
+
+```shell
+pipecat cloud deploy --yes
+```
+
+在 CI/CD 模式下，CLI 会：
+
+- 在未指定镜像时自动触发云构建
+- 在构建上下文中找不到 Dockerfile 时报错退出
+
+不带 `--yes` 时，部署会尝试请求确认，但找不到终端，于是在执行任何操作之前以退出码 2 结束。完整约定参见[输出模式与退出码](/zh-CN/api-reference/cli/cloud/output)，包括如何通过 `--output json` 获得机器可读输出。
+
+### GitHub Actions 示例
+
+```yaml
+- name: Deploy to Pipecat Cloud
+  run: pipecat cloud deploy --yes
+  env:
+    PIPECAT_TOKEN: ${{ secrets.PIPECAT_TOKEN }}
+```
+
+CLI 会读取以 `PIPECAT_` 为前缀的变量作为配置，因此令牌必须命名为 `PIPECAT_TOKEN`。如何创建令牌参见[个人访问令牌](/zh-CN/pipecat-cloud/guides/personal-access-tokens)。
+
+<Note>
+  有关包含镜像打标签与 monorepo 支持的更完整 CI/CD 配置，请参阅[使用 GitHub
+  Actions 进行 CI](/zh-CN/pipecat-cloud/guides/ci-with-github-actions) 指南。
+</Note>
+
+## 构建管理
+
+使用 [`pipecat cloud build`](/zh-CN/api-reference/cli/cloud/build) 命令监控和管理你的构建：
+
+```shell
+# List recent builds
+pipecat cloud build list
+
+# Check build status
+pipecat cloud build status <build-id>
+
+# View build logs
+pipecat cloud build logs <build-id>
+```
+
+### 重新部署之前的构建
+
+如果需要重新部署之前构建好的镜像，可以用 `--build-id` 跳过构建步骤：
+
+```shell
+pipecat cloud deploy --build-id <build-id>
+```
+
+也可以在 `pcc-deploy.toml` 中设置：
+
+```toml
+agent_name = "my-agent"
+build_id = "abc12345-6789-0abc-def0-123456789abc"
+```
+
+## 配置参考
+
+`pcc-deploy.toml` 中的全部云构建配置项：
+
+```toml
+agent_name = "my-agent"
+secret_set = "my-secrets"
+
+[build]
+context_dir = "."           # Build context directory (default: ".")
+dockerfile = "Dockerfile"   # Dockerfile path (default: "Dockerfile")
+
+[build.exclude]
+patterns = ["*.md", "tests/"]  # Additional exclusion patterns
+```
+
+完整的配置选项列表参见 [deploy 命令参考](/zh-CN/api-reference/cli/cloud/deploy)。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="智能体镜像"
+    icon="docker"
+    href="/zh-CN/pipecat-cloud/fundamentals/agent-images"
+  >
+    了解基础镜像、项目结构与自定义 Dockerfile。
+  </Card>
+  <Card
+    title="使用 GitHub Actions 进行 CI"
+    icon="github"
+    href="/zh-CN/pipecat-cloud/guides/ci-with-github-actions"
+  >
+    用 GitHub Actions 搭建自动化部署。
+  </Card>
+  <Card
+    title="容器镜像仓库"
+    icon="warehouse"
+    href="/zh-CN/pipecat-cloud/guides/container-registries/overview"
+  >
+    使用自己的容器镜像仓库进行高级镜像管理。
+  </Card>
+  <Card
+    title="构建 CLI 参考"
+    icon="terminal"
+    href="/zh-CN/api-reference/cli/cloud/build"
+  >
+    构建管理命令的完整参考。
+  </Card>
+</CardGroup>

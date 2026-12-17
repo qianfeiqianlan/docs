@@ -1,0 +1,252 @@
+---
+title: "Pipecat Cloud 安全指南"
+sidebarTitle: "安全指南"
+description: "保障 Pipecat Cloud 智能体安全：账户与组织访问控制、API 密钥管理、容器加固、WebSocket HMAC 认证、运行时隔离、数据加密与共同责任模型。"
+---
+
+本指南涵盖你使用 Pipecat Cloud 的全过程——从创建账户到运行生产智能体——中的安全注意事项。每一节都聚焦你可以采取的实用安全措施，并说明 Pipecat Cloud 如何保护你的智能体。
+
+## 账户与组织安全
+
+### 如何保护我的 Pipecat Cloud 账户访问安全？
+
+Pipecat Cloud 会根据你与平台交互的方式实施不同的认证机制：
+
+| 界面      | 认证方式                     | 安全说明                       |
+| --------- | ---------------------------- | ------------------------------ |
+| Dashboard | 邮箱 + OTP                   | 默认启用双因素认证             |
+| CLI       | 基于 Clerk 的 JWT            | 令牌认证，自动过期             |
+| REST API  | Bearer 令牌（公开 API 密钥） | 作用范围限定到特定组织和智能体 |
+
+<Tip>使用 CLI 时，建议定期运行 `pipecat cloud auth login` 刷新凭据。</Tip>
+
+### 如何管理团队的访问权限？
+
+组织为团队协作提供了安全的途径：
+
+- 为不同团队或环境创建独立的组织
+- 以适当的权限级别邀请成员
+- 使用组织专属的 API 密钥执行自动化
+
+每个组织都有自己隔离的环境，资源、智能体和密钥彼此独立。
+
+## 开发阶段的安全
+
+### 开发期间如何保证 API 密钥与密钥（secrets）的安全？
+
+切勿在智能体代码或镜像中包含敏感凭据：
+
+```python
+# DON'T do this
+api_key = "sk_1234567890abcdef"  # Hardcoded keys are a security risk
+
+# DO this instead
+import os
+api_key = os.environ.get("SERVICE_API_KEY")  # Use environment variables
+```
+
+本地开发时，使用环境变量文件（`.env`），并确保它们已列入 `.gitignore`。
+
+部署时，使用 Pipecat Cloud 的密钥管理：
+
+```bash
+# Create a secret set with your API keys
+pipecat cloud secrets set my-agent-secrets \
+  OPENAI_API_KEY=sk_... \
+  ANTHROPIC_API_KEY=sk_...
+
+# Reference in deployment
+pipecat cloud deploy my-agent my-image:latest --credentials my-pull-secret --secrets my-agent-secrets
+```
+
+<Info>
+  密钥在静态存储和传输过程中均经过加密，并以环境变量的形式安全注入智能体的运行时。托管密钥在写入时
+  API
+  会接收明文，并控制使用它们的智能体部署；详见[存储保障与访问边界](/zh-CN/pipecat-cloud/fundamentals/secrets)。
+</Info>
+
+<Warning>
+  更新或轮换密钥集中的 API
+  密钥后，必须重新部署智能体才能使更改生效。更新后的密钥不会自动传播到已在运行的部署。
+</Warning>
+
+### 开发期间我的智能体代码安全吗？
+
+本地开发环境和版本控制的安全由你自己负责。我们建议：
+
+- 使用私有仓库
+- 启用分支保护
+- 扫描代码中的安全问题
+- 绝不提交密钥或凭据
+
+## 部署安全
+
+### 如何保护我的智能体容器？
+
+遵循以下容器安全最佳实践：
+
+1. 从我们的[官方基础镜像](https://github.com/daily-co/pipecat-cloud-images/tree/main/pipecat-base)入手，获得预先加固的配置
+2. 只包含必要的组件，以减少攻击面
+3. 保持依赖项更新，及时修补漏洞
+4. 部署前使用容器扫描工具检查
+
+### 我的私有容器镜像安全吗？
+
+如果你使用私有容器镜像仓库，Pipecat Cloud 支持安全的镜像拉取：
+
+```bash
+# Create an image pull secret for private registry
+pipecat cloud secrets image-pull-secret dockerhub https://index.docker.io/v1/
+
+# Use it during deployment
+pipecat cloud deploy my-agent my-private-repo/image:latest --credentials dockerhub
+```
+
+凭据会被安全存储，且仅在拉取镜像时使用。
+
+<Tip>
+  CLI 接受 `username:token` 形式的凭据，并在存储镜像拉取密钥前先对其进行 base64
+  编码。如果你通过 Dashboard 或 API 创建镜像拉取密钥，认证值必须已经是 base64
+  编码的。
+</Tip>
+
+### Pipecat Cloud 如何保护我的智能体代码？
+
+你部署的代码通过多层机制保持私有并受到保护：
+
+- 容器运行在相互隔离的 Kubernetes Pod 中
+- 网络策略限制智能体之间的通信
+- 每个组织都有独立的命名空间
+- 访问控制防止对运行中容器的未授权访问
+
+## WebSocket 安全
+
+### 如何防止 WebSocket 端点被未授权访问？
+
+Pipecat Cloud 为 WebSocket 连接提供 HMAC 令牌认证。启用后，客户端必须先通过 `/start` 端点获取短时效、一次性使用的令牌，然后才能连接。令牌会在 WebSocket 连接被接受之前完成校验——未授权的请求不会分配任何机器人资源。
+
+新智能体默认 `websocket_auth = "none"`（无认证）。要强制使用令牌，请在部署配置中设置 `websocket_auth = "token"`。对于直接连接的电话服务商（Twilio、Plivo 等），请保持 `"none"`。
+
+设置方法与更多细节参见 [WebSocket 认证指南](/zh-CN/pipecat-cloud/guides/websocket-authentication)。
+
+## 运行时安全
+
+### 其他客户能访问我的智能体或数据吗？
+
+Pipecat Cloud 实现了强健的多租户隔离：
+
+- 组织命名空间在客户之间建立逻辑边界
+- 网络策略阻止跨命名空间通信
+- Kubernetes RBAC 控制限制对运行中 Pod 的访问
+- 所有 API 访问都必须经过认证
+
+### 我的智能体在运行时如何受到保护？
+
+Pipecat Cloud 提供多项运行时安全措施：
+
+- **网络控制**：把出站流量限制到必要的服务
+- **访问监控**：跟踪认证与访问模式
+- **密钥注入**：通过环境变量安全地访问凭据
+
+### 谁可以与我的智能体开启会话？
+
+只有持有你组织有效 API 密钥的客户端才能开启智能体会话。安全最佳实践：
+
+1. **使用服务端代码**开启智能体会话，把 API 密钥安全地保存在你的服务器上
+2. **绝不把 API 密钥暴露**在客户端代码中
+
+```bash
+# Create a public API key for client applications
+pipecat cloud organizations keys create
+
+# Associate with specific agents
+pipecat cloud organizations keys use
+```
+
+<Warning>
+  虽然名为“公开 API
+  密钥”，它们仍应被视为敏感凭据，不要分享给最终用户，也不要嵌入客户端代码。它们之所以“公开”，只是因为与管理员密钥相比权限有限。
+</Warning>
+
+我们建议实现一个服务端端点，代表你的用户开启会话，就像处理其他敏感 API 操作一样。
+
+## 数据安全
+
+### 我的数据是否加密？
+
+Pipecat Cloud 在整个平台上对你的数据进行加密：
+
+- **传输中**：所有 API 通信使用 TLS 1.3 加密
+- **静态存储**：存储的数据使用 AES-256 加密
+- **数据库**：数据库内容采用硬件级加密，例如由开发者自行控制轮换的公开 API 密钥
+
+对于托管密钥集，API 在写入时接收明文，并控制使用这些密钥的部署；详见[存储保障与访问边界](/zh-CN/pipecat-cloud/fundamentals/secrets)。
+
+### 我的数据存储在哪里？
+
+你的智能体运行在你部署它的[区域](/zh-CN/pipecat-cloud/guides/regions)。Pipecat Cloud 目前提供美国西部（俄勒冈）、美国东部（弗吉尼亚）、欧洲（法兰克福）、亚太（孟买）和英国南部（伦敦）区域。智能体在其所在区域执行，日志也存储在该区域；账户、计费、会话记录等控制平面数据则存储在美国。如有特定的数据驻留要求，请通过 `help@daily.co` 联系我们。
+
+### 智能体终止后我的数据会怎样？
+
+智能体会话期间使用的临时数据会在会话结束时移除。默认情况下，stdout 和 stderr 日志会存储在 Pipecat Cloud 中。记录哪些内容、日志存储在哪里，都由你控制。更多信息参见[日志与可观测性](../fundamentals/logging)。
+
+## 监控与事件响应
+
+### Pipecat Cloud 如何发现安全问题？
+
+我们维护全面的日志与监控：
+
+- 管理类 API 调用会被记录并保留 1 年
+- 认证尝试与访问模式受到监控
+- 系统事件会被跟踪用于安全分析
+
+<Info>
+  可申请访问 [Daily
+  信任中心](https://trust.daily.co/)，进一步了解我们的事件响应与安全实践。
+</Info>
+
+### 如何报告安全漏洞？
+
+如果你发现潜在的安全漏洞：
+
+1. 发送邮件至 disclosures@daily.co（我们会在一周内确认收到）
+2. 在公开披露之前，给我们合理的时间解决问题
+3. 以善意行事，避免侵犯隐私或降低服务质量
+
+<Note>直接向 Daily 报告安全发现，有助于确保所有用户持续受到保护。</Note>
+
+## 安全责任
+
+云环境中的安全最好作为一种合作关系来运作。Pipecat Cloud 遵循共同责任模型：我们负责保护底层基础设施和平台，你则对自己的应用代码与配置负责。理解这些边界有助于为你的智能体和数据提供全面保护。
+
+### Pipecat Cloud 负责哪些安全事项？
+
+Pipecat Cloud 负责：
+
+- 基础设施与平台安全
+- 网络安全与隔离
+- 密钥存储与注入
+- 认证系统
+- 平台监控与日志
+
+### 我需要负责哪些安全事项？
+
+作为客户，你负责：
+
+- 应用代码安全
+- API 密钥管理
+- 智能体配置安全
+- 遵循容器安全最佳实践
+- 妥善管理密钥
+
+<Tip>
+  虽然 Pipecat Cloud 保障日志存储的安全，但你应确保智能体代码不会在
+  stdout/stderr 流中记录凭据、个人数据或专有内容等敏感信息。
+</Tip>
+
+## 其他资源
+
+如有安全相关问题或需要报告安全问题：
+
+- **安全问题**：发送邮件至 disclosures@daily.co 报告潜在漏洞
+- **一般支持**：安全疑问请联系 help@daily.co

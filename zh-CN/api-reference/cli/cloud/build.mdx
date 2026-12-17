@@ -1,0 +1,124 @@
+---
+title: "pipecat cloud build（构建）"
+sidebarTitle: "build"
+description: "pipecat cloud build 管理 Pipecat Cloud 云端构建：查看构建日志、检查构建状态，并从 CLI 检视近期构建。"
+---
+
+`build` 命令提供管理 Pipecat Cloud 云端构建的工具。你可以查看构建日志、检查构建状态，并列出近期构建。
+
+云端构建通常在你运行不带镜像的 [`pipecat cloud deploy`](/zh-CN/api-reference/cli/cloud/deploy) 时自动触发。这些命令帮助你监控和管理这些构建。
+
+## logs
+
+查看一次云端构建的日志。
+
+**用法：**
+
+```shell
+pipecat cloud build logs [OPTIONS] BUILD_ID
+```
+
+**参数：**
+
+<ParamField path="build_id" type="string" required>
+  要获取日志的构建 ID。可以用 `pipecat cloud build list` 找到构建 ID。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--limit / -n" type="number" default="500">
+  要获取的日志行数。最大 10000。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要使用的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## status
+
+获取一次云端构建的当前状态。
+
+**用法：**
+
+```shell
+pipecat cloud build status [OPTIONS] BUILD_ID
+```
+
+**参数：**
+
+<ParamField path="build_id" type="string" required>
+  要检查的构建 ID。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要使用的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+status 命令显示详细的构建信息，包括：
+
+- 当前状态（`pending`、`building`、`success`、`failed`、`timeout`）
+- 区域、上下文哈希与 Dockerfile 路径
+- 创建、开始与完成时间戳
+- 构建时长与上下文/镜像大小
+- 错误信息（构建失败时）
+
+对由 [GitHub 关联的智能体](/zh-CN/api-reference/cli/cloud/project#link)触发的构建，还会报告仓库、ref 以及构建来源的提交。
+
+## list
+
+列出近期的云端构建。
+
+**用法：**
+
+```shell
+pipecat cloud build list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--limit / -n" type="number" default="10">
+  要列出的构建数量。最大 100。
+</ParamField>
+
+<ParamField path="--status / -s" type="string">
+  按构建状态筛选。有效值：`pending`、`building`、`success`、
+  `failed`、`timeout`。
+</ParamField>
+
+<ParamField path="--region / -r" type="string">
+  按区域筛选。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要使用的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+列表带一个 **Source** 列。GitHub 触发的构建显示 `owner/repo@commit`；来自本地上下文的构建没有提交来源信息，该列为空。
+
+## 示例
+
+**列出全部近期构建：**
+
+```shell
+pipecat cloud build list
+```
+
+**只列出失败的构建：**
+
+```shell
+pipecat cloud build list --status failed
+```
+
+**查看某次构建的日志：**
+
+```shell
+pipecat cloud build logs abc12345-6789-0abc-def0-123456789abc
+```
+
+**检查某次构建的状态：**
+
+```shell
+pipecat cloud build status abc12345-6789-0abc-def0-123456789abc
+```

@@ -1,0 +1,361 @@
+---
+title: "Daily + Twilio SIP 电话语音"
+description: "结合 Daily 的 WebRTC 传输与 Twilio 的 SIP 服务实现呼入与呼出：webhook 服务器编排、DailyTransport 配置、等待音乐等最佳实践与部署方案。"
+---
+
+## 准备工作
+
+- 一个已激活、带 API 凭据的 [Twilio](https://www.twilio.com) 开发者账号
+- 一个或多个已开通的 Twilio 电话号码
+- 用于 WebRTC 传输的 Daily API 密钥
+- Twilio Python 客户端库（`uv add twilio`）
+
+<CardGroup cols={2}>
+  <Card
+    title="SIP 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-in"
+  >
+    使用 Twilio SIP 与 Daily WebRTC 传输的完整呼入实现
+  </Card>
+
+  <Card
+    title="SIP 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-out"
+  >
+    使用 Daily WebRTC 传输与 Twilio SIP 路由的外呼实现
+  </Card>
+</CardGroup>
+
+## 电话号码设置
+
+呼入与呼出功能都需要 Twilio 电话号码：
+
+- 前往 [console.twilio.com](https://console.twilio.com) 购买电话号码
+- 确保你的号码支持 Voice（语音）能力
+- 为呼入号码配置 webhook URL（下文介绍）
+
+## 环境搭建
+
+为 Twilio 与 Daily 配置环境变量：
+
+```shell .env
+DAILY_API_KEY=...
+DAILY_API_URL=https://api.daily.co/v1
+TWILIO_ACCOUNT_SID=...
+TWILIO_AUTH_TOKEN=...
+OPENAI_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 呼入
+
+呼入让用户拨打你的 Twilio 号码，并经由 Daily 的 WebRTC 传输接入你的 Pipecat 机器人。
+
+### 工作原理
+
+以下是有人拨打你的 Twilio 号码时的事件序列：
+
+1. **Twilio 收到呼入通话**，目标是你的电话号码
+2. **Twilio 调用你的 webhook 服务器**（`/call` 端点）
+3. **你的服务器创建一个带 SIP 能力的 Daily 房间**
+4. **你的服务器拉起机器人进程**，附带房间详情
+5. **你的服务器向 Twilio 返回 TwiML**，让主叫方在等待音乐中保持等待
+6. **收到 `on_dialin_ready` 事件后**，机器人把通话转发到 Daily SIP 端点
+7. **主叫方与机器人接通**，由机器人处理对话
+
+### 搭建你的 webhook 服务器
+
+你的服务器充当 Twilio 电话基础设施与 Daily WebRTC 传输之间的编排者。当 Twilio 收到来电时，它会向你的服务器发送一个 webhook。你的服务器随后：
+
+1. **从 Twilio 的 webhook 中提取通话信息**（CallSid、主叫方详情）
+2. **创建一个启用 SIP 能力的 Daily 房间**
+3. **拉起一个机器人进程**，附带房间详情与通话信息
+4. **向 Twilio 返回 TwiML**，让主叫方在等待音乐中保持等待
+5. **协调 Twilio SIP 与 Daily WebRTC 之间的连接**
+
+服务器在两套不同的电话系统之间处理复杂的编排：通过 Daily 的 WebRTC 传输保证无缝的音频质量，同时借助 Twilio 成熟的 SIP 基础设施。
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-twilio-sip-dial-in/server.py"
+>
+  查看包含 Twilio webhook 处理与 Daily 房间创建的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼入配置你的 Pipecat 机器人
+
+机器人从服务器进程接收参数，并用它们在 Daily 的 WebRTC 传输与 Twilio 的 SIP 基础设施之间进行协调。关键组件如下：
+
+**机器人入口点**：机器人接收的参数包含：
+
+- `room_url`：用于 WebRTC 连接的 Daily 房间 URL
+- `token`：用于认证的 Daily 房间令牌
+- `call_sid`：用于 SIP 转发的 Twilio 通话标识符
+- `sip_endpoint`：用于呼叫路由的 Daily SIP 端点 URL
+
+**传输创建**：这些参数用于配置 WebRTC 的 `DailyTransport`：
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def run_bot(room_url: str, token: str, call_sid: str, sip_endpoint: str):
+    # Create Daily WebRTC transport
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Voice Bot",
+        DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=False,
+        )
+    )
+
+    # Handle when Daily SIP endpoint is ready for call forwarding
+    @transport.event_handler("on_dialin_ready")
+    async def on_dialin_ready(transport, cdata):
+        # Forward the Twilio call to Daily's SIP endpoint
+        twilio_client.calls(call_sid).update(
+            twiml=f"<Response><Dial><Sip>{sip_endpoint}</Sip></Dial></Response>"
+        )
+        logger.info("Call forwarded from Twilio to Daily SIP endpoint")
+
+    # Your bot pipeline setup here...
+```
+
+**呼叫转发流程**：`on_dialin_ready` 事件至关重要。它表示 Daily 的 SIP 基础设施已准备好接收通话。此时，机器人使用 Twilio 的 API、以新的 TwiML 更新该通话，把音频从 Twilio 的 SIP 转发到 Daily 的 SIP 端点，从而完成连接。
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-twilio-sip-dial-in/bot.py"
+>
+  查看包含 Daily 传输配置与 Twilio 呼叫转发的完整 bot.py
+</Card>
+
+### 配置 Twilio webhook
+
+把你的 Twilio 电话号码配置为使用你服务器的 webhook URL：
+
+1. 前往 [Twilio Console](https://console.twilio.com)
+2. 依次进入 Phone Numbers → Manage → Active Numbers
+3. 点击你的电话号码
+4. 在 "Configure" 下，将 "A Call Comes In" 设置为：
+   - Webhook：`https://your-server.com/call`（你服务器的 URL）
+   - HTTP 方法：POST
+
+### 运行示例
+
+本地开发时，你可以使用 [ngrok](https://ngrok.com/) 把本地服务器暴露出去：
+
+```shell
+# Start your server
+python server.py
+
+# In another terminal, start ngrok
+ngrok http 8000
+
+# Use the ngrok URL (e.g., https://a1b2c3.ngrok.io/call) as your webhook
+```
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-in"
+>
+  查看包含分步搭建、webhook 配置与排错的完整 README
+</Card>
+
+## 呼出
+
+呼出让你的机器人经由 Twilio 的 SIP 基础设施、使用 Daily 的 WebRTC 传输发起通话。
+
+<Info>
+  适用哪种审批取决于你传给 `start_dialout` 的目的地，与 Twilio 无关。`sip:` URI
+  不需要呼出审批。E.164 号码（`+...`）需要你的 Daily 域名通过 [呼出申请
+  表单](https://docs.google.com/forms/d/e/1FAIpQLSe3hTnIchbS1NgOsO8HGrzyBk5B1WuwWT_qqfNQde14_L-Y_Q/viewform)
+  获得审批。
+</Info>
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器创建带 SIP 能力的 Daily 房间**
+3. **机器人加入 Daily 房间**并搭建 WebRTC 传输
+4. **机器人经由 Twilio 向目标号码发起 SIP 通话**
+5. **Twilio 将通话路由**到目的地电话号码
+6. **对方接听**，并经由 Daily WebRTC 与你的机器人连通
+7. **机器人处理对话**，通话采用高质量的 WebRTC 音频
+
+### 为呼出配置你的服务器
+
+呼出服务器通过协调你的应用、Daily 的 WebRTC 传输与 Twilio 的 SIP 基础设施来编排外呼。当你触发一次呼出通话时，你的服务器会：
+
+1. **接收呼出请求**，其中带有目标电话号码与通话参数
+2. **创建 Daily 房间**，启用 SIP 能力与呼出
+3. **拉起机器人进程**，附带房间详情与目标电话号码
+4. **经由 Twilio 向目的地号码发起 SIP 通话**
+5. **管理 Daily WebRTC 与 Twilio SIP 路由之间的连接**
+6. **处理通话事件**，例如已接听、忙碌或呼叫失败
+
+服务器把协调 WebRTC 传输与 SIP 电话语音的复杂性抽象掉，简化了外呼：由 Daily 提供高质量音频，由 Twilio 提供可靠的呼叫路由。
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-twilio-sip-dial-out/server.py"
+>
+  查看包含 Daily 房间创建与 SIP 呼出管理的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人从服务器进程接收参数，并经由 Daily 的 WebRTC 传输、通过 Twilio 的 SIP 基础设施发起外呼。关键组件如下：
+
+**机器人入口点**：机器人接收的参数包含：
+
+- `room_url`：用于 WebRTC 连接的 Daily 房间 URL
+- `token`：用于认证的 Daily 房间令牌
+- `target_number`：要通过 Twilio SIP 拨打的电话号码
+- `sip_uri`：用于路由外呼的 Twilio SIP URI
+
+**传输创建**：这些参数用于配置呼出的 `DailyTransport`：
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def run_bot(room_url: str, token: str, target_number: str, sip_uri: str):
+    # Create Daily WebRTC transport
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Voice Bot",
+        DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=False,
+        )
+    )
+
+    # Dial out through Twilio SIP once the bot has joined the room
+    @transport.event_handler("on_joined")
+    async def on_joined(transport, data):
+        await transport.start_dialout({"sipUri": sip_uri})
+
+    # Your bot pipeline setup here...
+```
+
+**呼出流程**：`start_dialout()` 方法通过把 Daily 的 WebRTC 传输连接到 Twilio 的 SIP 基础设施来发起通话。`sip_uri` 参数包含配置了目标电话号码的 Twilio SIP 端点，让 Daily 能够经由 Twilio 的电话网络路由通话、抵达目的地。
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-twilio-sip-dial-out/bot.py"
+>
+  查看包含 WebRTC 传输配置与 SIP 呼出配置的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次呼出
+3. **接听你的手机**：机器人会经由 Twilio 拨打指定的号码
+4. **与机器人对话**：通话采用高质量的 WebRTC 音频
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-out"
+>
+  查看包含分步搭建、API 用法与 SIP 配置的完整 README
+</Card>
+
+## 最佳实践
+
+### 初始化期间的等待音乐
+
+始终用等待音乐回应 Twilio 的初始 webhook，给你的机器人留出初始化时间：
+
+```python
+resp = VoiceResponse()
+resp.play(url="https://your-hold-music.mp3", loop=10)
+return str(resp)
+```
+
+**避免使用 `<Pause>`**：Twilio 的暂停时长有限，可能无法为 Daily SIP 的搭建留出足够时间。
+
+### 处理多个事件
+
+在处理多个 `on_dialin_ready` 事件时，使用标志位确保通话只被转发一次：
+
+```python
+call_already_forwarded = False
+
+@transport.event_handler("on_dialin_ready")
+async def on_dialin_ready(transport, cdata):
+    nonlocal call_already_forwarded
+    if call_already_forwarded:
+        return
+    # Forward the call...
+    call_already_forwarded = True
+```
+
+## 部署
+
+### 本地开发
+
+测试时使用 [ngrok](https://ngrok.com/) 暴露你的本地服务器：
+
+```shell
+python server.py
+ngrok http 8000
+# Use the ngrok URL as your Twilio webhook
+```
+
+### Pipecat Cloud 部署
+
+在 Pipecat Cloud 上进行生产部署时，你的 webhook 服务器调用 `/{agent}/start` 端点，而不是在本地拉起机器人进程：
+
+```python
+# Instead of subprocess.Popen(bot_cmd)
+response = await httpx.post(
+    f"https://api.pipecat.daily.co/v1/public/{agent_id}/start",
+    headers={"Authorization": f"Bearer {pipecat_api_key}"},
+    json={
+        "createDailyRoom": False,  # We already created the room
+        "body": {
+            "room_url": room_url,
+            "token": token,
+            "call_sid": call_sid,  # For dial-in
+            "sip_endpoint": sip_endpoint,
+            # Or for dial-out:
+            # "target_number": target_number,
+            # "sip_uri": sip_uri
+        }
+    }
+)
+```
+
+房间信息与通话参数通过 `body` 字段传入，你的 Pipecat Cloud 机器人会将其作为参数接收。
+
+### 自托管生产部署
+
+若要自托管生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发的 webhook 请求
+- 已正确配置 Twilio 与 Daily 双方的 API 凭据
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot)获取完整实现
+- 阅读 [Daily SIP](./daily-sip)，了解与任何 SIP 运营商通用、且包含 DTMF 收发的 `provider="daily"` 流程
+- 了解 [Daily PSTN 集成](./daily-pstn)，由 Daily 直接开通电话号码
+- 查看 [Twilio WebSocket 集成](./twilio-websockets)，应对更简单的电话语音工作流

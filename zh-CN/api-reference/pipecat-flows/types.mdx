@@ -1,0 +1,529 @@
+---
+title: "类型"
+"og:title": "类型 - Pipecat Flows"
+description: "Pipecat Flows 的类型定义与配置 schema：NodeConfig、task_messages、动作配置、上下文策略与各类类型别名。"
+---
+
+## NodeConfig
+
+对话流中单个节点的配置。`task_messages` 是唯一的必填字段。
+
+<ParamField path="task_messages" type="list[dict]" required>
+  定义当前节点目标的消息 dict 列表。它们告诉 LLM 在该对话状态下要做什么。
+
+```python
+"task_messages": [
+    {"role": "developer", "content": "Ask the user for their name and email address."}
+]
+```
+
+</ParamField>
+
+<ParamField path="name" type="str">
+  节点的标识。便于调试日志。未提供时自动生成 UUID。
+</ParamField>
+
+<ParamField path="role_message" type="str">
+  以纯字符串表示的机器人角色与人设。经 `LLMUpdateSettingsFrame`
+  作为 LLM 的系统指令发送。设置后，该系统指令在多次节点流转之间持续生效，直到新的节点再次显式设置
+  `role_message`。
+
+```python
+"role_message": "You are a friendly customer service agent."
+```
+
+</ParamField>
+
+<ParamField path="role_messages" type="list[dict[str, Any]]" deprecated>
+  已弃用的列表式（list of dicts）角色与人设格式。改用
+  [`role_message`](#)（`str`）。将在 2.0.0 移除。
+
+```python
+"role_messages": [
+    {"role": "developer", "content": "You are a friendly customer service agent."}
+]
+```
+
+</ParamField>
+
+<ParamField
+  path="functions"
+  type="list[FlowsFunctionSchema | FlowsDirectFunction]"
+>
+  该节点可用的函数定义列表。接受 [`FlowsFunctionSchema`](#flowsfunctionschema)
+  对象或[直接函数](#flowsdirectfunction)。参见[函数类型](/zh-CN/api-reference/pipecat-flows/overview)。
+</ParamField>
+
+<ParamField path="pre_actions" type="list[ActionConfig]">
+  流转到该节点时在 LLM 推理之前执行的动作。参见 [ActionConfig](#actionconfig)。
+</ParamField>
+
+<ParamField path="post_actions" type="list[ActionConfig]">
+  流转到该节点时在 LLM 推理之后执行的动作。`respond_immediately` 为 `False`
+  时，后置动作推迟到该节点首次 LLM 响应之后执行。参见
+  [ActionConfig](#actionconfig)。
+</ParamField>
+
+<ParamField path="context_strategy" type="ContextStrategyConfig">
+  流转到该节点时管理对话上下文的策略。覆盖
+  [FlowManager](/zh-CN/api-reference/pipecat-flows/flow-manager)
+  上设置的默认策略。参见 [ContextStrategyConfig](#contextstrategyconfig)。
+</ParamField>
+
+<ParamField path="respond_immediately" type="bool" default="True">
+  进入节点后是否立即触发 LLM 推理。希望 LLM 等用户先说话再响应时设为
+  `False`（例如在提出问题的 `tts_say` 前置动作之后）。
+</ParamField>
+
+<ParamField path="metadata" type="dict[str, Any]">
+  应用附着在节点上的可 JSON 序列化数据。Flows 从不使用它，也从不把它发给
+  LLM。它会作为 `NodeEntered.metadata` 传给
+  [`on_node_entered`](/zh-CN/api-reference/pipecat-flows/flow-manager#on_node_entered)
+  处理函数，并在进入节点时发送给 RTVI
+  客户端，所以不要把终端用户不应看到的内容放进去。
+</ParamField>
+
+<ParamField path="parent" type="str">
+  子流程的节点对应的运行该子流程的节点名。由
+  [`Flow`](/zh-CN/api-reference/pipecat-flows/flow)
+  设置；参见[子流程](/zh-CN/api-reference/pipecat-flows/flow-config)。
+</ParamField>
+
+<ParamField path="render_placeholders" type="bool" default="False">
+  是否在每次进入节点时用 `flow_manager.state` 填充节点提示词中的 `{{ key }}`
+  占位符。[`Flow`](/zh-CN/api-reference/pipecat-flows/flow)
+  会给它构建的每个节点设置该项。提示词文本包含来电方或 LLM
+  输入的节点请保持关闭，否则这些内容会被当作占位符读取。参见[占位符渲染](/zh-CN/api-reference/pipecat-flows/flow-manager)。
+</ParamField>
+
+## FlowsFunctionSchema
+
+用于定义函数调用 schema 的 dataclass，带有 Flows
+特有属性。提供一种在所有 LLM 服务商上都可用的统一函数定义方式。
+
+<ParamField path="name" type="str" required>
+  函数名称。LLM 工具调用中用它标识函数。
+</ParamField>
+
+<ParamField path="description" type="str" required>
+  对函数用途的描述。LLM 据此决定何时调用该函数。
+</ParamField>
+
+<ParamField path="properties" type="dict[str, Any]" required>
+  以 JSON Schema 格式定义函数参数的字典。
+
+```python
+"properties": {
+    "city": {
+        "type": "string",
+        "description": "The city to get weather for"
+    },
+    "units": {
+        "type": "string",
+        "enum": ["celsius", "fahrenheit"],
+        "description": "Temperature units"
+    }
+}
+```
+
+</ParamField>
+
+<ParamField path="required" type="list[str]" required>
+  `properties` 中必填参数名的列表。
+</ParamField>
+
+<ParamField path="handler" type="FunctionHandler" required>
+  处理该函数调用的处理函数。可以是新式签名 `(args, flow_manager)`、旧式签名
+  `(args)` 或零参数签名 `()` 。旧式与零参数签名已弃用。返回值可以是任意可 JSON
+  序列化的值，也可以是同时指定下一个节点的
+  [`ConsolidatedFunctionResult`](#consolidatedfunctionresult) 元组。
+</ParamField>
+
+<ParamField path="cancel_on_interruption" type="bool" default="False">
+  用户打断时是否取消该函数调用。希望用户开口时取消函数调用就设为 `True`。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float" default="None">
+  可选的按工具超时（秒）。覆盖 LLM 服务上设置的全局
+  `function_call_timeout_secs`。为 `None` 时使用全局超时。
+</ParamField>
+
+<ParamField path="metadata" type="dict[str, Any] | None" default="None">
+  应用附着在函数上的可 JSON 序列化数据。Flows 从不使用它，也从不把它发给
+  LLM。当对该函数的调用把对话流移动到新节点时，它会作为
+  `NodeEntered.function_metadata` 传给 RTVI 客户端。
+</ParamField>
+
+### 方法
+
+#### to_function_schema
+
+```python
+schema.to_function_schema() -> FunctionSchema
+```
+
+转换为供 LLM 使用的标准 `FunctionSchema`。剔除 Flows
+特有字段（`handler`、`cancel_on_interruption`、`timeout_secs`、`metadata`）。
+
+### 示例
+
+```python
+from pipecat.flows import FlowsFunctionSchema, FlowResult
+
+async def handle_weather(args, flow_manager):
+    city = args["city"]
+    weather = await get_weather(city)
+    return {"status": "success", "weather": weather}
+
+weather_function = FlowsFunctionSchema(
+    name="get_weather",
+    description="Get current weather for a city",
+    properties={
+        "city": {"type": "string", "description": "City name"}
+    },
+    required=["city"],
+    handler=handle_weather,
+)
+```
+
+## NodeEntered
+
+传给
+[`on_node_entered`](/zh-CN/api-reference/pipecat-flows/flow-manager#on_node_entered)
+处理函数的 dataclass，描述对话流刚到达的位置。
+
+| 字段                | 类型                     | 默认值 | 说明                                                                                                |
+| ------------------- | ------------------------ | ------ | --------------------------------------------------------------------------------------------------- |
+| `node`              | `str`                    |        | 进入的节点名。                                                                                      |
+| `previous_node`     | `str \| None`            | `None` | 对话流离开的节点名；第一个节点为 `None`。                                                           |
+| `function`          | `str \| None`            | `None` | 其调用引发这次移动的函数名；节点是直接设置时（`initialize()`、`set_node_from_config()`）为 `None`。 |
+| `metadata`          | `dict[str, Any] \| None` | `None` | 进入节点的 `metadata`。                                                                             |
+| `function_metadata` | `dict[str, Any] \| None` | `None` | `function` 的 `metadata`。                                                                          |
+| `parent`            | `str \| None`            | `None` | 进入的节点是子流程节点时，运行该子流程的节点名。                                                    |
+
+## ActionConfig
+
+用于配置节点流转期间执行的动作的 TypedDict。
+
+<ParamField path="type" type="str" required>
+  动作类型标识。必须对应一个已注册的动作处理函数。内置类型为
+  `"tts_say"`、`"end_conversation"` 和 `"function"`。
+</ParamField>
+
+<ParamField path="handler" type="Callable" default="None">
+  动作处理函数。自定义动作类型此前未通过
+  [`FlowManager.register_action()`](/zh-CN/api-reference/pipecat-flows/flow-manager#register_action)
+  注册时必填。可以是旧式签名 `(action)` 或新式签名 `(action, flow_manager)`。
+</ParamField>
+
+<ParamField path="text" type="str" default="None">
+  `tts_say` 动作要朗读的文本，或 `end_conversation` 动作可选的告别语。
+</ParamField>
+
+<ParamField path="append_text_to_context" type="bool" default="True">
+  对内置 TTS 动作（`tts_say` 和 `end_conversation`） 而言，朗读的文本是否追加到
+  LLM 上下文。默认为 `True`。
+</ParamField>
+
+<Note>
+  允许额外的字段，并会透传给处理函数。例如 `"notify_slack"` 动作可以带
+  `"channel"` 和 `"text"` 字段。
+</Note>
+
+### 内置动作类型
+
+| 类型               | 说明                                                         | 必填字段       |
+| ------------------ | ------------------------------------------------------------ | -------------- |
+| `tts_say`          | 用管道的 TTS 服务朗读文本。朗读的文本默认追加到 LLM 上下文。 | `text`         |
+| `end_conversation` | 结束对话，可选朗读告别语。                                   | `text`（可选） |
+| `function`         | 在管道内联执行函数                                           | `handler`      |
+
+### 示例
+
+```python
+node_config = NodeConfig(
+    task_messages=[{"role": "developer", "content": "Help the user."}],
+    pre_actions=[
+        {"type": "tts_say", "text": "Welcome! Let me help you with that."},
+    ],
+    post_actions=[
+        {"type": "end_conversation", "text": "Goodbye!"},
+    ],
+)
+```
+
+## ContextStrategy
+
+定义节点流转期间对话上下文管理策略的枚举。
+
+| 值                   | 说明                                                                                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPEND`             | 把新消息追加到现有上下文。这是默认行为。                                                                                                                                                  |
+| `RESET`              | 仅用新消息重置上下文。先前的对话历史被丢弃。                                                                                                                                              |
+| `RESET_WITH_SUMMARY` | **已弃用。**重置上下文但附带 LLM 生成的摘要。改用 Pipecat 原生的[上下文摘要](/zh-CN/pipecat/fundamentals/context-summarization)。需要在 `ContextStrategyConfig` 中提供 `summary_prompt`。 |
+
+```python
+from pipecat.flows import ContextStrategy
+
+strategy = ContextStrategy.APPEND
+strategy = ContextStrategy.RESET
+strategy = ContextStrategy.RESET_WITH_SUMMARY
+```
+
+## ContextStrategyConfig
+
+用于配置上下文管理行为的 dataclass。
+
+<ParamField path="strategy" type="ContextStrategy" required>
+  要使用的上下文管理策略。参见 [ContextStrategy](#contextstrategy)。
+</ParamField>
+
+<ParamField path="summary_prompt" type="str" default="None" deprecated>
+  _自 1.5.0 起弃用，2.0.0 移除。_改用
+  `LLMContextSummaryConfig.summarization_prompt`。生成对话摘要的提示词文本。使用
+  `RESET_WITH_SUMMARY` 时必填。
+</ParamField>
+
+**抛出：**使用 `RESET_WITH_SUMMARY`（已弃用）但未提供 `summary_prompt`
+时抛出 `ValueError`。
+
+### 示例
+
+```python
+from pipecat.flows import ContextStrategy, ContextStrategyConfig
+
+# Append (default)
+config = ContextStrategyConfig(strategy=ContextStrategy.APPEND)
+
+# Reset
+config = ContextStrategyConfig(strategy=ContextStrategy.RESET)
+```
+
+## flows_tool_options 装饰器
+
+覆盖函数默认调用选项的装饰器。可选——不用它函数也能正常工作。
+
+它作用于工具背后的 Python 代码，因此在两种对话流形式中效果一致：既可以装饰[对话流配置](/zh-CN/pipecat/flows/flow-configs)点名的处理函数，也可以装饰直接列在
+`NodeConfig` 中的函数。
+
+```python
+@flows_tool_options(*, cancel_on_interruption: bool = False, timeout_secs: float | None = None)
+```
+
+| 参数                     | 类型    | 默认值  | 说明                                                            |
+| ------------------------ | ------- | ------- | --------------------------------------------------------------- |
+| `cancel_on_interruption` | `bool`  | `False` | 用户打断时是否取消函数调用。                                    |
+| `timeout_secs`           | `float` | `None`  | 可选的按工具超时（秒），覆盖全局 `function_call_timeout_secs`。 |
+
+<Note>
+  `@flows_direct_function` 是 `@flows_tool_options`
+  的已弃用别名。仍可使用，但会发出 `DeprecationWarning`；改用
+  `@flows_tool_options`。
+</Note>
+
+### 示例
+
+```python
+from pipecat.flows import FlowManager, flows_tool_options, ConsolidatedFunctionResult
+
+@flows_tool_options(cancel_on_interruption=True)
+async def lookup_order(
+    flow_manager: FlowManager, order_id: str
+) -> ConsolidatedFunctionResult:
+    """Look up an order by its ID.
+
+    Args:
+        order_id: The order ID to look up.
+    """
+    order = await db.get_order(order_id)
+    flow_manager.state["order"] = order
+    result = {"status": "success", "order": order}
+    next_node = create_order_details_node(order)
+    return result, next_node
+```
+
+之后即可把该函数直接传入节点的 `functions` 列表：
+
+```python
+node_config = NodeConfig(
+    task_messages=[{"role": "developer", "content": "Ask for the order ID."}],
+    functions=[lookup_order],
+)
+```
+
+### 已弃用：flows_direct_function
+
+<Warning>
+  **已弃用。**`@flows_direct_function` 装饰器已更名为
+  `@flows_tool_options`。旧名仍可使用，但会发出
+  `DeprecationWarning`，并将在未来版本移除。请更新代码改用
+  `@flows_tool_options`。
+</Warning>
+
+## FlowsDirectFunction
+
+带自动元数据提取的直接函数的类型别名。任何符合该签名的异步可调用对象都可作为直接函数用于节点配置。
+
+```python
+FlowsDirectFunction = Callable[..., Awaitable[ConsolidatedFunctionResult]]
+```
+
+直接函数必须接受 `flow_manager: FlowManager`
+作为第一个参数，其后是 docstring 中描述的任意具名参数。Python 的
+`Protocol` 系统无法表达"任意具体的具名参数列表"，因此它被定义为泛化的
+`Callable`。运行时校验由 `FlowsDirectFunctionWrapper.validate_function` 处理。
+
+## NO_RESPONSE
+
+在
+[`ConsolidatedFunctionResult`](#consolidatedfunctionresult)
+中使用的哨兵值，表示函数应在不立即响应、也不流转节点的情况下结束。
+
+```python
+from pipecat.flows import NO_RESPONSE
+
+async def handoff_to_router(flow_manager: FlowManager, reason: str):
+    # Transfer control to another worker
+    await flow_manager.worker.activate_worker("router", deactivate_self=True)
+    # Don't respond - the other worker will handle the next turn
+    return {"status": "transferred"}, NO_RESPONSE
+```
+
+函数以 `NO_RESPONSE` 作为第二个元素返回时：
+
+- 函数结果会加入对话上下文
+- 不触发 LLM 推理
+- 不发生节点流转
+- 下一次响应由其他因素触发（如用户输入或另一个 Worker）
+
+它适合多 Worker 交接——控制权交给下一个应答的 Worker——以及函数需要暂停对话、等待外部事件的场景。
+
+对于流转到新节点的函数，请改用
+[`NodeConfig`](#nodeconfig) 中的 `respond_immediately: False`。
+
+## TRANSITION_IN_YAML
+
+[对话流配置](/zh-CN/pipecat/flows/flow-configs)点名的工具在下一节点位置返回的哨兵值，把流转决定交给配置。
+
+```python
+from pipecat.flows import TRANSITION_IN_YAML, FlowManager
+
+async def record_favorite_color(flow_manager: FlowManager, color: str):
+    """Record the color the user said is their favorite.
+
+    Args:
+        color: The user's favorite color.
+    """
+    print(f"Your favorite color is: {color}")
+    return color, TRANSITION_IN_YAML
+```
+
+配置中该条目的 `transition_to`
+决定下一个节点——按名称，或用以结果某字段为键的分支表。没有 `transition_to`
+的条目停留在当前节点。
+
+只有由配置构建的对话流接受它。Python 构建的节点会拒绝它，因为那里没有任何东西能决定流转。反方向则要求：配置点名的工具必须返回
+`TRANSITION_IN_YAML` 或 [`NO_RESPONSE`](#no_response)；返回节点名、`NodeConfig` 或
+`None` 会抛出
+[`FlowError`](/zh-CN/api-reference/pipecat-flows/exceptions#flowerror)。参见[调用时契约](/zh-CN/api-reference/pipecat-flows/flow)。
+
+## 类型别名
+
+### FlowResult
+
+<Warning>
+  **已弃用。**无替代项。任何处理函数类型都不再要求或引用 `FlowResult`，Pipecat
+  上游的函数调用结果契约是 `Any`——请自定义 `TypedDict` 或返回任意可 JSON
+  序列化的值。将在 2.0.0 移除。
+</Warning>
+
+```python
+class FlowResult(TypedDict, total=False):
+    status: str
+    error: str
+```
+
+用于 `status`/`error` 结果的约定式 TypedDict（可选遵循）。`status`
+字段表示执行结果。可选的 `error` 字段在执行失败时存放错误消息。允许额外字段，并会透传给 LLM。
+
+### FlowArgs
+
+```python
+FlowArgs = dict[str, Any]
+```
+
+函数处理函数参数的类型别名。包含从 LLM 函数调用中提取的参数。每次调用都有独立的
+dict，处理函数可以随意修改。
+
+<Note>
+  2.0.0 中计划把该别名放宽为 `Mapping[str, Any]`，以与 Pipecat
+  的类型标注保持一致。只读取参数的处理函数不受影响；会修改参数的处理函数需要显式保留
+  `dict[str, Any]` 注解。
+</Note>
+
+### ConsolidatedFunctionResult
+
+```python
+ConsolidatedFunctionResult = tuple[Any, NodeConfig | None | NO_RESPONSE]
+```
+
+既做事又指定下一节点的整合式函数处理函数的返回类型：
+
+- 第一个元素：任意可 JSON 序列化的值（仅做流转的函数为 `None`）
+- 第二个元素：以 `NodeConfig` 表示的下一个节点；`None`
+  表示停留在当前节点并响应；[`NO_RESPONSE`](#no_response)
+  表示既不流转也不响应地结束
+
+### FlowFunctionHandler
+
+```python
+FlowFunctionHandler = Callable[[FlowArgs, FlowManager], Awaitable[Any]]
+```
+
+新式函数处理函数的类型，同时接收参数和 `FlowManager` 实例。
+
+**参数：**
+
+- `args`（`FlowArgs`）：函数调用传入的参数字典。
+- `flow_manager`（`FlowManager`）：FlowManager 实例的引用。
+
+**返回：**任意可 JSON 序列化的值，或同时指定下一个节点的
+`ConsolidatedFunctionResult` 元组。
+
+### ZeroArgFunctionHandler
+
+<Warning>
+  **已弃用。**零参数函数处理函数已弃用，将在 2.0.0 移除。请更新处理函数改为接受
+  `(args, flow_manager)`。
+</Warning>
+
+```python
+ZeroArgFunctionHandler = Callable[[], Awaitable[Any]]
+```
+
+不接受参数的函数处理函数的类型。对话流管理器会自动检测签名并发出
+`DeprecationWarning`。
+
+**返回：**任意可 JSON 序列化的值，或同时指定下一个节点的
+`ConsolidatedFunctionResult` 元组。
+
+### LegacyFunctionHandler
+
+<Warning>
+  **已弃用。**单参数函数处理函数已弃用，将在 2.0.0 移除。请更新处理函数改为接受
+  `(args, flow_manager)`。
+</Warning>
+
+```python
+LegacyFunctionHandler = Callable[[FlowArgs], Awaitable[Any]]
+```
+
+只接收参数的旧式函数处理函数的类型。旧式与新式处理函数都受支持；对话流管理器会自动检测签名并发出
+`DeprecationWarning`。
+
+**参数：**
+
+- `args`（`FlowArgs`）：函数调用传入的参数字典。
+
+**返回：**任意可 JSON 序列化的值，或同时指定下一个节点的
+`ConsolidatedFunctionResult` 元组。

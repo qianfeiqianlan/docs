@@ -1,0 +1,346 @@
+---
+title: "上下文管理"
+description: "了解 Pipecat 的 LLM 上下文与上下文聚合器（aggregator）：对话历史如何在管道中构建与共享，system_instruction 与 Developer 消息的用法，以及手动控制与上下文摘要。"
+---
+
+## Pipecat 中的上下文是什么？
+
+在 Pipecat 中，**上下文**（context）指 LLM 借以生成回复的对话历史。上下文由表示对话历史的用户/助手消息组成，还可以包含向 LLM 下达任务特定指令的 **Developer 消息**。
+
+```python
+# Example context structure
+messages = [
+    {"role": "developer", "content": "Keep responses under two sentences."},
+    {"role": "user", "content": "Hello!"},
+    {"role": "assistant", "content": "Hi there! How can I help you?"},
+    # Context aggregators automatically add new messages here
+]
+```
+
+系统提示通常通过 LLM 服务的 [Settings](/zh-CN/pipecat/fundamentals/service-settings) 中的 `system_instruction` 来设置，而不是作为上下文中的一条消息。详见下文 [System Instruction、Developer 消息与 System 消息](#system-instruction-developer-消息与-system-消息)。
+
+Pipecat 是一个实时语音 AI 框架，上下文管理会随着对话推进自动完成；需要时你也可以手动控制。
+
+## 对话中上下文如何更新
+
+帧流经管道时，上下文会自动更新：
+
+**用户消息：**
+
+1. 用户说话 → `InputAudioRawFrame` → STT 服务 → `TranscriptionFrame`
+2. `context_aggregator.user()` 接收 `TranscriptionFrame`，把用户消息加入上下文
+
+**助手消息：**
+
+1. LLM 生成回复 → `LLMTextFrame` → TTS 服务 → `TTSTextFrame`
+2. `context_aggregator.assistant()` 接收 `TTSTextFrame`，把助手消息加入上下文
+
+**会更新上下文的帧类型：**
+
+- **`TranscriptionFrame`**：包含 STT 服务由用户语音转成的文本
+- **`LLMTextFrame`**：包含 LLM 生成的回复
+- **`TTSTextFrame`**：包含由 TTS 服务转成文本的机器人回复（代表实际说出的内容）
+
+<Note>
+  TTS 服务处理 `LLMTextFrame`，但输出的是 `TTSTextFrame`，后者代表 TTS
+  服务商实际朗读出的文本。这能保证上下文与用户实际听到的内容一致。
+</Note>
+
+## 设置上下文管理
+
+Pipecat 内置了一个上下文聚合器（context aggregator），为用户消息和助手消息创建并管理上下文：
+
+### 1. 创建上下文与上下文聚合器
+
+```python
+# Create LLM service with system instruction
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4o",
+        system_instruction="You are a helpful voice assistant.",
+    ),
+)
+
+# Create context (no system message needed — system_instruction handles it)
+context = LLMContext()
+
+# Create context aggregator instance
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+```
+
+<Note>
+  上下文聚合器还支持通过 `LLMUserAggregatorParams`
+  配置[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)和[用户静音策略](/zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies)。
+</Note>
+
+**关于 LLMContext：**
+
+`LLMContext` 是 Pipecat 的通用上下文容器，存放对话消息、工具定义和工具选择设置。它采用 OpenAI 兼容格式，经由适配器自动翻译，可通用于所有 LLM 服务。
+
+关键属性：
+
+- **`messages`**：对话消息列表（user、assistant、developer、tool）
+- **`tools`**：可选的可用函数——直接函数和/或 `FunctionSchema` 对象的列表（或一个 `ToolsSchema`）
+- **`tool_choice`**：可选的工具选择策略
+
+### 2. 包含函数调用的上下文
+
+上下文还可以包含 LLM 在对话中可以调用的[工具](/zh-CN/pipecat/learn/function-calling)（即函数定义）：
+
+```python
+from pipecat.services.llm_service import FunctionCallParams
+
+# A direct function: schema is auto-derived from the signature and docstring
+async def get_current_weather(params: FunctionCallParams, location: str, format: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+        format: The temperature unit to use. Must be either "celsius" or "fahrenheit".
+    """
+    await params.result_callback({"conditions": "sunny", "temperature": "75"})
+
+# Create context with both messages and tools
+context = LLMContext(messages, tools=[get_current_weather])
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+```
+
+函数调用的结果也会自动存入上下文，使对话历史保持完整，包括工具交互在内。
+
+<Note>
+  函数调用将在后面的章节详细介绍。上下文聚合器会自动处理函数调用的存储。
+</Note>
+
+### 3. 把上下文聚合器加入管道
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),      # User context aggregator
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(), # Assistant context aggregator
+])
+```
+
+## System Instruction、Developer 消息与 System 消息
+
+Pipecat 提供三种向 LLM 下达指令的方式，各自适用于不同目的。
+
+### 使用 `system_instruction`（推荐）
+
+通过 LLM 服务的 Settings 设置机器人的个性与核心行为。服务会在每次请求时自动把它前置到上下文消息之前：
+
+```python
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4o",
+        system_instruction="You are a helpful voice assistant.",
+    ),
+)
+
+# Context only needs conversation messages
+context = LLMContext()
+```
+
+推荐这种做法，原因如下：
+
+- **能在上下文更新中幸存**：即使 `LLMMessagesUpdateFrame` 整体替换了上下文，或上下文摘要压缩了较旧的消息，系统提示也始终会被前置。
+- **共享上下文**：多个 LLM 服务可以共享同一个 `LLMContext`，各自提供自己的系统指令。
+- **运行时可更新**：可以在对话中途通过 `LLMUpdateSettingsFrame` 更改系统提示。
+
+### 在上下文中使用 Developer 消息
+
+**Developer 消息**（`"role": "developer"`）是直接放进上下文的任务特定指令。适合用来给出只适用于对话某个阶段的补充性指引，而不是定义机器人的整体个性。
+
+```python
+messages = [
+    {"role": "developer", "content": "Keep responses under two sentences. Use metric units."},
+]
+context = LLMContext(messages)
+```
+
+关键特性：
+
+- **面向任务**：适合回复格式约束、领域规则、工作流步骤之类的指令。机器人的个性应交给 `system_instruction`。
+- **参与正常的上下文流转**：Developer 消息与其他消息一样参与上下文。它们会进入摘要范围，并可能在[上下文摘要](/zh-CN/pipecat/fundamentals/context-summarization)过程中被压缩或丢弃。
+- **跨服务商转换**：对于原生不支持该角色的服务商，Pipecat 的适配器会自动转换 Developer 消息（例如 Anthropic 会把它们当作 user 消息接收）。
+
+### 使用上下文中的 System 消息（已废弃）
+
+<Warning>
+  在 `LLMContext` 中把系统提示设为初始 `"system"` 消息的做法自 1.9.0
+  起已废弃，并将在 2.0.0 中移除。请改用 LLM 服务上的 `system_instruction`。
+</Warning>
+
+你可以直接在上下文消息中放一条 system 消息：
+
+```python
+messages = [
+    {"role": "system", "content": "You are a helpful voice assistant."},
+]
+context = LLMContext(messages)
+```
+
+这种模式有明显的局限：整体替换上下文时 system 消息可能丢失，也无法在多个使用不同系统提示的 LLM 服务之间共享。上下文摘要确实会在 `messages[0]` 是 system 消息时保留它，但 `system_instruction` 仍然更可靠，因为它完全位于上下文之外。
+
+个性交给 `system_instruction`，任务特定指令交给 Developer 消息。
+
+<Warning>
+  如果同时设置了 `system_instruction` 和上下文中的 system
+  消息，`system_instruction` 优先生效，并会记录一条警告。请避免两者同时使用。
+</Warning>
+
+## 上下文聚合器的位置
+
+上下文聚合器实例在管道中的摆放位置对系统正常运作**至关重要**：
+
+### 用户上下文聚合器
+
+把用户上下文聚合器放在 **STT 服务的下游**。用户的语音最终会变成 STT 服务推送的 `TranscriptionFrame` 对象，因此用户聚合器必须摆放在能够收集这些帧的位置。
+
+### 助手上下文聚合器
+
+把助手上下文聚合器放在 **`transport.output()` 之后**。这个位置很重要，因为：
+
+- TTS 服务除了输出音频，还会输出 `TTSTextFrame`
+- 助手聚合器必须位于下游，才能收集这些帧
+- 对于特定服务（例如 Cartesia、ElevenLabs 和 Rime），这能保证上下文逐词更新
+- 即使发生打断，上下文也能保持在词级别的最新状态
+
+<Tip>
+  请始终把助手上下文聚合器放在 `transport.output()`
+  **之后**，确保打断期间词级别的上下文更新正确进行。机器人被中途打断时上下文里会留下什么，参见[打断](/zh-CN/pipecat/fundamentals/interruptions)。
+</Tip>
+
+## 手动控制上下文
+
+你可以通过推送或排队特定的帧，以编程方式向上下文添加新消息：
+
+### 添加消息
+
+- **`LLMMessagesAppendFrame`**：向现有上下文追加一条新消息
+- **`LLMMessagesUpdateFrame`**：用新消息整体替换现有上下文
+- **`LLMMessagesTransformFrame`**：用转换函数就地编辑现有上下文
+
+```python
+# Add a new user message to context and trigger a response
+new_message = {"role": "user", "content": "Tell me about your capabilities."}
+await worker.queue_frames([
+    LLMMessagesAppendFrame([new_message], run_llm=True), # Optionally trigger bot response, too
+])
+```
+
+#### 静默添加消息
+
+这三种帧都接受一个 `run_llm` 参数，控制这次变更是否同时触发机器人回复。传 `run_llm=True` 让机器人回应；默认值（`None`，行为等同 `False`）则静默更新上下文。当你在后台收集信息、不希望机器人每次都有反应时，这很有用：
+
+```python
+# Add a message to context without triggering a bot response
+note = {"role": "user", "content": "Caller's name is Maria. Account verified."}
+await worker.queue_frames([
+    LLMMessagesAppendFrame([note], run_llm=False), # Silent: no response
+])
+```
+
+#### 编辑或移除特定消息
+
+要在不重建整个列表的前提下精准编辑或移除单条消息，可以推送 `LLMMessagesTransformFrame`。它接受一个函数，该函数接收当前消息列表并返回修改后的列表。可用它删掉过时的指令、移除不当言论的轮次，或重写内容：
+
+```python
+from pipecat.frames.frames import LLMMessagesTransformFrame
+
+def remove_language_instructions(messages):
+    # Drop any message that contains a per-turn language instruction
+    return [m for m in messages if "LANGUAGE INSTRUCTION" not in str(m.get("content", ""))]
+
+await worker.queue_frames([
+    LLMMessagesTransformFrame(transform=remove_language_instructions, run_llm=False),
+])
+```
+
+<Note>
+  要让机器人**说出**特定文本并把它记录进上下文（例如一句不是 LLM
+  生成的问候语），请使用带 `append_to_context=True` 的
+  [`TTSSpeakFrame`](/zh-CN/pipecat/learn/text-to-speech)。那条路径用于驱动语音输出；上面这些帧则用于直接编辑上下文。
+</Note>
+
+### 获取当前上下文
+
+上下文聚合器提供 `context` 属性，用于获取当前上下文：
+
+```python
+context = context_aggregator.user().context
+```
+
+## 上下文摘要
+
+在长时间运行的对话中，上下文随每次交流不断增长，推高 token 用量，还可能触及上下文窗口上限。Pipecat 内置了上下文摘要（context summarization）功能，在保留近期消息的同时自动压缩较旧的对话历史。
+
+创建上下文聚合器时设置 `enable_auto_context_summarization=True` 即可启用（默认为 `False`）：
+
+```python
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    assistant_params=LLMAssistantAggregatorParams(
+        enable_auto_context_summarization=True,
+    ),
+)
+```
+
+<Card
+  title="上下文摘要指南"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/fundamentals/context-summarization"
+>
+  了解如何配置摘要触发条件、自定义行为，以及控制哪些内容会被保留。
+</Card>
+
+## 触发机器人响应
+
+在两种场景下，你可能需要手动触发机器人开口：
+
+1. **启动管道**时，机器人应当先开口
+2. **编辑上下文之后**——使用 `LLMMessagesAppendFrame` 或 `LLMMessagesUpdateFrame` 时
+
+```python
+# Example: Bot speaks first when pipeline starts
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    # Trigger a response
+    await worker.queue_frames([LLMRunFrame()])
+```
+
+```python
+# Example: Bot speaks after context is edited
+new_message = {"role": "user", "content": "Tell me a fun fact."}
+await worker.queue_frames([
+    LLMMessagesAppendFrame([new_message], run_llm=True), # Trigger bot response
+])
+```
+
+这样你就能在对话流程中精细控制机器人何时回应、如何回应。
+
+## 核心要点
+
+- **上下文即对话历史**——随用户与机器人互发消息自动维护
+- **系统提示用 `system_instruction`**——在 LLM Settings 中设置，而不是作为上下文消息，以便在上下文更新和摘要时保持可靠
+- **任务指令用 Developer 消息**——把任务特定指引以 `"role": "developer"` 放进上下文，不要让系统提示包办一切
+- **帧类型很重要**——用户用 `TranscriptionFrame`，助手用 `TTSTextFrame`
+- **位置很重要**——用户聚合器放在 STT 之后，助手聚合器放在 transport 输出之后
+- **工具也在上下文里**——函数定义与结果都存储在上下文中
+- **支持手动控制**——需要时用帧来追加消息或触发响应
+- **词级精度**——位置摆放正确，才能保证打断期间的上下文准确
+- **自动摘要**——启用上下文摘要，高效管理长对话并降低 token 成本
+
+## 下一步
+
+理解了上下文管理之后，接下来看看如何配置 LLM 服务来处理这份上下文、生成智能回复。
+
+<Card title="LLM 推理" icon="arrow-right" href="/zh-CN/pipecat/learn/llm">
+  了解如何在语音 AI 管道中配置语言模型
+</Card>

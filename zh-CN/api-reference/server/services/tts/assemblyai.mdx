@@ -1,0 +1,162 @@
+---
+title: "AssemblyAI 语音合成（TTS）"
+sidebarTitle: "AssemblyAI"
+description: "AssemblyAITTSService 语音合成（TTS）：经 AssemblyAI 的 WebSocket API 流式合成语音，提供逐词时间信息，适用于语音智能体。"
+---
+
+## 概述
+
+`AssemblyAITTSService` 把文本流式发送到 AssemblyAI 的 Streaming TTS WebSocket API，并在音频到达时播放。逐词时间信息驱动词级文本输出，打断会取消正在进行的合成而无需重连。
+
+<CardGroup cols={2}>
+  <Card
+    title="AssemblyAI TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.assemblyai.tts.html"
+  >
+    AssemblyAI TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-assemblyai.py"
+  >
+    同时使用 AssemblyAI STT 与 TTS 的完整示例
+  </Card>
+  <Card
+    title="AssemblyAI 文档"
+    icon="book"
+    href="https://www.assemblyai.com/docs"
+  >
+    AssemblyAI 官方文档
+  </Card>
+  <Card
+    title="AssemblyAI 控制台"
+    icon="microphone"
+    href="https://www.assemblyai.com/dashboard"
+  >
+    管理 API 密钥与克隆的音色
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[assemblyai]"
+```
+
+## 前置条件
+
+### AssemblyAI 账号设置
+
+1. **AssemblyAI 账号**：在 [AssemblyAI 控制台](https://www.assemblyai.com/dashboard) 注册
+2. **API 密钥**：在控制台生成 API 密钥
+
+### 必需的环境变量
+
+- `ASSEMBLYAI_API_KEY`：用于身份验证的 AssemblyAI API 密钥
+
+## 配置
+
+### AssemblyAITTSService
+
+<ParamField path="api_key" type="str" required>
+  AssemblyAI API
+  密钥。临时令牌只能开一个会话，因此无法承载服务的重连与会话续期。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://tts.us.assemblyai.com/v1/ws">
+  流式 TTS WebSocket URL。要在欧盟处理文本与音频，使用
+  `wss://tts.eu.assemblyai.com/v1/ws`。克隆音色只能在其创建所在区域的主机上使用。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率（Hz）。为 `None` 时使用管道的输出采样率。
+</ParamField>
+
+<ParamField path="settings" type="AssemblyAITTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `AssemblyAITTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。更改 `voice`、`language` 或 `model`
+会重连会话。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值 | 说明                                                                                                                                                                                                                           |
+| ---------- | ----------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `voice`    | `str`             | `None` | 朗读用的音色，作为 API 的 `voice_id` 发送。可以是音色 ID、`aai-jane` 之类的 AssemblyAI 库 slug，或控制台中显示的克隆音色 slug。未设置时，若 `language` 为英语或未设置，则使用 Montgomery，否则使用服务器针对该语言的默认音色。 |
+| `language` | `Language \| str` | `None` | 会话朗读的语言。必须设置为文本的语言，服务器不做检测。未设置时，会话使用音色自身的语言。参见[语言](#语言)。                                                                                                                    |
+| `model`    | `str`             | `None` | `assemblyai-tts-1-1`（25 种语言）或 `assemblyai-tts-1`（英语、西班牙语、德语、法语、意大利语与葡萄牙语）。未设置时，会话使用服务器默认模型 `assemblyai-tts-1-1`。自定义音色参见注意事项。                                      |
+
+### 语言
+
+`assemblyai-tts-1-1` 支持英语、西班牙语、德语、法语、意大利语、葡萄牙语、南非荷兰语、阿拉伯语、加泰罗尼亚语、中文（普通话）、粤语、丹麦语、荷兰语、芬兰语、希伯来语、印地语、日语、韩语、挪威语、罗马尼亚语、俄语、瑞典语、土耳其语、乌尔都语与越南语。`Language.ZH_HK` 被读作粤语。
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.assemblyai.tts import AssemblyAITTSService
+
+tts = AssemblyAITTSService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+)
+```
+
+### 选择音色
+
+```python
+tts = AssemblyAITTSService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAITTSService.Settings(voice="aai-jane"),
+)
+```
+
+### 用其他语言朗读
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = AssemblyAITTSService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAITTSService.Settings(language=Language.JA),
+)
+```
+
+### 在欧盟处理数据
+
+```python
+tts = AssemblyAITTSService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    url="wss://tts.eu.assemblyai.com/v1/ws",
+)
+```
+
+## 注意事项
+
+- **句子与 token 聚合**：使用句子聚合时，每个句子是独立请求。使用 `TextAggregationMode.TOKEN` 时，本轮文本随生成即流式发送。
+- **词级时间戳**：逐词时间信息产生词级的 `TTSTextFrame` 输出。日语、中文与粤语的时间信息按字计算，词帧保留文本自身的空格。
+- **音色与模型配对**：仅在 `assemblyai-tts-1` 上就绪的自定义音色在默认模型上会失败，报错误 3014 `voice_not_paired`；需为它设置 `model="assemblyai-tts-1"`。
+- **会话**：服务会保持一个空闲会话开启，在会话到达一小时上限前更换新会话，并按服务器要求等待相应时间后再重连。
+
+## Event Handlers
+
+`AssemblyAITTSService` 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                          |
+| --------------------- | ----------------------------- |
+| `on_connected`        | 已连接到 AssemblyAI WebSocket |
+| `on_disconnected`     | 已从 AssemblyAI 断开          |
+| `on_connection_error` | 发生 WebSocket 连接错误       |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to AssemblyAI")
+```

@@ -1,0 +1,78 @@
+---
+title: "错误观察器"
+description: "ErrorObserver 通过 on_error 把管道抛出的每个错误作为 ErrorEvent 上报，附带类别、处理器与可用性信息。"
+---
+
+`ErrorObserver` 会在错误被抛出之处、只上报一次地报告管道抛出的每个错误。它同时跟踪最终浮出的错误和已被成功恢复的错误（例如服务切换器执行故障转移）。
+
+## 主要特性
+
+- 在错误的源头逐个上报
+- 包括未到达管道顶层的已恢复错误
+- 通过 `ErrorCategory` 提供错误分类
+- 跟踪故障后处理器是否仍可用
+
+## Usage
+
+### 基本设置
+
+```python
+from pipecat.observers.error_observer import ErrorObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+observer = ErrorObserver()
+
+@observer.event_handler("on_error")
+async def on_error(observer, event):
+    logger.error(
+        f"Error in {event.processor}: {event.message} "
+        f"(category: {event.category}, usable: {event.processor_usable})"
+    )
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[observer],
+)
+```
+
+### JSON 日志
+
+以结构化 JSON 记录错误：
+
+```python
+@observer.event_handler("on_error")
+async def on_error(observer, event):
+    logger.info(event.model_dump_json())
+```
+
+## 配置
+
+<ParamField path="time_source" type="Callable[[], float]" default="time.time">
+  以秒为单位读取当前时间。提供一个自定义实现可让测试不必等待就能设定故障发生的时刻。
+</ParamField>
+
+## ErrorEvent
+
+每个错误都作为 `ErrorEvent` 上报，包含以下字段：
+
+| 字段               | 类型            | 说明                                             |
+| ------------------ | --------------- | ------------------------------------------------ |
+| `message`          | `str`           | 出了什么问题，以出错的处理器自己的措辞表述       |
+| `category`         | `ErrorCategory` | 失败的原因（如身份验证、连接问题、服务器错误）   |
+| `exception_type`   | `str \| None`   | 失败背后异常的名称，便于归并同类错误             |
+| `processor`        | `str`           | 抛出错误的处理器名称                             |
+| `processor_usable` | `bool`          | 处理器是否还能履行职责；`False` 表示该能力已丧失 |
+| `timestamp`        | `float`         | 故障发生的 Unix 时间戳                           |
+
+## Event Handlers
+
+| 事件       | 处理函数签名                           | 说明                     |
+| ---------- | -------------------------------------- | ------------------------ |
+| `on_error` | `async def on_error(observer, event):` | 每个被上报的错误都会发出 |
+
+## 注意事项
+
+- 每个错误在其首次推送时只上报一次
+- 错误会归因于抛出它的处理器，而不是转发它的那些处理器
+- `processor_usable` 区分暂时性故障（服务不可达）与永久性故障（凭据无效）
+- 被处理器恢复的错误（例如服务切换器故障转移）仍会上报；`PipelineWorker.on_pipeline_error` 只能看到到达顶层的错误，与此不同

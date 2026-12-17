@@ -1,0 +1,130 @@
+---
+title: "Pinch 语音翻译"
+sidebarTitle: "Pinch"
+description: "PinchTranslatorService 由 Pinch 提供支持，在 Pipecat 管道中提供实时语音到语音翻译。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="pinch-eng"
+  maintainerUrl="https://github.com/pinch-eng"
+  repo="https://github.com/pinch-eng/pipecat-plugins-pinch"
+/>
+
+## 概述
+
+`PinchTranslatorService` 由
+[Pinch](https://www.startpinch.com/) 提供支持，提供实时语音到语音翻译。它是一个即插即用的
+`FrameProcessor`，位于传输的输入与输出之间：接收来自用户的
+`InputAudioRawFrame`，向下游发出 `OutputAudioRawFrame`（翻译后的语音）和
+`TranscriptionFrame`（转写文本）。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/pinch-eng/pipecat-plugins-pinch"
+  >
+    Pinch 集成的源代码、示例与问题反馈
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-plugins-pinch/"
+  >
+    PyPI 上的 `pipecat-plugins-pinch` 包
+  </Card>
+  <Card title="Pinch" icon="book" href="https://www.startpinch.com/">
+    进一步了解 Pinch 实时翻译
+  </Card>
+  <Card
+    title="API 密钥"
+    icon="key"
+    href="https://portal.startpinch.com/dashboard/developers"
+  >
+    创建并管理你的 Pinch API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-plugins-pinch
+```
+
+要求 Python >= 3.10。
+
+## 前置条件
+
+### Pinch 账号设置
+
+使用 Pinch 翻译服务之前，你需要：
+
+1. **Pinch 账号**：在 [Pinch](https://www.startpinch.com/) 注册
+2. **API 密钥**：在[开发者门户](https://portal.startpinch.com/dashboard/developers)获取
+
+### 必需的环境变量
+
+- `PINCH_API_KEY`：用于身份验证的 Pinch API 密钥
+
+## 配置
+
+<ParamField path="options" type="TranslatorOptions" required>
+  翻译会话的语言与语音配置。参见下文 [TranslatorOptions](#translatoroptions)。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  Pinch API 密钥。未提供时回落到 `PINCH_API_KEY` 环境变量。
+</ParamField>
+
+### TranslatorOptions
+
+通过 `options` 构造参数用 `TranslatorOptions(...)` 传入的配置。
+
+| 参数              | 类型  | 默认值    | 说明                                                    |
+| ----------------- | ----- | --------- | ------------------------------------------------------- |
+| `source_language` | `str` | required  | 说话人语言的 BCP-47 代码（如 `"en-US"`）。              |
+| `target_language` | `str` | required  | 输出语言的 BCP-47 代码（如 `"es-ES"`）。                |
+| `voice_type`      | `str` | `"clone"` | 翻译输出使用的语音：`"clone"`、`"female"` 或 `"male"`。 |
+
+<Note>
+  支持的语言代码完整列表参见[支持的语言](https://www.startpinch.com/docs/supported-languages)。
+</Note>
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.plugins.pinch import PinchTranslatorService, TranslatorOptions
+
+async def main():
+    # Replace with your preferred Pipecat transport (Daily, LiveKit, WebSocket, etc.)
+    # transport = DailyTransport(...)
+
+    translator = PinchTranslatorService(
+        options=TranslatorOptions(
+            source_language="en-US",
+            target_language="es-ES",
+            voice_type="clone",  # preserves the speaker's voice
+        ),
+        # api_key="pk_..."  # or set PINCH_API_KEY env var
+    )
+
+    pipeline = Pipeline([
+        transport.input(),
+        translator,
+        transport.output(),
+    ])
+
+    worker = PipelineWorker(pipeline)
+```
+
+## 兼容性
+
+已使用 `pipecat-ai >= 0.0.50` 测试。最新测试版本与变更日志请查看
+[源代码仓库](https://github.com/pinch-eng/pipecat-plugins-pinch)。

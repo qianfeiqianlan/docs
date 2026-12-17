@@ -1,0 +1,175 @@
+---
+title: "HeyGen 数字人视频"
+sidebarTitle: "HeyGen"
+description: "HeyGenVideoService 驱动 HeyGen LiveAvatar 交互式数字人，实时呈现 Pipecat 智能体的语音输出。"
+---
+
+## 概述
+
+`HeyGenVideoService` 与 HeyGen
+[LiveAvatar](https://www.liveavatar.com/) 集成，创建能在实时对话中自然响应的交互式 AI
+数字人。该服务处理双向音视频流、数字人动画、语音活动检测（VAD）与对话打断，带来具有逼真视觉形象的对话式 AI 体验。
+
+<CardGroup cols={2}>
+  <Card
+    title="HeyGen 视频 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.heygen.video.html"
+  >
+    HeyGen 视频集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-heygen-video-service.py"
+  >
+    交互式数字人的完整示例
+  </Card>
+  <Card title="HeyGen 文档" icon="book" href="https://docs.liveavatar.com/">
+    HeyGen 官方 API 文档与指南
+  </Card>
+  <Card
+    title="HeyGen 平台"
+    icon="microphone"
+    href="https://www.liveavatar.com/"
+  >
+    访问交互式数字人并获取 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 HeyGen 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[heygen]"
+```
+
+## 前置条件
+
+### HeyGen 账号设置
+
+使用 HeyGen 视频服务前，你需要：
+
+1. **HeyGen 账号**：在 [HeyGen 平台](https://app.liveavatar.com/signin) 注册
+2. **API 密钥**：从账号控制台生成 API 密钥
+3. **数字人选择**：从可用的交互式数字人中选择
+4. **流式设置**：配置实时数字人流式能力
+
+### 必需的环境变量
+
+- `HEYGEN_LIVE_AVATAR_API_KEY`：用于身份验证的 HeyGen LiveAvatar API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 HeyGen API 密钥。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于 API 请求的 HTTP 客户端会话。
+</ParamField>
+
+<ParamField
+  path="session_request"
+  type="LiveAvatarNewSessionRequest | NewSessionRequest"
+  default="None"
+>
+  HeyGen 会话的配置。为 `None`
+  时使用该服务类型的默认公开数字人。`ServiceType.LIVE_AVATAR` 搭配
+  `LiveAvatarNewSessionRequest`，`ServiceType.INTERACTIVE_AVATAR` 搭配
+  `NewSessionRequest`；设置了 `service_type`
+  时，不匹配的请求会被忽略。编码与画质选项参见 [LiveAvatar
+  视频设置](#liveavatar-video-settings)。
+</ParamField>
+
+<ParamField path="service_type" type="ServiceType" default="None">
+  数字人会话的服务类型：`ServiceType.LIVE_AVATAR` 或
+  `ServiceType.INTERACTIVE_AVATAR`。`None` 使用
+  `ServiceType.INTERACTIVE_AVATAR`，因此要使用 LiveAvatar API 密钥请设
+  `ServiceType.LIVE_AVATAR`。
+</ParamField>
+
+<ParamField path="settings" type="HeyGenVideoService.Settings" default="None">
+  运行时可配置设置。HeyGen 没有模型级设置，因此主要用于 `extra`
+  字典。详情参见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+</ParamField>
+
+### LiveAvatar Video Settings
+
+`LiveAvatarNewSessionRequest.video_settings`
+控制数字人视频流的编码与画质。省略 `video_settings` 时，Pipecat 请求 H264
+编码、高画质。
+
+<ParamField path="video_settings.encoding" type="VideoEncoding" required>
+  数字人流使用的视频编解码器。新会话请使用 `VideoEncoding.H264`。
+  `VideoEncoding.VP8` 仍可暂时使用，但已被 LiveAvatar 弃用。
+</ParamField>
+
+<ParamField
+  path="video_settings.quality"
+  type="VideoQuality"
+  default="VideoQuality.high"
+>
+  数字人流渲染的画质。可选值为 `low`、`medium`、`high` 与 `very_high`。
+</ParamField>
+
+<ParamField path="max_session_duration" type="int" default="None">
+  会话最大时长（秒）。上限由 LiveAvatar
+  订阅档位决定；未设置时，默认值也由其提供。
+</ParamField>
+
+<Warning>
+  LiveAvatar 已弃用 VP8。显式选择 `VideoEncoding.VP8` 的应用应迁移到
+  `VideoEncoding.H264`。
+</Warning>
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.heygen.client import ServiceType
+from pipecat.services.heygen.video import HeyGenVideoService
+
+async with aiohttp.ClientSession() as session:
+    heygen = HeyGenVideoService(
+        api_key=os.getenv("HEYGEN_LIVE_AVATAR_API_KEY"),
+        service_type=ServiceType.LIVE_AVATAR,
+        session=session,
+    )
+```
+
+### 使用自定义会话请求
+
+```python
+from pipecat.services.heygen.api_liveavatar import (
+    LiveAvatarNewSessionRequest,
+    VideoEncoding,
+    VideoSettings,
+)
+
+heygen = HeyGenVideoService(
+    api_key=os.getenv("HEYGEN_LIVE_AVATAR_API_KEY"),
+    service_type=ServiceType.LIVE_AVATAR,
+    session=session,
+    session_request=LiveAvatarNewSessionRequest(
+        avatar_id="your_avatar_id",
+        video_settings=VideoSettings(
+            encoding=VideoEncoding.H264,
+        ),
+    ),
+)
+```
+
+## 注意事项
+
+- **双向流式**：该服务既向 HeyGen 发送音频，也通过 WebRTC 接收数字人的视频与音频。
+- **音频来源**：数字人朗读机器人的语音，无论它来自 TTS 服务（`TTSAudioRawFrame`）还是实时流式输出语音的语音到语音服务，例如
+  `OpenAILiveLLMService`（`SpeechOutputAudioRawFrame`）。
+- **打断处理**：用户开始说话时，该服务会打断数字人当前的话，取消进行中的音频任务，并激活数字人的倾听动画。
+- **指标支持**：该服务使用 `TTSStartedFrame` 与 `BotStartedSpeakingFrame`
+  信号支持 TTFB 指标跟踪。

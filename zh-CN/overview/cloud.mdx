@@ -1,0 +1,28 @@
+---
+title: "Pipecat Cloud 与企业版托管"
+sidebarTitle: "Pipecat Cloud 与企业版"
+description: "Pipecat Cloud 与 Pipecat Enterprise 托管基础设施对比：前者在 Daily 托管区域多租户全托管运行智能体，后者以 Pipecat Cloud 为控制平面，智能体运行在你自己 VPC 的 Kubernetes 集群中。"
+---
+
+Pipecat Cloud 和 Pipecat Enterprise 是用于在生产环境部署和扩展 Pipecat 智能体的托管基础设施。两者共享同一套控制平面、CLI 和 API，区别只在于你的智能体运行在哪里。
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat Cloud"
+    icon="cloud"
+    href="/zh-CN/pipecat-cloud/introduction"
+  >
+    **多租户、全托管。**你的智能体运行在 Daily 托管的区域中，一切由 Daily
+    负责运营。
+  </Card>
+  <Card
+    title="Pipecat Enterprise"
+    icon="building"
+    href="/zh-CN/pipecat-cloud/enterprise/overview"
+  >
+    **单租户、混合部署。**Pipecat Cloud 仍然是控制平面；你的智能体运行在你 自己
+    VPC 内的 Kubernetes 集群中。
+  </Card>
+</CardGroup>
+
+可以先阅读[简介](/zh-CN/pipecat-cloud/introduction)，对比两者的差异、了解哪些能力可以在两者之间沿用，然后部署你的第一个智能体。

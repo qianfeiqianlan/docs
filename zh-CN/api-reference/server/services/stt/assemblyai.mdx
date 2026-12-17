@@ -1,0 +1,543 @@
+---
+title: "AssemblyAI 语音识别（STT）"
+sidebarTitle: "AssemblyAI"
+description: "AssemblyAISTTService 流式 WebSocket 与 AssemblyAISyncSTTService 分段 HTTP 语音识别（STT）：中间结果、轮次检测、说话人分离、Voice Focus 与上下文承接。"
+---
+
+## 概述
+
+AssemblyAI 提供两种语音识别（STT）服务：
+
+- **`AssemblyAISTTService`**：通过 WebSocket 实时流式传输。建立持久连接，音频到达即转写，支持中间结果、轮次结束检测与连续转写。
+
+- **`AssemblyAISyncSTTService`**：通过 HTTP 分段转写。用 VAD 检测语音段，用一次 HTTP 请求转写每个完整语音段（最长 120 秒）。无需管理持久会话。适合听写、笔录工作流，以及由本地检测语音的语音智能体。
+
+<CardGroup cols={2}>
+  <Card
+    title="AssemblyAI STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.assemblyai.stt.html"
+  >
+    AssemblyAI STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-assemblyai-turn-detection.py"
+  >
+    使用 AssemblyAI 内置轮次检测的示例
+  </Card>
+  <Card
+    title="Universal 3.6 Pro Realtime"
+    icon="bolt"
+    href="https://www.assemblyai.com/docs/streaming/getting-started/transcribe-streaming-audio"
+  >
+    Universal 3.6 Pro Realtime 文档与功能说明
+  </Card>
+  <Card
+    title="Universal 3.6 Pro Realtime API 参考"
+    icon="book"
+    href="https://www.assemblyai.com/docs/streaming/api-spec/streaming-websocket"
+  >
+    完整的 Universal 3.6 Pro Realtime API 参考
+  </Card>
+  <Card
+    title="AssemblyAI 控制台"
+    icon="microphone"
+    href="https://www.assemblyai.com/dashboard/signup"
+  >
+    获取 API 密钥与转写功能
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 AssemblyAI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[assemblyai]"
+```
+
+## 前置条件
+
+### AssemblyAI 账号设置
+
+使用 AssemblyAI STT 服务之前，需要：
+
+1. **AssemblyAI 账号**：在 [AssemblyAI 控制台](https://www.assemblyai.com/dashboard/signup) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **配置**：根据用例配置转写设置与功能
+
+### 必需的环境变量
+
+- `ASSEMBLYAI_API_KEY`：用于认证的 AssemblyAI API 密钥
+
+## 配置
+
+### AssemblyAISTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 AssemblyAI API 密钥。
+</ParamField>
+
+<ParamField path="language" type="Language" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AssemblyAISTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="api_endpoint_base_url"
+  type="str"
+  default="wss://streaming.assemblyai.com/v3/ws"
+>
+  WebSocket 端点 URL。自定义或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用来自起始帧的输入采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="pcm_s16le">
+  音频编码格式。
+</ParamField>
+
+<ParamField
+  path="connection_params"
+  type="AssemblyAIConnectionParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AssemblyAISTTService.Settings(...)`。参见下文
+  [Settings](#settings)。
+</ParamField>
+
+<ParamField path="vad_force_turn_endpoint" type="bool" default="True">
+  控制轮次检测模式。`True` 时（Pipecat 模式，默认）：强制 AssemblyAI
+  尽快返回最终结果，由 Pipecat 的轮次检测（如 Smart Turn）决定用户何时说完。VAD
+  停止会发送 ForceEndpoint 作为上限。使用 `assemblyai-stt-3-7-realtime-agent`
+  且未设置 `mode` 时，会话改用 `mode="manual"`：AssemblyAI
+  不自行结束任何轮次，每次 VAD 停止发送一个
+  ForceEndpoint，为整个轮次返回一个最终结果。STT 不发出
+  UserStarted/StoppedSpeakingFrame。`False` 时（AssemblyAI
+  轮次检测模式）：AssemblyAI
+  的模型用内置轮次检测控制轮次结束。除非显式设置，所有参数均使用 AssemblyAI API
+  默认值。由 STT 广播 `ProposedUserStartedSpeakingFrame` 与
+  `ProposedUserStoppedSpeakingFrame`。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  在 AssemblyAI
+  轮次检测模式（`vad_force_turn_endpoint=False`）下，用户开始说话时是否打断机器人。仅在使用
+  AssemblyAI 内置轮次检测时生效。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField path="speaker_format" type="str | None" default="None" deprecated>
+  _自 1.16.0 起弃用，2.0.0 移除。_改用
+  `settings=AssemblyAISTTService.Settings(speaker_format=...)`。
+</ParamField>
+
+<ParamField path="settings" type="AssemblyAISTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="ASSEMBLYAI_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### AssemblyAISyncSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 AssemblyAI API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp
+  ClientSession。只有当预热与转写请求共享该会话的连接池时，预热才会带来收益，因此请让服务始终使用同一个会话。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://sync.assemblyai.com">
+  Sync API 的 base URL。数据驻留端点可覆盖（如 `https://sync.us.assemblyai.com`
+  或 `https://sync.eu.assemblyai.com`）。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="enable_prewarming" type="bool" default="True">
+  是否在用户开始说话时就打开连接，让转写请求免去连接握手。
+</ParamField>
+
+<ParamField path="max_context_turns" type="int" default="5">
+  自动作为 `conversation_context`
+  随每个请求携带的先前对话轮数——用户转写与智能体回复合在一起、按时间顺序放在一个缓冲区中，使模型在转写每一轮时都能看到上下文对话。设为
+  0 禁用自动上下文。在 `settings` 中显式设置 `conversation_context` 时忽略此项。
+</ParamField>
+
+<ParamField path="max_context_chars" type="int" default="1500">
+  自动上下文缓冲区的字符预算；任一上限超出时优先丢弃最旧的轮次。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="AssemblyAISyncSTTService.Settings"
+  default="None"
+>
+  Sync STT 服务的运行时可配置设置。参见下文 [Sync Settings](#sync-settings)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float"
+  default="ASSEMBLYAI_SYNC_TTFS_P99"
+>
+  从语音结束到最终转写的 P99
+  延迟（秒）。在管道启动时广播，供下游轮次计时使用；请设为你实测的值。
+</ParamField>
+
+### Settings
+
+通过 `AssemblyAISTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                               | 类型                                                           | 默认值                                | 说明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------- | -------------------------------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                            | `str`                                                          | `"assemblyai-stt-3-7-realtime-agent"` | STT 模型标识。可设为 `"universal-3-6-pro"`、`"universal-3-5-pro"` 或 `"assemblyai-stt-3-7-realtime-agent"`（Universal-3 Pro 系列）。三者共享完整的 U3 Pro 功能集；`universal-3-6-pro` 与 `assemblyai-stt-3-7-realtime-agent` 覆盖 32 种声明语言，而 `universal-3-5-pro` 为 19 种。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `language`                         | `Language \| str`                                              | `Language.EN`                         | 不发送给 AssemblyAI，因此不影响转写；请改用 `language_codes`。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `formatted_finals`                 | `bool`                                                         | `True`                                | 是否启用转写格式化。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `format_turns`                     | `bool`                                                         | `True`                                | 是否格式化轮次转写。`True` 时，轮次要等到其格式化转写到达才算最终。适用于 `universal-streaming-english` 与 `universal-streaming-multilingual` 模型；U3 Pro 模型自动格式化。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `word_finalization_max_wait_time`  | `int`                                                          | `None`                                | 等待词语定稿的最长时间（毫秒）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `end_of_turn_confidence_threshold` | `float`                                                        | `None`                                | 轮次结束检测的置信度阈值。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `min_turn_silence`                 | `int`                                                          | `None`                                | 发起投机性轮次结束检查前的静音时长（毫秒）。若发现终止标点则结束轮次；否则发出一个部分结果并继续轮次。取值限制在 50–10000 ms。服务器默认值取决于模式（由 `mode` 预设设定）。在 Pipecat 模式（`vad_force_turn_endpoint=True`）下，未设置时 Pipecat 在 U3 Pro 模型上发送 `100`，在其他模型上始终发送 `160`。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `max_turn_silence`                 | `int`                                                          | `None`                                | 无论有无标点、强制结束轮次前的最大静音（毫秒）。在 U3 Pro 模型的 Pipecat 模式下，任何设置值都会被替换为 `min_turn_silence`。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `keyterms_prompt`                  | `List[str]`                                                    | `None`                                | 希望提升识别准确率的词语与短语列表。最多 100 条。在 U3 Pro 模型上可与 `prompt` 组合使用。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `prompt`                           | `str`                                                          | `None`                                | 描述音频内容的上下文提示（领域、场景或对话细节），帮助模型更好地识别可能出现的词汇。它携带的是关于音频的上下文，不是转写指令；不支持格式化或行为控制类命令。最多约 1500 字符。仅限 U3 Pro 模型：与其他模型一起设置会在构造时抛出 `ValueError`。可与 `keyterms_prompt` 组合使用。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `language_code`                    | `str`                                                          | `None`                                | `language_codes` 的旧版单语言形式：单个 ISO 代码，如 `"es"`。建议使用 `language_codes`。两者同时设置时以 `language_codes` 为准，本项被忽略。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `language_codes`                   | `List[Language]`                                               | `None`                                | 偏置转写方向的语言，仅限 Universal-3 Pro 模型。`universal-3-6-pro` 与 `assemblyai-stt-3-7-realtime-agent` 支持 32 种语言，`universal-3-5-pro` 支持 19 种（[完整列表](https://www.assemblyai.com/docs/streaming/multilingual-transcription#supported-languages)）。传一种语言（如 `[Language.ES]`）可将会话固定到该语言；传多种（如 `[Language.EN, Language.ES]`）可把语码切换限制在这一集合内。顺序有意义。每个 Universal-3 Pro 模型（包括 `universal-3-6-pro`）最多可声明 10 种不同语言；`Language.ES_MX` 之类区域变体按其基础语言计。该项可以在会话中途更改而无需重连；传 `[]` 清除。在其他模型上被忽略。                                                                                                                                                                                                                |
+| `language_detection`               | `bool \| None`                                                 | `None`                                | 是否检测所讲语言并在每一轮上报告，仅限 `universal-streaming-multilingual`。`None` 表示不发送。与起偏置作用的 `language_codes` 相互独立。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `speaker_labels`                   | `bool`                                                         | `None`                                | 是否启用流式说话人分离。启用后，每轮都带 `speaker_label`，每个最终词语都带 `speaker` 字段用于词语级归属。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `max_speakers`                     | `int`                                                          | `None`                                | 说话人标签的最大数量，1 到 10。达到上限后，更多说话人会被合并进最接近的现有标签。建议设置得比预期说话人数略高，因为上限过高可能把同一个说话人拆成几个。仅在 `speaker_labels` 启用时使用。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `speaker_format`                   | `str \| None`                                                  | `None`                                | 说话人分离转写的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `filter_profanity`                 | `bool`                                                         | `None`                                | 是否把转写文本中的脏话替换为星号。未设置时文本不做过滤。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `vad_threshold`                    | `float`                                                        | `None`                                | 判定音频帧为静音的置信度阈值（0.0–1.0）。VAD 置信度低于该值的帧视为静音；嘈杂环境可调高以减少误判语音。服务器默认值取决于模式（由 `mode` 预设设定）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `domain`                           | `str`                                                          | `None`                                | 启用面向特定领域术语的领域模型。设为 `"medical-v1"` 启用 Medical Mode（提升药物、手术、病症与剂量的准确率）。支持语言：`en`、`es`、`de`、`fr`。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `continuous_partials`              | `bool`                                                         | `True`                                | 是否在长轮次期间以稳定的约 3 秒节奏发出更多部分转写结果。启用后，只要语音持续，覆盖整轮转写的部分结果大约每 3 秒发出一次；禁用后仅在轮次开始附近发出一个早期部分结果。第一个部分结果（750 ms 处）不受影响。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `interruption_delay`               | `int`                                                          | `None`                                | 第一个部分结果多快发出，单位毫秒（0–1000）。用于调优打断（barge-in）响应速度，或为 LLM 推理更早发出部分结果；值越大对打断越有把握，值越小首个部分结果越快。服务器会额外加上固定的 256 ms，因此 `0` 实际为 256 ms，`500` 为 756 ms。服务器默认值取决于模式（由 `mode` 预设设定）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `agent_context`                    | `str`                                                          | `None`                                | 语音智能体已说出的话（TTS 回复），用作下一用户轮次的上下文——可提升短回复、含糊回复以及逐字拼出的实体（如邮箱、ID）的准确率。在连接时设置可为智能体的开场白提供种子，并在每次回复后更新；每次更新都会替换上一个值。最多约 1500 字符。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `previous_context_n_turns`         | `int`                                                          | `None`                                | 高级。作为上下文向前携带的先前对话条目（用户转写与各 `agent_context` 值）最大数量。范围 0–100；设为 `0` 禁用自动承接。大多数集成应保持不设置。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `voice_focus`                      | `Literal["near-field", "far-field"]`                           | `None`                                | 启用 Voice Focus，在转写前分离主要说话人并抑制背景噪声。近讲麦克风（耳机、手机）用 `"near-field"`，远距离麦克风（会议室）用 `"far-field"`。不设置即关闭。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `voice_focus_threshold`            | `float`                                                        | `None`                                | 控制 Voice Focus 抑制背景音频的强度，从 `0.0`（最弱）到 `1.0`（最强）。需要设置 `voice_focus`，否则返回校验错误。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `mode`                             | `Literal["min_latency", "balanced", "max_accuracy", "manual"]` | `None`                                | 控制轮次检测与部分结果发出默认值的延迟/准确率预设。`max_accuracy` 偏重质量，`min_latency` 偏重速度，`balanced` 在两者之间权衡。`manual` 关闭 AssemblyAI 的轮次检测，让每次 VAD 停止的 `ForceEndpoint` 以一个最终结果结束轮次，从而避免短于 VAD `stop_secs` 的停顿（比如电话号码内部）把轮次切开；它要求 `vad_force_turn_endpoint=True` 且使用 `assemblyai-stt-3-7-realtime-agent`，不支持 `speaker_labels`，并且运行时设置更新只能离开、不能进入该模式。在 `vad_force_turn_endpoint=True` 且未设置 `mode` 时，该模型默认使用 `manual`（除非 `speaker_labels` 开启）；设置一个预设可让 AssemblyAI 的轮次检测在 `ForceEndpoint` 之下继续运行。否则，省略时服务器应用自己的预设，为 `interruption_delay`、`min_turn_silence`、`vad_threshold`、`previous_context_n_turns`、`continuous_partials` 等依赖模式的字段设定默认值。 |
+
+### Sync Settings
+
+通过 `AssemblyAISyncSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。Sync 服务的设置面比流式服务更简单——支持提示、关键术语与对话上下文，不支持轮次检测或 Voice Focus 之类的实时功能。
+
+| 参数                   | 类型                       | 默认值                | 说明                                                                                                                                                                                                                               |
+| ---------------------- | -------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                | `str`                      | `"universal-3-6-pro"` | 发送给 Sync API 的 STT 模型标识，例如 `"universal-3-6-pro"` 或 `"assemblyai-stt-3-7"`。_（继承自基础 STT 设置。）_                                                                                                                 |
+| `language`             | `Language \| str`          | `Language.EN`         | 语音识别语言。_（继承自基础 STT 设置。）_                                                                                                                                                                                          |
+| `prompt`               | `str \| None`              | `None`                | 用自然语言描述音频内容：领域、场景或对话细节。会拼在模型的系统提示之前，用于引导转写。                                                                                                                                             |
+| `keyterms_prompt`      | `List[str]`                | `None`                | 用于偏置解码器的关键术语或短语。                                                                                                                                                                                                   |
+| `conversation_context` | `str \| List[str] \| None` | `None`                | 同一对话此前的轮次，最旧的在前，为模型提供上下文对话，让多轮对话衔接更连贯、专有名词更一致。单个字符串视为一轮。显式设置该项会关闭服务的自动上下文缓冲，并精确发送该值；保持不设置则由服务管理上下文（参见 `max_context_turns`）。 |
+| `language_codes`       | `List[Language] \| None`   | `None`                | 多语言或语码切换音频的声明语言（如 `[Language.EN, Language.ES]`）。单元素列表固定一种语言。区域变体会解析为基础代码，重复项被去除，并保持声明顺序。两者同时设置时优先于单个 `language` 设置。默认不设置（使用单个 `language`）。   |
+| `timestamps`           | `bool \| None`             | `None`                | 是否计算逐词的 `start`/`end` 时间戳，返回在转写结果的 `words` 上，代价是略增延迟。默认不设置，因此适用 API 默认值 `False`（无时间戳）。                                                                                            |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        keyterms_prompt=["Pipecat", "AssemblyAI"],
+    ),
+    vad_force_turn_endpoint=True,
+)
+```
+
+### 使用 AssemblyAI 内置轮次检测
+
+AssemblyAI 的 Universal-3 Pro 模型（`universal-3-5-pro`、`universal-3-6-pro` 与 `assemblyai-stt-3-7-realtime-agent`）支持内置轮次检测，带来更自然的对话流。`vad_force_turn_endpoint=False` 时，服务会自动请求 `ExternalUserTurnStrategies`，无需手动配置轮次策略：
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    vad_force_turn_endpoint=False,  # Use AssemblyAI's built-in turn detection
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        # Optional: Tune turn detection timing
+        min_turn_silence=100,  # Silence duration (ms) before a speculative end-of-turn check.
+        max_turn_silence=1000,  # Maximum silence (ms) before forcing end-of-turn
+    ),
+)
+```
+
+### 使用说话人分离
+
+为多方对话启用说话人识别：
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        speaker_labels=True,  # Enable speaker diarization
+        speaker_format="{speaker}: {text}",  # Format transcripts with speaker labels
+    ),
+)
+```
+
+### 使用上下文承接
+
+上下文承接通过让模型记住近几轮对话来改善转写。Universal-3 Pro 模型**默认启用**——服务会自动把智能体每条已完成的回复作为承接上下文发给 AssemblyAI，无需任何配置。下面的示例只调整保留多少先前轮次：
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        previous_context_n_turns=4,  # Keep last 4 turns (if None, server default is 3. Set to 0 to disable.)
+    ),
+)
+```
+
+上下文承接对短回答、逐字拼出的实体（邮箱、ID）以及发音相近的词语有帮助。设 `previous_context_n_turns=0` 禁用自动承接。
+
+### 使用 Voice Focus
+
+Voice Focus 分离主要说话人并抑制背景噪声：
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        voice_focus="near-field",  # Or "far-field" for distant capture
+        voice_focus_threshold=0.7,  # 0.0-1.0, higher suppresses more
+    ),
+)
+```
+
+近讲麦克风（耳机、听筒）用 `"near-field"`，远距离拾音（会议室、笔记本麦克风）用 `"far-field"`。
+
+### 使用语言偏置
+
+用 `language_codes` 把转写偏置到特定语言：
+
+```python
+from pipecat.services.assemblyai.stt import AssemblyAISTTService
+from pipecat.transcriptions.language import Language
+
+# Single language (pins transcription to that language)
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        language_codes=[Language.ES],
+    ),
+)
+
+# Multiple languages (steers toward subset, keeps code-switching)
+stt = AssemblyAISTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    settings=AssemblyAISTTService.Settings(
+        model="universal-3-6-pro",
+        language_codes=[Language.EN, Language.ES],  # Order is significant
+    ),
+)
+```
+
+语言偏置仅适用于 Universal-3 Pro 模型：`universal-3-6-pro` 与 `assemblyai-stt-3-7-realtime-agent` 支持 32 种语言，`universal-3-5-pro` 支持 19 种。每个 Universal-3 Pro 模型最多可声明 10 种不同语言；`Language.ES_MX` 之类区域变体按其基础语言计。`language_codes` 可以在会话中途用 `STTUpdateSettingsFrame` 更改而无需重连。
+
+### AssemblyAISyncSTTService 用法
+
+Sync 服务通过 HTTP 请求转写 VAD 检测到的语音段，而不是使用持久 WebSocket 连接。
+
+#### 基本设置
+
+```python
+import aiohttp
+from pipecat.services.assemblyai.stt import AssemblyAISyncSTTService
+from pipecat.transcriptions.language import Language
+
+async with aiohttp.ClientSession() as session:
+    stt = AssemblyAISyncSTTService(
+        api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+        aiohttp_session=session,
+        settings=AssemblyAISyncSTTService.Settings(
+            language=Language.EN,
+        ),
+    )
+```
+
+#### 使用自定义设置
+
+```python
+import aiohttp
+from pipecat.services.assemblyai.stt import AssemblyAISyncSTTService
+
+async with aiohttp.ClientSession() as session:
+    stt = AssemblyAISyncSTTService(
+        api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+        aiohttp_session=session,
+        settings=AssemblyAISyncSTTService.Settings(
+            prompt="Transcribe this customer support call.",
+            keyterms_prompt=["Pipecat", "AssemblyAI"],
+        ),
+    )
+```
+
+#### 使用自定义上下文管理
+
+```python
+import aiohttp
+from pipecat.services.assemblyai.stt import AssemblyAISyncSTTService
+
+async with aiohttp.ClientSession() as session:
+    stt = AssemblyAISyncSTTService(
+        api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+        aiohttp_session=session,
+        max_context_turns=10,  # Keep more conversation history
+        max_context_chars=2000,  # Allow more characters
+    )
+```
+
+或者显式提供上下文：
+
+```python
+stt = AssemblyAISyncSTTService(
+    api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+    aiohttp_session=session,
+    settings=AssemblyAISyncSTTService.Settings(
+        conversation_context=["Booking a flight to Lisbon."],
+    ),
+)
+```
+
+#### 数据驻留
+
+```python
+async with aiohttp.ClientSession() as session:
+    stt = AssemblyAISyncSTTService(
+        api_key=os.getenv("ASSEMBLYAI_API_KEY"),
+        aiohttp_session=session,
+        base_url="https://sync.eu.assemblyai.com",  # EU endpoint
+    )
+```
+
+## 帧
+
+**发送给服务的：**
+
+| 帧                       | 字段                                                     | 效果                                        |
+| ------------------------ | -------------------------------------------------------- | ------------------------------------------- |
+| `STTUpdateSettingsFrame` | `delta=AssemblyAISTTService.Settings(agent_context=...)` | 无需重连即可替换承接上下文（U3 Pro 模型）。 |
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=AssemblyAISTTService.Settings(agent_context="What is your order ID?")
+    )
+)
+```
+
+## 方法
+
+### warm()
+
+```python
+async def warm()
+```
+
+预热到 Sync API 的连接（仅 AssemblyAISyncSTTService）。在转写请求之前建立连接（DNS、TCP、TLS），让下一段语音立即开始上传音频。预热的连接只被共享该服务 aiohttp 会话与 base URL 的请求复用。
+
+尽力而为：失败会记录日志并被吞掉，因为预热失败只是损失了延迟收益。
+
+**示例：**
+
+```python
+# Manually warm the connection
+await stt.warm()
+```
+
+> 当 `enable_prewarming=True`（默认）时，用户开始说话即自动预热连接。
+
+## 注意事项
+
+- **模型**：默认 `assemblyai-stt-3-7-realtime-agent`，AssemblyAI 的 Universal-3.7 语音智能体模型。设 `model="universal-3-6-pro"` 继续使用 Universal-3.6 Pro，它支持 32 种语言、可原生语码切换，并具备内置轮次检测、对话式提示、关键术语提示、上下文承接与 `voice_focus`。
+- **轮次检测模式**：
+  - **Pipecat 模式**（`vad_force_turn_endpoint=True`，默认）：强制 AssemblyAI 尽快返回最终结果，由 Pipecat 的轮次检测（如 Smart Turn）决定用户何时说完。VAD 检测到用户停止说话时，服务发送 `ForceEndpoint` 消息。在 `assemblyai-stt-3-7-realtime-agent` 上默认以 `mode="manual"` 运行，因此每轮恰好得到一个最终结果（什么都没说则为空），轮次立即结束。
+  - **AssemblyAI 模式**（`vad_force_turn_endpoint=False`，仅 U3 Pro 模型）：AssemblyAI 的模型用内置轮次检测控制轮次结束。服务提出每个轮次边界并自动请求 `ExternalUserTurnStrategies`，无需手动配置轮次策略。打断控制参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+- **上下文承接**（仅 U3 Pro 模型）：为智能体最近的回复提供种子，改善对用户下一轮的转写：短回答、逐字拼出的实体、消歧。服务自动发送每条已完成的助手轮次。用 `previous_context_n_turns`（0–100，默认 3）控制窗口大小；设为 0 完全禁用承接。
+- **Voice Focus**（仅 U3 Pro 模型）：设 `voice_focus` 为 `"near-field"` 或 `"far-field"`，分离主要说话人并抑制背景噪声。用 `voice_focus_threshold`（0.0–1.0，值越大抑制越强）调节抑制强度。
+- **说话人分离**：在 Settings 中启用 `speaker_labels=True` 自动识别不同说话人。最终转写帧在 `speaker.label` 中携带 AssemblyAI 的标签（如 `"A"`），一轮内有多个说话人时按说话人拆成多帧。中间帧以及尚未指派说话人的轮次没有 `speaker`。`user_id` 仍是传输参与者。用 `speaker_format` 把说话人写进文本。运行时更改 `speaker_format` 不会重连。
+- **提示**（仅 U3 Pro 模型）：`prompt` 参数可引导转写特定名称、术语或领域词汇。在 U3 Pro 模型上可与 `keyterms_prompt` 组合。AssemblyAI 建议先不用 prompt 测试。
+- **动态设置更新**：大多数设置可用 `STTUpdateSettingsFrame` 在运行时更新。`agent_context` 与 `language_codes` 可热更新而无需重连；其他设置需要重连。
+
+### AssemblyAISyncSTTService
+
+- **分段上限**：音频分段最长 120 秒。API 拒绝更长的分段。适合听写、笔录工作流以及由客户端本地检测语音的语音智能体轮次。
+- **无持久连接**：Sync API 是无状态的。每段语音用一次 HTTP POST 请求转写，没有上传步骤、没有轮询、没有需要管理的会话。
+- **自动对话上下文**：近几轮对话——用户转写与智能体回复合在一起——会自动作为 `conversation_context` 随每个请求携带。用 `max_context_turns`（默认 5，设 0 禁用）与 `max_context_chars`（默认 1500）控制缓冲区大小。在 Settings 中显式设置 `conversation_context` 会关闭自动缓冲并精确发送该值。
+- **预热**：`enable_prewarming=True`（默认）时，用户开始说话即打开连接，转写请求免去 DNS、TCP 与 TLS 握手。其他任何时候可直接调用 `warm()` 预热连接。
+- **aiohttp 会话**：只有预热与转写请求共享同一个 aiohttp 会话的连接池时预热才有帮助，因此请为服务保留一个会话。
+- **数据驻留**：数据驻留端点可覆盖 `base_url`（如 `https://sync.us.assemblyai.com` 或 `https://sync.eu.assemblyai.com`）。
+
+<Tip>
+  `connection_params=` / `InputParams` / `params=` 模式自 v0.0.105 起弃用。改用
+  `Settings` /
+  `settings=`。迁移细节参见[服务设置指南](/zh-CN/pipecat/fundamentals/service-settings)。
+</Tip>
+
+## Event Handlers
+
+AssemblyAI STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)，外加用于对话跟踪的轮次级事件：
+
+| 事件              | 说明                                     |
+| ----------------- | ---------------------------------------- |
+| `on_connected`    | 已连接到 AssemblyAI WebSocket            |
+| `on_disconnected` | 已从 AssemblyAI WebSocket 断开           |
+| `on_end_of_turn`  | 检测到轮次结束（在最终转写推送之后触发） |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to AssemblyAI")
+
+@stt.event_handler("on_end_of_turn")
+async def on_end_of_turn(service, transcript):
+    print(f"Turn ended: {transcript}")
+```
+
+`on_end_of_turn` 事件收到 `(service, transcript)`，`transcript` 是最终转写文本。该事件在最终转写推送之后触发，为轮次结束逻辑提供不会与 `TranscriptionFrame` 竞争的可靠钩子。Pipecat 与 AssemblyAI 两种轮次检测模式下都可用。

@@ -1,0 +1,116 @@
+---
+title: "Ojin 数字人视频"
+sidebarTitle: "Ojin"
+description: "OjinVideoService 根据 Pipecat 智能体的 TTS 音频生成口型同步的 Ojin 实时数字人视频。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="ojinai"
+  maintainerUrl="https://github.com/ojinai"
+  repo="https://github.com/ojinai/pipecat-ojin"
+/>
+
+## 概述
+
+`OjinVideoService` 使用 [Ojin](https://ojin.ai)
+把管道中的 TTS 音频变成口型同步的视频数字人。它由提供该服务的 Ojin
+公司维护。默认情况下，它把同步的音视频帧推给你的传输。设置 `OjinVideoSettings.webrtc`
+后，Ojin 会以 `ojin-avatar`
+参与者身份加入你的 LiveKit 或 Daily 房间并在那里发布数字人，此时服务不再推送媒体帧。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/ojinai/pipecat-ojin"
+  >
+    Ojin 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-ojin/"
+  >
+    PyPI 上的 `pipecat-ojin` 包
+  </Card>
+  <Card title="Ojin 文档" icon="book" href="https://docs.ojin.ai">
+    Python SDK、直连 WebRTC 与故障排查指南
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-ojin
+```
+
+## 前置条件
+
+1. **Ojin 账号**：从 [ojin.ai](https://ojin.ai) 获取 API 密钥和 Face 模型配置 ID。
+2. 管道中 STT、LLM 与 TTS 服务的 API 密钥。
+3. 直连 WebRTC：一个 Ojin 能访问的 LiveKit 或 Daily 房间，以及数字人的 token。
+
+### 必需的环境变量
+
+- `OJIN_API_KEY`：你的 Ojin API 密钥
+- `OJIN_CONFIG_ID`：要驱动的 Face 模型（数字人）配置
+
+## 配置
+
+<ParamField path="settings" type="OjinVideoSettings" required>
+  连接身份与选项：`api_key`、`config_id`、`ws_url`、
+  `buffer_preinit_tts_audio`、`stv_config` 与 `webrtc`（可选的直连 WebRTC
+  设置）。
+</ParamField>
+
+<ParamField
+  path="session_trace"
+  type="ojin.stv.OjinSessionTrace"
+  default="None"
+>
+  可选的每次调用追踪，会话关闭时转储。
+</ParamField>
+
+<Note>
+  权威的参数列表参见[源代码仓库](https://github.com/ojinai/pipecat-ojin)。使用
+  WebSocket 路径时，把传输的 `video_out_width` 与 `video_out_height` 设为 Face
+  模型的帧尺寸。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_ojin import OjinVideoService, OjinVideoSettings
+
+avatar = OjinVideoService(
+    OjinVideoSettings(
+        api_key=os.environ["OJIN_API_KEY"],
+        config_id=os.environ["OJIN_CONFIG_ID"],
+    )
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    avatar,  # Ojin video avatar, after TTS
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+完整的 LiveKit 管道参见[基础示例](https://github.com/ojinai/pipecat-ojin/blob/main/examples/foundational/ojin_livekit_avatar.py)。
+
+## 兼容性
+
+已在 Pipecat v1.3.0 与 v1.16.0（Python 3.11+）上测试。
+最新测试版本与变更日志请查看[源代码仓库](https://github.com/ojinai/pipecat-ojin)。

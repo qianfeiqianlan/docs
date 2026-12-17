@@ -1,0 +1,190 @@
+---
+title: "文件解析与存储"
+sidebarTitle: "File Handling"
+description: "用 FileResolver 将 send-file URL 解析为字节内容，并以可插拔的 FileStorage 后端（如 LocalFileStorage）存储客户端上传。"
+---
+
+## 概述
+
+RTVI [`send-file`](/zh-CN/api-reference/server/rtvi/rtvi-processor) 消息中发给机器人的文件会以 URL 的形式进入 LLM 上下文。这个 URL 有几种形式：通过[开发 runner 的上传端点](/zh-CN/api-reference/server/utilities/runner/guide)上传的文件是 `pipecat:<id>`，云存储中的文件是 `s3://` 或 `gs://`，也可以是普通的 `http(s)` 链接。其中一些 URL 可以原样传给 LLM 服务商；另一些必须先由服务器抓取并以字节形式内联——这取决于服务商以及谁能访问该 URL。`pipecat.utils` 中的两个类分担了这项工作：
+
+- **`FileStorage`**（`pipecat.utils.file_storage`）是存储这一半：runner 上传端点背后的接口，负责保存客户端上传，并生成 `send-file` 消息中返回的 URL。
+- **`FileResolver`**（`pipecat.utils.file_resolver`）是抓取这一半：通过 LLM 服务的 [`file_resolver`](/zh-CN/pipecat/learn/llm) 参数配置，在服务商无法自行抓取 URL 时于补全前下载字节——并通过存储后端把已存储的上传读回来。
+
+把同一个存储实例传给两侧——开发 runner 会通过 `runner_args.file_storage` 替你完成——上传端点与解析器对上传存放的位置就有一致的认知。
+
+## FileStorage
+
+上传端点（保存上传并把生成的 URL 交回客户端）与 `FileResolver`（客户端在 `send-file` 消息中引用该 URL 时把字节读回来）之间的抽象接口。
+
+URL 就是契约：`save()` 返回一个 URL，调用方原样传回，每个实现都生成自己之后能解析的形式——`LocalFileStorage` 生成 `pipecat:<id>`，自定义云后端生成例如 `gs://`/`s3://`（LLM 服务商随后甚至可能自行抓取，完全不需要 `load()` 介入）。
+
+### 接口
+
+<ParamField path="save(filename, contents)" type="async → str">
+  存储文件并返回之后传给 `load()` 或 `delete()` 的 URL。实现不应从 `filename`
+  推导返回的 URL。
+</ParamField>
+
+<ParamField path="load(file_url)" type="async → bytes">
+  返回 `save()` 之前返回的 URL 所存储的内容。URL 无效或已不再存储时抛出
+  `FileNotFoundError`。
+</ParamField>
+
+<ParamField path="delete(file_url)" type="async → None">
+  删除已存储的文件（如果存在）。
+</ParamField>
+
+<ParamField
+  path="delete_after_load"
+  type="class attribute, bool"
+  default="False"
+>
+  文件的字节被消费之后（由 `FileResolver` 加载并内联进 LLM 上下文）是否删除
+  该文件。只有当后端解析的每个 URL 都是它自己的上传时才安全；URL 可能指向
+  共享数据（例如云存储桶中的任意对象）的后端请保持 `False`——对那些 URL，
+  "读进一次对话"绝不能意味着"销毁"。
+</ParamField>
+
+### LocalFileStorage
+
+默认后端：本地磁盘上的文件，以 `pipecat:<hex>` 寻址。适合本地开发与单进程
+部署。随机 hex 后缀不能用于路径穿越，也不会泄露原始文件名。它设置
+`delete_after_load = True`，因为每个 `pipecat:` URL 都是它自己的上传；删除
+本已不存在的文件是空操作，因此已消费的上传可以安全地被会话结束清理再次
+删除。
+
+<ParamField path="folder" type="str">
+  存储文件的目录。缺失时在首次保存时创建。
+</ParamField>
+
+<ParamField path="max_files" type="int" default="10">
+  保留的已保存上传数量上限；超过后删除最旧的上传（按 mtime）。文件夹中的
+  其他文件从不计数或删除。设为 `0` 可禁用修剪。
+</ParamField>
+
+开发 runner 会根据 `-u/--uploads-folder` 和 `--uploads-folder-max-files`
+为你构造一个。
+
+### 自定义后端
+
+要把上传存储到本地磁盘之外，请实现该接口，并且——如果使用开发 runner——
+在 `bot()` 旁边定义一个同步的 `create_file_storage()` 函数返回它。runner 会
+把它安装在上传端点后面，并作为 `runner_args.file_storage` 注入机器人：
+
+```python
+import os
+import uuid
+
+from pipecat.runner.types import RunnerArguments
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.utils.file_resolver import FileResolver
+from pipecat.utils.file_storage import FileStorage
+
+class BucketFileStorage(FileStorage):
+    async def save(self, filename: str, contents: bytes) -> str:
+        blob_name = f"uploads/{uuid.uuid4().hex}"
+        await upload_to_bucket(MY_BUCKET, blob_name, contents)
+        return f"gs://{MY_BUCKET}/{blob_name}"
+
+    async def load(self, file_url: str) -> bytes:
+        return await download_from_bucket(file_url)
+
+    async def delete(self, file_url: str) -> None:
+        await delete_from_bucket(file_url)
+
+
+def create_file_storage():
+    return BucketFileStorage()
+
+
+async def bot(runner_args: RunnerArguments):
+    llm = OpenAILLMService(
+        api_key=os.getenv("OPENAI_API_KEY"),
+        file_resolver=FileResolver(file_storage=runner_args.file_storage),
+    )
+    ...
+```
+
+上传端点、CLI 参数与会话结束清理行为参见 [runner
+指南](/zh-CN/api-reference/server/utilities/runner/guide)。
+
+## FileResolver
+
+抓取并缓存 LLM 服务商无法自行抓取的文件 URL 背后的字节。
+
+```python
+from pipecat.utils.file_resolver import FileResolver
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    file_resolver=FileResolver(file_storage=runner_args.file_storage),
+)
+```
+
+### 构造函数
+
+<ParamField path="file_storage" type="FileStorage" default="None">
+  用于解析它自己生成的 URL 的存储后端（例如开发 runner 上传端点生成的
+  `pipecat:<id>`——在那里请传 `runner_args.file_storage`）。未提供时只能
+  解析 `data:` 和 `http(s)` URL。
+</ParamField>
+
+<ParamField path="allowed_url_networks" type="list[str]" default="None">
+  除公共互联网外，本服务器信任抓取的 CIDR 范围（例如
+  `["10.0.0.0/8"]`）。`http(s)` URL 的解析结果落在两者之外时会被拒绝。
+  默认取环境变量 `PIPECAT_ALLOWED_FILE_URL_NETWORKS`（逗号分隔）。
+</ParamField>
+
+<ParamField path="max_fetch_bytes" type="int" default="52428800">
+  抓取文件的大小上限。默认 50 MB。
+</ParamField>
+
+<ParamField path="fetch_timeout_secs" type="float" default="30">
+  `http(s)` 抓取的总超时时间。
+</ParamField>
+
+### URL 处理
+
+解析器处理三类 URL：
+
+- **`data:` URL** 直接解码。
+- **`http(s)` URL** 由本服务器抓取，但仅当解析出的地址可公开路由，或落在 `allowed_url_networks` 内——客户端提供的 URL 不得把你的服务器指向任意私有地址空间（SSRF）。重定向会被拒绝而不是跟随，下载量以 `max_fetch_bytes` 为上限。
+- **其他任何 scheme** 都交给 `file_storage`，由它解析自己生成的 URL（`LocalFileStorage` 为 `pipecat:<id>`；自定义后端解析其 `save()` 返回的任何形式，例如用部署自身凭据的 `gs://`）。
+
+无法解析的 URL——被可达性策略拒绝、超过大小上限、下载失败，或没有任何配置支持的 scheme——会抛出 `FileResolverError`。在上下文转换过程中它表现为 `LLMContextConversionError`，出问题的文件消息会从上下文中移除，以免阻塞后续补全。
+
+<Note>
+  服务商直接消费的 URL——公共 `http(s)` URL、AWS Bedrock 上的 `s3://`、 Google
+  Vertex 上的 `gs://`——永远不会进入解析器的抓取路径：适配器直接
+  放行，由服务商自行抓取。
+</Note>
+
+### 缓存与共享
+
+每个 URL 只抓取一次，之后由内存缓存提供：URL 被假定标识一份不可变的内容。
+会变化的内容应该放到新 URL（上传每次生成新 URL；外部 URL 可以用打破缓存的
+查询串），或者当你的应用知道某个 URL 的内容已变化时调用 `forget(url)`。
+
+缓存让解析出的文件与服务商无关，由此带来两条作用域规则：
+
+- **在多个 LLM 服务之间共享同一个实例**，它们可能消费相同的文件（例如会话中途切换的服务），从而复用彼此的下载。这对 `delete_after_load` 后端尤其重要：字节一旦缓存，存储副本即被删除，缓存条目就成了幸存的副本。
+- **把解析器限定在一个会话内。** 跨会话共享的实例会把所有会话的文件都留在内存里，并把"每个 URL 只抓取一次"的假设拉伸到所有会话上。
+
+### 方法
+
+<ParamField path="fetch(url)" type="async → bytes">
+  返回 `url` 背后的字节，首次使用时抓取并缓存。后端设置了 `delete_after_load`
+  时，存储解析的文件在成功加载后被删除。
+</ParamField>
+
+<ParamField path="forget(url)" type="None">
+  丢弃为 `url` 缓存的一切，下次使用时强制重新抓取。被遗忘的 `delete_after_load`
+  上传无法重新抓取——它的存储副本在首次缓存时已被 删除。
+</ParamField>
+
+<ParamField path="file_storage" type="property → FileStorage | None">
+  用于解析它自己生成的 URL 的存储后端（如果有）。
+</ParamField>
+
+继承并重写 `fetch()`，以支持存储后端能力之外的其他 scheme 或带凭据的抓取。

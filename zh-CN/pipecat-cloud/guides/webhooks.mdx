@@ -1,0 +1,285 @@
+---
+title: "Pipecat Cloud Webhook"
+sidebarTitle: "Webhook"
+description: "注册 Webhook 端点、订阅 Pipecat Cloud 事件，并按 Standard Webhooks 规范在 TypeScript 与 Python 处理程序中验证带签名的 Webhook 投递。"
+---
+
+Webhook 让 Pipecat Cloud 能在组织中发生某些事情时通知你自己的服务：构建结束、部署替换了你的 pod、消费越过阈值、会话启动。你无需轮询 REST API，只需注册一个端点 URL，Pipecat Cloud 就会向它 POST 已签名的 JSON 负载。
+
+每次投递都经过签名，因此你的处理程序可以证明请求确实来自 Pipecat Cloud，而不是来自碰巧猜中你 URL 的任何人。
+
+<Note>
+  Webhook 端点在控制台中按组织管理。没有用于端点管理的 CLI 命令，也没有通过 API
+  密钥鉴权的 REST 路由。
+</Note>
+
+## 注册端点
+
+<Steps>
+  <Step title="打开 Webhooks 设置">
+    前往 [Pipecat Cloud 控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co/)，为你的组织选择 **Settings > Webhooks**。
+  </Step>
+  <Step title="添加端点">
+    点击 **Add endpoint**，输入应接收事件的 URL。只接受 `http` 和 `https`
+    URL；凡是能从互联网访问的地址，请使用 `https`。
+  </Step>
+  <Step title="选择要接收的事件">
+    至少选择一种事件类型。Pipecat Cloud 只投递你订阅的类型，因此无需在处理
+    程序里过滤不想要的流量。不选择任何事件类型的端点会被拒绝：如果你想让
+    某个端点停止接收一切，请改为禁用或删除它。
+
+    完整的事件目录与负载结构参见 [Webhook 事件参考](/zh-CN/pipecat-cloud/guides/webhook-events)。
+
+  </Step>
+  <Step title="复制签名密钥">
+    点击端点所在行的钥匙图标查看其签名密钥。它形如 `whsec_...`。把它存放到
+    你的处理程序读取配置的地方，并像对待其他凭据一样保管。
+  </Step>
+</Steps>
+
+每个端点所在行还提供**投递历史**视图、修改 URL 或订阅的**编辑**操作、**启用/禁用**开关，以及**发送测试事件**操作。
+
+<Warning>
+  删除端点会同时销毁其签名密钥与投递历史。要临时停止投递，请改为禁用该
+  端点。在同一 URL 上重建端点会签发**新的**密钥，仍在使用旧密钥的处理
+  程序将拒绝每一次投递。
+</Warning>
+
+## 验证签名
+
+你的端点 URL 是公网与你的处理程序之间唯一的屏障，因此在依据请求采取行动之前，务必验证每一个请求。Pipecat Cloud 按照 [Standard Webhooks](https://www.standardwebhooks.com/) 规范为每次投递签名，任何 Standard Webhooks 库都能替你完成验证，其中包括防止重放“旧但签名仍有效”负载的时间戳检查。
+
+签名由三个请求头承载：
+
+| 请求头           | 描述                                                 |
+| ---------------- | ---------------------------------------------------- |
+| `svix-id`        | 消息 ID。同一条消息的每次重试都保持不变。            |
+| `svix-timestamp` | 消息发送时间，以 Unix 秒表示。                       |
+| `svix-signature` | 以空格分隔的带版本签名列表，每项形如 `v1,<base64>`。 |
+
+这些名称带有投递服务商的前缀，而 Standard Webhooks 库以 `webhook-id`、`webhook-timestamp` 和 `webhook-signature` 查找它们。验证前请把这三个名称映射过去，下面两个示例正是这样做的。除此之外，该方案没有任何其他差异。
+
+验证还会拒绝时间戳与你的服务器时钟相差超过五分钟的负载，因此请保持接收主机的时间同步。
+
+请把**原始请求体**按收到时的样子原样交给库。解析 JSON 再重新序列化会改变字节，签名将不再匹配。
+
+<CodeGroup>
+
+```typescript TypeScript (Express)
+import express from "express";
+import { Webhook, WebhookVerificationError } from "standardwebhooks";
+
+const app = express();
+const wh = new Webhook(process.env.PIPECAT_WEBHOOK_SECRET!);
+
+// Deliveries name the signature headers with a provider prefix; Standard
+// Webhooks libraries look for them unprefixed. Empty strings rather than
+// `undefined` so a request with no signature fails verification (a 400)
+// instead of throwing (a 500).
+function signatureHeaders(headers: Record<string, unknown>) {
+  return {
+    "webhook-id": (headers["svix-id"] as string) ?? "",
+    "webhook-timestamp": (headers["svix-timestamp"] as string) ?? "",
+    "webhook-signature": (headers["svix-signature"] as string) ?? "",
+  };
+}
+
+// `express.raw` is essential: the JSON body parser would hand you an object,
+// and the signature is over the bytes that arrived on the wire.
+app.post(
+  "/webhooks/pipecat",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    let event: any;
+    try {
+      event = wh.verify(req.body, signatureHeaders(req.headers));
+    } catch (err) {
+      if (err instanceof WebhookVerificationError) {
+        // Wrong secret, tampered body, or a replayed old delivery.
+        return res.status(400).send("Invalid signature");
+      }
+      throw err;
+    }
+
+    // Acknowledge immediately, then do the real work out of band. The
+    // response has already gone out, so nothing downstream will surface a
+    // failure in here and the delivery will not be retried: catch it
+    // yourself, and hand off to a real queue in production.
+    res.status(204).end();
+    handleEvent(event).catch((err) => {
+      console.error("Webhook handler failed", err);
+    });
+  },
+);
+
+async function handleEvent(event: any) {
+  switch (event.event_type) {
+    case "build.succeeded":
+      console.log(
+        `Build ${event.data.build_id} produced ${event.data.image_uri}`,
+      );
+      break;
+    case "deployment.updated":
+      console.log(
+        `${event.data.service_name} redeployed in ${event.data.region}`,
+      );
+      break;
+    default:
+      // Subscribing to a new event type in the dashboard should not break
+      // a running handler, so ignore anything you do not handle yet.
+      break;
+  }
+}
+
+app.listen(3000);
+```
+
+```python Python (FastAPI)
+import os
+
+from fastapi import BackgroundTasks, FastAPI, Request, Response
+from standardwebhooks import Webhook, WebhookVerificationError
+
+app = FastAPI()
+wh = Webhook(os.environ["PIPECAT_WEBHOOK_SECRET"])
+
+
+def signature_headers(headers) -> dict[str, str]:
+    """Deliveries name the signature headers with a provider prefix; Standard
+    Webhooks libraries look for them unprefixed. Defaulting to "" rather than
+    raising means a request with no signature fails verification (a 400)
+    instead of erroring (a 500)."""
+    return {
+        "webhook-id": headers.get("svix-id", ""),
+        "webhook-timestamp": headers.get("svix-timestamp", ""),
+        "webhook-signature": headers.get("svix-signature", ""),
+    }
+
+
+@app.post("/webhooks/pipecat")
+async def pipecat_webhook(request: Request, background_tasks: BackgroundTasks):
+    # The raw bytes, not a parsed model: the signature is over what arrived.
+    payload = await request.body()
+
+    try:
+        event = wh.verify(payload, signature_headers(request.headers))
+    except WebhookVerificationError:
+        # Wrong secret, tampered body, or a replayed old delivery.
+        return Response(status_code=400)
+
+    # Acknowledge immediately, then do the real work out of band.
+    background_tasks.add_task(handle_event, event)
+    return Response(status_code=204)
+
+
+async def handle_event(event: dict):
+    event_type = event["event_type"]
+    data = event["data"]
+
+    if event_type == "build.succeeded":
+        print(f"Build {data['build_id']} produced {data.get('image_uri')}")
+    elif event_type == "deployment.updated":
+        print(f"{data['service_name']} redeployed in {data['region']}")
+    # Subscribing to a new event type in the dashboard should not break a
+    # running handler, so ignore anything you do not handle yet.
+```
+
+</CodeGroup>
+
+使用 `npm install standardwebhooks` 或 `pip install standardwebhooks` 安装该库。
+
+<Warning>
+  跳过验证的处理程序会照单执行任何人 POST 到该 URL 的内容，包括伪造的
+  `spend.limit_reached` 或 `service.suspended` 事件。如果因故无法验证，
+  就不要让处理程序仅凭负载本身执行有实际影响的操作。
+</Warning>
+
+## 快速响应
+
+Pipecat Cloud 把任何 `2xx` 响应视为投递成功，其他任何响应都视为失败并重试。签名校验一通过就立即确认，并把真正的工作移到队列或后台任务中，正如上面两个示例所做的那样。内联完成全部工作的处理程序，会把缓慢的下游依赖变成投递失败和重试风暴。
+
+## 处理重复投递
+
+**投递是 at-least-once（至少一次）语义。** 超时后的重试可能在你已经处理过消息之后才到达，而且有些事件由可能重叠的周期性任务产生。
+
+`svix-id` 请求头在同一条消息的每次重试中都保持不变，因此是合适的去重键：
+
+<CodeGroup>
+
+```typescript TypeScript
+const messageId = req.headers["svix-id"] as string;
+
+if (await seen.has(messageId)) {
+  return res.status(204).end(); // Already handled; acknowledge and stop.
+}
+await seen.add(messageId, { ttlSeconds: 60 * 60 * 24 });
+```
+
+```python Python
+message_id = request.headers["svix-id"]
+
+if await seen.has(message_id):
+    return Response(status_code=204)  # Already handled; acknowledge and stop.
+await seen.add(message_id, ttl_seconds=60 * 60 * 24)
+```
+
+</CodeGroup>
+
+两个值得了解的细节：
+
+- 由周期性任务产生的事件（`org.trial_ended` 与 `spend.*` 阈值事件）带有幂等键，同一任务的重叠运行只会投递一次，而不是两次。
+- 部署事件在部署提交之后发送。若在该时间窗口内发生进程重启，事件可能丢失；部署本身不受影响。
+
+## 测试你的处理程序
+
+使用端点所在行的**发送测试事件**操作，投递该端点所订阅的任意事件类型的样例。请求体按该事件类型注册的模式（schema）生成，因此结构与真实事件完全一致：无需先产生一次真实的构建或会话，你就能演练签名验证与负载解析。
+
+端点必须处于启用状态才能接收测试事件。与手动重试一样，该操作报告的是事件被*接受*，而不是已被投递。结果会显示在投递历史中。
+
+测试投递带有 `webhook-test: true` 请求头，真实事件没有。如果有必要对二者做不同的路由，请依据这个请求头分支，而不是依据负载中的任何内容：测试事件的请求体是逼真的样例，其中出现的服务名与区域很可能确实存在于你的账号中。
+
+## 查看投递历史
+
+端点所在行的历史图标会打开它的投递历史，按时间由新到旧排列。每一行是一条消息，包含事件类型、状态，以及当重试仍在排期时下一次尝试的时间。
+
+打开一条投递可以看到当时发送的确切负载，以及针对它的每一次尝试，包括：
+
+- 你的服务器返回的响应状态码，
+- 请求耗时，
+- 响应体（过大时截断），
+- 该次尝试是计划内的重试，还是手动重试产生的。
+
+你可以从这里重新派发任何投递。重试会进入队列而不是内联执行，因此其结果会作为一次新的尝试出现在历史中，而不是体现在重试操作的响应里。
+
+<Note>
+  投递历史最多回溯 90 天。超过该时限的投递会报告为“未找到”，而不是 “已过期”。
+</Note>
+
+## 故障排查
+
+| 症状                                               | 可能原因                                                                                                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 每次投递的签名验证都失败                           | 处理程序验证的是重新序列化后的请求体而非原始字节，或密钥属于删除后重建的端点。                                                                                 |
+| 完全没有投递到达                                   | 端点已被禁用，或者没有订阅你期望的事件类型。请检查其所在行的徽标。                                                                                             |
+| 你期望的事件从未触发                               | 有些事件刻意覆盖面很窄。未解析出任何配置变更的部署不会发出任何事件，`build.started` 也是尽力而为。参见[事件参考](/zh-CN/pipecat-cloud/guides/webhook-events)。 |
+| 投递成功但你的处理程序执行了两次                   | 投递是 at-least-once 语义。请基于 `svix-id` 请求头去重。                                                                                                       |
+| "Webhooks are not configured on this environment." | 你的组织所在的环境不支持 Webhook。请联系支持团队。                                                                                                             |
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Webhook 事件参考"
+    icon="list"
+    href="/zh-CN/pipecat-cloud/guides/webhook-events"
+  >
+    每种事件类型、触发时机，以及它携带的确切负载。
+  </Card>
+  <Card
+    title="Pipecat Cloud REST API"
+    icon="code"
+    href="/zh-CN/api-reference/pipecat-cloud/rest-reference/overview"
+  >
+    当你需要的信息超出事件所能携带的范围时，直接读取构建、部署与会话状态。
+  </Card>
+</CardGroup>

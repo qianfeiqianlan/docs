@@ -1,0 +1,168 @@
+---
+title: "PipelineParams"
+"og:title": "PipelineParams - 管道参数"
+description: "PipelineParams 参考：配置 Pipecat 管道执行的音频采样率、指标收集、心跳监控与打断处理等参数。"
+---
+
+## 概述
+
+`PipelineParams` 类提供了一种结构化的方式来配置管道执行的各个方面。这些参数控制音频设置、指标收集、心跳监控和打断处理等行为。
+
+## 基本用法
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+# Create with default parameters
+params = PipelineParams()
+
+# Or customize specific parameters
+params = PipelineParams(
+    audio_in_sample_rate=16000,
+    enable_metrics=True
+)
+
+# Pass to PipelineWorker
+pipeline = Pipeline([...])
+worker = PipelineWorker(pipeline, params=params)
+```
+
+## 可用参数
+
+<ParamField path="audio_in_sample_rate" type="int" default="16000">
+  输入音频采样率（Hz）。
+
+<Info>
+  以 `PipelineParam` 形式设置 `audio_in_sample_rate`
+  会为管道中所有相应服务设置输入采样率。
+</Info>
+
+</ParamField>
+
+<ParamField path="audio_out_sample_rate" type="int" default="24000">
+  输出音频采样率（Hz）。
+
+<Info>
+  以 `PipelineParam` 形式设置 `audio_out_sample_rate`
+  会为管道中所有相应服务设置输出采样率。
+</Info>
+
+</ParamField>
+
+<ParamField path="enable_heartbeats" type="bool" default="False">
+  是否启用心跳监控以检测管道停滞。详情参见[心跳](/zh-CN/api-reference/server/pipeline/heartbeats)。
+</ParamField>
+
+<ParamField path="heartbeats_period_secs" type="float" default="1.0">
+  心跳之间的间隔秒数（启用心跳时）。
+</ParamField>
+
+<ParamField path="heartbeats_monitor_secs" type="float" default="10.0">
+  缺失心跳发出警告并触发 `on_heartbeat_timeout` 前的超时秒数。
+</ParamField>
+
+<ParamField path="enable_metrics" type="bool" default="True">
+  是否为管道性能（首字节时间与处理耗时）启用指标收集。传 `False` 可将其关闭。
+</ParamField>
+
+<ParamField path="enable_usage_metrics" type="bool" default="False">
+  是否启用用量指标跟踪。
+</ParamField>
+
+<ParamField path="report_only_initial_ttfb" type="bool" default="False">
+  是否只上报最初的首字节时间指标。
+</ParamField>
+
+<ParamField path="send_initial_empty_metrics" type="bool" default="True">
+  管道启动时是否发送初始空指标帧。仅在 `enable_metrics` 为 `True` 时生效。
+</ParamField>
+
+<ParamField path="start_metadata" type="Dict[str, Any]" default="{}">
+  要包含在 StartFrame 中的附加元数据。
+</ParamField>
+
+## 常见配置
+
+### 音频处理配置
+
+可以在 `PipelineParams`
+中设置音频输入与输出采样率，为管道中所有输入和输出服务设定采样率。这相当于一个便捷方式，免去为每个服务单独设置采样率。注意，如果单独设置了某个服务，它会覆盖
+`PipelineParams` 中的值。
+
+```python
+params = PipelineParams(
+    audio_in_sample_rate=8000,   # Lower quality input audio
+    audio_out_sample_rate=8000  # Lower quality output audio
+)
+```
+
+### 性能监控配置
+
+管道心跳提供了一种监控管道健康状况的方式：让心跳帧周期性地流过系统。启用后，管道每
+`heartbeats_period_secs` 发送一次心跳帧，并监测它们在管道中的流动进度。
+
+```python
+params = PipelineParams(
+    enable_heartbeats=True,
+    heartbeats_period_secs=2.0,     # Send heartbeats every 2 seconds
+    heartbeats_monitor_secs=15.0,   # Warn if heartbeat takes more than 15 seconds
+    enable_metrics=True
+)
+```
+
+## 参数如何被使用
+
+你在 `PipelineParams` 中设置的参数会传给管道的各个组件：
+
+1. **处理器设置（Processor setup）**：许多参数通过传给 `setup()` 的
+   `FrameProcessorSetup` 到达处理器
+2. **指标收集**：指标设置决定收集哪些性能数据
+3. **心跳监控**：控制管道的健康监控系统
+4. **音频处理**：采样率影响音频在整条管道中的处理方式
+
+## 完整示例
+
+```python
+from pipecat.observers.loggers.metrics_log_observer import MetricsLogObserver
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+
+# Create comprehensive parameters
+params = PipelineParams(
+    audio_in_sample_rate=8000,
+    audio_out_sample_rate=8000,
+    enable_heartbeats=True,
+    enable_metrics=True,
+    enable_usage_metrics=True,
+    heartbeats_period_secs=1.0,
+    report_only_initial_ttfb=False,
+    start_metadata={
+        "conversation_id": "conv-123",
+        "session_data": {
+            "user_id": "user-456",
+            "start_time": "2023-10-25T14:30:00Z"
+        }
+    }
+)
+
+# Create pipeline and worker
+pipeline = Pipeline([...])
+worker = PipelineWorker(
+    pipeline,
+    params=params,
+    observers=[MetricsLogObserver()],
+)
+
+# Run the pipeline
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+## 补充信息
+
+- 在 Worker 启动之前设置参数：大多数参数只在启动时读取
+- 性能指标默认开启；设 `enable_metrics=False`
+  可将其关闭。用量指标默认关闭，除非设 `enable_usage_metrics=True`

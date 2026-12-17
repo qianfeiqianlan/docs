@@ -1,0 +1,398 @@
+---
+title: "语音转文本（STT）"
+sidebarTitle: "语音转文本"
+description: "了解 Pipecat 的语音转文本（STT）服务：STTService 流式与 SegmentedSTTService 分段两种类型、DeepgramSTTService 配置、转写文本改写、多语言转写与延迟调优。"
+---
+
+**语音转文本（STT）** 服务负责把用户音频转换成文本转写结果。它们接收用户的音频输入，提供实时的转写结果，供机器人处理并据此回应。
+
+## 管道中的位置
+
+STT 处理器必须在管道中放在正确的位置，才能接收并处理音频帧：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),             # Creates InputAudioRawFrames
+    stt,                           # Processes audio → creates TranscriptionFrames
+    context_aggregator.user(),     # Uses transcriptions for context
+    llm,
+    tts,
+    transport.output(),
+])
+```
+
+**位置要求：**
+
+- **在 `transport.input()` 之后**：STT 需要来自传输的 `InputAudioRawFrame`
+- **在上下文处理之前**：转写结果必须可供上下文聚合使用
+- **在 LLM 处理之前**：文本必须已备好作为语言模型的输入
+
+## STT 服务类型
+
+按处理音频的方式，Pipecat 提供两类 STT 服务：
+
+### 1. STTService（流式）
+
+**工作方式：**
+
+- 与 STT 服务商建立 WebSocket 连接
+- 持续流式传输音频，实时转写
+- 持久连接带来更低延迟
+
+### 2. SegmentedSTTService（基于 HTTP）
+
+**工作方式：**
+
+- 使用本地 VAD（语音活动检测）切分语音
+- 给每个分段追加静音填充，让模型把最后一个词说完
+- 把音频分段以 wav 文件形式发送给 STT 服务
+- 分段与 HTTP POST 请求带来更高延迟
+
+<Note>
+  STT 服务是模块化的，可以零额外开销地替换。你可以根据需要在流式与分段服务
+  之间轻松切换。
+</Note>
+
+## 支持的 STT 服务
+
+Pipecat 支持丰富的 STT 服务商，满足不同的需求和预算：
+
+<Card
+  title="支持的 STT 服务"
+  icon="list"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  查看受支持的语音转文本服务商完整列表
+</Card>
+
+热门选项包括：
+
+<CardGroup cols={3}>
+  <Card
+    title="Deepgram"
+    icon="microphone"
+    href="/zh-CN/api-reference/server/services/stt/deepgram"
+  >
+    快速、准确的流式 STT，实时性能出色
+  </Card>
+  <Card
+    title="Soniox"
+    icon="language"
+    href="/zh-CN/api-reference/server/services/stt/soniox"
+  >
+    实时流式 STT，多语言支持与语言提示能力出色
+  </Card>
+  <Card
+    title="AssemblyAI"
+    icon="brain"
+    href="/zh-CN/api-reference/server/services/stt/assemblyai"
+  >
+    AI 驱动的转写，支持说话人分离与情感分析
+  </Card>
+  <Card
+    title="Speechmatics"
+    icon="waveform"
+    href="/zh-CN/api-reference/server/services/stt/speechmatics"
+  >
+    先进的语音识别，口音与方言处理能力出色
+  </Card>
+  <Card
+    title="Cartesia"
+    icon="bolt"
+    href="/zh-CN/api-reference/server/services/stt/cartesia"
+  >
+    来自 Cartesia 语音平台的低延迟实时转写
+  </Card>
+  <Card
+    title="Gradium"
+    icon="sparkles"
+    href="/zh-CN/api-reference/server/services/stt/gradium"
+  >
+    具备低延迟转写 API 的实时流式 STT
+  </Card>
+</CardGroup>
+
+## STT 配置
+
+### 服务专属配置
+
+每个 STT 服务都有自己的定制选项。详情请参阅各服务的文档：
+
+<Card
+  title="各个 STT 服务"
+  icon="screwdriver-wrench"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  探索每个受支持 STT 服务商的配置选项
+</Card>
+
+例如，看看如何配置 **DeepgramSTTService**：
+
+```python
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.transcriptions.language import Language
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        model="nova-2",
+        language=Language.EN_US,
+        interim_results=True,    # Enable interim transcripts
+        punctuate=True,          # Add punctuation
+        profanity_filter=True,   # Filter profanity
+    ),
+)
+```
+
+### STTService 基类配置
+
+所有 STT 服务都继承自 STTService 基类。基类提供一组基础配置选项，并配有合理的默认值：
+
+```python
+stt = YourSTTService(
+    # Service-specific options...
+    audio_passthrough=True,      # Pass audio frames downstream (recommended)
+    sample_rate=16000,           # Audio sample rate (better set in PipelineParams)
+    keepalive_timeout=None,      # Silence to hold an idle connection open
+    text_transforms=None,        # Rewrite each transcript before it is pushed
+)
+```
+
+**关键选项：**
+
+- **`audio_passthrough=True`**：允许 `InputAudioRawFrame`（用户音频）继续向下游传递给其他处理器。`OutputAudioRawFrame`（音效、录音）无论该设置如何都会放行。
+- **`sample_rate`**：音频采样率——最佳实践是**在 `PipelineParams` 中设置 `audio_in_sample_rate` 以保持一致**。其他采样率的输入音频会被重采样到 `sample_rate`。
+- **`stt_ttfb_timeout`**（默认 `2.0`）：用户停止说话后等待多少秒才上报 TTFB，给最终转写结果留出到达时间。由于音频是持续到达的，STT 的 TTFB 从语音结束计时到最终转写结果，而不是从一次离散的请求开始计时。
+- **`keepalive_timeout`**（默认 `None`）与 **`keepalive_interval`**（默认
+  `5.0`）：在 `keepalive_timeout` 秒没有音频后发送静音以保持连接不断开，每
+  `keepalive_interval` 秒检查一次。`None` 表示禁用。适用于会关闭空闲连接的
+  服务——例如
+  [`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher)
+  背后暂不活跃的服务。
+- **`ttfs_p99_latency`**：从语音结束到最终转写结果的 P99 延迟（秒），在管道启动时广播，让轮次策略等下游处理器可以据此调整计时。每个服务都提供实测的默认值；针对你自己的部署，可设置此项覆盖。
+- **`text_transforms`**：一组 `(text_type, transform)` 对，在服务推送每个转写结果之前改写它。参见[改写转写文本](#改写转写文本)。
+
+运行时设置见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+<Warning>
+  设置 `audio_passthrough=False` 会阻止 `InputAudioRawFrame`（用户音频）向下游
+  传递，可能破坏音频录音或其他依赖音频的处理器。`OutputAudioRawFrame`（音效、
+  输入到管道中的录音）无论该设置如何都会放行。
+</Warning>
+
+### SegmentedSTTService 配置
+
+使用基于 HTTP 分段的服务（如 Whisper、OpenAI STT、Groq STT 和 Moonshine STT）继承自 `SegmentedSTTService`，并支持一个额外的配置选项：
+
+```python
+stt = WhisperSTTService(
+    # Service-specific options...
+    trailing_silence_secs=0.5,  # Silence appended to each segment (default)
+)
+```
+
+**关键选项：**
+
+- **`trailing_silence_secs`**（默认 `0.5`）：转写前追加到每个语音段末尾的静音秒数。音频在 VAD 切断点戛然而止时，模型容易丢掉或含糊最后一个词，填充静音可以让模型听到语音的结尾，把最后一个词说完。填充部分会提交给服务商，并计入 STT 用量指标。设为 `0` 可禁用，如有需要也可调整为其他值。
+
+### 改写转写文本
+
+文本转换器会在 STT 服务推送每个转写结果之前改写它。服务之后的所有环节看到的都只是改写后的文本：上下文，以及 RTVI 客户端转写等观察器。这样可以把来电者念出的卡号之类的文本挡在上下文和客户端之外。
+
+转换器是一个异步可调用对象，接收文本及其类型，返回改写后的文本。最终转写结果的类型是 `TranscriptionType.FINAL`，中间转写结果是 `TranscriptionType.INTERIM`。启用了 `enable_eager_end_of_turn=True` 的服务会提前推送预测最终结果的“急切转写”（eager transcript），它的类型同样是 `TranscriptionType.FINAL`。可以为单一类型注册转换器，或用 `"*"` 同时注册两种。转换器按添加顺序执行。
+
+```python
+import re
+
+from pipecat.services.stt_service import TranscriptionType
+
+async def mask_card_numbers(text: str, text_type: str) -> str:
+    return re.sub(r"\b(?:\d[ -]?){13,16}\b", "[card number]", text)
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    text_transforms=[("*", mask_card_numbers)],
+)
+
+# Or register and remove them at runtime
+stt.add_text_transformer(mask_card_numbers, TranscriptionType.FINAL)
+stt.remove_text_transformer(mask_card_numbers, TranscriptionType.FINAL)
+```
+
+<Note>
+  文本被转换器改写过的转写结果会丢失 `result` 字段——即服务商返回的、包含
+  听写原文的响应。
+</Note>
+
+### 管道级音频配置
+
+与其在每个服务上单独设置采样率，不如在整个管道范围内统一配置：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=16000,   # All input processors use this rate
+        audio_out_sample_rate=24000,  # All output processors use this rate
+    ),
+)
+```
+
+这样无需手动逐一配置，就能保证所有音频处理器使用一致的采样率。
+
+<Tip>
+  始终在 `PipelineParams` 中设置音频采样率，避免不同音频处理器之间不匹配。
+  这样既简化配置，又能保证整个管道的音质一致。
+</Tip>
+
+## 多语言转写
+
+Pipecat 中的许多 STT 服务默认使用 `Language.EN`（英语）。如果你需要转写其他语言的语音，或让模型自动检测所说语言，可以启用多语言支持。不过，各服务商的实现方式不同：
+
+**`language=None`**：本地 Whisper（`WhisperSTTService`）和 ElevenLabs 在未指定语言时支持自动检测语言；`GroqSTTService` 和 `OpenAISTTService` 则必须指定语言：
+
+```python
+from pipecat.services.whisper.stt import Model, WhisperSTTService
+
+stt = WhisperSTTService(
+    settings=WhisperSTTService.Settings(
+        model=Model.LARGE_V3_TURBO,  # The default model is English-only
+        language=None,  # Auto-detect language
+    ),
+)
+```
+
+**`language="multi"`**——Deepgram 使用特殊的 `"multi"` 语言代码启用多语言转写：
+
+```python
+from pipecat.services.deepgram.stt import DeepgramSTTService
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        language="multi",  # Enable multilingual mode
+    ),
+)
+```
+
+**`language="any"`**——Gradium 使用 `"any"` 进行语言检测（否则默认英语）：
+
+```python
+from pipecat.services.gradium.stt import GradiumSTTService
+
+stt = GradiumSTTService(
+    api_key=os.getenv("GRADIUM_API_KEY"),
+    settings=GradiumSTTService.Settings(
+        language="any",  # Auto-detect language
+    ),
+)
+```
+
+**语言数组**——Google Cloud STT 接受一组语言列表进行多语言识别。详情见
+[Google STT 文档](/zh-CN/api-reference/server/services/stt/google)。
+
+<Note>
+  一些服务还有额外的多语言特性。例如，Soniox 支持语言提示，AssemblyAI 的
+  Universal-3.6 Pro 原生支持 32 种语言间的语码切换，Speechmatics 支持双语
+  转写。详情见各服务文档。
+</Note>
+
+## 最佳实践
+
+### 启用中间结果
+
+在服务商支持时，启用中间转写结果以获得更好的用户体验：
+
+```python
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        interim_results=True,
+    ),
+)
+```
+
+**好处：**
+
+- 通知上下文聚合还有更多文本要来
+- 避免 LLM 过早生成回复
+- 支持打断检测
+- 改善对话流畅度
+
+### 启用标点与格式化
+
+在服务商支持时使用标点，让 LLM 更好地理解内容：
+
+```python
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        punctuate=True,        # Adds punctuation
+        profanity_filter=True, # Optional content filtering
+    ),
+)
+```
+
+**好处：**
+
+- 转写结果更专业
+- LLM 理解更好
+- 免去后处理
+- 上下文理解更好
+
+### 使用本地 VAD
+
+虽然许多 STT 服务自带语音活动检测，但使用 Pipecat 的本地 Silero VAD 性能更好：
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+
+# Configure in context aggregator
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+**优势：**
+
+- 语音检测**最多快 150-200ms**（无需网络往返）
+- 对话响应更灵敏
+- 打断处理更好
+- 整体延迟更低
+
+### 调优 STT 延迟
+
+每个 STT 服务都有一个实测的 P99 延迟，衡量用户停止说话后送达最终转写结果的时间。轮次停止策略用这个值来决定结束用户轮次前要等多久。如果你发现机器人回应太早（打断用户）或太晚（长时间停顿），调优这个值会有帮助。
+
+<Card
+  title="STT 延迟调优"
+  icon="gauge-high"
+  href="/zh-CN/pipecat/fundamentals/stt-latency-tuning"
+>
+  了解 TTFS 延迟，查看每个 STT 服务的默认值，以及如何为你的部署测量并覆盖
+</Card>
+
+## 要点回顾
+
+- **管道位置很重要**——STT 必须放在传输输入之后、上下文处理之前
+- **服务类型有差异**——流式服务比分段服务延迟更低
+- **服务是模块化的**——无需改代码即可轻松更换服务商
+- **最佳实践提升性能**——使用中间结果、标点格式化与本地 VAD
+- **配置影响质量**——正确的设置显著影响转写准确度
+
+## 下一步
+
+了解了语音识别之后，接下来探索如何管理语音 AI 机器人中的对话上下文与记忆。
+
+<Card
+  title="上下文管理"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/context-management"
+>
+  了解如何在管道中处理对话历史与上下文
+</Card>

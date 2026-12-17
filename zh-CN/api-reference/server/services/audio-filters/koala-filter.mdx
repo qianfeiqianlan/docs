@@ -1,0 +1,76 @@
+---
+title: "Koala 音频滤镜"
+sidebarTitle: "Koala"
+description: "KoalaFilter 用 Picovoice Koala 噪声抑制技术，降低 Pipecat 管道中实时音频流里的背景噪声。"
+---
+
+## 概述
+
+`KoalaFilter` 是一个音频处理器，使用 Picovoice 的 Koala Noise Suppression
+技术降低实时音频流中的背景噪声。它继承自 `BaseAudioFilter`，通过滤除无关噪声来处理音频帧、提升音频质量。
+
+使用 Koala 需要 Picovoice 访问密钥（access key）。前往
+[Picovoice Console](https://console.picovoice.ai/signup) 开始使用。
+
+## 安装
+
+Koala 滤镜需要额外依赖：
+
+```bash
+uv add "pipecat-ai[koala]"
+```
+
+你还需要把 Koala 访问密钥配置为环境变量：`KOALA_ACCESS_KEY`
+
+## 构造函数参数
+
+<ParamField path="access_key" type="str" required>
+  用于 Koala 噪声抑制服务的 Picovoice 访问密钥
+</ParamField>
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+
+用于开关滤镜的专用控制帧。把该帧排入管道，即可切换用作 `audio_in_filter`
+的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Disable noise reduction
+await worker.queue_frame(FilterEnableFrame(False))
+
+# Re-enable noise reduction
+await worker.queue_frame(FilterEnableFrame(True))
+```
+
+</ParamField>
+
+## 用法示例
+
+```python
+from pipecat.audio.filters.koala_filter import KoalaFilter
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Respond bot",
+    DailyParams(
+        audio_in_filter=KoalaFilter(access_key=os.getenv("KOALA_ACCESS_KEY")), # Enable Koala noise reduction
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+)
+```
+
+## 注意事项
+
+- 需要 Picovoice 访问密钥
+- 支持实时音频处理
+- 处理 16 位 PCM 音频格式
+- 可动态启用/禁用
+- 在降低噪声的同时保持音频质量
+- 处理高效、延迟低
+- 自动处理音频帧缓冲
+- 输入采样率必须与 Koala 的采样率（16000 Hz）一致；采样率不同时滤镜无法启动，传输会报告该错误并让音频未经滤镜直接通过

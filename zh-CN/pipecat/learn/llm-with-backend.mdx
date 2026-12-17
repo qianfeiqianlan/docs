@@ -1,0 +1,239 @@
+---
+title: "LLM 与后端协同"
+sidebarTitle: "LLM 与后端"
+description: "用 LLMWithBackend 为对话式前端 LLM 配一个负责工具调用与深入推理的后端 LLM：前端经由 delegate 工具委派工作，支持语音到语音（S2S）前端、预测式委派与跨进程运行后端。"
+---
+
+<Warning>
+  `LLMWithBackend` 处于 alpha 阶段：其 API 在不同版本之间很可能发生变化。
+</Warning>
+
+`LLMWithBackend` 把一个负责让与用户的对话保持流畅的**前端** LLM，与一个承担需要工具或细致推理工作的**后端** LLM 配成一对。它放在管道中原本放 LLM 的位置，并把后端作为一个独立智能体运行。前端用 `delegate` 工具把工作交给后端，同时继续与用户交谈；后端要说的内容会回到前端的对话中，由前端转述给用户。
+
+它很适合这样的语音机器人：其工作可能涉及不简单的工具调用、多次工具调用或真正的推理——后端工作期间，用户可以继续与前端交谈。
+
+## 基本用法
+
+像为任何 LLM 定义工具那样，定义后端的[工具](/zh-CN/pipecat/learn/function-calling)：
+
+```python
+from pipecat.services.llm_service import FunctionCallParams
+
+
+async def run_tests(params: FunctionCallParams, path: str | None = None):
+    """Run the test suite, or one test file.
+
+    Args:
+        path: A test file to run alone; the whole suite when omitted.
+    """
+    result = await test_runner.run(path)
+    await params.result_callback(result)
+```
+
+给前端一个自己的服务，给后端一个持有后端 LLM 与工具的 [`BackendLLMWorker`](/zh-CN/api-reference/server/workers/backend-llm-worker)：
+
+```python
+import os
+
+from pipecat.pipeline.llm_with_backend import LLMWithBackend
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.services.anthropic.llm import AnthropicLLMService
+from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
+from pipecat.workers.llm import BackendLLMWorker
+
+llm = LLMWithBackend(
+    # By default, a frontend runs like any LLM in a pipeline: services that set a
+    # reasoning default, as this one does, run a reasoning model at its lowest
+    # reasoning effort, for fast replies.
+    frontend=OpenAIResponsesLLMService(
+        api_key=os.getenv("OPENAI_API_KEY"),
+        settings=OpenAIResponsesLLMService.Settings(system_instruction=FRONTEND_INSTRUCTIONS),
+    ),
+    # By default, a backend runs its model at the provider's default reasoning
+    # effort, since it does the reasoning the frontend hands off.
+    backend=BackendLLMWorker(
+        llm=AnthropicLLMService(
+            api_key=os.getenv("ANTHROPIC_API_KEY"),
+            settings=AnthropicLLMService.Settings(
+                model="claude-opus-5-5",
+                system_instruction=BACKEND_INSTRUCTIONS,
+            ),
+        ),
+        context=LLMContext(tools=[search_codebase, read_file, apply_patch, run_tests]),
+    ),
+)
+```
+
+把 `llm` 放到管道中 LLM 所在的位置：
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    aggregators.user(),
+    llm,
+    tts,
+    transport.output(),
+    aggregators.assistant(),
+])
+```
+
+前端不需要自己的工具：`LLMWithBackend` 会为它提供 `delegate` 工具。`LLMWithBackend` 是一个管道而不是 LLM 服务，因此函数、设置更新和事件处理函数都应挂在 `llm.frontend` 上。后端会在管道启动时被加入你的管道 worker，因此无需其他注册操作。
+
+## 编写提示词
+
+每个模型都从你这里得到一段系统指令。前端的指令说明这个助手是谁，并用平实的语言说明它能承担哪些工作：
+
+```python
+FRONTEND_INSTRUCTIONS = """You are Pip, the voice assistant of the Acme engineering team.
+Your responses are spoken aloud, so keep them to one or two natural sentences. You can
+make code changes and run the tests, research the team's internal docs, and check CI
+and the open pull requests; that work takes a moment."""
+```
+
+后端的指令说明它用工具做什么，以及应当把什么告诉用户：
+
+```python
+BACKEND_INSTRUCTIONS = """You do the engineering work for the Acme team's assistant.
+When asked for a code change, keep going until the tests pass, then tell the user what
+you changed and the test result. Keep what you tell them short and concrete."""
+```
+
+Pipecat 会在两者后面各追加一段**配对指令**（pairing instruction），即告诉模型如何与对方协作的文字：前端的配对指令说明何时、如何委派，以及如何处理后端的消息；后端的配对指令说明如何接受请求，以及如何标记用户应当听到的内容。因此你的两段提示词都不必提及 `delegate` 工具、对方模型，或后端消息如何送达用户。
+
+## 一场对话是如何进行的
+
+当用户提出需要后端处理的请求时，前端调用 `delegate`——它立即返回——然后前端回应：“好的，我现在就去办。”后端随即开始工作。
+
+用户可以继续交谈。前端处理闲聊和它自己能回答的问题。当用户追加工作、修正进行中的工作，或说“不用了”时，前端同样会把这层意思委派出去，后端会据此判断这对自己的工作意味着什么，并取消结果已不再需要的工具调用。
+
+当后端有用户真正需要听到的内容时——比如一个结果，或一个不回答就无法继续的问题——前端会用自己的话转述。后端输出的其他一切（进度说明、函数调用、推理过程）都会静默送达前端，因此当用户询问进展时，前端无需再次委派就能回答。
+
+在用户看来只有一个助手：前端从不提及后端，并把这项工作说成是自己的。
+
+## 语音到语音（S2S）前端
+
+前端可以是一个语音到语音（speech-to-speech）服务，例如 [`OpenAIRealtimeLLMService`](/zh-CN/api-reference/server/services/s2s/openai) 或 [`GeminiLiveLLMService`](/zh-CN/api-reference/server/services/s2s/gemini-live)，用来取代 STT、LLM 和 TTS 服务。此时它的模型会亲自组织发给后端的每条请求。有两个服务不能充当前端：`InworldRealtimeLLMService`，因为它的模型会再次调用 `delegate`，而不是接收后端的消息；`UltravoxRealtimeLLMService`，因为 `delegate` 这类内置工具无法进入它的会话。
+
+[`OpenAILiveLLMService`](/zh-CN/api-reference/server/services/s2s/openai-live) 内置了同样的结构：OpenAI 的 GPT-Live 模型充当前端，在客户端委派（client delegation）模式下，其后端是一个 `BackendLLMWorker`。
+
+## 预测式委派
+
+<Warning>
+  `PredictiveDelegation` 处于 alpha 阶段：其 API 在不同版本之间很可能发生变化。
+</Warning>
+
+文本前端要花掉一整次推理来决定调用 `delegate`，之后后端才能启动。**预测式委派**能让需要后端的轮次更早启动后端。
+
+工作原理：在用户的每个轮次上，一个快速的“是/否”[分类器](/zh-CN/pipecat/learn/classifiers)与前端推理赛跑，判断该轮次是否需要后端。如果“是”先于前端的第一个输出到达，就立即委派该轮次并取消推理。“否”、迟到的答案或分类器出错，则让轮次照常交给前端处理。前端绝不会因为等待分类器而变慢。
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.pipeline.llm_with_backend import PredictiveDelegation
+
+llm = LLMWithBackend(
+    frontend=frontend,
+    backend=backend,
+    predictive_delegation=PredictiveDelegation(
+        JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY"))
+    ),
+)
+```
+
+代价是：每个用户轮次都要做一次分类，而且每次提前委派都会取消一次前端请求。
+
+预测式委派需要文本前端，以及一个 `delegate` 调用不带参数的请求策略，例如默认的 `TranscriptBackendRequestStrategy`。
+
+## 在客户端中展示后端工作
+
+后端发出的函数调用会以 RTVI function-call 事件的形式到达客户端，与前端的调用一样，因此 UI 可以展示后端正在做什么。它们按照 [`function_call_report_level`](/zh-CN/api-reference/server/rtvi/rtvi-observer) 为其设定的级别上报，与任何函数调用相同；调高级别即可显示它们的名称、参数或结果。要阻止前端的 `delegate` 调用到达客户端，请在你的管道 worker 上把它们标记为 `DISABLED`：
+
+```python
+from pipecat.processors.frameworks.rtvi import RTVIFunctionCallReportLevel, RTVIObserverParams
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_observer_params=RTVIObserverParams(
+        function_call_report_level={
+            # The frontend's delegate calls aren't reported; every other call is
+            # reported at the usual level
+            "delegate": RTVIFunctionCallReportLevel.DISABLED,
+        },
+    ),
+)
+```
+
+开发时可以打开 `client_trace`，把与后端的每一次交互都发送到客户端：
+
+```python
+from pipecat.pipeline.llm_with_backend import BackendConnector
+
+llm = LLMWithBackend(
+    frontend=frontend,
+    backend=backend,
+    connector=BackendConnector(client_trace=True),
+)
+```
+
+每次交互都以 RTVI `server-message` 的形式到达，其 `data.type` 为 `"llm-with-backend"`，会显示在客户端的事件日志中。
+
+## 在另一个进程中运行后端
+
+前端通过名称经由总线找到后端，因此后端可以运行在另一个进程中。为后端 worker 命名，让它在自己的 `WorkerRunner` 下、于网络总线上运行，搭建方式参见[分布式智能体](/zh-CN/pipecat/learn/distributed-agents)：
+
+```python
+backend = BackendLLMWorker(name="engineering-backend", llm=backend_llm, context=backend_context)
+
+runner = WorkerRunner(bus=bus)
+await runner.add_workers(backend)
+await runner.run()
+```
+
+在前端的进程中（同一总线上），用名称代替 worker 传入：
+
+```python
+llm = LLMWithBackend(frontend=frontend_llm, backend="engineering-backend")
+```
+
+前端会等待后端就绪，因此后端比前端稍晚启动也没有问题。
+
+## 调整默认行为
+
+`BackendConnector(respond_on_delegate=False)` 让前端在委派时不作回应，适合不希望在委派时立即回复的应用：
+
+```python
+from pipecat.pipeline.llm_with_backend import BackendConnector
+
+llm = LLMWithBackend(
+    frontend=frontend,
+    backend=backend,
+    connector=BackendConnector(respond_on_delegate=False),
+)
+```
+
+配对指令和请求的措辞方式都经过调校，可跨服务商工作。[参考文档](/zh-CN/api-reference/server/composite-services/llm-with-backend)列出了用于自定义覆盖的参数，而自定义覆盖必须覆盖默认行为的全部内容。你机器人特有的内容请写在自己的提示词里。
+
+## 其他多智能体形态
+
+`LLMWithBackend` 搭建的是一种多智能体形态：前端、后端，以及由框架代为处理的两者之间的消息。当你的机器人需要其他形态时，直接用多智能体组件来搭建：
+
+- [多个 LLM 智能体](/zh-CN/pipecat/learn/multiple-llm-agents)：各自拥有 LLM、工具和上下文的智能体
+- [智能体交接](/zh-CN/pipecat/learn/agent-handoff)：把对话从一个智能体移交给另一个
+- [任务协同](/zh-CN/pipecat/learn/job-coordination)：把工作分发给各智能体并收集结果
+- [分布式智能体](/zh-CN/pipecat/learn/distributed-agents)：跨进程和跨机器的智能体
+
+## 下一步
+
+`LLMWithBackend` 及其 connector 和预测式委派的全部参数，参见参考文档：
+
+<Card
+  title="LLMWithBackend 参考"
+  icon="book"
+  href="/zh-CN/api-reference/server/composite-services/llm-with-backend"
+>
+  配置、请求策略、预测式委派与帧
+</Card>
+
+<Card title="下一步" icon="arrow-right" href="/zh-CN/pipecat/learn/whats-next">
+  探索基础功能与高级模式
+</Card>

@@ -1,0 +1,133 @@
+---
+title: "Azure OpenAI 图像生成"
+sidebarTitle: "Azure"
+description: "AzureImageGenServiceREST 经 REST API 使用 Azure OpenAI 图像服务从文本提示词生成图像，支持异步生成与自动轮询下载。"
+---
+
+## 概述
+
+`AzureImageGenServiceREST` 通过 REST API 使用 Azure 的 OpenAI
+服务提供图像生成能力。它支持异步图像生成，自动轮询生成进度并下载图像。
+
+<CardGroup cols={2}>
+  <Card
+    title="Azure 图像生成 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.azure.image.html"
+  >
+    Pipecat 的 Azure OpenAI 图像生成集成 API 方法
+  </Card>
+  <Card
+    title="Azure OpenAI 文档"
+    icon="book"
+    href="https://learn.microsoft.com/en-us/azure/ai-services/openai/dall-e-quickstart"
+  >
+    Azure OpenAI DALL-E 官方文档与指南
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Azure OpenAI 图像生成服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[azure]"
+```
+
+## 前置条件
+
+### Azure 账号设置
+
+使用 Azure OpenAI 图像生成服务之前，需要：
+
+1. **Azure 账号**：在 [Azure Portal](https://portal.azure.com/) 注册
+2. **Azure OpenAI 资源**：创建一个 Azure OpenAI 资源
+3. **API 密钥**：从 Azure OpenAI 资源获取 API 密钥
+4. **端点**：记下你的资源端点 URL
+5. **HTTP 会话**：配置用于下载图像的 aiohttp 会话
+
+### 必需的环境变量
+
+- `AZURE_DALLE_API_KEY`：用于认证的 Azure OpenAI API 密钥
+- `AZURE_DALLE_ENDPOINT`：你的 Azure OpenAI 端点 URL
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Azure OpenAI API 密钥。
+</ParamField>
+
+<ParamField path="endpoint" type="str" required>
+  Azure OpenAI 端点 URL，包含结尾斜杠（例如
+  `https://my-resource.openai.azure.com/`）。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 API 请求与下载生成图像的 HTTP 会话。你必须自行创建并管理它。
+</ParamField>
+
+<ParamField path="image_size" type="str" deprecated>
+  生成图像的目标尺寸（例如 `"1024x1024"`）。_自 v0.0.105 起弃用。改用
+  `settings=AzureImageGenServiceREST.Settings(image_size=...)`。_
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=AzureImageGenServiceREST.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="api_version" type="str" default="2023-06-01-preview">
+  Azure API 版本字符串。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="AzureImageGenServiceREST.Settings"
+  default="None"
+>
+  运行时可配置的生成设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `AzureImageGenServiceREST.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数         | 类型          | 默认值 | 说明                                                                         |
+| ------------ | ------------- | ------ | ---------------------------------------------------------------------------- |
+| `model`      | `str`         | `None` | 图像生成模型标识。_（继承自基础设置。）_                                     |
+| `image_size` | `str \| None` | `None` | 生成图像的目标尺寸（例如 `"1024x1024"`）。`None` 表示保持 Azure 的默认尺寸。 |
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.azure.image import AzureImageGenServiceREST
+
+async with aiohttp.ClientSession() as session:
+    image_gen = AzureImageGenServiceREST(
+        api_key=os.getenv("AZURE_DALLE_API_KEY"),
+        endpoint=os.getenv("AZURE_DALLE_ENDPOINT"),
+        aiohttp_session=session,
+        settings=AzureImageGenServiceREST.Settings(
+            image_size="1024x1024",
+        ),
+    )
+```
+
+<Tip>
+  已弃用的 `model` 与 `image_size` 构造参数自 v0.0.105 起由 `Settings`
+  取代。请改用 `Settings` / `settings=`。迁移细节参见[服务设置
+  指南](/zh-CN/pipecat/fundamentals/service-settings)。
+</Tip>
+
+## 注意事项
+
+- **需要 HTTP 会话**：API 请求与下载生成图像都必须提供 `aiohttp.ClientSession`。
+- **异步生成**：Azure 采用异步模式——先提交图像生成请求，再轮询是否完成，超时为 120 秒。
+- **REST API**：该服务直接使用 Azure 的 REST API（而非 OpenAI
+  SDK），需要显式提供端点 URL。

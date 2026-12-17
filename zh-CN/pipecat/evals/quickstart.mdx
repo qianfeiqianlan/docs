@@ -1,0 +1,190 @@
+---
+title: "评估快速开始"
+sidebarTitle: "快速开始"
+description: "在现有智能体上运行第一批 Pipecat Evals 行为评估：先跑一个脚本化场景，再让带目标的模拟来电者与之对话，由评审模型判定通过与否，几分钟即可完成。"
+---
+
+本指南拿一个现有智能体，用 dev runner 启动它，对它运行一个两轮的脚本化场景，然后让一位模拟来电者与它对话。总耗时：几分钟。
+
+## 前置条件
+
+- 一个能正常工作的 Pipecat 智能体，使用 `create_transport()` 和开发运行器（[快速开始](/zh-CN/pipecat/get-started/quickstart)与所有 Pipecat 示例的标准写法），并把常用的服务 API 密钥放在 `.env` 里。
+- Pipecat CLI：`uv tool install "pipecat-ai[cli]"`（或者把 `pipecat-ai[cli]` 加入项目，用 `uv run pipecat eval` 运行下面的命令）。
+- [Ollama](https://ollama.com)，并已执行 `ollama pull gemma4:12b`。它在本地运行评审模型，最后一步也运行模拟来电者，无需 API key。（这是默认值；任何其他 LLM，或 Jev 这类分类器，都可以通过 `factory:` 使用，参见[场景配置](/zh-CN/pipecat/evals/scenario-configuration)。）
+
+<Steps>
+  <Step title="用 dev runner 运行你的智能体">
+    如果你的智能体使用 `create_transport()`，只需在 `transport_params` 里加一行就能支持评估传输：
+
+    ```python
+    from pipecat.evals.transport import EvalTransportParams
+
+    transport_params = {
+        "eval": lambda: EvalTransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+        # ... your other transports (daily, webrtc, twilio, ...)
+    }
+    ```
+
+    然后用 dev runner 启动智能体：
+
+    ```bash
+    uv run bot.py
+    ```
+
+    ```
+    🚀 Bot ready!
+    ```
+
+    dev runner 的 `/ws` 路由现在接受评估 harness 的连接。智能体里其他一切都不变：同样的管道、同样的服务、同样的事件处理。
+
+    <Note>
+      harness 通过 RTVI 与你的智能体通信。`PipelineWorker` 会自动添加
+      `RTVIProcessor` 与 `RTVIObserver`，因此标准智能体写法不需要额外接线。
+      所有 Pipecat 示例智能体都已包含 `"eval"` 传输条目。
+    </Note>
+
+  </Step>
+
+  <Step title="编写一个脚本化场景">
+    脚本化场景是一个 YAML 文件，把用户的轮次写死，每轮带上你期望回报的行为。把它保存为 `scenarios/capital_question.yaml`：
+
+    ```yaml
+    name: capital_question
+
+    scenarios:
+      - name: capital_question
+        turns:
+          # The agent greets on connect; wait for the greeting before speaking.
+          - expect:
+              - event: response
+                eval: "the bot opens the conversation with a greeting or an offer to help"
+
+          - user: "What is the capital of Germany?"
+            expect:
+              - event: response
+                eval: "the response says the capital of Germany is Berlin"
+    ```
+
+    文件在 `scenarios:` 下列出自己的场景（这里只有一个），每个场景都有自己的 `name:`。每一轮可以选择发送一句用户话术，并列出期望回报的事件。`eval:` 字段是由评审模型检查的自然语言标准，因此无论智能体说“柏林是德国的首都”还是“那就是柏林！”，测试都会通过。
+
+    这个场景以**文本模式**（默认）运行：用户轮次以文本发送，智能体的 TTS 被自动跳过，因此整段对话不产生任何音频服务成本，几秒即可跑完。
+
+    <Note>
+      Ollama 的 `gemma4:12b` 是默认评审模型，所以这里没有 `judge:` 块。
+      要用其他 LLM 或分类器来评审，参见[场景配置](/zh-CN/pipecat/evals/scenario-configuration)。
+    </Note>
+
+  </Step>
+
+  <Step title="运行评估">
+    保持智能体运行，从另一个终端运行场景：
+
+    ```bash
+    pipecat eval run scenarios/capital_question.yaml
+    ```
+
+    harness 连接到 `ws://localhost:7860/ws`（dev runner 的 `/ws` 路由；用 `--bot-url` 覆盖），驱动对话并报告结果。加 `-v` 可以看到每一轮的判定过程：
+
+    ```
+          turn 0 → (observe)
+            ✓ llm_response — "Hello! How can I help you today?"
+          turn 1 → "What is the capital of Germany?"
+            ✓ llm_response — "The capital of Germany is Berlin."
+
+      ✓ ws://localhost:7860/ws capital_question/capital_question (3402ms)
+
+      1/1 passed  ·  3.4s
+    ```
+
+    场景的命名是先文件名、再场景名，这里是 `capital_question/capital_question`。命令在全部通过时退出码为 `0`，否则为 `1`，因此可以直接嵌入脚本和 CI。每个场景还会把一份判定轨迹写到 `capital_question__capital_question.eval.log`，其中展示 harness 看到的每个事件，以及每条断言为何通过或失败。
+
+  </Step>
+
+  <Step title="让它失败（可选但推荐）">
+    把标准改成一句不成立的话，比如 `"the response says the capital of Germany is Madrid"`，再跑一次：
+
+    ```
+      ✗ ws://localhost:7860/ws capital_question/capital_question
+
+      Failed (1):
+      ✗ ws://localhost:7860/ws capital_question/capital_question
+          • turn 1 expectation 0 (llm_response): judge said no: the reply says the capital is Berlin, not Madrid
+
+      0/1 passed, 1 failed  ·  4.1s
+    ```
+
+    一次失败的评估会告诉你哪一轮、哪条期望、以及为什么。这条消息（加上 `.eval.log` 轨迹）正是你、或你的 AI 编码助手用来迭代的东西。
+
+  </Step>
+
+  <Step title="让模拟来电者与它对话">
+    脚本化场景走的是一条固定路径。**模拟**场景把用户这一侧交给一个带人设与目标的 LLM，由评审模型根据整段对话判断智能体是否完成了本职。把它保存为 `scenarios/capital_curious.yaml`：
+
+    ```yaml
+    name: capital_curious
+
+    scenarios:
+      - name: capital_curious
+        persona: |
+          A friendly, curious traveler planning a trip to Europe. Polite and concise:
+          asks one question at a time, and thanks the assistant once satisfied.
+
+        goal: "Find out what the capital of Germany is, then end the call."
+
+        success: "the bot told the caller that the capital of Germany is Berlin"
+
+        metrics:
+          - name: politeness
+            criterion: "the reply is courteous and helpful, never curt or dismissive"
+            min_score: 1
+          - measure: words
+            max_value: 60
+
+        max_turns: 6
+    ```
+
+    这里没有任何轮次要写。`persona:` 和 `goal:` 告诉扮演来电者的 LLM 它是谁、它想要什么；`success:` 告诉评审模型智能体必须做到什么。来电者与评审模型运行在同一个本地 Ollama 模型上，因此不需要 API key；`simulator:` 块可以指定另一个 LLM。`politeness` 指标在每条回复上被判定，`words` 约束最长的一条回复。
+
+    加 `-v` 运行，可以实时观看对话过程：
+
+    ```bash
+    pipecat eval run scenarios/capital_curious.yaml -v
+    ```
+
+    ```
+          bot: Hello! How can I help you today?
+          user: Hi! I'm planning a trip to Europe. Could you tell me what the capital of Germany is?
+          bot: The capital of Germany is Berlin.
+          user: Great, thank you so much!
+          bot: You're welcome! Enjoy your trip.
+
+          ended by end_call after 2 persona turn(s)
+
+        judge: P(yes)=0.98
+
+        metrics:
+          politeness: 1.00 (min 1.00) | 3/3 turns
+          words: 1.00 | longest reply 7 words, at most 60
+
+        persona: succeeded: I learned that the capital of Germany is Berlin.
+
+      ✓ ws://localhost:7860/ws capital_curious/capital_curious end_call (9814ms)
+
+      1/1 passed  ·  9.8s
+    ```
+
+    来电者每次运行说的话都不一样，这正是意义所在：它检验的是智能体能否把一位真实来电者送到目标，而你不必为对话的每种可能走向各写一个场景。当你需要对用户说什么、智能体必须回报什么做精确控制时，改用脚本化场景。
+
+  </Step>
+</Steps>
+
+## 后续去哪里
+
+- 在[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)中学习完整的脚本化格式，包括多轮对话、函数调用断言、打断、延迟预算，以及文本与音频模式。
+- 把几个短场景放进同一个文件，在文件顶部写共享默认值，参见[场景配置](/zh-CN/pipecat/evals/scenario-configuration)。
+- 在[模拟场景](/zh-CN/pipecat/evals/simulated-scenarios)中学习人设、成功标准、判定与测量的指标，以及 `runs:` 的用法。
+- 有很多场景或智能体？用[评估套件](/zh-CN/pipecat/evals/suites)让 Pipecat 替你拉起智能体。
+- 想让编码助手替你运行这些评估？参见[评估闭环](/zh-CN/pipecat/evals/the-eval-loop)。

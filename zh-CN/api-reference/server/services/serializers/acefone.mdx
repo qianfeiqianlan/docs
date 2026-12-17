@@ -1,0 +1,144 @@
+---
+title: "Acefone 帧序列化器"
+sidebarTitle: "Acefone"
+description: "AcefoneFrameSerializer 在 Pipecat 帧与 Acefone 电话 WebSocket 协议之间互转，用于托管语音智能体：ULAW/PCM 线路格式、DTMF 与自动挂断。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="monster-anshu"
+  maintainerUrl="https://github.com/monster-anshu"
+  repo="https://github.com/monster-anshu/pipecat-acefone"
+/>
+
+## 概述
+
+`AcefoneFrameSerializer` 在 Pipecat 帧与
+[Acefone](https://acefone.com?utm_source=pipecat-docs&utm_medium=referral&utm_campaign=acefone-frame-serializer)
+双向音频流协议之间互转，通过 WebSocket 实现实时语音智能体。它设计为接入
+`FastAPIWebsocketTransport`，让你把 Pipecat 智能体托管在 Acefone
+电话栈上，并通过印度电话号码接入。
+
+它同时支持 `ULAW`（8kHz G.711 μ-law，默认）与 `PCM`（16 位线性
+PCM）两种线路格式、DTMF 按键输入、打断，以及可选的经同一 WebSocket
+的自动通话终止。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/monster-anshu/pipecat-acefone"
+  >
+    Acefone 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-acefone/"
+  >
+    PyPI 上的 `pipecat-acefone` 包
+  </Card>
+  <Card
+    title="Acefone"
+    icon="phone"
+    href="https://acefone.com?utm_source=pipecat-docs&utm_medium=referral&utm_campaign=acefone-frame-serializer"
+  >
+    了解 Acefone 电话服务并获取电话号码
+  </Card>
+  <Card
+    title="协议文档"
+    icon="book"
+    href="https://docs.acefone.in/docs/bi-directional-audio-streaming-integration-document?utm_source=pipecat-docs&utm_medium=referral&utm_campaign=acefone-frame-serializer"
+  >
+    Acefone 双向音频流的消息格式
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-acefone
+```
+
+## 前置条件
+
+要把智能体托管在 Acefone 电话栈上，需要：
+
+1. **一个 Acefone 电话号码**：开启双向音频流，并指向你机器人的 WebSocket 端点。
+2. **一个公网可访问的 WebSocket 端点**：把机器人的 WebSocket 暴露出去，让 Acefone 能连接（例如开发期间用 `ngrok` 隧道）。
+
+序列化器本身不需要任何 API 密钥——自动挂断通过同一 WebSocket 上的 `end` 事件完成。消息格式记录在
+[Acefone 双向音频流](https://docs.acefone.in/docs/bi-directional-audio-streaming-integration-document?utm_source=pipecat-docs&utm_medium=referral&utm_campaign=acefone-frame-serializer)
+文档中。
+
+## 配置
+
+`AcefoneFrameSerializer` 只接受一个可选的 `params` 参数：
+
+<ParamField
+  path="params"
+  type="AcefoneFrameSerializer.InputParams"
+  default="InputParams()"
+>
+  序列化器输入参数，包括流/通话标识。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+通过 `AcefoneFrameSerializer.InputParams(...)` 经 `params` 构造参数传入。
+
+| 参数                  | 类型                 | 默认值  | 说明                                                                             |
+| --------------------- | -------------------- | ------- | -------------------------------------------------------------------------------- |
+| `media_format`        | `AcefoneMediaFormat` | `ULAW`  | 线路音频格式。`ULAW` = 8kHz G.711 μ-law；`PCM` = 16 位线性 PCM（`slin16`）。     |
+| `acefone_sample_rate` | `int`                | `8000`  | Acefone 媒体流的采样率（Hz）。                                                   |
+| `sample_rate`         | `int`                | `0`     | 管道输入采样率覆盖。为 `0` 时，采样率在设置阶段来自管道配置。                    |
+| `stream_sid`          | `str`                | `None`  | 通话的 Media Stream SID。通常从初始 `start` 消息解析；未设置时自动从该消息捕获。 |
+| `call_sid`            | `str`                | `None`  | 关联的 Call SID。启用 `auto_hang_up` 时必填。                                    |
+| `auto_hang_up`        | `bool`               | `False` | 在第一个 `EndFrame`/`CancelFrame` 时通过 WebSocket `end` 事件终止通话。          |
+
+<Note>
+  参数与消息格式的权威、最新列表参见[源代码仓库](https://github.com/monster-anshu/pipecat-acefone)。
+</Note>
+
+## Usage
+
+把序列化器接入 `FastAPIWebsocketTransport`。`stream_sid`（以及启用自动挂断时的
+`call_sid`）从 Acefone 在通话接入时发送的初始 WebSocket `start`
+消息读取。
+
+```python
+from pipecat_acefone import AcefoneFrameSerializer, AcefoneMediaFormat
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketTransport,
+    FastAPIWebsocketParams,
+)
+
+serializer = AcefoneFrameSerializer(
+    AcefoneFrameSerializer.InputParams(
+        stream_sid=stream_id,
+        call_sid=call_id,
+        auto_hang_up=True,
+        media_format=AcefoneMediaFormat.ULAW,
+    )
+)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket_client,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+```
+
+完整的 `bot.py` 示例（包括从初始 WebSocket 消息解析 `stream_sid`、让机器人运行在
+`ngrok` 隧道之后）参见[源代码仓库](https://github.com/monster-anshu/pipecat-acefone)。
+
+## 兼容性
+
+已在 Pipecat v1.5.0 与 Python 3.11 到 3.14 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/monster-anshu/pipecat-acefone)。

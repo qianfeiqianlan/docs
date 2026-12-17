@@ -1,0 +1,146 @@
+---
+title: "Pipecat Cloud 区域"
+sidebarTitle: "区域"
+description: "将 Pipecat Cloud 智能体部署到地理区域以降低延迟并满足数据驻留要求：可用区域列表、区域专属要求与区域 WebSocket 端点配置。"
+---
+
+Pipecat Cloud 支持把智能体部署到地理区域，帮助你降低用户延迟并满足数据驻留要求。区域分为两类：
+
+- **Daily 托管区域**（下文列出）运行在 Daily 的基础设施上，对每个组织可用。
+- **自托管区域**运行在你自己运营的 Kubernetes 集群中，注册后会出现在你组织的区域列表中。它们随 [Pipecat Enterprise](/zh-CN/pipecat-cloud/enterprise/overview) 提供。
+
+除特别说明外，本页内容对两类区域均适用。
+
+## 可用区域
+
+你可以使用 CLI 查看所有可用区域：
+
+```bash
+pipecat cloud regions list
+```
+
+或通过 [REST API](/api-reference/pipecat-cloud/rest-reference/endpoint/regions-list) 查询。
+
+Daily 托管区域包括：
+
+- **us-west**：美国西部（俄勒冈）
+- **us-east**：美国东部（弗吉尼亚）
+- **eu-central**：欧洲（法兰克福）
+- **ap-south**：亚太（孟买）
+- **uk-south**：英国南部（伦敦）
+
+列表中还会显示每个区域支持的 CPU 架构及其默认架构。Daily 托管区域为 `arm64`；自托管区域则声明其节点所提供的架构。部署如何选定架构，参见[架构](/zh-CN/pipecat-cloud/enterprise/sizing)。
+
+## 区域相关要求
+
+部署智能体和管理密钥时，请牢记以下要求：
+
+- **智能体名称全局唯一**：每个智能体必须在所有区域中拥有唯一的名称
+- **密钥集按区域隔离（名称全局唯一）**：在你部署智能体的每个区域分别创建密钥集。在自托管区域中，密钥是从你的集群[引用](/zh-CN/pipecat-cloud/enterprise/secrets)而来，而不是创建。
+- **镜像拉取密钥按区域隔离**：如果使用私有镜像仓库，请在每个区域分别创建镜像拉取密钥
+- **密钥必须与智能体同区域**：智能体只能使用与其相同区域的密钥和镜像拉取密钥
+
+## 区域 WebSocket 端点
+
+在通过 WebSocket 连接 Pipecat Cloud 以使用电话服务时，你可以指定区域来降低延迟，并确保流量保持在某个地理区域内。
+
+### 默认端点
+
+默认情况下，WebSocket 连接使用 us-west：
+
+```
+wss://api.pipecat.daily.co/ws/{service}
+```
+
+其中 `{service}` 可以是：
+
+- `twilio` - 用于 Twilio WebSocket 连接
+- `telnyx` - 用于 Telnyx WebSocket 连接
+- `plivo` - 用于 Plivo WebSocket 连接
+- `exotel` - 用于 Exotel WebSocket 连接
+
+### 区域端点
+
+要连接到特定区域，请使用以下区域端点格式：
+
+```
+wss://{region}.api.pipecat.daily.co/ws/{service}
+```
+
+**示例：**
+
+连接欧洲的 Twilio：
+
+```
+wss://eu-central.api.pipecat.daily.co/ws/twilio
+```
+
+<Note>
+  区域 WebSocket 端点会把请求路由到部署在该区域的智能体。请确保你的智能体
+  部署在你所连接的 WebSocket 端点所在的区域。
+</Note>
+
+## 设置默认区域
+
+你可以通过 [REST API](/api-reference/pipecat-cloud/rest-reference/endpoint/properties-update) 或 [CLI](/zh-CN/api-reference/cli/cloud/organizations#default-region) 为组织指定默认区域。如果你未指定区域，资源将创建在组织的默认区域。
+
+## 将智能体部署到指定区域
+
+本节将引导你完成把智能体部署到指定区域的完整流程。
+
+### 第 1 步：创建密钥集
+
+在目标区域创建密钥集，写入智能体所需的环境变量。
+
+```bash
+pipecat cloud secrets set my-agent-secrets \
+  OPENAI_API_KEY=sk-xxx \
+  DEEPGRAM_API_KEY=xxx \
+  --region us-east
+```
+
+<Tip>
+  在[密钥](/zh-CN/pipecat-cloud/fundamentals/secrets)指南中了解更多密钥管理方式。
+</Tip>
+
+### 第 2 步：创建部署配置
+
+在你的项目目录中创建 `pcc-deploy.toml` 文件：
+
+```toml
+agent_name = "my-agent"
+region = "us-east"
+secret_set = "my-agent-secrets"
+agent_profile = "agent-1x"
+
+[scaling]
+min_agents = 1
+max_agents = 10
+```
+
+<Tip>
+  所有可用配置选项请参见 [deploy 命令
+  参考](/zh-CN/api-reference/cli/cloud/deploy)。
+</Tip>
+
+### 第 3 步：部署智能体
+
+使用配置文件部署智能体：
+
+```bash
+pipecat cloud deploy
+```
+
+CLI 会读取你的 `pcc-deploy.toml` 文件，并把智能体部署到指定区域。部署就绪后，你就可以启动与智能体的会话了。
+
+## 部署到多个区域
+
+要服务全球用户，请对每个目标区域重复上述步骤。为智能体、密钥和镜像拉取密钥使用带区域后缀的命名（例如 `my-agent-us-east`、`my-agent-secrets-us-east`）。
+
+你的应用根据用户的位置、偏好或延迟要求，决定让用户连接到哪个区域的智能体。
+
+## 了解更多
+
+- [部署](/zh-CN/pipecat-cloud/fundamentals/deploy) - 完整的部署指南
+- [密钥](/zh-CN/pipecat-cloud/fundamentals/secrets) - 密钥与凭据管理
+- [Pipecat Enterprise](/zh-CN/pipecat-cloud/enterprise/overview) - 在你自己的集群中运行区域

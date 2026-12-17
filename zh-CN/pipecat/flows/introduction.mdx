@@ -1,0 +1,93 @@
+---
+title: "Pipecat Flows 概览"
+sidebarTitle: "概览"
+description: "Pipecat Flows 把对话组织为节点图构成的对话流：声明式 FlowConfig 与程序化 NodeConfig 两种写法、函数调用驱动的节点流转，以及对文本 LLM 函数调用能力的要求。"
+---
+
+Pipecat Flows 把一段对话组织为一个**对话流（flow）**：一张由节点构成的图，每个节点只让 LLM 专注于单一任务，并只提供完成该任务所需的工具。
+
+Flows 是 Pipecat 的组成部分，位于 `pipecat.flows` 模块中。
+
+这种方式解决了一个常见问题：单体式提示词挂载大量工具会导致幻觉和准确率下降。Pipecat Flows 把复杂任务拆分为专注的步骤，并配以清晰、具体的指令。
+
+## 何时使用 Flows
+
+对话流最适合以下场景：
+
+- **你需要精确控制**对话按特定步骤推进的过程
+- **你的机器人要处理复杂任务**，且任务可拆分为更小、更易管理的部分
+- **你想提升 LLM 的准确率**，让模型每次只专注一个具体任务
+
+## Pipecat Flows 如何构建于管道之上
+
+Pipecat **管道（Pipeline）**负责机器人的核心机制——接收音频、转写输入、执行 LLM 补全、把响应转换为音频，并把音频回传给用户。
+
+**Pipecat Flows** 在该管道之上组织对话结构，在对话从一个状态进入下一个状态时管理上下文与工具。这使你的对话逻辑与管道机制清晰分离。
+
+<Warning>
+  **Flows 需要支持函数调用的文本 LLM**，运行在级联的 STT → LLM → TTS
+  管道中：OpenAI、Anthropic、Google Gemini、AWS Bedrock 或任何 OpenAI
+  兼容服务。不支持 Gemini Live、OpenAI Realtime、Ultravox、Nova Sonic
+  这类语音到语音模型——因为 Flows 通过在会话中途改写 LLM
+  的上下文与工具来在节点间流转，而这些 API
+  并没有暴露相应能力。参见[支持的服务商表格](/zh-CN/api-reference/pipecat-flows/overview)。
+</Warning>
+
+## 编写对话流的两种方式
+
+对话流既可以写成数据——运行时加载的**声明式**对话流配置，也可以写成 Python 代码——**程序化**对话流。两种方式都完全受支持，且节点在两者中含义一致。
+
+### 声明式
+
+**声明式对话流**把业务逻辑与代码分离。图结构、提示词、每个节点提供哪些工具、每个工具通向哪里，都写在[对话流配置](/zh-CN/pipecat/flows/flow-configs)里：一份运行时加载的 YAML 或 JSON 文档。而**处理函数（handler）**——工具被调用时执行工作的 Python 代码——则随机器人一起交付。
+
+由于对话流是数据，同一个已部署的机器人可以按会话需要运行任意对话流，从文件、数据库或 CMS 加载。非工程师也能在无需部署的情况下修改机器人的话术或某个步骤的走向。
+
+| 写在对话流配置中                         | 写在 Python 中                   |
+| ---------------------------------------- | -------------------------------- |
+| 各节点及起始节点                         | 各工具，即执行实际工作的直接函数 |
+| 每个节点的提示词                         | 动作处理函数                     |
+| 每个节点提供哪些工具，以及各自通向哪里   | 管道与 `FlowManager`             |
+| 前置与后置动作                           |                                  |
+| 仅用于跳转到另一节点、完全无需代码的函数 |                                  |
+
+### 程序化
+
+**程序化对话流**在 Python 中构建 `NodeConfig` 对象。函数完成自己的工作后直接返回下一个节点，因此图结构只存在于构建它的代码之中。后续指南会并排展示两种形式。
+
+### 如何选择
+
+**从声明式的对话流配置开始。**只有满足下列条件之一时，才把对话流移入 Python：
+
+- **工具需要严格的参数 schema。**直接函数的参数来自其函数签名和 docstring。如果某个参数需要 `enum`、数值范围或其他 JSON Schema 约束，请用 [`FlowsFunctionSchema`](/zh-CN/pipecat/flows/functions) 定义该工具。
+- **节点必须在运行时构建。**配置中的提示词可以读取状态，但节点本身是固定的。如果节点提供哪些工具、下一步能去哪里，取决于对话中已经发生的事情，请在代码中构建该节点。
+- **对话之外的因素驱动对话流。**例如把来电者带到新节点的传输（Transport）事件、启动第二条管道的转接、另一个 Worker 的接管。这些都发生在代码中，因此对话流也放在代码里。
+
+## 可视化对话流编辑器
+
+[Pipecat Flows 可视化编辑器](https://flows.pipecat.ai/)让你以可视化方式设计对话流。
+
+## 准备好开始了吗？
+
+<CardGroup cols={2}>
+  <Card title="快速开始" icon="rocket" href="/zh-CN/pipecat/flows/quickstart">
+    几分钟内构建你的第一个对话流
+  </Card>
+  <Card
+    title="对话流配置"
+    icon="file-code"
+    href="/zh-CN/pipecat/flows/flow-configs"
+  >
+    把对话流写成数据，并在运行时加载
+  </Card>
+  <Card title="示例" icon="code" href="/zh-CN/pipecat/flows/examples">
+    浏览真实场景的示例与用例
+  </Card>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/pipecat-flows/overview"
+  >
+    完整的参考文档与技术细节
+  </Card>
+</CardGroup>

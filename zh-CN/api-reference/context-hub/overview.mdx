@@ -1,0 +1,258 @@
+---
+title: "Pipecat Context Hub（上下文中心）"
+sidebarTitle: "Overview"
+description: "面向 AI 编码工具的 Pipecat 文档、示例与 API 源码本地索引——以 CLI 和 MCP 服务器两种形式提供。"
+---
+
+[Pipecat Context
+Hub](https://github.com/pipecat-ai/pipecat-context-hub)
+把 Pipecat 文档、代码示例与框架 API
+源码索引到你机器上的本地向量数据库。它为编码工作流而生：查询返回的是 AI
+工具写出可用代码所需的真实源码与代码片段，而不是综合生成的文字。
+
+Pipecat 的文档、示例与 API 面变化频繁且分散在多个仓库中，依赖训练数据的模型很快就会过时。Context Hub
+维护一个本地刷新、感知版本的索引，可直接查询。在依赖其新鲜度或所索引的框架版本之前，先运行
+`pipecat context-hub status` 或 `get_hub_status`
+确认。你也可以把它指向自己的仓库（公开或私有），让私有代码与框架一起被索引。
+
+每个工具都有两种运行方式：一次性 CLI 命令和 MCP
+服务器。快速查一下用 CLI；会话需要反复、探索式的查询时添加 MCP
+服务器。在 ChatGPT 桌面应用中，[ChatGPT
+插件](/zh-CN/api-reference/context-hub/chatgpt-plugin)会替你搭好 Context Hub。
+
+<Note>
+  这是给你*自己的*编码智能体用的工具，不是你的机器人在运行时使用的组件。要让机器人连接
+  MCP 服务器，参见 [`MCPClient`](/zh-CN/api-reference/server/utilities/mcp/mcp)
+  与 `pipecat-ai[mcp]` extra。
+</Note>
+
+## 安装
+
+Context Hub 随 Pipecat CLI 一起发布，所以安装 CLI 就完成了全部安装：
+
+```bash
+uv tool install "pipecat-ai[cli]"
+```
+
+如果你用 [`pipecat init`](/zh-CN/api-reference/cli/init)
+脚手架，这一步已经完成——它会向检测到的编码智能体注册 MCP
+服务器，并提议构建索引。否则，用一条命令同时完成两件事：
+
+```bash
+pipecat context-hub install
+```
+
+`install` 会向它找到的每个编码智能体 CLI 注册 MCP
+服务器，回显所执行的每条命令，然后构建索引。手工配置的编辑器——Cursor、VS
+Code、Zed——会打印配置块供你粘贴；此时 `install` 以退出码 `3`
+结束，退出码 `0` 表示已配置某个客户端。
+
+首次构建需要三分钟以上和约 900 MB 磁盘：它会克隆被索引的仓库、下载本地嵌入模型，并对大约
+17,000 条记录做嵌入。之后的刷新会跳过未变化的源，通常只需一到两分钟。
+
+每个 hub 命令都可以用 `pipecat context-hub <command>`
+调用；完整的 flag 列表见 [`pipecat context-hub`
+参考](/zh-CN/api-reference/cli/context-hub)。
+
+如果索引损坏，可强制重建：
+
+```bash
+pipecat context-hub refresh --force
+```
+
+默认情况下，`refresh` 在最新的发布 tag 上索引框架源码，结果与典型项目一致。可以固定到某个较旧的发布版本，或传
+`head` 改为跟踪默认分支——在开发 Pipecat 本身或针对未发布代码构建时，后者才是正确选择：
+
+```bash
+pipecat context-hub refresh --framework-version v1.7.0
+pipecat context-hub refresh --framework-version head
+```
+
+### 不用 Pipecat CLI
+
+Context Hub 也可以独立运行。[uvx](https://docs.astral.sh/uv/)
+是 uv 的一次性运行器，无需安装任何东西即可按需拉取并运行：
+
+```bash
+uvx pipecat-ai-context-hub refresh   # build local index
+```
+
+本页的每个命令两种方式都适用——`pipecat context-hub refresh` 与
+`uvx pipecat-ai-context-hub refresh` 是同一条命令。
+
+<Tip>
+  想安装一次而不是按需拉取，可运行 `uv tool install
+  pipecat-ai-context-hub`。这会把命令以更短的 `pipecat-context-hub` 名称放进你的
+  `PATH`，从此可以省去 `uvx` 前缀。索引在每台机器上只存一份，独立安装与 CLI
+  附带的副本共享同一份索引，而不是各自构建。
+</Tip>
+
+## 自定义源
+
+通过 `PIPECAT_HUB_EXTRA_REPOS`
+把 hub 指向你自己的仓库，其值是以逗号分隔的 GitHub `org/repo` slug
+列表。这些仓库会与默认的 Pipecat 仓库一起被索引，因此你的私有代码可与框架一起被检索。设置该变量后运行
+`refresh`：
+
+```bash
+PIPECAT_HUB_EXTRA_REPOS="your-org/your-repo,your-org/another-repo" \
+  uvx pipecat-ai-context-hub refresh
+```
+
+hub 还会从命令运行目录读取 `.env`
+文件，因此可以把列表放在那里，而不必每次都导出：
+
+```bash
+# .env
+PIPECAT_HUB_EXTRA_REPOS="your-org/your-repo,your-org/another-repo"
+```
+
+与默认仓库重复的 slug 会自动去重，留着也无妨。之后你的自定义仓库会与框架一样通过相同的
+`search_*` 和 `get_*` 工具呈现。
+
+<Note>
+  只有 Python（`.py`/`.pyi`）、TypeScript（`.ts`/`.tsx`）和
+  RST（`docs/**.rst`）文件会被解析进可检索的索引。其他语言（例如 Swift、Kotlin
+  或 C++ SDK）会被克隆，但不会出现在 `search_api` 或 `get_code_snippet`
+  的结果中。
+</Note>
+
+<Tip>
+  hub 使用标准 git 克隆，因此只要本地 git 已通过 SSH 密钥或 git 凭据助手完成
+  GitHub 身份验证，私有仓库就能正常索引。hub 本身不添加任何 token
+  配置。现成的仓库组合见该仓库的
+  [`.env.example`](https://github.com/pipecat-ai/pipecat-context-hub/blob/main/.env.example)。
+</Tip>
+
+## 工具
+
+| 工具                | 用途                                                           |
+| ------------------- | -------------------------------------------------------------- |
+| `search_docs`       | 查找指南与概念文档（"我要怎么 ……？"）                          |
+| `search_examples`   | 按任务或组件查找示例代码                                       |
+| `search_api`        | 查找类定义、方法签名、帧类型与继承关系                         |
+| `get_doc`           | 按 ID 或路径获取完整文档页                                     |
+| `get_example`       | 获取示例的完整源码文件                                         |
+| `get_code_snippet`  | 按符号、意图或文件与行范围获取目标代码                         |
+| `check_deprecation` | 检查某个导入路径是否已弃用或移除（可评估特定版本下的生命周期） |
+| `get_hub_status`    | 报告索引健康状况、新鲜度与所索引的 Pipecat 版本                |
+
+三个 `search_*` 工具返回按相关性排序的命中列表，每条带一个相关性
+`score`。每个响应还附带一份证据报告，包含总体 `confidence`、`low_confidence`
+标志和建议的后续查询。智能体从该列表中筛选、选出最合适的结果，再调用
+`get_doc`、`get_example` 或 `get_code_snippet`
+拉取详细内容。编码智能体可以传入自己的 `pipecat_version`，让结果按其目标版本的兼容性打分与过滤。`check_deprecation`
+与 `get_hub_status` 可直接调用，用于查看符号生命周期与索引健康状况。
+
+要让编码智能体自动使用这些工具，可在项目中加入[推荐的 CLAUDE.md /
+AGENTS.md
+说明](https://github.com/pipecat-ai/pipecat-context-hub/blob/main/docs/README.md#add-claudemd-instructions-recommended)。
+
+## CLI 查询
+
+每个工具也是一条一次性 CLI 命令，无需配置 MCP
+就能在 shell 中查询索引。需要快速拿到单个答案时用它，比如弃用检查、API
+签名或索引健康检查。每条命令把工具的 JSON 打印到 stdout：
+
+```bash
+pipecat context-hub check-deprecation PipelineTask      # is this symbol deprecated?
+pipecat context-hub search-api "WebsocketServerParams"  # find an API signature
+pipecat context-hub status                              # index health / freshness
+```
+
+没有 Pipecat CLI 时，同样的命令可在 `uvx pipecat-ai-context-hub`
+下使用。每条命令与 flag 的完整说明见 [`pipecat context-hub`
+参考](/zh-CN/api-reference/cli/context-hub)。
+
+## MCP 服务器
+
+在较长的构建或调试会话中，模型会反复查询索引，此时应把 hub 添加为 MCP
+服务器，而不是每次查询都调用一次命令。它让索引在整个会话期间保持就绪，并把相同的工具直接暴露给你的编码工具。
+
+客户端自带 CLI 的场合，`pipecat context-hub install`
+会替你完成注册；否则会打印配置供你粘贴：
+
+```bash
+pipecat context-hub install                     # every detected client, then build the index
+pipecat context-hub install --client cursor     # print the config for one client
+pipecat context-hub install --print-config      # show what would be registered, change nothing
+```
+
+也可以手动注册：
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add pipecat-context-hub -- uvx pipecat-ai-context-hub serve
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```bash
+    codex mcp add pipecat-context-hub -- uvx pipecat-ai-context-hub serve
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    添加到你的 Cursor MCP 配置：
+
+    ```json
+    {
+      "mcpServers": {
+        "pipecat-context-hub": {
+          "command": "uvx",
+          "args": ["pipecat-ai-context-hub", "serve"]
+        }
+      }
+    }
+    ```
+
+  </Tab>
+  <Tab title="VS Code">
+    添加到 `.vscode/mcp.json`：
+
+    ```json
+    {
+      "servers": {
+        "pipecat-context-hub": {
+          "command": "uvx",
+          "args": ["pipecat-ai-context-hub", "serve"]
+        }
+      }
+    }
+    ```
+
+  </Tab>
+</Tabs>
+
+新添加的 MCP 服务器会在编码工具启动会话时加载，因此要在打开想使用它的会话之前添加。
+
+更多配置选项见[仓库文档](https://github.com/pipecat-ai/pipecat-context-hub)。
+
+## 保持索引最新
+
+索引过时是察觉不到的：智能体会同样自信地引用一个月前的 API，直到生成的代码与你运行的版本对不上你才发现。因此
+Pipecat CLI 会在执行过程中顺带检查，并在需要关注时向 stderr
+打印一行提示。例如可能打印：
+
+```
+⚠ Pipecat Context Hub index is 42 days old — run `pipecat context-hub refresh` so coding agents don't cite stale APIs.
+⚠ Pipecat Context Hub index was built for pipecat-ai 1.2.0, but this project uses 1.6.0 — run `pipecat context-hub refresh` so coding agents match your version.
+```
+
+版本比较刻意保持安静。它只比较主版本和次版本，因此补丁版或开发版永远不会触发；当你的项目使用可编辑（editable）的
+Pipecat 检出，或索引*领先于*你的项目时也保持沉默——从 `main`
+构建的索引天然领先于已发布版本。
+
+不存在索引时提示保持沉默，因此不用 hub 的用户永远不会看到它。两个环境变量可调节该行为：
+
+- `PIPECAT_HUB_STALE_AFTER_DAYS`——索引多少天后视为过时。默认 `7`；设为 `0` 禁用该检查。
+- `PIPECAT_HUB_CHECK=0`——完全关闭提示。
+
+## 后续步骤
+
+<Card
+  title="用编码智能体构建"
+  icon="sparkles"
+  href="/zh-CN/pipecat/get-started/build-your-next-bot"
+>
+  完整的智能体驱动工作流：`pipecat init`、Context Hub 与你的第一次编码会话
+</Card>

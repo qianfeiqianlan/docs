@@ -1,0 +1,114 @@
+---
+title: "Pipecat Cloud 与 Pipecat Enterprise 简介"
+sidebarTitle: "简介"
+description: "在生产环境运行 Pipecat 智能体的两种方式：Pipecat Cloud 使用 Daily 托管区域，Pipecat Enterprise 在你 VPC 的 Kubernetes 集群中自托管，两种模式共享同一控制平面。"
+---
+
+Pipecat Cloud 是用于在生产环境运行 Pipecat 智能体的平台。你只需提供智能体镜像，部署、会话启动、扩缩容和可观测性都由平台处理。它有两种部署模式，共享同一个控制平面，区别只在于智能体运行的位置。
+
+<Frame>
+  <img src="/images/pipecatcloud-overview.png" />
+</Frame>
+
+## 两种运行方式
+
+<CardGroup cols={2}>
+  <Card title="Pipecat Cloud" icon="cloud">
+    **多租户、全托管。**你的智能体运行在 Daily 托管的区域中，一切由 Daily
+    负责运营。注册账号，几分钟内即可完成部署。
+  </Card>
+  <Card
+    title="Pipecat Enterprise"
+    icon="building"
+    href="/zh-CN/pipecat-cloud/enterprise/overview"
+  >
+    **单租户、混合模式。**你的智能体运行在自托管区域——也就是你自己 VPC 内的一个
+    Kubernetes 集群。
+  </Card>
+</CardGroup>
+
+|                      | Pipecat Cloud                                | Pipecat Enterprise                                         |
+| -------------------- | -------------------------------------------- | ---------------------------------------------------------- |
+| 智能体运行位置       | Daily 托管的区域，覆盖美国、英国、欧洲与印度 | 由你运营的 Kubernetes 集群                                 |
+| 基础设施由谁运营     | Daily                                        | 集群由你运营；控制平面由 Daily 运营                        |
+| 密钥与日志的存储位置 | Pipecat Cloud                                | 你的集群；密钥值绝不会离开集群                             |
+| 获取方式             | [注册](https://pipecat.daily.co)             | 按组织开通——[联系销售](https://www.daily.co/contact/sales) |
+
+<Info>
+  [Pipecat Enterprise
+  概览](/zh-CN/pipecat-cloud/enterprise/overview)有完整的对比表，
+  [架构](/zh-CN/pipecat-cloud/enterprise/architecture)则解释控制平面与数据平面如何分工。
+</Info>
+
+## 从 Cloud 起步，按需扩展到 Enterprise
+
+Pipecat Cloud 与 Pipecat Enterprise 是同一个平台。从 Cloud 起步，当数据驻留、网络位置或规模提出要求时，再把智能体迁到自托管区域。镜像、部署流程与会话代码原样沿用，而且你可以在两类区域中同时运行智能体。
+
+保持不变的部分：
+
+- **智能体镜像**：镜像格式相同，可从任意容器镜像仓库拉取。参见[智能体镜像](/zh-CN/pipecat-cloud/fundamentals/agent-images)。
+- **部署**：`pipecat cloud deploy`、控制台或 `pcc-deploy.toml`，并可为每个智能体选择区域。参见[部署](/zh-CN/pipecat-cloud/fundamentals/deploy)。
+- **项目与环境**：智能体及其下属的环境，每个环境都位于项目所在区域。参见[项目与环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)。
+- **会话**：无论哪种传输（Transport）方式——Daily WebRTC、WebSocket 还是电话——都使用相同的 [REST API](/zh-CN/api-reference/pipecat-cloud/rest-reference/overview) 和 [Python SDK](/zh-CN/api-reference/pipecat-cloud/sdk-reference/overview)。
+- **扩缩容**：`min_agents` 与 `max_agents`，随会话需求从零扩容。参见[扩缩容](/zh-CN/pipecat-cloud/fundamentals/scaling)。
+- **密钥**：智能体按名称引用密钥集。在自托管区域中，密钥值保存在你的集群里。参见[密钥](/zh-CN/pipecat-cloud/fundamentals/secrets)。
+- **可观测性**：会话、每会话的 CPU 与内存指标以及智能体日志，都可在控制台、CLI 和 API 中查看。在自托管区域中，日志存储在你自己的日志存储中，且该组件为可选项。
+
+变化的是资源存放的位置：密钥值移入你的集群，算力规格由你自行设定，WebSocket 与电话流量连接到你自己区域的端点。[Pipecat Enterprise 概览](/zh-CN/pipecat-cloud/enterprise/overview)列出了每一处差异。
+
+## 工作流程
+
+<Steps>
+  <Step title="构建智能体">
+    像平常一样编写 Pipecat 管道，可使用任意受支持的服务。
+  </Step>
+  <Step title="安装 CLI">
+    安装带 Pipecat Cloud 插件的 Pipecat CLI：
+    ```bash
+    uv tool install "pipecat-ai[cli]" --with pipecatcloud
+    ```
+  </Step>
+  <Step title="部署">
+    构建智能体镜像并部署到一个区域——Daily 托管区域或你自己的区域。
+    ```bash
+    pipecat cloud deploy
+    ```
+  </Step>
+  <Step title="启动会话">
+    使用 REST API 或 Python SDK 按需启动智能体会话。
+    ```bash
+    curl --request POST \
+      --url https://api.pipecat.daily.co/v1/public/{agentName}/start \
+      --header 'Authorization: Bearer <token>' \
+      --header 'Content-Type: application/json'
+    ```
+  </Step>
+</Steps>
+
+## 定价
+
+Pipecat Cloud 采用按用量计费。请参阅[定价页面](https://www.daily.co/pricing/pipecat-cloud)了解当前费率，并用其中的计算器估算每分钟总成本（包括第三方 AI 服务的费用）。
+
+Pipecat Enterprise 按你的企业协议计费；自托管区域中的智能体分钟数不按算力规格（Agent Profile）计量。[联系销售](https://www.daily.co/contact/sales)了解详情。
+
+## 后续步骤
+
+<CardGroup cols={3}>
+  <Card title="创建账号" icon="user" href="https://pipecat.daily.co">
+    设置好你的账号，准备部署第一个智能体。
+  </Card>
+  <Card
+    title="部署第一个智能体"
+    icon="rocket"
+    href="/zh-CN/pipecat/get-started/quickstart"
+  >
+    将快速开始示例智能体部署到 Pipecat Cloud。
+  </Card>
+  <Card
+    title="Pipecat Enterprise"
+    icon="building"
+    href="/zh-CN/pipecat-cloud/enterprise/overview"
+  >
+    了解自托管区域中你需要运营哪些部分，以及如何上手。
+  </Card>
+</CardGroup>

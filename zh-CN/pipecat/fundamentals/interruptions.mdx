@@ -1,0 +1,140 @@
+---
+title: "打断（Interruptions）"
+sidebarTitle: "打断"
+description: "Pipecat 如何在用户说话时打断机器人（barge-in）：InterruptionFrame 的广播与取消流程、进行中的 LLM/TTS 输出如何处理、上下文中会留下什么，以及如何配置或自行触发打断。"
+---
+
+打断（Interruption，也叫 barge-in）让用户可以在机器人说话时插话。机器人正在说话而用户开口时，机器人立即停止，进行中的工作被取消，管道随即准备好接收新的用户输入。
+
+打断是**默认启用**的。本页说明其底层工作原理、哪些内容会进入对话上下文，以及如何配置打断、如何自行触发打断。
+
+<Tip>
+  想了解 Pipecat
+  如何决定用户轮次*何时*开始和结束？请参阅[语音输入与轮次检测](/zh-CN/pipecat/learn/speech-input)和[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+  本页讲的是打断被触发*之后*发生的事。
+</Tip>
+
+## 用户打断时会发生什么
+
+当[用户轮次开始策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#start-strategies)在 `enable_interruptions=True`（默认值）下触发时，用户聚合器会沿管道向上游和下游同时广播一个 `InterruptionFrame`。接下来：
+
+<Steps>
+  <Step title="每个处理器取消当前工作">
+    `InterruptionFrame` 是一个
+    [SystemFrame](/zh-CN/api-reference/server/frames/system-frames)，因此每个处理器都会立即处理它，而不是排在队列中的帧后面等待。每个处理器会取消自己的处理任务，并丢弃队列中的
+    `DataFrame` 与 `ControlFrame`。带 `interruptible=False` 的帧（如
+    `FunctionCallResultFrame` 和 `EndFrame`）会被保留，照常处理。
+  </Step>
+  <Step title="LLM 停止生成">
+    进行中的 LLM 补全会在流中途被取消。所有以 `cancel_on_interruption=True`
+    注册的函数调用都会被取消，并发出
+    `FunctionCallCancelFrame`。详见[函数调用](/zh-CN/pipecat/learn/function-calling)。
+  </Step>
+  <Step title="TTS 清空缓冲区">
+    TTS 服务停止合成，清空文本聚合与词级时间戳，并丢弃尚未输出的内容。
+  </Step>
+  <Step title="传输（Transport）清空未播放的音频">
+    输出传输会排空音频队列，丢弃已生成但尚未播放的音频。如果后台音频混音器（mixer）处于活动状态，传输只排空机器人的语音，背景音频因此不间断地继续播放。
+  </Step>
+</Steps>
+
+结果是：机器人会在约一次音频写入的时间内安静下来，管道恢复干净状态，准备好处理用户的新轮次。
+
+在轮次结束之前，机器人也可能开始作答：[过滤不完整轮次](/zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns)时，LLM 会运行以核查该轮次；发生[急切轮次结束（eager end of turn）](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#eageruserturnstrategies)时，LLM 也会运行来作答。如果用户在轮次结束前再次开口，这个回答即告作废，用户聚合器因此广播一个 `InterruptionFrame`，并以同样的方式将其取消。以 `enable_interruptions=False` 开始的轮次则改为广播 [`UserTurnResponseCancelFrame`](/zh-CN/api-reference/server/frames/system-frames#userturnresponsecancelframe)，撤回急切作出的回答。
+
+## 上下文中会留下什么
+
+一个常见问题：机器人说到一半被打断时，LLM 上下文里会有什么？
+
+**只有真正说出口的那些词。**机器人说话时，输出传输会随音频播放同步向下游推送 `TTSTextFrame`。从未播放过的文本不会到达助手上下文聚合器。打断发生时，聚合器把已经说出的那部分文本作为助手消息提交进上下文。
+
+这意味着 LLM 的下一次补全看到的是一份准确的对话记录：机器人消息结束在用户打断之处，而不是 LLM 生成结束之处。
+
+你可以通过 `on_assistant_turn_stopped` 事件观察这一点：它会报告已提交的文本，以及该轮次是否被打断：
+
+```python
+@assistant_aggregator.event_handler("on_assistant_turn_stopped")
+async def on_assistant_turn_stopped(aggregator, message):
+    if message.interrupted:
+        print(f"Bot was cut off after saying: {message.content}")
+```
+
+### 没有转写内容的打断
+
+用户打断了，却没有任何内容被转写——一声咳嗽、背景噪音，或 STT 无法识别的语音——机器人会停止说话，但上下文中没有新的用户消息。默认情况下，聚合器会再运行一次 LLM，让机器人请用户重复，或者从刚才停下的地方继续。这可以避免对话在回答中途停滞。
+
+这个行为通过 `LLMUserAggregatorParams` 上的 [`empty_user_turn`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#param-empty-user-turn) 参数配置。将其设为 `None` 可以让这类轮次不作回答，也可以用 `EmptyUserTurnConfig` 自定义提示词。
+
+## 控制打断
+
+**让机器人把话说完**：使用[用户输入静音](/zh-CN/pipecat/fundamentals/user-input-muting)。静音策略在生效期间会屏蔽用户音频、转写和打断信号，因此用户盖过机器人的话会被丢弃，而不是稍后再回应。用 `AlwaysUserMuteStrategy` 可以在机器人说话期间始终静音；用 `FirstSpeechUserMuteStrategy` 则只保护开场白：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_mute import AlwaysUserMuteStrategy
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_mute_strategies=[AlwaysUserMuteStrategy()],
+    ),
+)
+```
+
+**要求最少词数**，让“好的”“嗯”这类短促话语不至于打断机器人。这在[用户轮次开始策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#start-strategies)上配置：
+
+```python
+from pipecat.turns.user_start import MinWordsUserTurnStartStrategy
+
+start_strategy = MinWordsUserTurnStartStrategy(min_words=3)
+```
+
+**用模型过滤附和语（backchannel）。**[Krisp VIVA 打断预测策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#krispvivaipuserturnstartstrategy)能区分真正的打断和“嗯嗯”之类的附和语。
+
+**禁用打断**，让进行中的工作永远不被取消：
+
+```python
+from pipecat.turns.user_start import VADUserTurnStartStrategy
+
+start_strategy = VADUserTurnStartStrategy(enable_interruptions=False)
+```
+
+当由内置轮次检测的 STT 服务驱动轮次时，它会把自己的 `should_interrupt` 设置传递给它所请求的策略，所以应改为向服务传入 `should_interrupt=False`。参见[外部轮次管理](/zh-CN/api-reference/server/utilities/turn-management/external-turn-management#external-services)。
+
+<Warning>
+  禁用打断并不等于忽略用户。用户盖过机器人的话仍会被转写，并作为正常的用户轮次处理——机器人的回复会进入队列，在当前语音播完后立即播放。如果你既想让机器人把话说完，*又*想丢弃用户盖过它说的话，请改用静音策略。
+</Warning>
+
+## 自行触发打断
+
+有时机器人应当自行停止：超时触发、外部事件到来，或者你自己的逻辑判断当前回复已不再相关。
+
+在自定义 `FrameProcessor` 内部，直接广播打断：
+
+```python
+await self.broadcast_interruption()
+```
+
+如果代码持有某个处理器或 Worker 的引用，也可以推送一个 `InterruptionWorkerFrame`：管道 Worker 会把它转换成 `InterruptionFrame`，发送到整条管道：
+
+```python
+from pipecat.frames.frames import InterruptionWorkerFrame
+
+await worker.queue_frame(InterruptionWorkerFrame())
+```
+
+两种方式走的都是上文描述的同一打断流程：机器人停止说话、进行中的工作被取消、已说出的文本提交进上下文。
+
+## 语音到语音（Speech-to-Speech）服务
+
+实时语音到语音服务（如 Gemini Live 和 OpenAI Realtime）由服务商侧处理打断检测。在这类管道中，服务会发出说话事件，Pipecat 的聚合器借助[外部轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstartstrategy)跟随其状态。用户何时插话由服务商决定；Pipecat 仍会清空本地音频输出，让机器人立即安静下来。
+
+## 相关内容
+
+- [语音输入与轮次检测](/zh-CN/pipecat/learn/speech-input) - 用户轮次如何被检测
+- [用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies) - 完整的策略参考
+- [用户输入静音](/zh-CN/pipecat/fundamentals/user-input-muting) - 机器人说话时屏蔽用户输入
+- [系统帧](/zh-CN/api-reference/server/frames/system-frames) - `InterruptionFrame` 参考

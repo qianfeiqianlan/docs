@@ -1,0 +1,384 @@
+---
+title: "控制用户界面"
+sidebarTitle: "UIWorker"
+description: "用 UIWorker 让语音智能体读取并操作客户端 GUI：基于 RTVI 双向通道提供 respond 与 screen 任务、screen_tools 工具，可用 LLM 或 JevClassifier 分类器在界面上查找、点选与填写。"
+---
+
+## 什么是 UIWorker？
+
+把语音智能体接到应用前面时，光会说话是不够的。智能体需要*看见用户所见*并*在屏幕上行动*：读取页面、指向元素、填写字段、点击按钮。`UIWorker` 就是实现这一点的服务端智能体。它负责掌管屏幕，应用的其他部分就无需操心。
+
+这条连接经由 RTVI UI 通道，是**双向**的：
+
+- **客户端 → 服务端。**客户端把屏幕以无障碍快照的形式流式发送给 `UIWorker`，并把用户的界面交互作为事件转发。
+- **服务端 → 客户端。**`UIWorker` 反过来驱动页面（滚动、高亮、选择文本、填写输入框、点击，或执行应用自定义的命令），并把长时间运行的工作以进度卡片的形式呈现。
+
+`UIWorker` 是语音/界面分工中负责屏幕的那一半：
+
+- **语音智能体**掌控对话并负责所有发言，它从不看见页面。
+- **`UIWorker`** 掌管屏幕。当语音智能体需要从它那里获取信息时，就向 `UIWorker` 发送一个任务，而 `UIWorker` 用简短的数据回答：一个标签、一个是或否、一个条目列表——绝不会是整个页面。
+
+语音 LLM 的上下文保持精简、专注于对话本身，并且始终是用户听到的唯一声音。
+
+<Note>
+  这两个方向对应 RTVI UI 消息：客户端发送 `ui-snapshot` 和
+  `ui-event`；`UIWorker` 发送 `ui-command` 和 `ui-job-group`。你几乎不需要
+  直接接触这些消息。启用 RTVI 时（默认启用），`PipelineWorker` 会自动接好
+  这条通道。线路协议参见 [RTVI
+  标准](/api-reference/standards/rtvi/latest#user-interface)，类的详情参见
+  [UIWorker API 参考](/zh-CN/api-reference/server/workers/ui-worker)。
+</Note>
+
+## 双向接口
+
+### UIWorker 看见什么（客户端 → 服务端）
+
+**屏幕，以快照形式。**页面每次变化时，客户端都会发送一份无障碍快照，`UIWorker` 保留最新的一份。每个元素都带有一个稳定的 `ref`，`UIWorker` 用它来对该元素执行操作。呈现给 LLM 时，它看起来像这样：
+
+```
+<ui_state>
+- heading "Shopping list" [level=1] [ref=e3]
+- list:
+  - checkbox "milk" [checked] [ref=e5]
+  - checkbox "eggs" [ref=e6]
+</ui_state>
+```
+
+你的代码通过 `snapshot` 属性读取原始快照，通过 `selection` 读取用户当前选中的文本（如果有）。当 `UIWorker` 运行自己的 LLM 时，会把最新的 `<ui_state>` 自动注入该 LLM 的上下文。
+
+**用户交互，以事件形式。**客户端通过 `sendUIEvent(name, payload)` 派发应用自定义的事件（按钮点击、自定义手势等）。用 `@ui_event(name)` 把事件路由到处理函数；每个处理函数都在自己的任务中运行：
+
+```python
+from pipecat.workers.ui import UIWorker, ui_event
+
+class MyUIWorker(UIWorker):
+    @ui_event("note_click")
+    async def on_note_click(self, message):
+        ref = (message.payload or {}).get("ref")
+        await self.scroll_to(ref)
+        await self.select_text(ref)
+```
+
+### UIWorker 做什么（服务端 → 客户端）
+
+**驱动页面。**`UIWorker` 通过发送 UI 命令对屏幕执行操作。内置辅助方法覆盖了常见动作，`send_command(name, payload)` 则可发送任何应用自定义的命令：
+
+| 辅助方法                      | 效果                                    |
+| ----------------------------- | --------------------------------------- |
+| `scroll_to(ref)`              | 把元素滚动到可视区域                    |
+| `highlight(ref)`              | 短暂闪烁高亮一个元素                    |
+| `select_text(ref)`            | 选中元素的文本，用于向用户指示          |
+| `click(ref)`                  | 点击复选框、单选按钮或按钮              |
+| `set_input_value(ref, value)` | 填写文本输入框或文本域                  |
+| `send_command(name, payload)` | 任何应用自定义的命令（如 `"add_item"`） |
+
+标准客户端处理逻辑随 `@pipecat-ai/client-react` 提供；应用可以覆盖它们，或定义自己的命令名称。
+
+**呈现长时工作。**`UIWorker` 派发的每个任务组都会在客户端显示为一张进度卡片，每个对等智能体占一行。参见下文的[长时任务](#长时任务)。
+
+## Hello world 示例
+
+最小的 `UIWorker` 就是这个类本身，外加一个 LLM 和一段系统提示词。它应答内置的 **`respond`** 任务：带着上下文中最新的 `<ui_state>` 运行一轮 LLM，其 LLM 写出的回复就是答案。
+
+```python
+from pipecat.workers.ui import UIWorker
+
+UI_PROMPT = """\
+You answer questions about the page the user is looking at, in one or \
+two plain sentences. Don't tell the user what you can't see; answer, \
+or say you don't know."""
+
+ui_worker = UIWorker(
+    "ui",
+    llm=OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(system_instruction=UI_PROMPT),
+    ),
+)
+```
+
+语音智能体获得一个工具，用于发送 `respond` 任务并把答案交回给它自己的 LLM，由后者说出来：
+
+```python
+from pipecat.adapters.llm.schemas.direct_function import tool_options
+from pipecat.pipeline.job_context import JobError, JobGroupError, JobParams
+
+
+@tool_options(cancel_on_interruption=False, timeout_secs=60)
+async def ask_page(params: FunctionCallParams, question: str):
+    """Ask about the page the user is looking at.
+
+    Call it for any question that could be about the page; nothing else
+    can see it. Returns the answer.
+    """
+    try:
+        async with params.pipeline_worker.job(
+            "ui", params=JobParams(name="respond", payload={"query": question}, timeout=30)
+        ) as t:
+            pass
+    except (JobError, JobGroupError) as e:
+        await params.result_callback({"error": str(e)})
+        return
+    await params.result_callback(t.response)
+
+
+context = LLMContext(tools=[ask_page])
+```
+
+用 runner 把两者都注册上。`UIWorker` 一启动就上线，开始接收快照和任务：
+
+```python
+await runner.add_workers(ui_worker, worker)
+```
+
+下面是一次完整问答的往返流程：
+
+<Steps>
+  <Step title="快照">
+    客户端把当前屏幕作为 `ui-snapshot` 流式发送。`PipelineWorker`
+    将其广播到总线上；`UIWorker` 保留最新的一份。
+  </Step>
+  <Step title="路由">
+    用户提问：“第二条内容说了什么？”。语音 LLM 看不见页面，于是调用
+    `ask_page`，由它向 `UIWorker` 发送一个 `respond` 任务。
+  </Step>
+  <Step title="落地">
+    `UIWorker` 注入最新的 `<ui_state>` 并运行一轮 LLM，因此它的回答
+    立足于屏幕上实际显示的内容。
+  </Step>
+  <Step title="说出">
+    任务把 `{"answer": ...}` 返回给 `ask_page`。语音 LLM 将其组织成
+    面向用户的话术，再由它的 TTS 说出来。
+  </Step>
+</Steps>
+
+<Note>
+  默认情况下 `UIWorker` 是无状态的：它在每个 `respond` 任务开始时清空
+  自己的上下文，因此每一轮只能看到当前的 `<ui_state>` 和问题。设置
+  `keep_history=True` 可跨轮次累积历史，适合“那下一条呢？”这类追问，
+  代价是消耗更多 token。
+</Note>
+
+## 不经 LLM 轮次询问屏幕
+
+一个 `respond` 任务要对整个页面跑一整轮 LLM。很多屏幕问题比这小得多：“邮箱字段”是哪个字段？还有没有未勾选的项？用户选中了什么？`UIWorker` 用内置的 **`screen`** 任务回答这些问题，使用的是[分类器](/zh-CN/pipecat/learn/classifiers)而不是 LLM 轮次。
+
+`screen_tools()` 为语音 LLM 提供一个 `screen(action, target, value)` 工具，用于发送该任务：
+
+```python
+from pipecat.workers.ui import UIWorker, screen_tools
+
+context = LLMContext(tools=screen_tools("ui"))
+
+ui_worker = UIWorker("ui", llm=ui_llm)
+```
+
+工具描述会教语音 LLM 使用每个动作：
+
+| 动作                                                     | 回答或执行的内容                                        |
+| -------------------------------------------------------- | ------------------------------------------------------- |
+| `find`                                                   | 某个描述指的是哪个元素，例如“结账按钮”                  |
+| `check`                                                  | 屏幕上某件事是否成立，并给出概率                        |
+| `select`                                                 | 哪些元素匹配某个描述，例如“乳制品”                      |
+| `list`                                                   | 屏幕上有名称的元素及其状态和取值，可按角色筛选          |
+| `selection`                                              | 用户当前选中的文本                                      |
+| `click`, `scroll_to`, `highlight`, `select_text`, `fill` | 对描述所指的元素执行相应操作；`fill` 会写入一个 `value` |
+
+每个答案都是语音 LLM 可直接使用的简短数据，例如 `{"done": true, "label": "Email"}`。请在语音 LLM 的提示词中说明何时使用哪个动作。例如，一个语音引导填表的智能体可能会这样写：
+
+```text
+- screen(action="list", target="textbox"): the form's inputs with their
+  current values. Call it at the start of every turn to see which fields
+  are filled and steer toward the next empty one.
+- screen(action="fill", target=..., value=...): write one value into the
+  field the target names, such as "the email field".
+- screen(action="click", target="the submit button"): submit, at the end.
+```
+
+再比如一个能解析“这个”和“那个”的阅读助手：
+
+```text
+You cannot know what the user has selected; only your tools can. Whenever
+the user says "this", "that" or "this paragraph", call screen("selection")
+first and answer from the text it returns.
+```
+
+### 选择分类器
+
+不传 `classifier` 参数时，`UIWorker` 通过 `LLMClassifier` 用它自己的 LLM 回答屏幕问题。这可行，但每个问题都要付出一次 LLM 调用的代价。传入 `JevClassifier` 则可在大约十分之一秒内得到答案，并带有校准过的概率：
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+ui_worker = UIWorker(
+    "ui",
+    llm=ui_llm,
+    classifier=JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY")),
+)
+```
+
+## 自定义任务
+
+内置任务是通用型的。当你的应用有自己的领域词汇时——比如一个购物清单，用户会添加、勾选和删除条目——可以为你的 `UIWorker` 子类定义自己的 `@job` 处理函数。处理函数用普通代码读取屏幕，按需询问分类器，发送命令，并用简短的结果作答：
+
+```python
+from pipecat.bus.messages import BusJobRequestMessage
+from pipecat.classifiers.base_classifier import ChoiceQuestion
+from pipecat.pipeline.job_decorator import job
+from pipecat.workers.ui import UIWorker
+
+
+class ListWorker(UIWorker):
+    @job(name="update")
+    async def _update(self, message: BusJobRequestMessage) -> None:
+        payload = message.payload or {}
+
+        # Adding needs no classifier: the voice LLM already carries the text.
+        for text in payload.get("add", []):
+            await self.send_command("add_item", {"text": text})
+
+        # For items named in the user's words, ask the classifier which
+        # checkbox on screen each one means, all in one call.
+        items = {ref: name for ref, name in self._checkboxes()}
+        to_check = payload.get("check", [])
+        questions = {
+            text: ChoiceQuestion(instructions=f"the list item {text!r} refers to", options=items)
+            for text in to_check
+        }
+        not_found = []
+        if items and questions:
+            results = await self.classifier.choice({"items": to_check}, questions)
+            for text, result in results.items():
+                if result.confidence >= 0.5:
+                    await self.send_command("set_checked", {"ref": result.choice, "checked": True})
+                else:
+                    not_found.append(text)
+
+        await self.send_job_response(message.job_id, {"not_found": not_found})
+
+    def _checkboxes(self) -> list[tuple[str, str]]:
+        """The (ref, name) of each checkbox in the latest snapshot."""
+        ...
+```
+
+在语音一侧，一个带有应用自身参数的工具发送该任务，语音 LLM 根据返回内容发言：
+
+```python
+@tool_options(cancel_on_interruption=False, timeout_secs=15)
+async def update_list(
+    params: FunctionCallParams,
+    add: list[str] | None = None,
+    check: list[str] | None = None,
+):
+    """Change the shopping list.
+
+    Args:
+        add: Items to add, named as they should appear on the list.
+        check: Items to check off, as on the list or as the user said them.
+    """
+    async with params.pipeline_worker.job(
+        "ui", params=JobParams(name="update", payload={"add": add or [], "check": check or []})
+    ) as t:
+        pass
+    await params.result_callback(t.response)
+```
+
+快照是事实的唯一来源。一个只读任务——比如从 `self.snapshot` 列出清单内容的 `summary`——能让语音智能体依据屏幕上实际显示的内容回答“还剩什么？”，包括用户手动勾掉的条目。
+
+`UIWorker` 还把 `screen` 任务使用的分类器问题暴露给你自己的处理函数：`which_element()`、`select_elements()`、`check_screen()`，以及能在一次调用中找到元素并执行操作的 `act()`：
+
+```python
+class ReviewWorker(UIWorker):
+    @job(name="add_note")
+    async def _add_note(self, message: BusJobRequestMessage) -> None:
+        text = (message.payload or {}).get("text", "")
+        textarea = await self.which_element("the notes textarea")
+        save = await self.which_element("the Save button")
+        if not text or not textarea or not save:
+            await self.send_job_response(message.job_id, {"done": False})
+            return
+        await self.set_input_value(textarea, text)
+        await self.click(save)
+        await self.send_job_response(message.job_id, {"done": True})
+```
+
+## 长时任务
+
+当一个任务要启动耗时较长的工作时，用 `job_group()` 把它扇出给对等智能体。`UIWorker` 派发的每个任务组都会在客户端显示为一张可取消的进度卡片，各智能体的进度随到达实时流入。给任务组一个 `label` 作为卡片标题：
+
+```python
+from pipecat.pipeline.job_context import JobGroupError, JobGroupParams, JobStatus
+
+
+class ResearchWorker(UIWorker):
+    @job(name="research")
+    async def _research(self, message: BusJobRequestMessage) -> None:
+        query = (message.payload or {}).get("query", "")
+        try:
+            async with self.job_group(
+                "wikipedia", "news", "scholar",
+                params=JobGroupParams(payload={"query": query}, label=f"Research: {query}"),
+            ) as group:
+                pass
+        except JobGroupError as e:
+            await self.send_job_response(message.job_id, {"error": str(e)}, status=JobStatus.ERROR)
+            return
+        summaries = {name: r.get("summary") for name, r in group.responses.items()}
+        await self.send_job_response(message.job_id, {"results": summaries})
+```
+
+用户观看卡片的同时，语音智能体的工具在等待该任务完成。为了让用户知道工作已经开始，工具可以在发送任务前先说一句简短的确认：
+
+```python
+@tool_options(cancel_on_interruption=False, timeout_secs=60)
+async def research(params: FunctionCallParams, query: str):
+    """Research a topic across three sources and return their summaries."""
+    await params.llm.push_frame(TTSSpeakFrame(f"Researching {query} now."))
+    async with params.pipeline_worker.job(
+        "ui", params=JobParams(name="research", payload={"query": query}, timeout=60)
+    ) as t:
+        pass
+    await params.result_callback(t.response)
+```
+
+## 如何选择
+
+|              | `respond` 任务                    | `screen` 工具                              | 自定义 `@job`                              |
+| ------------ | --------------------------------- | ------------------------------------------ | ------------------------------------------ |
+| **谁作答**   | `UIWorker` 的 LLM，带着页面上下文 | `UIWorker` 的分类器                        | 你的代码，借助快照和分类器                 |
+| **成本**     | 一轮 LLM                          | 一次分类器调用，用 `JevClassifier` 很快    | 取决于你的处理函数做了什么                 |
+| **最适合**   | 关于页面内容的开放式问题          | 查找、检查、指示、填写、点击               | 应用特定的动作和长时工作                   |
+| **准备工作** | 一段系统提示词                    | 在语音 LLM 的上下文中加入 `screen_tools()` | 一个 `@job` 处理函数和一个发送它的语音工具 |
+
+它们可以自由组合。同一个 `UIWorker` 既能应答 `respond` 和 `screen` 任务，也能应答你的自定义任务；语音 LLM 也可以在持有 `screen_tools()` 的同时持有应用自己的工具。
+
+<Accordion title="从早期版本迁移">
+  - **`ReplyToolMixin`** 已弃用。改为给语音 LLM 提供 `screen_tools()`，
+  或为应用特定动作定义自定义任务，让它把答案说出来。 - **`respond_to_job(text,
+  tts_speak=True)`** 已弃用。`UIWorker` 不应该说话：用数据作答，或让 `respond`
+  任务以 LLM 的回复作答，再由语音 LLM 说出来。- **`BaseUIWorker`**
+  已弃用。请在你的 `UIWorker` 的 `@job`
+  处理函数中派发任务组，由它自行向客户端上报。
+</Accordion>
+
+## 下一步
+
+你已经构建了能对话、调用工具并驱动屏幕的智能体。接下来学习如何在它们之间移交控制权。
+
+<CardGroup cols={2}>
+  <Card
+    title="智能体交接"
+    icon="arrow-right"
+    href="/zh-CN/pipecat/learn/agent-handoff"
+  >
+    激活、停用与无缝的控制权移交
+  </Card>
+
+  <Card
+    title="UIWorker API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/server/workers/ui-worker"
+  >
+    `UIWorker`、内置任务、`screen_tools` 与 UI 命令的完整参考。
+  </Card>
+</CardGroup>

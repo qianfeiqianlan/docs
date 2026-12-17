@@ -1,0 +1,433 @@
+---
+title: "pipecat init（项目初始化）"
+sidebarTitle: "init"
+description: "pipecat init 在 CLI 中为新 Pipecat 应用搭建脚手架：用 Pipecat 启动一个项目的唯一入口。"
+---
+
+`pipecat init` 初始化一个新的 Pipecat 应用。它是用 Pipecat 构建的唯一入口。
+
+它让你选择脚手架的搭建方式：
+
+- 使用 Claude Code 或 Codex 等编码智能体
+- 使用交互式向导
+
+无论选择哪种脚手架方式，都会生成编码智能体指南 `AGENTS.md`，让你顺手的编码智能体与 Pipecat 配合良好。项目没有 `CLAUDE.md` 时，Claude Code（v2.1.277 及更高版本）会直接读取 `AGENTS.md`。
+
+**用法：**
+
+```shell
+pipecat init [TARGET_DIR] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="TARGET_DIR" type="string">
+  要初始化的目录。`pipecat init my-bot` 指向 `./my-bot`；`pipecat init .`
+  指向当前目录。不带参数且不带脚手架选项时，CLI
+  会提示输入目录。提供了脚手架选项时，机器人会在该目录中**就地**生成（项目名由该目录推导）；缺省
+  `TARGET_DIR` 时默认为当前目录。特殊值 `quickstart`（`pipecat init
+  quickstart`）把内置的快速开始机器人脚手架生成到
+  `./pipecat-quickstart`（见[快速开始预设](#快速开始预设)）。
+</ParamField>
+
+**指南选项：**
+
+<ParamField path="--overwrite-guide" type="boolean" default="false">
+  覆盖已有的 `AGENTS.md` 和 `GETTING_STARTED.md`
+  文件。默认保留已有的指南文件，你的修改不会被覆盖。
+</ParamField>
+
+**脚手架选项：**传入以下任意选项（或 `--config`）即非交互式地在 `TARGET_DIR` 中就地搭建机器人脚手架。
+
+<ParamField path="--name / -n" type="string">
+  项目名称。默认为目标目录名；传入此项可覆盖。
+</ParamField>
+
+<ParamField path="--bot-type / -b" type="string">
+  机器人类型：`web` 或 `telephony`。可选——省略时从 `--transport`
+  推断（任一传输为电话服务商则是 telephony，否则为 web）。
+</ParamField>
+
+<ParamField path="--transport / -t" type="string">
+  传输服务商。仅当机器人在生产中服务多种传输时重复传入（如 `-t daily -t
+  twilio`）；机器人会用 `create_transport(runner_args)`
+  构建会话实际到达的那一种。每个项目的 `dev` 依赖组也会列出
+  `pipecat-ai[webrtc]`（SmallWebRTC 是生产传输时除外），因此你可以在本地通过
+  `http://localhost:7860/client`
+  与任何机器人对话。有效取值：`daily`、`livekit`、`smallwebrtc`、`twilio`、`telnyx`、`plivo`、`exotel`、`daily_pstn`、`sip`。
+</ParamField>
+
+<ParamField path="--mode / -m" type="string">
+  管道模式：`cascade` 或 `realtime`。
+</ParamField>
+
+<ParamField path="--stt" type="string">
+  语音转文本（STT）服务（cascade 模式）。如 `deepgram_stt`、`openai_stt`。
+</ParamField>
+
+<ParamField path="--llm" type="string">
+  语言模型（LLM）服务（cascade 模式）。如 `openai_llm`、`anthropic_llm`。
+</ParamField>
+
+<ParamField path="--tts" type="string">
+  文本转语音（TTS）服务（cascade 模式）。如 `cartesia_tts`、`elevenlabs_tts`。
+</ParamField>
+
+<ParamField path="--realtime" type="string">
+  实时服务（realtime 模式）。如 `openai_realtime`、 `gemini_live_realtime`。
+</ParamField>
+
+<ParamField path="--video" type="string">
+  视频数字人服务。需要承载视频的传输（Daily、LiveKit 或 SmallWebRTC）。如
+  `heygen_video`、`tavus_video`、`simli_video`。
+</ParamField>
+
+<ParamField path="--client-framework" type="string">
+  客户端框架（仅 web 机器人）：`react`、`vanilla` 或 `none`。
+</ParamField>
+
+<ParamField path="--client-server" type="string">
+  客户端开发服务器（使用 `--client-framework react` 时必填）：`vite` 或
+  `nextjs`。
+</ParamField>
+
+<ParamField path="--daily-pstn-mode" type="string">
+  Daily PSTN 模式（传输为 `daily_pstn` 时必填）：`dial-in` 或 `dial-out`。
+</ParamField>
+
+<ParamField path="--sip-mode" type="string">
+  SIP 模式（传输为 `sip` 时必填）：`dial-in` 或 `dial-out`。生成的机器人使用由
+  `create_transport()` 构建的 Pipecat SIP 传输，没有
+  `server.py`。呼入机器人接听来自 Daily SIP trunk 或已注册 SIP
+  账户的呼叫；呼出机器人拨打请求体或 `SIP_DIALOUT_URI` 中 `dialout_settings`
+  指定的号码。
+</ParamField>
+
+<ParamField path="--recording / --no-recording" type="boolean" default="false">
+  启用音频录制。
+</ParamField>
+
+<ParamField
+  path="--transcription / --no-transcription"
+  type="boolean"
+  default="false"
+>
+  启用转写日志。
+</ParamField>
+
+<ParamField
+  path="--video-input / --no-video-input"
+  type="boolean"
+  default="false"
+>
+  启用视频输入。需要承载视频的传输（Daily、LiveKit 或 SmallWebRTC）；WebSocket
+  和电话传输只有音频，会拒绝此选项。
+</ParamField>
+
+<ParamField
+  path="--video-output / --no-video-output"
+  type="boolean"
+  default="false"
+>
+  启用视频输出。需要承载视频的传输（Daily、LiveKit 或 SmallWebRTC）；WebSocket
+  和电话传输只有音频，会拒绝此选项。
+</ParamField>
+
+<ParamField
+  path="--deploy-to-cloud / --no-deploy-to-cloud"
+  type="boolean"
+  default="true"
+>
+  生成 Pipecat Cloud 部署文件（Dockerfile、pcc-deploy.toml）。除非用
+  `--min-agents` 选择保持热实例，否则生成的 `pcc-deploy.toml` 会设 `min_agents =
+  0`，因此新部署在空闲时不产生费用。部署后或一段空闲后的第一个会话需等待约 10
+  秒以启动智能体。
+</ParamField>
+
+<ParamField path="--min-agents" type="integer">
+  保持运行的热实例 Pipecat Cloud 智能体数量（`pcc-deploy.toml` 中的
+  `min_agents`）。热实例智能体可立即启动会话，空闲时也计费。大于 0 的值要求
+  `--deploy-to-cloud`。交互式向导中，选择部署到 Pipecat Cloud 时 `init`
+  会询问是否保持热实例。`--config` 文件中也接受 `min_agents`。
+</ParamField>
+
+<ParamField
+  path="--enable-krisp / --no-enable-krisp"
+  type="boolean"
+  default="false"
+>
+  启用 Krisp 降噪（需要云部署）。
+</ParamField>
+
+<ParamField
+  path="--observability / --no-observability"
+  type="boolean"
+  default="false"
+>
+  启用可观测性。交互式向导不会询问此项。
+</ParamField>
+
+<ParamField path="--eval / --no-eval" type="boolean" default="true">
+  在 `server/evals/` 中添加入门场景，并在 `dev` 依赖组中加入
+  `pipecat-ai[evals]`（由 `uv sync` 安装，不进入 Docker
+  镜像）。默认开启；`--no-eval` 则不加。生成的机器人无需额外内容，因为评估
+  harness 连接时 `create_transport(runner_args)` 会构建评估传输。验证工作流见
+  [evals 文档](/zh-CN/api-reference/cli/eval)。
+</ParamField>
+
+<ParamField path="--config / -c" type="string">
+  JSON 配置文件路径。会触发非交互式脚手架。CLI 选项覆盖文件中的值。
+</ParamField>
+
+<ParamField path="--dry-run" type="boolean" default="false">
+  以 JSON 打印解析后的脚手架配置，不写入任何文件。
+</ParamField>
+
+<ParamField path="--list-options" type="boolean" default="false">
+  以 JSON 打印所有可用服务选项后退出。便于需要在运行时发现有效取值的 CI
+  脚本和编码智能体使用。
+</ParamField>
+
+<ParamField
+  path="--context-hub / --no-context-hub"
+  type="boolean"
+  default="true"
+>
+  把 [Pipecat Context Hub](/zh-CN/api-reference/context-hub/overview) MCP
+  服务器注册到你的编码智能体，并提议构建其索引。
+</ParamField>
+
+## Context Hub 设置
+
+在编码智能体路径上，`init` 会设置 Context Hub——它写入的指南会指示你的智能体查询该中心，因此它会确保中心确实可用。
+
+注册不经询问直接执行：它瞬时完成、幂等，且需要逐项目执行，因为 Claude Code 按项目存储 MCP 服务器。`init` 会报告注册结果——它向检测到的每个编码智能体 CLI（Claude Code、Codex）注册；拒绝注册的客户端会说明原因；如果完全没有找到智能体 CLI，它会指引你使用 `pipecat context-hub install --print-config` 打印配置块，供手工配置的编辑器（Cursor、VS Code、Zed）使用。
+
+构建索引是唯一的提问，且只在索引尚不存在时出现。它需要三分钟以上和约 900 MB 磁盘空间，因此 `init` 会询问而不是擅自执行。索引由机器上的所有项目共享，因此一旦存在，这个问题就不会再出现。非交互式运行只注册、从不构建——它会改为打印 `refresh` 命令。
+
+有三条路径会跳过设置，因为它们都不写入智能体指南的入门文件：`pipecat init quickstart`（保持通往运行中机器人的最短路径）；用选项或 `--config` 搭建机器人脚手架；以及在交互式提示中选择"Scaffold a runnable bot now"。这三种情况下，生成的 README 会代为携带相关说明。如果你是那样搭建的——这也是编码智能体走的路径——请运行 `pipecat context-hub install --no-refresh` 注册中心而不构建索引（不带参数的 `install` 也会构建，需要数分钟和约 900 MB），或用 `--print-config` 打印配置。
+
+## 行为
+
+- **已有指南文件会被保留。**重复运行 `pipecat init` 绝不覆盖已有的 `AGENTS.md` 或 `GETTING_STARTED.md`，你的修改是安全的。项目中的 `CLAUDE.md` 始终不动。指南由较旧 Pipecat 版本写入时，交互式运行会当场提议刷新；非交互式运行会打印刷新方法。
+- **`--overwrite-guide` 刷新指南**，用当前模板覆盖已有指南文件（例如升级 Pipecat 之后）。
+- `GETTING_STARTED.md` 只在编码智能体路径上写入，搭建机器人脚手架时不写。
+
+## 搭建机器人脚手架
+
+`pipecat init` 在目标目录中就地搭建完整的项目——`bot.py`、依赖项、配置和可选的客户端——编码智能体指南与可运行的机器人放在一起。
+
+### 交互式
+
+不带脚手架选项时，交互式 `pipecat init` 会询问是用编码智能体构建还是立即搭建机器人。选择搭建会启动一个向导，依次确认机器人类型、传输、AI 服务和部署选项。只有承载视频的传输才会被问到视频。
+
+### 非交互式
+
+传入任意脚手架选项（或 `--config`）会跳过提问，根据你的选项和/或配置文件构建项目——这是编码智能体和自动化使用的路径。典型的智能体工作流是：
+
+```shell
+# 1. A developer initializes the project (writes the coding-agent guide):
+pipecat init my-bot
+
+# 2. They open ./my-bot in a coding agent and describe the bot they want.
+# 3. The agent scaffolds it in place, mapping the requirements to flags:
+pipecat init . --bot-type web --transport daily --mode cascade \
+  --stt deepgram_stt --llm openai_llm --tts cartesia_tts
+```
+
+必填字段必须全部提供，否则命令会退出并列出所有缺失/无效的字段。机器人类型不必填——省略时从 `--transport` 推断。运行 `pipecat init --list-options` 可发现有效的服务与传输取值。
+
+## 快速开始预设
+
+```shell
+pipecat init quickstart
+```
+
+把内置的快速开始机器人（SmallWebRTC + Daily、Deepgram、OpenAI、Cartesia）脚手架生成到 `./pipecat-quickstart`，**并**在其中写入 `AGENTS.md`（生成的 README 携带 Context Hub 设置）。这是得到一个运行中的、你的编码智能体可以接手的项目最快的方式。
+
+## 示例
+
+### 为编码智能体初始化
+
+```shell
+pipecat init my-bot
+```
+
+### 就地非交互式搭建
+
+```shell
+pipecat init . --bot-type web --transport daily --mode cascade \
+  --stt deepgram_stt --llm openai_llm --tts cartesia_tts
+```
+
+脚手架生成到当前目录，项目名由它推导。机器人类型从传输推断（此处为 `web`），因此 `--bot-type` 可省略。
+
+### 实时机器人
+
+```shell
+pipecat init rt-bot --bot-type web --transport smallwebrtc \
+  --mode realtime --realtime openai_realtime
+```
+
+### 多种传输
+
+```shell
+pipecat init my-bot \
+  --transport daily --transport twilio \
+  --mode cascade --stt deepgram_stt --llm openai_llm --tts cartesia_tts
+```
+
+### 使用 React 客户端
+
+```shell
+pipecat init my-bot --bot-type web --transport daily \
+  --mode cascade --stt deepgram_stt --llm openai_llm --tts cartesia_tts \
+  --client-framework react --client-server vite
+```
+
+### 电话语音
+
+```shell
+pipecat init call-bot --bot-type telephony --transport twilio \
+  --mode cascade --stt deepgram_stt --llm openai_llm --tts cartesia_tts
+```
+
+### 不带评估
+
+```shell
+pipecat init my-bot --bot-type web --transport daily \
+  --mode cascade --stt deepgram_stt --llm openai_llm --tts cartesia_tts \
+  --no-eval
+```
+
+### 刷新指南文件
+
+```shell
+pipecat init my-bot --overwrite-guide
+```
+
+### 搭建快速开始项目
+
+```shell
+pipecat init quickstart
+```
+
+### 发现可用选项
+
+```shell
+pipecat init --list-options
+```
+
+输出：
+
+```json
+{
+  "bot_type": ["web", "telephony"],
+  "transports": {
+    "web": ["daily", "livekit", "smallwebrtc"],
+    "telephony": ["twilio", "sip_dialin", "sip_dialout", ...]
+  },
+  "stt": ["deepgram_stt", "mistral_stt", "openai_stt", "xai_stt", ...],
+  "llm": ["openai_llm", "anthropic_llm", ...],
+  "tts": ["cartesia_tts", "elevenlabs_tts", "soniox_tts", ...],
+  "realtime": ["openai_realtime", "gemini_live_realtime", ...],
+  "video": ["heygen_video", "tavus_video", "simli_video"]
+}
+```
+
+这对脚本编写很有用——例如挑选一个 TTS 服务商：
+
+```shell
+options=$(pipecat init --list-options)
+tts=$(echo "$options" | jq -r '.tts[0]')
+```
+
+### 试运行
+
+```shell
+pipecat init . --bot-type web --transport daily \
+  --mode cascade --stt deepgram_stt --llm openai_llm --tts cartesia_tts \
+  --dry-run
+```
+
+以 JSON 打印解析后的配置，不写入任何内容。
+
+### 从配置文件搭建
+
+```shell
+pipecat init my-bot --config project-config.json
+```
+
+`project-config.json` 示例：
+
+```json
+{
+  "project_name": "my-bot",
+  "bot_type": "web",
+  "transports": ["daily"],
+  "mode": "cascade",
+  "stt_service": "deepgram_stt",
+  "llm_service": "openai_llm",
+  "tts_service": "cartesia_tts",
+  "recording": false,
+  "transcription": false,
+  "deploy_to_cloud": true,
+  "enable_krisp": false,
+  "enable_observability": false
+}
+```
+
+CLI 选项覆盖文件中的任何值，因此可以用一份基础配置并按运行定制：
+
+```shell
+pipecat init my-bot --config base-config.json --name custom-name --no-deploy-to-cloud
+```
+
+## 生成的项目结构
+
+```
+my-bot/
+├── AGENTS.md               # Coding-agent guide
+├── server/                 # Python bot server
+│   ├── bot.py              # Main bot implementation
+│   ├── evals/              # Starter eval scenarios (unless --no-eval)
+│   ├── pyproject.toml      # Python dependencies
+│   ├── .env.example        # Environment variables template
+│   ├── Dockerfile          # Container image (if cloud enabled)
+│   └── pcc-deploy.toml     # Deployment config (if cloud enabled)
+├── client/                 # Web client (if generated)
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── pipecat/   # Pipecat UI components (React only)
+│   │   │   └── ui/        # Base UI components (React only)
+│   │   └── ...
+│   ├── components.json     # shadcn config (React only)
+│   ├── package.json
+│   └── ...
+├── .gitignore
+└── README.md               # Project setup instructions
+```
+
+### React 客户端组件
+
+使用 `--client-framework react` 时，生成的客户端使用以源码形式安装的 [Pipecat UI](/zh-CN/client/pipecat-ui) 组件。客户端会结合你项目的传输选择器渲染 Console 块（连接流程、转写、指标、设备与会话信息、实时事件流）。
+
+组件位于 `src/components/pipecat/` 下，可直接定制。生成的 `components.json` 配置了 `@pipecat` shadcn registry，因此可以添加更多组件：
+
+```bash
+npx shadcn@latest add @pipecat/user-audio-control @pipecat/conversation
+```
+
+原生 JavaScript 客户端（`--client-framework vanilla`）使用普通 JavaScript 和 CSS，样式与 Console 主题一致。
+
+生成的 `README.md` 包含 **"Building with an AI coding agent"** 一节，涵盖 [Pipecat Context Hub](/zh-CN/api-reference/context-hub/overview) 的设置，因此脚手架项目随时可以用 Claude Code 或 Codex 扩展。
+
+## 下一步
+
+<Card
+  title="构建你的下一个机器人"
+  icon="wand-magic-sparkles"
+  href="/zh-CN/pipecat/get-started/build-your-next-bot"
+>
+  完整流程：初始化项目，然后用编码智能体构建或搭建机器人
+</Card>

@@ -1,0 +1,175 @@
+---
+title: "Vakyam AI 语音合成（TTS）"
+sidebarTitle: "Vakyam AI"
+description: "用 VakyamTTSService 为 Pipecat 管道添加泰米尔语、印地语、泰卢固语等印度语言语音合成（TTS）音色。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Vakyam-AI"
+  maintainerUrl="https://github.com/Vakyam-AI"
+  repo="https://github.com/Vakyam-AI/pipecat-vakyam"
+/>
+
+## 概述
+
+当你的语音智能体需要说印度语言时，可以使用 `VakyamTTSService`。该服务调用
+[Vakyam AI](https://www.vakyam.ai/) 并返回流式音频，可通过任意 Pipecat 传输
+播放。
+
+支持的语言包括泰米尔语、印地语、泰卢固语、马拉地语、古吉拉特语、卡纳达语、
+孟加拉语与印度英语。可以使用预设音色，也可以使用你在 Vakyam 中克隆的自定义
+音色。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Vakyam-AI/pipecat-vakyam"
+  >
+    包源代码、Daily 示例与 issue 跟踪
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-vakyam/"
+  >
+    PyPI 上的 `pipecat-vakyam` 包
+  </Card>
+  <Card title="Vakyam AI" icon="book" href="https://www.vakyam.ai/">
+    产品概览、音色与支持的印度语言
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://dashboard.vakyam.ai/api-keys">
+    创建并管理你的 Vakyam AI API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+安装该社区包。它独立于 `pipecat-ai` 发布：
+
+```bash
+uv add pipecat-vakyam
+```
+
+## 前置条件
+
+### 账号与 API 密钥
+
+1. 在 [Vakyam AI](https://www.vakyam.ai/) 创建账号
+2. 从 [API 密钥](https://dashboard.vakyam.ai/api-keys)页面复制 API 密钥。密钥
+   形如 `vak_live_...`
+
+将其设置到环境变量：
+
+```bash
+export VAKYAM_API_KEY="vak_live_..."
+```
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Vakyam API 密钥。省略时服务读取 `VAKYAM_API_KEY`。
+</ParamField>
+
+<ParamField path="settings" type="VakyamTTSService.Settings" default="None">
+  音色、语言、模型与语速。参见 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.vakyam.ai">
+  仅在指向非生产环境的 Vakyam 端点时覆盖此项。
+</ParamField>
+
+<ParamField path="allow_insecure_base_url" type="bool" default="False">
+  允许非 localhost 的 `http://` URL。生产环境请保持关闭。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率（Hz）（`8000`、`16000`、`24000` 或 `48000`）。不设置时使用管道的
+  输出采样率。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="TextAggregationMode.SENTENCE"
+>
+  默认按句子分块，生成的语音回复更自然。
+</ParamField>
+
+### Settings
+
+通过 `VakyamTTSService.Settings(...)` 传入。管道运行期间也可以更新。
+
+| 参数       | 类型    | 默认值       | 说明                                                     |
+| ---------- | ------- | ------------ | -------------------------------------------------------- |
+| `model`    | `str`   | `"raaga-v1"` | 要使用的 Vakyam 模型。                                   |
+| `voice`    | `str`   | `"Archana"`  | 预设名称（如 `Archana`）或以 `vc_` 开头的自定义音色 ID。 |
+| `language` | `str`   | `"ta-IN"`    | 语言代码。参见下表。                                     |
+| `speed`    | `float` | `1.0`        | 语速，从 `0.5`（较慢）到 `2.0`（较快）。                 |
+
+### 支持的语言
+
+| 语言       | 代码    |
+| ---------- | ------- |
+| 泰米尔语   | `ta-IN` |
+| 印地语     | `hi-IN` |
+| 马拉地语   | `mr-IN` |
+| 泰卢固语   | `te-IN` |
+| 印度英语   | `en-IN` |
+| 古吉拉特语 | `gu-IN` |
+| 孟加拉语   | `bn-IN` |
+| 卡纳达语   | `kn-IN` |
+
+<Note>
+  音色目录与语言覆盖范围可能变化。当前列表见 [Voices and
+  languages](https://docs.vakyam.ai/concepts/voices-and-languages)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat_vakyam import VakyamTTSService
+
+tts = VakyamTTSService(
+    api_key=os.getenv("VAKYAM_API_KEY"),
+    settings=VakyamTTSService.Settings(
+        voice="Archana",
+        language="ta-IN",
+    ),
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        transport.output(),
+        context_aggregator.assistant(),
+    ]
+)
+worker = PipelineWorker(pipeline)
+```
+
+要说印地语而不是泰米尔语，只需更改语言代码：
+
+```python
+tts = VakyamTTSService(
+    settings=VakyamTTSService.Settings(
+        voice="Archana",
+        language="hi-IN",
+    ),
+)
+```
+
+## 兼容性
+
+最后测试于 Pipecat v1.7.0（`pipecat-ai>=1.5,<2`）。更新见
+[changelog](https://github.com/Vakyam-AI/pipecat-vakyam/blob/main/CHANGELOG.md)。

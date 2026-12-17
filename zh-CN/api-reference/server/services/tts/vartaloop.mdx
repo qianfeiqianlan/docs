@@ -1,0 +1,170 @@
+---
+title: "Vartaloop 语音合成（TTS）"
+sidebarTitle: "Vartaloop"
+description: "用 VartaloopTTSService 经 WebSocket 与 VartaloopHttpTTSService 经 HTTP 合成 Hinglish 与印度语言语音（TTS），逐句流式输出。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Vartaloop"
+  maintainerUrl="https://github.com/vartalaap-si"
+  repo="https://github.com/vartalaap-si/pipecat-vartaloop"
+/>
+
+## 概述
+
+`VartaloopTTSService` 通过 [Vartaloop](https://vartaloop.ai) 生成 Hinglish 与
+印度语言语音，每个会话使用一条 WebSocket，每聚合出一个句子就作为独立话语立即
+发送。`VartaloopHttpTTSService` 以每句一个 HTTP 请求的方式做同样的事。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/vartalaap-si/pipecat-vartaloop"
+  >
+    Vartaloop 集成的源代码、测试与 issue
+  </Card>
+  <Card
+    title="示例"
+    icon="play"
+    href="https://github.com/vartalaap-si/pipecat-vartaloop/blob/main/examples/voice-vartaloop.py"
+  >
+    使用 `VartaloopTTSService` 的 Hinglish 语音智能体
+  </Card>
+  <Card title="Vartaloop 文档" icon="book" href="https://docs.vartaloop.ai">
+    音色、文本规范化与 API 参考
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-vartaloop
+```
+
+## 前置条件
+
+1. **Vartaloop 账号**：在 [tts.vartaloop.ai](https://tts.vartaloop.ai) 注册。
+2. **API 密钥**：在门户中创建。
+
+### 必需的环境变量
+
+- `VARTALOOP_API_KEY`：你的 Vartaloop API 密钥
+
+## 配置
+
+### VartaloopTTSService
+
+<ParamField path="api_key" type="str | None" default="None">
+  Vartaloop API 密钥。为 `None` 时从 `VARTALOOP_API_KEY` 读取。两者都未设置时
+  抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://api.vartaloop.ai/v1/tts/stream"
+>
+  WebSocket 端点。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输出采样率（Hz）。为 `None` 时使用管道的采样率。API 产出 24 kHz 音频，采样率
+  不一致时会重采样。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="VartaloopTTSService.Settings | None"
+  default="None"
+>
+  运行时可配置设置。参见 [Settings](#settings)。
+</ParamField>
+
+### VartaloopHttpTTSService
+
+接受与上述相同的 `api_key`、`sample_rate` 与 `settings`，另有：
+
+<ParamField
+  path="aiohttp_session"
+  type="aiohttp.ClientSession | None"
+  default="None"
+>
+  要复用的 HTTP 会话。为 `None` 时服务自行创建。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.vartaloop.ai">
+  API base URL。
+</ParamField>
+
+### Settings
+
+两个服务都接受 `VartaloopTTSService.Settings`。每个字段都可以用
+`TTSUpdateSettingsFrame` 更新，从下一句开始生效，无需重新连接。
+
+| 字段          | 类型            | 默认值      | 说明                                                                                                           |
+| ------------- | --------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `voice`       | `str`           | `"saanvi"`  | 音色 ID。音色决定语言。音色列表见 [Vartaloop 文档](https://docs.vartaloop.ai)。                                |
+| `expression`  | `str`           | `"neutral"` | 表达方式：`"neutral"`、`"excited"`、`"sad"` 或 `"whisper"`。音色不支持该表达时按 neutral 播放。别名：`style`。 |
+| `digits`      | `str`           | `"auto"`    | Hinglish 文本中数字的读法：`"auto"`、`"hi"`（印地语数词）、`"mixed"`（代码用英语、金额用印地语）或 `"en"`。    |
+| `speed`       | `float \| None` | `None`      | 语速，0.5 到 2.0，保持音高不变。`None` 保持音色自身语速。别名：`pace`。                                        |
+| `temperature` | `float \| None` | `None`      | 采样温度参数，0 到 2。`None` 使用服务端默认值。                                                                |
+| `seed`        | `int \| None`   | `None`      | 固定采样种子，使音频可复现。                                                                                   |
+| `postfx`      | `bool \| None`  | `None`      | 服务端响度规范化、高通滤波与限幅。`None` 使用服务端默认值。                                                    |
+| `profile`     | `str \| None`   | `None`      | `"default"` 或 `"telephony"`，后者为 8 kHz 电话通话塑形音频。                                                  |
+| `raw`         | `bool`          | `False`     | 跳过服务端的文本规范化器，适用于已规范化的文本。                                                               |
+
+## Usage
+
+### 在语音智能体中说话
+
+把服务加到管道中 LLM 之后的位置：
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_vartaloop import VartaloopTTSService
+
+tts = VartaloopTTSService(
+    api_key=os.getenv("VARTALOOP_API_KEY"),
+    settings=VartaloopTTSService.Settings(voice="saanvi", digits="mixed"),
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+### 通话中途更改表达方式
+
+推入一个 `TTSUpdateSettingsFrame`：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+
+await task.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=VartaloopTTSService.Settings(expression="excited")
+    )
+)
+```
+
+## 注意事项
+
+- **打断**：`VartaloopTTSService` 会丢弃被打断轮次的音频并重新打开 WebSocket，
+  让服务端停止合成。对话式智能体使用它；没有打断的管道使用
+  `VartaloopHttpTTSService`。
+- **兼容性**：已在 Pipecat 1.15 上测试。

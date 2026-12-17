@@ -1,0 +1,299 @@
+---
+title: "Azure Voice Live"
+"og:title": "Azure Voice Live - 语音到语音（S2S）服务"
+description: "AzureVoiceLiveLLMService 经 Azure Voice Live API 实现实时语音到语音（S2S）对话，使用 Azure 语音合成（TTS）音色。"
+---
+
+## 概述
+
+`AzureVoiceLiveLLMService` 通过 WebSocket 使用 Azure 的 Voice Live API 进行
+实时语音到语音对话。Voice Live 在同一个实时会话中组合了语音识别、生成式
+模型与 Azure 语音合成（TTS），并在其上加入噪声抑制、回声消除与语义轮次
+结束检测。该服务支持函数调用、呼叫方转写与对话管理。
+
+Voice Live 与 Azure OpenAI Realtime 是两个不同的产品：二者的事件名称不同，
+不能互换使用；Azure OpenAI Realtime 部署由 `AzureRealtimeLLMService` 提供。
+
+<CardGroup cols={2}>
+  <Card
+    title="Azure Voice Live API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.azure.voice_live.llm.html"
+  >
+    Azure Voice Live 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-azure-voice-live.py"
+  >
+    完整的 Azure Voice Live 对话示例
+  </Card>
+  <Card
+    title="Azure 文档"
+    icon="book"
+    href="https://learn.microsoft.com/azure/ai-services/speech-service/voice-live"
+  >
+    Voice Live 官方文档
+  </Card>
+  <Card
+    title="Azure AI Foundry"
+    icon="external-link"
+    href="https://ai.azure.com/"
+  >
+    创建 Foundry 资源并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Azure Voice Live，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[azure]"
+```
+
+## 前置条件
+
+### Azure 账号设置
+
+使用 Azure Voice Live 之前，需要：
+
+1. **Azure 账号**：一个 Azure 订阅
+2. **Foundry 资源**：一个提供 Voice Live 的 Azure AI Foundry 资源
+3. **凭据**：资源的 API 密钥，或 Microsoft Entra ID token 提供器
+
+### 必需的环境变量
+
+- `AZURE_VOICE_LIVE_API_KEY`：资源的 API 密钥
+- `AZURE_VOICE_LIVE_ENDPOINT`：资源端点（例如
+  `https://<resource>.services.ai.azure.com`）
+
+### 关键特性
+
+- **语音到语音**：单一实时会话完成音频输入与音频输出
+- **Azure 音色**：标准、自定义、个人与实时原生音色
+- **语义 VAD**：服务端轮次检测，包括多语言变体
+- **音频增强**：噪声抑制与回声消除
+- **函数调用**：与其他 LLM 服务一样注册函数
+- **呼叫方转写**：用户轮次以转写文本形式加入上下文
+
+## 配置
+
+### AzureVoiceLiveLLMService
+
+<ParamField path="endpoint" type="str" required>
+  Foundry 资源的 Voice Live 端点。接受 Azure 门户中显示的资源端点
+  （`https://<resource>.services.ai.azure.com`）或完整的 WebSocket URL；缺少
+  scheme 与 `/voice-live/realtime` 路径时会自动补全。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  资源的 API 密钥。未提供 `token_provider` 时必填。
+</ParamField>
+
+<ParamField path="token_provider" type="AzureTokenProvider" default="None">
+  提供 Microsoft Entra ID bearer token 的异步可调用对象；提供时用它代替
+  `api_key`。可用 `azure.identity.aio.get_bearer_token_provider` 配合
+  `https://ai.azure.com/.default` 作用域构建。
+</ParamField>
+
+<ParamField path="api_version" type="str" default="2026-07-15">
+  请求的 Voice Live API 版本。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="AzureVoiceLiveLLMService.Settings"
+  default="None"
+>
+  可在运行时更新的设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  传给父类 LLMService 的其他参数。
+</ParamField>
+
+<Note>
+  `api_key` 与 `token_provider` 必须提供其一；两者都缺失时抛出 `ValueError`。
+</Note>
+
+### Settings
+
+通过 `AzureVoiceLiveLLMService.Settings(...)` 经 `settings` 构造参数传入的
+设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值          | 说明                                                                                    |
+| -------------------- | ------------------- | --------------- | --------------------------------------------------------------------------------------- |
+| `model`              | `str`               | `"gpt-4o-mini"` | 会话使用的模型。作为连接上的查询参数发送，因此会话内固定不变。_（继承自基础设置。）_    |
+| `system_instruction` | `str`               | `None`          | 模型的系统指令。与 `session_properties.instructions` 保持同步。_（继承自基础设置。）_   |
+| `temperature`        | `float`             | `None`          | 采样温度，复制到 `session_properties`。_（继承自基础设置。）_                           |
+| `session_properties` | `SessionProperties` | 见下文          | Voice Live 会话配置：音色、轮次检测、转写、降噪、回声消除与工具。提供时整体替换默认值。 |
+
+默认的 `session_properties` 使用 `modalities=["text", "audio"]`、Azure 标准音色
+`en-US-Ava:DragonHDLatestNeural`、`azure_semantic_vad` 轮次检测、
+`azure-speech` 输入转写，以及输入降噪。对 `azure-realtime` 模型则不设置默认
+音色，由模型自行选择其原生音色。
+
+<Note>
+  由于 `session_properties` 会**整体替换**所有默认值，设置时请提供完整的
+  `SessionProperties`。通过 `LLMUpdateSettingsFrame` 发送的更改会更新会话， 但
+  `model` 除外——它一旦连接就无法更改。
+</Note>
+
+### SessionProperties
+
+`SessionProperties` 与下列类型从 `pipecat.services.azure.voice_live.events`
+导入。
+
+| 参数                            | 类型                                                                                                      | 说明                                                                    |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `modalities`                    | `list["text" \| "audio"]`                                                                                 | 输出模态。                                                              |
+| `voice`                         | `AzureStandardVoice \| AzureCustomVoice \| AzurePersonalVoice \| AzureRealtimeNativeVoice \| OpenAIVoice` | 语音输出使用的音色。                                                    |
+| `turn_detection`                | `TurnDetection \| bool \| None`                                                                           | 服务端轮次检测。`None` 或 `False` 表示禁用（见[注意事项](#注意事项)）。 |
+| `input_audio_transcription`     | `InputAudioTranscription \| None`                                                                         | 呼叫方转写。没有它，呼叫方的轮次不会进入上下文。                        |
+| `input_audio_noise_reduction`   | `InputAudioNoiseReduction \| None`                                                                        | 噪声抑制：`near_field`、`far_field` 或 `azure_deep_noise_suppression`。 |
+| `input_audio_echo_cancellation` | `InputAudioEchoCancellation \| None`                                                                      | 服务端回声消除。                                                        |
+| `instructions`                  | `str`                                                                                                     | 系统指令；与 `Settings.system_instruction` 同步。                       |
+| `temperature`                   | `float`                                                                                                   | 采样温度。                                                              |
+| `max_response_output_tokens`    | `int \| "inf"`                                                                                            | 每次响应的最大 Token 数。                                               |
+| `tools`                         | `ToolsSchema \| list \| None`                                                                             | 模型可以调用的工具。上下文一旦带有工具，就会替换这里的设置。            |
+| `tool_choice`                   | `str \| None`                                                                                             | 模型在工具之间的选择方式。                                              |
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.azure.voice_live.llm import AzureVoiceLiveLLMService
+
+llm = AzureVoiceLiveLLMService(
+    api_key=os.getenv("AZURE_VOICE_LIVE_API_KEY"),
+    endpoint=os.getenv("AZURE_VOICE_LIVE_ENDPOINT"),
+    settings=AzureVoiceLiveLLMService.Settings(
+        model="gpt-4o-mini",
+        system_instruction="You are a helpful voice assistant.",
+    ),
+)
+```
+
+### 自定义会话属性
+
+```python
+from pipecat.services.azure.voice_live.events import (
+    AzureStandardVoice,
+    InputAudioNoiseReduction,
+    InputAudioTranscription,
+    SessionProperties,
+    TurnDetection,
+)
+
+llm = AzureVoiceLiveLLMService(
+    api_key=os.getenv("AZURE_VOICE_LIVE_API_KEY"),
+    endpoint=os.getenv("AZURE_VOICE_LIVE_ENDPOINT"),
+    settings=AzureVoiceLiveLLMService.Settings(
+        session_properties=SessionProperties(
+            modalities=["text", "audio"],
+            voice=AzureStandardVoice(name="en-US-Ava:DragonHDLatestNeural"),
+            turn_detection=TurnDetection(
+                type="azure_semantic_vad",
+                silence_duration_ms=500,
+                remove_filler_words=True,
+            ),
+            input_audio_transcription=InputAudioTranscription(model="azure-speech"),
+            input_audio_noise_reduction=InputAudioNoiseReduction(),
+        ),
+    ),
+)
+```
+
+### 管道
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+
+context = LLMContext(
+    [{"role": "user", "content": "Say hello."}],
+)
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        user_aggregator,
+        llm,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+## 方法
+
+### reset_conversation()
+
+```python
+async def reset_conversation()
+```
+
+断开并重新连接，把上下文中的消息发送给新会话并让模型回应。在服务收到第一个
+上下文之前，只会记录警告。
+
+### set_audio_input_paused()
+
+```python
+def set_audio_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向 Voice Live 发送输入音频。
+
+## 注意事项
+
+- **轮次切换**：服务依据 Voice Live 的服务端 VAD 事件提出轮次边界，由推荐的
+  外部轮次策略解析成 `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame`。
+  `LLMContextAggregatorPair` 会自动检测此类实时服务。
+- **本地 VAD**：要用本地 VAD（`LLMUserAggregatorParams.vad_analyzer`）驱动
+  轮次，请在 `session_properties` 中传入 `turn_detection=None`。服务端轮次
+  检测开启期间，本服务推荐的策略会替换分析器安装的策略，分析器对轮次切换
+  失去发言权。
+- **呼叫方转写**：呼叫方的轮次以转写文本形式进入上下文。`session_properties`
+  省略 `input_audio_transcription` 时会记录警告，这些轮次会从历史中缺失——
+  包括 `reset_conversation` 发送给新会话的历史。显式设为 `None` 可不再出现
+  该警告。
+- **模型选择**：`model` 在服务创建时由连接 URL 决定，因此运行时更改会被
+  报告为不支持，`reset_conversation()` 会用原模型重连。
+- **上下文更新**：第一个 `LLMContextFrame` 发送上下文历史并启动一次响应。
+  此后，只有追加到上下文的用户消息（例如键入的输入）会以文本条目的形式到达
+  Voice Live 并获得响应；之后再添加的 system、developer 与 assistant 消息
+  都不会发送。用 `LLMSetToolsFrame` 更改的工具会应用到活动会话。
+- **音频格式**：输入音频按传输的输入采样率以 16 位 PCM 发送，不做重采样。
+  输出在传输输出采样率为 8、16 或 24 kHz 时为该速率的 16 位 PCM；其他采样率
+  会记录警告，输出为 24 kHz。服务自行设置 `input_audio_format`、
+  `input_audio_sampling_rate` 与 `output_audio_format`，因此不支持 G.711
+  格式。
+- **Azure OpenAI Realtime**：Azure OpenAI Realtime 部署请使用
+  `AzureRealtimeLLMService`；Voice Live 使用不同的事件名称。
+
+## Event Handlers
+
+| 事件                           | 说明                                                                         |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `on_conversation_item_created` | 创建会话条目时以条目 ID 和条目调用                                           |
+| `on_conversation_item_updated` | 响应结束时以条目 ID 和 `dict` 形式的条目调用；呼叫方转写完成时以 `None` 调用 |
+
+```python
+@llm.event_handler("on_conversation_item_created")
+async def on_conversation_item_created(service, item_id, item):
+    print(f"Item created: {item_id}")
+
+@llm.event_handler("on_conversation_item_updated")
+async def on_conversation_item_updated(service, item_id, item):
+    print(f"Item updated: {item_id}")
+```

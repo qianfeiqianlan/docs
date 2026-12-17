@@ -1,0 +1,175 @@
+---
+title: "状态管理"
+description: "在 Pipecat Flows 节点间共享数据：flow_manager.state 跨节点状态、提示词占位符渲染与会话事实注入，以及 global_functions 全局函数。"
+---
+
+## 跨节点状态
+
+Pipecat Flows 通过 `flow_manager.state` 字典支持跨节点状态。这一持久化存储让你在整个对话过程中的任意节点之间共享数据：
+
+<Tabs>
+  <Tab title="声明式">
+
+```python handlers.py
+from pipecat.flows import FlowManager
+
+async def collect_party_size(flow_manager: FlowManager, size: int):
+    """Record the number of people in the party.
+
+    Args:
+        size (int): Number of people in the party. Must be between 1 and 12.
+    """
+    flow_manager.state["party_size"] = size  # Cross-node state setting
+    return {"size": size}, TRANSITION_IN_YAML
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+async def record_favorite_color(
+    flow_manager: FlowManager,
+    color: str,
+) -> tuple[str, NodeConfig]:
+    """Record the color the user said is their favorite.
+
+    Args:
+        color: The user's favorite color.
+    """
+    flow_manager.state["color"] = color  # Cross-node state setting
+    print(f"Your favorite color is: {color}")
+    return color, create_end_node()
+```
+
+  </Tab>
+</Tabs>
+
+状态也是存放会话初始事实的地方——来电者的姓名、租户的餐厅、诊所的信息——在 `initialize()` 之前写入即可。
+
+## 占位符
+
+当节点设置了 `render_placeholders` 时，节点的提示词文本可以用 `{{ key }}` 占位符读取状态。`FlowManager` 在每次进入节点时填充它们，因此处理函数在对话早些时候存入的值，可以出现在之后的提示词里，包括在上下文重置之后。
+
+占位符在三个位置渲染：
+
+- 节点的 `role_message`
+- 每条 `task_messages` 的 `content`
+- `tts_say` 动作的 `text`
+
+对话流配置的节点都会设置 `render_placeholders`。而在代码中构建的 `NodeConfig` 会按原样发送，除非它设置了 `"render_placeholders": True`——因此处理函数根据来电者或 LLM 输入构建的文本，不会被误读为占位符。
+
+### 会话事实
+
+在初始化之前写入事实，之后每个节点的提示词都能引用它们：
+
+```python
+flow_manager.state.update(
+    {
+        "practice_name": os.getenv("PRACTICE_NAME", "Tri-County Health Services"),
+        "patient_name": os.getenv("PATIENT_NAME", "Chad Bailey"),
+    }
+)
+
+await flow_manager.initialize(flow.initial_node)
+```
+
+```yaml
+role_message: >
+  You are Jessica, an agent for {{ practice_name }}, on the phone with a
+  patient.
+```
+
+### 处理函数存入的值
+
+占位符在每次进入节点时填充，而不是加载时只填一次，所以提示词看到的是到达该节点时处理函数已存入的内容。[保险报价示例](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/insurance_quote)正是利用这一点：每个报价处理函数把数字存入状态，结果节点把它们读回。
+
+```python handlers.py
+async def update_coverage(flow_manager: FlowManager, coverage_amount: int, deductible: int):
+    """Recalculate quote with new coverage options.
+
+    Args:
+        coverage_amount (int): The desired coverage amount in dollars.
+        deductible (int): The desired deductible amount in dollars.
+    """
+    monthly_premium = (coverage_amount / 250000) * 100
+    if deductible > 1000:
+        monthly_premium *= 0.9  # 10% discount for a higher deductible
+
+    # Store each figure formatted the way the prompt reads it aloud.
+    flow_manager.state["quote"] = {
+        "monthly_premium": f"{monthly_premium:.2f}",
+        "coverage_amount": f"{coverage_amount:,}",
+        "deductible": f"{deductible:,}",
+    }
+    return {"monthly_premium": monthly_premium}, TRANSITION_IN_YAML
+```
+
+```yaml
+quote_results:
+  task_messages:
+    - role: developer
+      content: >-
+        The current quote is {{ quote.monthly_premium }} dollars a month for
+        {{ quote.coverage_amount }} dollars of coverage with a
+        {{ quote.deductible }} dollar deductible. Tell the customer the
+        premium, coverage, and deductible in one sentence, then ask if they'd
+        like to change the coverage or deductible.
+  functions:
+    - name: update_coverage
+      transition_to: quote_results
+```
+
+`update_coverage` 流转回 `quote_results`，因此重新进入该节点时会用新数字再次渲染。这是一个背后不需要任何代码的循环。
+
+### 点号路径、转义与缺失键
+
+- **点号路径**可以深入存入的映射：`{{ quote.monthly_premium }}` 读取 `state["quote"]["monthly_premium"]`。值用 `str()` 渲染。
+- **转义**：要让 LLM 看到字面量 `{{ key }}`，写成 `\{{ key }}`。
+- **缺失的键会抛错。**如果占位符引用的键在进入节点时不在状态里，Flows 会抛出 `FlowError`。不会静默替换成空字符串——带窟窿的提示词是值得立即失败的 bug。
+
+<Tip>
+  存入状态前就按播报需要格式化好数值，如上面的 `update_coverage`
+  所做的那样。占位符是原样替换的，`"81.00"` 读起来比原始浮点数产生的 `81.0`
+  更自然。
+</Tip>
+
+## 全局函数
+
+Pipecat Flows 支持定义在对话流所有节点都可用的函数。它们的定义方式与节点专属函数相同，并在初始化时传入 `FlowManager`：
+
+<Tabs>
+  <Tab title="声明式">
+
+在配置顶层列出它们，然后把 `flow.global_functions` 交给管理器：
+
+```yaml
+global_functions:
+  - name: get_delivery_estimate
+```
+
+```python
+flow_manager = FlowManager(
+    worker=worker,
+    llm=llm,
+    context_aggregator=context_aggregator,
+    global_functions=flow.global_functions,  # Cross-node functions
+)
+```
+
+全局函数的编写方式与其他条目一样，因此它同样可以触发流转。它的名称不能同时出现在某个节点的 `functions` 中。
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+flow_manager = FlowManager(
+    worker=worker,
+    llm=llm,
+    context_aggregator=context_aggregator,
+    transport=transport,
+    global_functions=[global_function_1, global_function_2],  # Cross-node functions
+)
+```
+
+  </Tab>
+</Tabs>

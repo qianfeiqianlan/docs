@@ -1,0 +1,246 @@
+---
+title: "pipecat eval（评估）"
+sidebarTitle: "eval"
+description: "pipecat eval 在 CLI 中对运行中的 Pipecat 智能体逐个或成套运行脚本化与模拟的行为评估。"
+---
+
+运行基于场景的行为评估。`pipecat eval run` 在一个已在运行的智能体上测试场景（脚本化或模拟）；`pipecat eval suite` 拉起清单中列出的智能体并并发运行它们的场景；`pipecat eval judge` 在没有智能体的情况下对已保存的对话重新评审。全部通过时退出码为 `0`，否则为 `1`。
+
+如果 `pipecat-ai[cli]` 是你项目的依赖，用 `uv run pipecat eval` 运行这些命令。它们也可以通过 `python -m pipecat.evals` 调用。
+
+运行前，`pipecat eval` 会从工作目录向上查找并加载最近的 `.env` 文件，使模拟的人设 LLM 和托管评审模型像你的智能体一样找到凭据。shell 中已设置的变量优先。
+
+概念、[脚本化](/zh-CN/pipecat/evals/scripted-scenarios)与[模拟](/zh-CN/pipecat/evals/simulated-scenarios)场景格式以及[清单](/zh-CN/pipecat/evals/suites)详见 [Pipecat Evals 指南](/zh-CN/pipecat/evals/overview)。
+
+## eval run
+
+在一个已在运行（用 dev runner 启动，`python bot.py`）的智能体上运行一个或多个场景。harness 会连接其 `/ws` 路由。这里每次模拟只运行一次，`runs:` 字段不生效；多次运行的成功率是套件的职责，因为每次运行都需要一个全新的智能体。
+
+**用法：**
+
+```shell
+pipecat eval run [OPTIONS] SCENARIOS...
+```
+
+**参数：**
+
+<ParamField path="SCENARIOS..." type="path" required>
+  一个或多个场景 YAML 文件，或它们的目录。文件在 `scenarios:` 下持有一个或多个场景，脚本化或模拟均可，每个场景以 `<file>/<scenario>` 独立运行。目录会按文件名顺序展开为其中的 `.yaml` 和 `.yml` 文件，不递归，跳过 `!include` 片段（没有 `name:` 的文件）。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--bot-url" type="string" default="ws://localhost:7860/ws">
+  智能体的 WebSocket URL：dev runner 的 `/ws` 路由，或 Pipecat Cloud 会话的
+  `/ws` 路由。不含 `/ws` 路径的 URL 会被拒绝。
+</ParamField>
+
+<ParamField path="--verbose / -v" type="flag">
+  每个轮次和期望达成时打印一行。对模拟，实时打印对话过程，并在结束时打印评审理由。
+</ParamField>
+
+<ParamField path="--audio / -a" type="flag">
+  录制每个场景的对话音频（音频模式场景）。
+</ParamField>
+
+<ParamField path="--record-dir" type="string" default="recordings">
+  `--audio` 录音的目录：`<record-dir>/<scenario>.wav`，场景 `<file>/<scenario>` 名称中的斜杠写作双下划线。
+</ParamField>
+
+<ParamField path="--cache-dir" type="string">
+  缓存合成用户音频的目录。默认为
+  `<user-cache-dir>/pipecat/tts`。
+</ParamField>
+
+<ParamField path="--no-cache" type="flag">
+  禁用用户音频缓存：每一轮都重新合成（不读不写）。
+</ParamField>
+
+<ParamField path="--timeout / -t" type="integer" default="60">
+  每条期望的默认超时（秒），适用于没有自带 `within_ms`
+  的脚本化期望。模拟则由其自身的 `max_turns`、`max_duration_s` 和
+  `max_silence_s` 约束。
+</ParamField>
+
+<ParamField path="--logs-dir" type="string" default=".">
+  各场景日志的目录：`<logs-dir>/<scenario>.eval.log`（`--debug` 下另有 `.debug.log`，模拟另有 `.conversation.json`），命名方式与录音相同。
+</ParamField>
+
+<ParamField path="--debug / -d" type="flag">
+  额外保存 `<scenario>.debug.log`，包含 harness 的完整逐管道日志。
+</ParamField>
+
+<ParamField path="--stop-bot" type="flag" deprecated>
+  _自 1.13.0 起弃用。_无效果，也没有替代项：harness
+  总会在一次运行结束后结束智能体的会话。
+</ParamField>
+
+<ParamField path="--trigger-disconnect" type="flag" deprecated>
+  _自 1.13.0 起弃用。_无替代项：只要评估客户端断开连接，智能体就会触发
+  `on_client_disconnected`。仅对以服务端 `EvalTransport` 服务的智能体有影响。
+</ParamField>
+
+<ParamField path="--bot-ready-timeout" type="float" default="60">
+  连接后等待智能体 RTVI `bot-ready` 的秒数，涵盖智能体的启动过程。
+</ParamField>
+
+## eval judge
+
+在没有智能体的情况下，依据模拟或[评分卡](/zh-CN/pipecat/evals/simulated-scenarios)的 `success:` 及其受评指标对已保存的对话重新评审。每段对话都会得到与运行该模拟时相同的裁定，每条裁定都附带理由，通过的也不例外。实测指标不参与，因为它们来自实际运行。可以用它在改写 `success:` 或某条评判标准后，查看已有运行的新裁定。全部对话通过时退出码为 `0`，否则为 `1`。
+
+**用法：**
+
+```shell
+pipecat eval judge [OPTIONS] SCENARIO_PATH CONVERSATIONS...
+```
+
+**参数：**
+
+<ParamField path="SCENARIO_PATH" type="path" required>
+  存放用于评审的模拟或评分卡的场景 YAML 文件。
+</ParamField>
+
+<ParamField path="CONVERSATIONS..." type="path" required>
+  要评审的对话文件：一次运行的 `<stem>.conversation.json`，或从真实通话以相同格式保存的文件。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--scenario / -s" type="string">
+  文件中有多个时选择用于评审的模拟或评分卡，可带或不带文件名（`book_table/available`
+  或 `available`）。
+</ParamField>
+
+<ParamField path="--output / -o" type="path">
+  要写入的 JSONL 文件，每个对话文件一行。默认为 `judged.jsonl`。
+</ParamField>
+
+<ParamField path="--concurrency / -c" type="integer" default="4">
+  同时评审的对话数量。
+</ParamField>
+
+<ParamField path="--verbose / -v" type="flag">
+  打印评审理由和每个指标的得分。
+</ParamField>
+
+## eval suite
+
+拉起清单中的智能体并并发运行它们的场景。清单列出场景文件，每个文件中的每个场景各贡献一次运行，脚本化与模拟并存，命名为 `<file>/<scenario>`。模拟按其 `runs:` 字段的次数运行，且每次运行都必须通过。除 `suite:` 列表外的一切都可在清单中设置，也可在命令行上覆盖（命令行优先）。
+
+**用法：**
+
+```shell
+pipecat eval suite [OPTIONS] MANIFEST_PATH
+```
+
+**参数：**
+
+<ParamField path="MANIFEST_PATH" type="path" required>
+  列出智能体及其场景的清单 YAML 文件。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--pattern / -p" type="string">
+  仅运行 `name:` 或机器人路径包含该子串的条目。
+</ParamField>
+
+<ParamField path="--scenario / -s" type="string">
+  仅运行该场景：完整的 `<file>/<scenario>` 名称，或其中任意一半——文件名即可选中该文件中的所有场景。
+</ParamField>
+
+<ParamField path="--kind / -k" type="string">
+  仅运行该类型的场景：`script` 或 `simulation`。
+</ParamField>
+
+<ParamField path="--name / -n" type="string">
+  `runs_dir` 下运行子目录的名称。默认为时间戳。
+</ParamField>
+
+<ParamField path="--runs-dir" type="path">
+  输出根目录，覆盖清单中的 `runs_dir`。其下会创建带 `logs/` 和 `recordings/` 的 `<name>/` 子目录。默认为 `eval-runs`。
+</ParamField>
+
+<ParamField path="--bots-dir" type="path">
+  覆盖清单中的 `bots_dir`（机器人路径相对于它解析）。
+</ParamField>
+
+<ParamField path="--scenarios-dir" type="path">
+  覆盖清单中的 `scenarios_dir`。
+</ParamField>
+
+<ParamField path="--concurrency / -c" type="integer">
+  覆盖清单中的
+  `concurrency`（同时执行的运行数）。套件保持这么多运行在途，按清单顺序取下一个。设置了自身
+  `concurrency:` 的条目，在途运行数不会超过该值。
+</ParamField>
+
+<ParamField path="--repeat / -r" type="integer">
+  覆盖清单中的 `repeat`，即每个（机器人,
+  场景）对的运行次数，用于测量不稳定率。必须至少为 1。在此处或清单中设置的
+  repeat 也会让每个模拟运行这么多次，取代其自身的 `runs:`（包括
+  `1`）。各次尝试按尝试优先的方式跨机器人排列（所有条目的第一次尝试先于任何条目的第二次尝试）。重复扫测会报告每个对的通过率，且总以退出码
+  `0` 结束，因为通过率既不是通过也不是失败。
+</ParamField>
+
+<ParamField path="--base-port" type="integer">
+  覆盖清单中的 `base_port`（默认 `7900`）。每次运行获得 `base_port + index`。
+</ParamField>
+
+<ParamField path="--cache-dir" type="string">
+  覆盖清单中用于缓存合成用户音频的 `cache_dir`。
+</ParamField>
+
+<ParamField path="--no-cache" type="flag">
+  禁用用户音频缓存：每一轮都重新合成（不读不写）。
+</ParamField>
+
+<ParamField path="--timeout / -t" type="integer" default="60">
+  每条期望的默认超时（秒），适用于没有自带 `within_ms` 的脚本化期望。
+</ParamField>
+
+<ParamField path="--spawn" type="string">
+  覆盖清单中的 spawn 模板。默认：`"{python} {bot} --port
+  {port}"`。
+</ParamField>
+
+<ParamField path="--python" type="string">
+  覆盖用于拉起每个智能体的 Python 解释器。
+</ParamField>
+
+<ParamField path="--audio / -a" type="flag">
+  录制对话音频。
+</ParamField>
+
+<ParamField path="--debug / -d" type="flag">
+  额外保存 `<run>.debug.log`，包含 harness 的完整逐管道日志。
+</ParamField>
+
+## 示例
+
+```shell
+# Run one scenario against a running agent
+pipecat eval run scenarios/capital_question.yaml
+
+# Run every scenario in a directory, verbosely
+pipecat eval run scenarios/ -v
+
+# Run a simulation once and watch the conversation
+pipecat eval run scenarios/simulated/book_table.yaml -v
+
+# Judge saved conversations again, after rewording the success
+pipecat eval judge scenarios/simulated/book_table.yaml -s available logs/*.conversation.json -o judged.jsonl
+
+# Run a full suite
+pipecat eval suite manifest.yaml
+
+# Only the simulations, each as many times as its file says
+pipecat eval suite manifest.yaml -k simulation
+
+# Every scenario in the book_table file, then just one of them
+pipecat eval suite manifest.yaml -s book_table
+pipecat eval suite manifest.yaml -s book_table/available
+
+# Only the support agent, 8 runs at a time, named output dir
+pipecat eval suite manifest.yaml -p support -c 8 -n nightly
+```

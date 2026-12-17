@@ -1,0 +1,603 @@
+---
+title: "Daily REST 辅助工具"
+description: "DailyRESTHelper 参考文档：创建与管理 Daily 房间、生成会议令牌、按 URL 或名称删除房间，以及 SIP 客户端的创建、列举、查询与密码轮换。"
+---
+
+<Card
+  title="Daily REST API Documentation"
+  icon="link"
+  href="https://docs.daily.co/reference/rest-api"
+>
+  完整的 Daily REST API 参考与更多细节
+</Card>
+
+## 类
+
+### DailyRoomSipParams
+
+SIP（Session Initiation Protocol）参数的配置。
+
+<ResponseField name="display_name" type="string" default="sw-sip-dialin">
+  SIP 端点的显示名称
+</ResponseField>
+<ResponseField name="video" type="boolean" default={false}>
+  SIP 是否启用视频
+</ResponseField>
+<ResponseField name="sip_mode" type="string" default="dial-in">
+  SIP 连接模式
+</ResponseField>
+<ResponseField name="num_endpoints" type="integer" default={1}>
+  SIP 端点数量
+</ResponseField>
+
+```python
+from pipecat.transports.daily.utils import DailyRoomSipParams
+
+sip_params = DailyRoomSipParams(
+    display_name="conference-line",
+    video=True,
+    num_endpoints=2
+)
+```
+
+### RecordingsBucketConfig
+
+将 Daily 录制存储到自定义 S3 存储桶的配置。
+
+<ResponseField name="bucket_name" type="string" required>
+  存储录制的 S3 存储桶名称
+</ResponseField>
+<ResponseField name="bucket_region" type="string" required>
+  S3 存储桶所在的 AWS 区域
+</ResponseField>
+<ResponseField name="assume_role_arn" type="string" required>
+  用于 S3 访问的 IAM 角色的 ARN
+</ResponseField>
+<ResponseField name="allow_api_access" type="boolean" default={false}>
+  是否允许通过 API 访问录制
+</ResponseField>
+
+```python
+from pipecat.transports.daily.utils import RecordingsBucketConfig
+
+bucket_config = RecordingsBucketConfig(
+    bucket_name="my-recordings-bucket",
+    bucket_region="us-west-2",
+    assume_role_arn="arn:aws:iam::123456789012:role/DailyRecordingsRole",
+    allow_api_access=True
+)
+```
+
+### DailyRoomProperties
+
+配置 Daily 房间行为与特性的属性。
+
+<ResponseField name="exp" type="float" optional>
+  房间过期时间，Unix 时间戳（例如 `time.time() + 300` 表示 5 分钟）
+</ResponseField>
+<ResponseField name="enable_chat" type="boolean" default={false}>
+  房间是否启用聊天
+</ResponseField>
+<ResponseField name="enable_prejoin_ui" type="boolean" default={false}>
+  是否启用 prejoin 大厅界面
+</ResponseField>
+<ResponseField name="enable_emoji_reactions" type="boolean" default={false}>
+  是否启用表情回应
+</ResponseField>
+<ResponseField name="eject_at_room_exp" type="boolean" default={false}>
+  房间过期时是否移出参与者
+</ResponseField>
+<ResponseField name="enable_dialout" type="boolean" optional>
+  是否启用外呼
+</ResponseField>
+<ResponseField name="enable_recording" type="string" optional>
+  录制设置（`"cloud"`、`"cloud-audio-only"`、`"local"` 或 `"raw-tracks"`）
+</ResponseField>
+<ResponseField name="geo" type="string" optional>
+  房间的地理区域
+</ResponseField>
+<ResponseField name="max_participants" type="number" optional>
+  房间允许的最大参与者数量
+</ResponseField>
+<ResponseField name="recordings_bucket" type="RecordingsBucketConfig" optional>
+  自定义 S3 存储桶录制的配置
+</ResponseField>
+<ResponseField name="sip" type="DailyRoomSipParams" optional>
+  SIP 配置参数
+</ResponseField>
+<ResponseField name="sip_uri" type="dict" optional>
+  SIP URI 配置（由 Daily 返回）
+</ResponseField>
+<ResponseField name="start_video_off" type="boolean" default={false}>
+  摄像头视频是否默认关闭
+</ResponseField>
+
+该类还包含一个 `sip_endpoint` 属性，在可用时返回 SIP 端点 URI。
+
+`enable_recording` 还支持 `cloud-audio-only`：通话在服务端录制，生成仅含
+音频的 MPEG-4 文件，扩展名为 `.m4a`，内容类型为 `audio/mp4`。这一录制设置的
+行为与 `cloud` 相同，只是没有视频轨，因此 `layout` 选项不适用。注意：你可以
+通过 [Daily REST API](https://docs.daily.co/reference/rest-api/recordings)
+取回生成的 `.m4a` 录制，方式与获取 `cloud` 录制资源相同。
+
+<Tip>
+  如果你已经在用 `enable_recording="cloud"`，想在不改代码的情况下切换为
+  纯音频，可以在你的 Daily 域名上设置 `force_audio_only_recording: 1`。
+  这会强制所有云端录制都为纯音频（`.m4a` 而不是 `.mp4`），即使有视频轨也
+  不录制。适合希望立即转为纯音频录制、又想避免重新部署应用的场景。改回
+  `force_audio_only_recording: 0` 即可恢复录制视频轨。
+</Tip>
+
+```python
+import time
+from pipecat.transports.daily.utils import (
+    DailyRoomProperties,
+    DailyRoomSipParams,
+    RecordingsBucketConfig,
+)
+
+properties = DailyRoomProperties(
+    exp=time.time() + 3600,  # 1 hour from now
+    enable_chat=True,
+    enable_emoji_reactions=True,
+    enable_recording="cloud-audio-only",
+    geo="us-west",
+    max_participants=50,
+    sip=DailyRoomSipParams(display_name="conference"),
+    recordings_bucket=RecordingsBucketConfig(
+        bucket_name="my-bucket",
+        bucket_region="us-west-2",
+        assume_role_arn="arn:aws:iam::123456789012:role/DailyRole"
+    )
+)
+
+# Access SIP endpoint if available
+if properties.sip_endpoint:
+    print(f"SIP endpoint: {properties.sip_endpoint}")
+```
+
+### DailyRoomParams
+
+创建新 Daily 房间的参数。
+
+<ResponseField name="name" type="string" optional>
+  房间名称（未提供时会自动生成）
+</ResponseField>
+<ResponseField name="privacy" type="string" default="public">
+  房间隐私设置（`"private"` 或 `"public"`）
+</ResponseField>
+<ResponseField name="properties" type="DailyRoomProperties">
+  房间配置属性
+</ResponseField>
+
+```python
+import time
+from pipecat.transports.daily.utils import (
+    DailyRoomParams,
+    DailyRoomProperties,
+)
+
+params = DailyRoomParams(
+    name="team-meeting",
+    privacy="private",
+    properties=DailyRoomProperties(
+        enable_chat=True,
+        exp=time.time() + 7200  # 2 hours from now
+    )
+)
+```
+
+### DailyRoomObject
+
+表示 Daily 房间的响应对象。
+
+<ResponseField name="id" type="string">
+  房间唯一标识符
+</ResponseField>
+<ResponseField name="name" type="string">
+  房间名称
+</ResponseField>
+<ResponseField name="api_created" type="boolean">
+  房间是否通过 API 创建
+</ResponseField>
+<ResponseField name="privacy" type="string">
+  房间隐私设置
+</ResponseField>
+<ResponseField name="url" type="string">
+  完整房间 URL
+</ResponseField>
+<ResponseField name="created_at" type="string">
+  房间创建时间戳，ISO 8601 格式
+</ResponseField>
+<ResponseField name="config" type="DailyRoomProperties">
+  房间配置
+</ResponseField>
+
+```python
+from pipecat.transports.daily.utils import (
+    DailyRoomObject,
+    DailyRoomProperties,
+)
+
+# Example of what a DailyRoomObject looks like when received
+room = DailyRoomObject(
+    id="abc123",
+    name="team-meeting",
+    api_created=True,
+    privacy="private",
+    url="https://your-domain.daily.co/team-meeting",
+    created_at="2024-01-20T10:00:00.000Z",
+    config=DailyRoomProperties(
+        enable_chat=True,
+        exp=1705743600
+    )
+)
+```
+
+### DailyMeetingTokenProperties
+
+配置 Daily 会议令牌的属性。
+
+<ResponseField name="room_name" type="string" optional>
+  该令牌有效的房间。未设置时，令牌对所有房间有效。
+</ResponseField>
+<ResponseField name="eject_at_token_exp" type="boolean" optional>
+  令牌过期时是否移出用户
+</ResponseField>
+<ResponseField name="eject_after_elapsed" type="integer" optional>
+  该秒数之后移出用户
+</ResponseField>
+<ResponseField name="nbf" type="integer" optional>
+  "not before" 时间戳——该时间之前用户无法加入
+</ResponseField>
+<ResponseField name="exp" type="integer" optional>
+  过期时间戳——该时间之后用户无法加入
+</ResponseField>
+<ResponseField name="is_owner" type="boolean" optional>
+  令牌是否授予所有者权限
+</ResponseField>
+<ResponseField name="user_name" type="string" optional>
+  用户在会议中的显示名称
+</ResponseField>
+<ResponseField name="user_id" type="string" optional>
+  用户的唯一标识符（最长 36 个字符）
+</ResponseField>
+<ResponseField name="enable_screenshare" type="boolean" optional>
+  用户是否可以共享屏幕
+</ResponseField>
+<ResponseField name="start_video_off" type="boolean" optional>
+  是否以视频关闭状态加入
+</ResponseField>
+<ResponseField name="start_audio_off" type="boolean" optional>
+  是否以音频关闭状态加入
+</ResponseField>
+<ResponseField name="enable_recording" type="string" optional>
+  录制设置（`"cloud"`、`"cloud-audio-only"`、`"local"` 或 `"raw-tracks"`）
+</ResponseField>
+<ResponseField name="enable_prejoin_ui" type="boolean" optional>
+  是否显示 prejoin 界面
+</ResponseField>
+<ResponseField name="start_cloud_recording" type="boolean" optional>
+  用户加入时是否开始云端录制
+</ResponseField>
+<ResponseField name="permissions" type="dict" optional>
+  非会议所有者参与者的初始默认权限
+</ResponseField>
+
+### DailyMeetingTokenParams
+
+创建 Daily 会议令牌的参数。
+
+<ResponseField name="properties" type="DailyMeetingTokenProperties">
+  令牌配置属性
+</ResponseField>
+
+```python
+from pipecat.transports.daily.utils import (
+    DailyMeetingTokenParams,
+    DailyMeetingTokenProperties,
+)
+
+token_params = DailyMeetingTokenParams(
+    properties=DailyMeetingTokenProperties(
+        user_name="John Doe",
+        enable_screenshare=True,
+        start_video_off=True,
+        enable_recording="cloud-audio-only",
+        start_cloud_recording=True,
+        permissions={"canSend": ["video", "audio"]}
+    )
+)
+```
+
+<Warning>
+  录制类型：`cloud` 会生成 `.mp4` 扩展名的文件，而 `cloud-audio-only` 会 生成
+  `.m4a` 扩展名的文件。
+</Warning>
+
+### DailySIPClientParams
+
+创建 SIP 客户端的参数：Daily 域名上的纯 SIP 凭据，任何 SIP 用户代理（例如
+[SIP transport](/zh-CN/api-reference/server/services/transport/sip) 机器人）都可以
+注册它来接听和拨出电话。这与 `DailyRoomSipParams` 不同，后者配置的是房间的
+SIP interconnect。
+
+<ResponseField name="username" type="string" required>
+  SIP 用户名。遵循房间命名规则，可带可选的 `.<n>` 后缀（例如
+  `"support.1"`）。最多 64 个字符。
+</ResponseField>
+<ResponseField name="password" type="string | None" default="None">
+  密码，12-64 个字符，至少含一个字母和一个数字。省略时自动生成。
+</ResponseField>
+<ResponseField name="expires_in_seconds" type="int | None" default="None">
+  有效时长（秒）（60-2592000）。客户端过期后自动删除。省略时永不过期。
+</ResponseField>
+
+### DailySIPClientObject
+
+API 返回的 SIP 客户端。
+
+<ResponseField name="username" type="string">
+  SIP 用户名
+</ResponseField>
+<ResponseField name="domain" type="string">
+  要注册的 SIP 域名（例如 `"mydomain.sip-us.daily.co"`）
+</ResponseField>
+<ResponseField name="sip_uri" type="string">
+  客户端可拨打的 SIP URI
+</ResponseField>
+<ResponseField name="password" type="string | None">
+  SIP 密码。只出现在创建和轮换响应中；之后无法再次获取，只能轮换。
+</ResponseField>
+<ResponseField name="expires_at" type="string | None">
+  过期时间戳，ISO 8601 格式；客户端永不过期时为 `None`
+</ResponseField>
+
+### DailySIPClientPage
+
+`list_sip_clients()` 返回的一页 SIP 客户端。
+
+<ResponseField name="sip_clients" type="list[DailySIPClientObject]">
+  本页中的客户端（从不包含密码）
+</ResponseField>
+<ResponseField name="total" type="int">
+  域名上的 SIP 客户端总数
+</ResponseField>
+<ResponseField name="limit" type="int">
+  本响应使用的每页数量
+</ResponseField>
+<ResponseField name="offset" type="int">
+  本响应使用的偏移量
+</ResponseField>
+
+## 初始化 DailyRESTHelper
+
+创建 Daily REST 辅助工具的新实例。
+
+<ParamField path="daily_api_key" type="string" required>
+  你的 Daily API 密钥
+</ParamField>
+
+<ParamField
+  path="daily_api_url"
+  type="string"
+  default="https://api.daily.co/v1"
+>
+  Daily API 的基础 URL
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于发起 HTTP 请求的 aiohttp 客户端会话
+</ParamField>
+
+```python
+helper = DailyRESTHelper(
+    daily_api_key="your-api-key",
+    aiohttp_session=session
+)
+```
+
+## 创建房间
+
+以指定参数创建新的 Daily 房间。
+
+<ParamField path="params" type="DailyRoomParams" required>
+  房间配置参数，包括名称、隐私与属性
+</ParamField>
+
+```python
+# Create a room that expires in 1 hour
+params = DailyRoomParams(
+    name="my-room",
+    privacy="private",
+    properties=DailyRoomProperties(
+        exp=time.time() + 3600,
+        enable_chat=True
+    )
+)
+room = await helper.create_room(params)
+print(f"Room URL: {room.url}")
+```
+
+## 按 URL 获取房间
+
+使用 Daily 房间 URL 获取房间信息。
+
+<ParamField path="room_url" type="string" required>
+  完整的 Daily 房间 URL
+</ParamField>
+
+```python
+room = await helper.get_room_from_url("https://your-domain.daily.co/my-room")
+print(f"Room name: {room.name}")
+```
+
+## 获取令牌
+
+为指定房间生成会议令牌。
+
+<ParamField path="room_url" type="string" required>
+  完整的 Daily 房间 URL
+</ParamField>
+
+<ParamField path="expiry_time" type="float" default="3600">
+  令牌过期时间（秒）。`params` 设置了 `exp` 时忽略。
+</ParamField>
+
+<ParamField path="eject_at_token_exp" type="bool | None" default="None">
+  令牌过期时是否移出用户。未设置时保留 `params` 中的值；若也未设置，则
+  不传该字段，让房间的 `eject_at_room_exp` 设置生效。设为 `True` 或 `False`
+  会覆盖房间对该令牌的移出设置。
+</ParamField>
+
+<ParamField path="owner" type="bool" default="True">
+  令牌是否应具有所有者权限。`params` 设置了 `is_owner` 时忽略。
+</ParamField>
+
+<ParamField path="params" type="DailyMeetingTokenParams" optional>
+  额外的令牌配置。`room_name` 始终取自 `room_url`。`params` 中设置的 `exp` 和
+  `is_owner` 会被保留；否则使用 `expiry_time` 和 `owner`。传入的
+  对象不会被修改。
+</ParamField>
+
+```python
+# Basic token generation
+token = await helper.get_token(
+    room_url="https://your-domain.daily.co/my-room",
+    expiry_time=1800,  # 30 minutes
+    owner=True,
+    eject_at_token_exp=True
+)
+
+# Advanced token generation with additional properties
+token_params = DailyMeetingTokenParams(
+    properties=DailyMeetingTokenProperties(
+        user_name="John Doe",
+        start_video_off=True
+    )
+)
+token = await helper.get_token(
+    room_url="https://your-domain.daily.co/my-room",
+    expiry_time=1800,
+    owner=False,
+    eject_at_token_exp=True,
+    params=token_params
+)
+```
+
+## 按 URL 删除房间
+
+使用 URL 删除房间。
+
+<ParamField path="room_url" type="string" required>
+  完整的 Daily 房间 URL
+</ParamField>
+
+```python
+success = await helper.delete_room_by_url("https://your-domain.daily.co/my-room")
+if success:
+    print("Room deleted successfully")
+```
+
+## 按名称删除房间
+
+使用名称删除房间。
+
+<ParamField path="room_name" type="string" required>
+  Daily 房间的名称
+</ParamField>
+
+```python
+success = await helper.delete_room_by_name("my-room")
+if success:
+    print("Room deleted successfully")
+```
+
+## 从 URL 提取名称
+
+从 Daily 房间 URL 中提取房间名称。
+
+<ParamField path="room_url" type="string" required>
+  完整的 Daily 房间 URL
+</ParamField>
+
+```python
+room_name = helper.get_name_from_url("https://your-domain.daily.co/my-room")
+print(f"Room name: {room_name}")  # Outputs: "my-room"
+```
+
+## 创建 SIP 客户端
+
+在 Daily 域名上创建 SIP 客户端，返回包含密码的 `DailySIPClientObject`。
+该响应是唯一返回密码的地方。达到域名的 SIP 客户端上限（403）或用户名已
+存在（409）时抛出异常。
+
+<ParamField path="params" type="DailySIPClientParams" required>
+  SIP 客户端配置
+</ParamField>
+
+```python
+client = await helper.create_sip_client(DailySIPClientParams(username="bot"))
+print(client.sip_uri)
+```
+
+## 列举 SIP 客户端
+
+返回域名 SIP 客户端的一页 `DailySIPClientPage`。
+
+<ParamField path="limit" type="int | None" default="None">
+  每页最大客户端数（1-100）。未设置时适用 Daily API 默认值 50。
+</ParamField>
+
+<ParamField path="offset" type="int | None" default="None">
+  要跳过的客户端数。未设置时适用 Daily API 默认值 0。
+</ParamField>
+
+```python
+page = await helper.list_sip_clients(limit=20)
+for client in page.sip_clients:
+    print(client.username, client.sip_uri)
+```
+
+## 获取 SIP 客户端
+
+返回指定用户名的 `DailySIPClientObject`，不含密码。客户端不存在时抛出
+异常。
+
+<ParamField path="username" type="string" required>
+  SIP 用户名
+</ParamField>
+
+```python
+client = await helper.get_sip_client("bot")
+```
+
+## 删除 SIP 客户端
+
+删除 SIP 客户端并返回 `True`。删除不存在的客户端同样返回 `True`。
+
+<ParamField path="username" type="string" required>
+  SIP 用户名
+</ParamField>
+
+```python
+await helper.delete_sip_client("bot")
+```
+
+## 轮换 SIP 客户端密码
+
+设置新密码并返回携带它的 `DailySIPClientObject`。客户端的 URI 和过期时间
+不变。客户端不存在时抛出异常。
+
+<ParamField path="username" type="string" required>
+  SIP 用户名
+</ParamField>
+
+<ParamField path="password" type="string | None" default="None">
+  新密码，12-64 个字符，至少含一个字母和一个数字。省略时自动生成。
+</ParamField>
+
+```python
+client = await helper.rotate_sip_client_password("bot")
+print(client.password)
+```

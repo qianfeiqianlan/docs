@@ -1,0 +1,283 @@
+---
+title: "Pipecat 客户端快速开始"
+sidebarTitle: "快速开始"
+description: "用 CLI 在几分钟内跑起一个 Pipecat 客户端语音应用：生成 React 或原生 JavaScript 前端，通过 SmallWebRTC 传输连接 Pipecat 机器人，并部署到生产环境。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+<View title="React" icon="react">
+  本快速开始指南将带你构建第一个带 React 前端的 Pipecat 语音 AI 机器人，并在
+  本地运行。你将创建一个简单的对话智能体，通过浏览器与它实时连接、对话。
+</View>
+<View title="JavaScript" icon="js">
+  本快速开始指南将带你构建第一个带原生 JavaScript 前端的 Pipecat 语音 AI
+  机器人，并在本地运行。你将创建一个简单的对话智能体，通过浏览器与它实时
+  连接、对话。
+</View>
+
+<Note>
+  CLI 生成的是 React 与原生 JavaScript 项目。React Native、iOS、Android 或 C++
+  请参见[构建语音界面（Voice UI）](/zh-CN/client/guides/building-a-voice-ui)，
+  无需 CLI 即可上手。
+</Note>
+
+## 前置条件
+
+- Python 3.11 至 3.14 以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- Node.js 18+
+
+## 第 1 步：生成项目脚手架
+
+```bash
+# Install the Pipecat CLI
+uv tool install "pipecat-ai[cli]"
+
+# Start your project
+pipecat init
+```
+
+当 `init` 询问你想如何构建时，选择 **Scaffold a runnable bot now**。向导会引导你完成设置。请选择以下选项：
+
+<Note>
+  本快速开始使用交互式的 `pipecat init` 向导，确保你得到与本指南下文讲解一致的
+  工程。等你准备构建自己的机器人时，我们推荐用编码智能体驱动开发——参见
+  [构建你的下一个机器人](/zh-CN/pipecat/get-started/build-your-next-bot)。
+</Note>
+
+<View title="React" icon="react">
+
+- **项目名称**：`my-voice-app`
+- **机器人类型**：`Web/Mobile`
+- **客户端框架**：`React`
+- **React 开发服务器**：`Vite`
+- **传输（Transport）**：`SmallWebRTC`
+
+其余选项自行选择即可！CLI 会生成一个完整项目，包含两个主要目录：
+
+- `bot/` ——一个 Python 版 Pipecat 机器人
+- `client/` ——带有语音 UI 组件的 React 前端
+
+<Note>
+  CLI 的 React 模板目前使用的仍是旧版 Voice UI Kit npm 包。[Pipecat
+  UI](/zh-CN/client/pipecat-ui) 通过 shadcn CLI 以源码形式安装组件，用来取代它。
+  下文的讲解针对现有模板；新的 UI 开发请参见 Pipecat UI。
+</Note>
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+- **项目名称**：`my-voice-app`
+- **机器人类型**：`Web/Mobile`
+- **客户端框架**：`Vanilla JS`
+- **传输（Transport）**：`SmallWebRTC`
+
+其余选项自行选择即可！CLI 会生成一个完整项目，包含两个主要目录：
+
+- `bot/` ——一个 Python 版 Pipecat 机器人
+- `client/` ——基于 Pipecat JS SDK 构建的原生 JavaScript 前端
+
+</View>
+
+## 第 2 步：启动机器人
+
+```bash
+cd my-voice-app/bot
+cp .env.example .env       # add your API keys
+uv sync
+uv run bot.py
+```
+
+机器人将在 `http://localhost:7860` 启动。
+
+## 第 3 步：启动客户端
+
+```bash
+cd ../client
+npm install
+npm run dev
+```
+
+打开 `http://localhost:5173`，点击 **Connect**，允许麦克风访问，然后开始对话。
+
+<Note>
+  **首次运行提示**：初次启动可能需要约 20 秒，因为 Pipecat 要下载所需的模型
+  并完成导入。之后的运行会快得多。
+</Note>
+
+🎉 **成功！** 你的机器人已经在本地运行。接下来把它部署到生产环境，让其他人也能使用。
+
+---
+
+## 理解快速开始的客户端代码
+
+<View title="React" icon="react">
+
+生成的 React 应用使用旧版 Voice UI Kit API。这些组件与新的 [Pipecat
+UI](/zh-CN/client/pipecat-ui) registry 不同。下面是各个文件的作用：
+
+**`src/config.ts`** ——传输（Transport）配置。默认使用 SmallWebRTC 进行本地开发。要切换到 Daily 用于生产环境，请添加你的 Daily 凭据并更新 `AVAILABLE_TRANSPORTS`。
+
+```ts
+const botStartUrl =
+  import.meta.env.VITE_BOT_START_URL || "http://localhost:7860/start";
+
+export const DEFAULT_TRANSPORT: TransportType = "smallwebrtc";
+```
+
+**`src/main.tsx`** ——入口文件。`PipecatAppBase` 负责处理传输创建、连接生命周期、加载状态与错误，并通过 render prop 把就绪的 `client` 传给你的应用。
+
+```tsx
+<PipecatAppBase connectParams={connectParams} transportType={transportType}>
+  {({ client, handleConnect, handleDisconnect, error }) =>
+    !client ? <SpinLoader /> :
+    error ? <ErrorCard>{error}</ErrorCard> :
+    <App client={client} handleConnect={handleConnect} ... />
+  }
+</PipecatAppBase>
+```
+
+**`src/components/App.tsx`** ——UI 部分。由旧版 Voice UI Kit 组件构成：
+
+| 组件                | 作用                              |
+| ------------------- | --------------------------------- |
+| `ConnectButton`     | 连接/断开按钮，内建加载与错误状态 |
+| `UserAudioControl`  | 麦克风静音/取消静音开关           |
+| `ConversationPanel` | 对话的实时转写                    |
+| `EventsPanel`       | RTVI 事件的实时流——开发阶段很有用 |
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+原生 JS 应用直接基于 Pipecat JS SDK 构建。下面是各个文件的作用：
+
+**`src/config.js`** ——传输（Transport）配置。默认使用 SmallWebRTC 进行本地开发。它还导出一个 `createTransport()` 辅助函数，动态导入正确的传输包。要切换到 Daily 用于生产环境，请添加你的 Daily 凭据并更新 `AVAILABLE_TRANSPORTS`。
+
+```js
+const botStartUrl =
+  import.meta.env.VITE_BOT_START_URL || "http://localhost:7860/start";
+
+export const DEFAULT_TRANSPORT = "smallwebrtc";
+```
+
+**`src/app.js`** ——完整的客户端 UI，实现为一个 `VoiceChatClient` 类。构造时会绑定 DOM 元素与事件监听器。调用 `connect()` 会创建 `PipecatClient`，设置音频轨道并启动机器人：
+
+```js
+async connect() {
+  const transport = await createTransport(this.transportType);
+  this.client = new PipecatClient({
+    transport,
+    enableMic: true,
+    callbacks: {
+      onUserTranscript: (data) => { if (data.final) this.addConversationMessage(data.text, 'user'); },
+      onBotTranscript: (data) => { this.addConversationMessage(data.text, 'bot'); },
+      // ...
+    },
+  });
+  await this.client.startBotAndConnect(TRANSPORT_CONFIG[this.transportType]);
+}
+```
+
+**`index.html`** ——页面结构。包含传输选择器、连接按钮、麦克风开关、对话日志与事件面板，`app.js` 通过 ID 引用它们。
+
+| 元素                       | 作用                              |
+| -------------------------- | --------------------------------- |
+| `#connect-btn`             | 连接/断开按钮                     |
+| `#mic-btn` / `#mic-status` | 麦克风静音/取消静音开关           |
+| `#conversation-log`        | 对话的实时转写                    |
+| `#events-log`              | RTVI 事件的实时流——开发阶段很有用 |
+
+</View>
+
+<View title="React" icon="react">
+
+## 部署到生产环境
+
+`.env.example` 文件给出了生产环境配置。把 `VITE_BOT_START_URL` 指向你已部署机器人的启动端点：
+
+```bash
+# Pipecat Cloud
+VITE_BOT_START_URL="https://api.pipecat.daily.co/v1/public/{agentName}/start"
+VITE_BOT_START_PUBLIC_API_KEY="your-public-api-key"
+```
+
+<Tip>
+  客户端应用是一个静态站点——用 `npm run build` 构建，然后部署到任意静态
+  托管服务商（Vercel、Netlify、S3 等）。
+</Tip>
+
+</View>
+
+## 下一步
+
+<View title="React" icon="react">
+
+<CardGroup cols={2}>
+  <Card title="Pipecat UI" icon="palette" href="/zh-CN/client/pipecat-ui">
+    使用 shadcn registry 中可定制的 React 组件构建你的 UI
+  </Card>
+  <Card
+    title="构建语音界面（Voice UI）"
+    icon="code"
+    href="/zh-CN/client/guides/building-a-voice-ui"
+  >
+    从零构建 React 语音应用——不借助抽象层直接理解 SDK
+  </Card>
+  <Card
+    title="核心概念"
+    icon="book-open"
+    href="/zh-CN/client/concepts/choosing-a-transport"
+  >
+    理解传输（Transport）、会话、事件与媒体
+  </Card>
+  <Card
+    title="部署你的机器人"
+    icon="cloud"
+    href="/zh-CN/pipecat-cloud/introduction"
+  >
+    部署到 Pipecat Cloud 用于生产环境
+  </Card>
+</CardGroup>
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+<CardGroup cols={2}>
+  <Card
+    title="构建语音界面（Voice UI）"
+    icon="code"
+    href="/zh-CN/client/guides/building-a-voice-ui"
+  >
+    从零构建语音应用——不借助抽象层直接理解 SDK
+  </Card>
+  <Card
+    title="核心概念"
+    icon="book-open"
+    href="/zh-CN/client/concepts/choosing-a-transport"
+  >
+    理解传输（Transport）、会话、事件与媒体
+  </Card>
+  <Card
+    title="部署你的机器人"
+    icon="cloud"
+    href="/zh-CN/pipecat-cloud/introduction"
+  >
+    部署到 Pipecat Cloud 用于生产环境
+  </Card>
+</CardGroup>
+
+</View>

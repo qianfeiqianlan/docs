@@ -1,0 +1,334 @@
+---
+title: "Exotel WebSocket 集成"
+sidebarTitle: "Exotel WebSocket"
+description: "使用 Exotel Voice Streaming 经 WebSocket 为 Pipecat 机器人实现呼入与呼出：App Bazaar 流程配置、通话信息解析与 ExotelFrameSerializer 集成。"
+---
+
+## 准备工作
+
+- 一个已激活并开通语音流（voice streaming）的 [Exotel](https://exotel.com) 账号
+- 一个或多个已开通的 Exotel 电话号码
+- 一个可公网访问的服务器或隧道服务，例如 [ngrok](https://ngrok.com/)（仅呼出需要）
+- STT、TTS 与 LLM 服务的 API 密钥
+
+<CardGroup cols={2}>
+  <Card
+    title="Exotel 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot/inbound"
+  >
+    经 WebSocket 使用 Exotel Voice Streaming 的完整呼入实现
+  </Card>
+
+  <Card
+    title="Exotel 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot/outbound"
+  >
+    使用 Exotel Voice Streaming 与 WebSocket 传输的外呼实现
+  </Card>
+</CardGroup>
+
+## 电话号码设置
+
+呼入与呼出功能都需要 Exotel 电话号码：
+
+- 前往 [exotel.com](https://exotel.com) 购买电话号码
+- 如有要求，完成 KYC 认证
+- 确保你的账号已开通语音流（如需要请联系 Exotel 支持）
+
+## 环境搭建
+
+为 Exotel 与 AI 服务配置环境变量：
+
+```shell .env
+EXOTEL_ACCOUNT_SID=...
+EXOTEL_API_KEY=...
+EXOTEL_API_TOKEN=...
+OPENAI_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 呼入
+
+呼入让用户拨打你的 Exotel 号码，并经 WebSocket Voice Streaming 接入你的 Pipecat 机器人。与其他供应商不同，Exotel 会在 WebSocket 消息中自动提供主叫方信息（主叫/被叫号码），因此基础的呼入功能无需自定义服务器。
+
+### 工作原理
+
+以下是有人拨打你的 Exotel 号码时的事件序列：
+
+1. **Exotel 收到呼入通话**，目标是你的电话号码
+2. **Exotel 执行你的 App Bazaar 流程**，其中包含一个 Voicebot applet
+3. **Exotel 向你的服务器打开 WebSocket**，携带实时音频与通话元数据
+4. **你的机器人使用 Pipecat 管道处理音频**
+5. **机器人以音频回应**，经 WebSocket 发回 Exotel
+6. **Exotel 实时向主叫方播放音频**
+
+### 配置你的 App Bazaar 流程
+
+Exotel 使用 App Bazaar 配置通话流程。对于呼入，你需要创建一个带 Voicebot applet 的应用，让它直接与你的机器人建立 WebSocket 连接：
+
+1. **进入 Exotel 控制台的 App Bazaar**
+2. **创建一个新应用**或编辑现有应用
+3. **添加一个 Voicebot applet**（不要用 "Stream" 或 "Passthru"）
+4. **配置 WebSocket URL**：`wss://your-server.com/ws`
+5. **在末尾添加一个 Hangup applet**，以正确结束通话
+
+你的流程应形如：`Call Start → [Voicebot Applet] → [Hangup Applet]`
+
+### 用主叫方信息个性化你的机器人
+
+Exotel 会在 WebSocket 消息中自动包含主叫方信息（主叫/被叫号码）。你可以利用主叫方的电话号码来：
+
+- 在数据库中查询客户信息
+- 根据主叫方身份个性化问候语与回复
+- 把通话路由到不同的机器人行为（例如 VIP 处理、售后与销售区分）
+- 基于主叫方实现自定义业务逻辑
+
+示例机器人演示了如何从 Exotel 的 WebSocket 消息中提取主叫方信息，并用它来个性化对话。
+
+### 为呼入配置你的 Pipecat 机器人
+
+你的机器人接收 WebSocket 连接，并自动从 Exotel 的 WebSocket 消息中获得通话信息。关键组件如下：
+
+**WebSocket 解析**：Pipecat 内置的解析器从 Exotel 的 WebSocket 消息中提取通话数据：
+
+```python bot.py
+from pipecat.runner.utils import parse_telephony_websocket
+
+async def run_bot(websocket: WebSocket):
+    # Parse Exotel WebSocket data
+    transport_type, call_data = await parse_telephony_websocket(websocket)
+
+    # Extract call information (automatically provided by Exotel)
+    # Data format: {
+    #     "stream_id": str,
+    #     "call_id": str,
+    #     "account_sid": str,
+    #     "from": str,
+    #     "to": str,
+    # }
+    stream_id = call_data["stream_id"]
+    call_id = call_data["call_id"]  # Exotel's CallSid
+    account_sid = call_data["account_sid"]
+    from_number = call_data["from"]  # Caller's number
+    to_number = call_data["to"]      # Your Exotel number
+```
+
+**传输创建**：使用 Exotel 序列化器配置 WebSocket 传输：
+
+```python bot.py
+# Create Exotel serializer with call details
+serializer = ExotelFrameSerializer(
+    stream_sid=stream_id,
+    call_sid=call_id,
+)
+
+# Configure WebSocket transport
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+
+# Your bot pipeline setup here...
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/exotel-chatbot/inbound/bot.py"
+>
+  查看包含 WebSocket 解析、传输配置与管道配置的完整 bot.py
+</Card>
+
+### 设置 Exotel 电话号码
+
+把你的 Exotel 电话号码配置为使用你的 App Bazaar 流程：
+
+1. 前往 [Exotel Dashboard](https://exotel.com/)
+2. 进入 ExoPhones
+3. 找到你的电话号码并点击编辑图标
+4. 在 "App" 下选择你的 App Bazaar 流程
+5. 保存配置
+
+### 运行示例
+
+对于呼入，你可以直接运行机器人，无需单独的服务器：
+
+```shell
+# Start your bot directly
+python bot.py
+
+# For local development, use ngrok to expose your WebSocket
+ngrok http 8000
+# Use the ngrok WebSocket URL (wss://abc123.ngrok.io/ws) in your App Bazaar flow
+```
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot/inbound"
+>
+  查看包含分步搭建、App Bazaar 配置与测试的完整 README
+</Card>
+
+## 呼出
+
+呼出让你的机器人使用 Exotel 的外呼能力、经 WebSocket Voice Streaming 向电话号码发起通话。
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器使用 Voice API 发起一通 Exotel 通话**
+3. **Exotel 建立通话**并打开 WebSocket 连接
+4. **你的机器人加入 WebSocket**并搭建管道
+5. **对方接听**，与你的机器人连通
+6. **机器人处理对话**，实时传输音频流
+
+### 为呼出配置你的服务器
+
+呼出服务器负责创建外呼并管理 WebSocket 连接。当你触发一次呼出通话时，你的服务器会：
+
+1. **接收呼出请求**，包含目标电话号码与参数
+2. **使用 Voice API 创建 Exotel 通话**，附带一个回调 URL
+3. **接受来自 Exotel 的 WebSocket** 连接
+4. **从 WebSocket 消息中解析通话数据**
+5. **带着通话信息运行 Pipecat 机器人**
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/exotel-chatbot/outbound/server.py"
+>
+  查看包含外呼创建与 WebSocket 处理的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人的配置与呼入类似，Exotel 会自动提供通话信息。
+
+**通话信息**：从 Exotel 的 WebSocket 消息中提取通话详情：
+
+```python bot.py
+# Parse WebSocket data (same as dial-in)
+transport_type, call_data = await parse_telephony_websocket(websocket)
+
+# Extract call information
+stream_id = call_data["stream_id"]
+call_id = call_data["call_id"]
+account_sid = call_data["account_sid"]
+from_number = call_data["from"]  # Your Exotel number
+to_number = call_data["to"]      # Target number you're calling
+
+# Customize bot behavior for outbound calls
+greeting = f"Hi! This is an automated call from {from_number}. How are you today?"
+```
+
+**呼出的自定义数据限制**：
+
+<Warning>
+  目前，通过 Exotel WebSocket URL 中的查询参数传递自定义数据存在限制。虽然
+  平台理论上支持查询参数，但它们可能在通话处理过程中被剥离。这是一个尚未
+  解决的限制，Exotel 后续更新中可能会修复。
+</Warning>
+
+如果你需要为呼出传递自定义数据，可以考虑以下替代方案：
+
+- 为不同的通话类型使用不同的 WebSocket 端点
+- 为不同场景配置多个 App Bazaar 流程
+- 基于被叫号码做定制（该号码在 WebSocket 消息中可用）
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/exotel-chatbot/outbound/bot.py"
+>
+  查看包含外呼处理与通话信息使用的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次外呼
+3. **接听你的手机**：机器人会拨打指定的号码
+4. **与机器人对话**：和你的 AI 智能体交谈
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot/outbound"
+>
+  查看包含分步搭建、API 用法与外呼配置的完整 README
+</Card>
+
+## 关键特性
+
+### 音频格式与采样率
+
+Exotel Voice Streaming 使用 8kHz 单声道音频、16 位 PCM 编码。请相应地配置你的管道：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=8000,
+        audio_out_sample_rate=8000,
+    ),
+)
+```
+
+### 内置通话信息
+
+与 Telnyx 一样，Exotel 会在 WebSocket 消息中自动包含完整的通话信息（主叫/被叫号码、账号详情），基础的呼入场景因此无需自定义 webhook 服务器。
+
+## 部署
+
+### 本地开发
+
+测试时使用 [ngrok](https://ngrok.com/) 暴露你的本地服务器：
+
+```shell
+python server.py  # For dial-out
+# OR
+python bot.py     # For dial-in
+
+ngrok http 8000
+# Use the ngrok URL in your App Bazaar Voicebot applet
+```
+
+### Pipecat Cloud 部署
+
+若要部署到生产环境而无需自行管理基础设施，请使用 Pipecat Cloud：
+
+<Card
+  title="Pipecat Cloud 上的 Exotel WebSocket"
+  icon="cloud"
+  href="/zh-CN/pipecat-cloud/guides/telephony/exotel-websocket"
+>
+  部署 Exotel WebSocket 机器人，自动扩缩容、基础设施托管
+</Card>
+
+### 自托管生产部署
+
+若要完全自托管的生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发的 WebSocket 连接
+- 已正确配置 Exotel API 凭据
+- 具备完善的错误处理与日志
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot)获取完整实现
+- 了解 [Daily + Twilio SIP 集成](./twilio-daily-sip)，应对高级电话语音场景
+- 查看 [Daily PSTN 集成](./daily-pstn)，由 Daily 直接开通电话号码

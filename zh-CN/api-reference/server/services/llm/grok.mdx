@@ -1,0 +1,142 @@
+---
+title: "Grok 大语言模型（LLM）"
+sidebarTitle: "Grok"
+description: "GrokLLMService 经 OpenAI 兼容接口访问 xAI 的 Grok 大语言模型（LLM），支持流式响应与函数调用。"
+---
+
+## 概述
+
+`GrokLLMService` 通过 OpenAI 兼容接口提供 Grok 大语言模型（LLM）的访问。它
+继承自 `OpenAILLMService`，以 Grok 独特的推理能力支持流式响应、函数调用与
+上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Grok LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.xai.llm.html"
+  >
+    Grok 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-grok.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Grok 文档"
+    icon="book"
+    href="https://docs.x.ai/docs/api-reference#chat-completions"
+  >
+    Grok API 官方文档与功能说明
+  </Card>
+  <Card title="X.AI 平台" icon="microphone" href="https://console.x.ai/">
+    访问 Grok 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Grok 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[grok]"
+```
+
+## 前置条件
+
+### Grok 账号设置
+
+使用 Grok LLM 服务之前，需要：
+
+1. **X.AI 账号**：在 [X.AI 控制台](https://console.x.ai/) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **模型选择**：从可用的 Grok 模型中选择
+
+### 必需的环境变量
+
+- `XAI_API_KEY`：用于身份验证的 X.AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 X.AI API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.x.ai/v1">
+  Grok API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GrokLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="GrokLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `GrokLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+<ParamField
+  path="reasoning_effort"
+  type="Literal['none', 'low', 'medium', 'high', 'xhigh'] | None"
+  default="None"
+>
+  模型在回答前的思考量。接受的值因模型而异：Grok 4 推理模型为 `"low"`、
+  `"medium"`、`"high"`，`grok-4.6` 及之后为 `"xhigh"`，可关闭推理的模型为
+  `"none"`。非推理模型（包括默认模型）拒绝该参数。未设置时适用 xAI 的
+  按模型默认值。
+</ParamField>
+
+<ParamField path="guidelines" type="list[dict[str, Any]] | None" default="None">
+  按类别的内容准则，例如
+  `[{"type": "policy", "category": "profanity", "behavior": "decline"}]`。xAI
+  文档记载的类别有 `"nsfw"`、`"violence"` 与 `"profanity"`，行为有
+  `"decline"`。未列出的类别沿用模型默认处理方式。多智能体模型拒绝
+  guidelines。未设置时适用 xAI 的默认审核。
+</ParamField>
+
+本服务还继承 `OpenAILLMService` 的设置。其他参数参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+未指定模型时，服务默认 `model="grok-4.20-non-reasoning"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.xai.llm import GrokLLMService
+
+llm = GrokLLMService(
+    api_key=os.getenv("XAI_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.xai.llm import GrokLLMService
+
+llm = GrokLLMService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=GrokLLMService.Settings(
+        model="grok-4.6",
+        temperature=0.7,
+        top_p=0.9,
+        max_completion_tokens=1024,
+        reasoning_effort="low",
+    ),
+)
+```
+
+## 注意事项
+
+- Token 用量在每次请求结束时随补全上报一次。
+- Grok 支持提示词缓存与推理 Token，可用时会记录在用量指标中。

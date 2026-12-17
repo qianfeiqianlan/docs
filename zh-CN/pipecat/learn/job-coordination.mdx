@@ -1,0 +1,314 @@
+---
+title: "任务协同"
+sidebarTitle: "任务协同"
+description: "在 Pipecat 多智能体框架中用 job() 与 job_group() 把工作从一个智能体分发给其他智能体并收集结果：使用 @job 装饰器处理请求，支持超时、取消与流式响应。"
+---
+
+## 什么是任务？
+
+任务（job）让一个智能体把工作分发给其他智能体。交接转移的是对话；任务则用于后台工作——一个智能体请其他智能体去做某件事，并收集它们的结果。
+
+任务的适用场景：
+
+- 从多个视角并行研究一个主题
+- 在与用户交谈的同时运行代码分析
+- 同时从多个来源获取数据
+
+如果你的机器人只是一个智能体与用户交谈、另一个智能体在后台承担繁重工作，那你可能根本不需要任务。[`LLMWithBackend`](/zh-CN/pipecat/learn/llm-with-backend) 把一个对话式前端 LLM 与一个负责需要工具或细致推理工作的后端 LLM 配成一对：它放在管道中原本放 LLM 的位置，把后端作为一个独立智能体运行，并在两者之间传递消息，因此不需要编写任何总线或任务代码。
+
+## 单个任务
+
+最简单的形式是 `self.job()`：把一个任务发送给一个智能体并等待响应。任务携带的内容——payload、超时时间、路由到的处理函数名称——都放在 [`JobParams`](/zh-CN/api-reference/server/workers/types#jobparams) 里：
+
+```python
+from pipecat.pipeline.job_context import JobParams
+
+async with self.job(
+    "worker",
+    params=JobParams(payload={"question": "What is Pipecat?"}, timeout=30),
+) as j:
+    pass
+
+print(j.response)
+```
+
+`self.job()` 是一个上下文管理器，负责完整生命周期：等待智能体就绪、发送请求并收集响应。其底层等价于先调用 `request_job()`（fire-and-forget），再自己处理 `on_job_response()` 和 `on_job_completed()`。
+
+## 任务组
+
+需要向多个智能体并行分发工作时，使用 `self.job_group()` 搭配 [`JobGroupParams`](/zh-CN/api-reference/server/workers/types#jobgroupparams)，它在相同字段的基础上增加了 `cancel_on_error`：
+
+```python
+from pipecat.pipeline.job_context import JobGroupParams
+
+async with self.job_group(
+    "worker1", "worker2", "worker3",
+    params=JobGroupParams(payload={"topic": "AI safety"}, timeout=30),
+) as jg:
+    pass
+
+for worker_name, response in jg.responses.items():
+    print(f"{worker_name}: {response}")
+```
+
+`self.job_group()` 的工作方式相同，只是面向多个智能体：等待它们全部就绪、向每个智能体发送请求，并收集所有响应。其底层等价于调用 `request_job_group()`，然后自己处理每个智能体的 `on_job_response()` 和最终的 `on_job_completed()`。
+
+同一份 payload 会发送给每个智能体。如果每个智能体需要不同的参数，可以把 payload 组织成各智能体读取自己键的结构：
+
+```python
+async with self.job_group(
+    "researcher", "fact_checker",
+    params=JobGroupParams(
+        payload={
+            "researcher": {"topic": "AI safety", "depth": "detailed"},
+            "fact_checker": {"claims": ["AI can self-improve", "AGI is near"]},
+        },
+        timeout=30,
+    ),
+) as jg:
+    pass
+```
+
+## 处理任务请求
+
+智能体有两种方式处理收到的任务。
+
+### @job 装饰器
+
+`@job` 装饰器把一个方法标记为任务处理函数，框架会自动把匹配的请求分派给它。装饰器需要一个 `name` 参数。处理函数通过 `message.job_id` 作出响应：
+
+```python
+from pipecat.pipeline.job_decorator import job
+
+class MyWorker(BaseWorker):
+    @job(name="process")
+    async def on_process(self, message: BusJobRequestMessage):
+        result = await self._do_work(message.payload)
+        await self.send_job_response(message.job_id, result)
+```
+
+可以用不同的任务名称把工作路由到不同的处理函数：
+
+```python
+class MyWorker(BaseWorker):
+    @job(name="research")
+    async def on_research(self, message: BusJobRequestMessage):
+        await self.send_job_response(message.job_id, {"answer": "..."})
+
+    @job(name="summarize")
+    async def on_summarize(self, message: BusJobRequestMessage):
+        await self.send_job_response(message.job_id, {"summary": "..."})
+```
+
+请求方在分发时指定任务名称：
+
+```python
+async with self.job(
+    "worker", params=JobParams(name="research", payload={"topic": "AI"})
+) as j:
+    pass
+```
+
+每个请求都在各自的 asyncio 任务中运行，因此发往同一处理函数的多个请求可以并发执行，不会阻塞总线的消息循环。
+
+### 重写 on_job_request
+
+另一种方式是不用 `@job` 装饰器，直接重写 `on_job_request()`：
+
+```python
+class MyWorker(BaseWorker):
+    async def on_job_request(self, message: BusJobRequestMessage) -> None:
+        await super().on_job_request(message)
+        result = await self._do_work(message.payload)
+        await self.send_job_response(message.job_id, result)
+```
+
+当你需要自定义路由逻辑，或想与既有管道集成时，这种方式很有用，如下例所示。
+
+<Note>
+  `send_job_response()`、`send_job_update()` 和 `send_job_stream_*()`
+  都需要显式传入
+  `job_id`。这使智能体能够同时处理多个并发任务，并对每个任务正确响应。对于简单的处理函数，直接传入请求中的
+  `message.job_id` 即可。对于异步响应（见下例），请自己跟踪
+  `job_id`，直到准备好响应为止。
+</Note>
+
+## 构建任务系统
+
+我们来构建一个辩论系统：主持人把一个主题分派给三个智能体，每个智能体从不同视角展开论述。
+
+### Worker 智能体
+
+每个辩论智能体都运行自己的 LLM 管道。LLM 的响应通过事件处理函数异步到达，因此智能体会一直跟踪当前的任务 ID，直到有内容可以响应：
+
+```python
+from pipecat.workers.llm import LLMContextWorker
+from pipecat.bus.messages import BusJobRequestMessage
+from pipecat.frames.frames import LLMMessagesAppendFrame
+
+class DebateWorker(LLMContextWorker):
+    def __init__(self, role: str):
+        llm = OpenAILLMService(
+            api_key=os.getenv("OPENAI_API_KEY"),
+            settings=OpenAILLMService.Settings(system_instruction=f"You argue as a {role}."),
+        )
+        super().__init__(role, llm=llm)
+        self._role = role
+        self._current_job_id: str | None = None
+
+        @self.assistant_aggregator.event_handler("on_assistant_turn_stopped")
+        async def on_assistant_turn_stopped(aggregator, message):
+            if self._current_job_id:
+                job_id = self._current_job_id
+                self._current_job_id = None
+                await self.send_job_response(job_id, {"role": self._role, "text": message.content})
+
+    async def on_job_request(self, message: BusJobRequestMessage) -> None:
+        await super().on_job_request(message)
+        self._current_job_id = message.job_id
+        await self.queue_frame(
+            LLMMessagesAppendFrame(
+                messages=[{"role": "developer", "content": f"Topic: {message.payload['topic']}"}],
+                run_llm=True,
+            )
+        )
+```
+
+<Note>
+  `LLMContextWorker` 在 `LLMWorker` 的基础上内置了 `LLMContext`
+  和聚合器对。它会自动把管道搭建为 `[user_aggregator, llm,
+  assistant_aggregator]`，因此你无需自己接线上下文管道。通过
+  `self.user_aggregator` 与 `self.assistant_aggregator` 访问聚合器。
+</Note>
+
+该智能体的流程：
+
+1. 接收任务请求并保存 `job_id`
+2. 把主题注入自己的 LLM 上下文并运行 LLM
+3. LLM 结束本轮后，事件处理函数用保存的 `job_id` 发送响应
+
+### 协调者智能体
+
+主持人通过一个工具触发任务，并综合各方结果：
+
+```python
+from pipecat.workers.llm import LLMWorker, tool
+
+class ModeratorAgent(LLMWorker):
+    @tool(cancel_on_interruption=False)
+    async def debate(self, params: FunctionCallParams, topic: str):
+        """Analyze a topic from multiple perspectives.
+
+        Args:
+            topic (str): The topic to debate.
+        """
+        async with self.job_group(
+            "advocate", "critic", "analyst",
+            params=JobGroupParams(payload={"topic": topic}, timeout=30),
+        ) as jg:
+            pass
+
+        result = "\n\n".join(
+            f"{r['role'].upper()}: {r['text']}" for r in jg.responses.values()
+        )
+        await params.result_callback(result)
+```
+
+创建各辩论智能体和主持人，然后用 `runner.add_workers(ModeratorAgent("moderator", llm=...), DebateWorker("advocate"), DebateWorker("critic"), DebateWorker("analyst"))` 把它们全部注册。
+
+当用户说"辩论一下 AI 是否该受到监管"时，主持人的流程是：
+
+1. LLM 调用 `debate` 工具
+2. `job_group()` 把主题并行发送给全部三个智能体
+3. 每个智能体运行自己的 LLM，并从自己的视角作出回应
+4. 主持人收集所有响应并返回给 LLM
+5. LLM 综合出一份平衡的总结，并对用户说出来
+
+## 任务生命周期
+
+<Steps>
+  <Step title="请求">
+    请求方调用 `job()` 或
+    `job_group()`。框架等待各智能体就绪，然后向每个智能体发送任务请求。
+  </Step>
+  <Step title="处理">智能体在 `on_job_request()` 中接收请求并开展工作。</Step>
+  <Step title="响应">
+    智能体调用 `send_job_response(job_id, ...)` 返回各自的结果。
+  </Step>
+  <Step title="完成">
+    所有智能体响应完毕（或发生超时）后，上下文管理器退出，结果即可使用。
+  </Step>
+</Steps>
+
+框架还支持 fire-and-forget 任务、进度更新和流式响应。
+
+## 任务取消
+
+任务可以通过多种方式取消。框架会自动处理清理工作，并通知各智能体停止进行中的工作。
+
+### 上下文管理器自动取消
+
+使用 `job()` 或 `job_group()` 时，如果上下文块抛出异常，就会自动取消。使用 `cancel_on_interruption=True` 时，这也包括工具被打断（`CancelledError`）的情形：
+
+```python
+# If an exception or CancelledError is raised inside the block,
+# all agents are cancelled automatically
+async with self.job_group("w1", "w2", params=JobGroupParams(payload=data)) as jg:
+    # ... if this raises, the agents get cancelled
+    pass
+```
+
+### Worker 出错
+
+默认情况下（`cancel_on_error=True`），如果任何一个智能体以错误状态响应，组内其余智能体会被取消，并抛出 `JobGroupError`：
+
+```python
+try:
+    async with self.job_group("w1", "w2", params=JobGroupParams(payload=data)) as jg:
+        pass
+except JobGroupError as e:
+    # An agent errored -- remaining agents were cancelled
+    pass
+```
+
+### 手动取消
+
+对于 fire-and-forget 任务（使用 `request_job()`），你需要自己跟踪任务 ID 来管理取消：
+
+```python
+job_ids = []
+try:
+    job_ids.append(await self.request_job("w1", params=JobParams(payload={"job": 1})))
+    job_ids.append(await self.request_job("w2", params=JobParams(payload={"job": 2})))
+    # ...
+except asyncio.CancelledError:
+    for jid in job_ids:
+        await self.cancel_job_group(jid, reason="tool cancelled")
+```
+
+### 在智能体一侧处理取消
+
+任务被取消时，智能体的 `on_job_cancelled` 钩子会触发。框架会自动向请求方发回 `CANCELLED` 响应，因此只有在有资源需要清理时才需要重写这个钩子：
+
+```python
+class MyWorker(BaseWorker):
+    async def on_job_cancelled(self, message: BusJobCancelMessage) -> None:
+        # Optional: clean up resources, stop in-progress work
+        logger.info(f"Job {message.job_id} cancelled: {message.reason}")
+```
+
+### 智能体关闭
+
+当智能体停止时如果仍有任务在途，它会为每个活跃任务自动发送 `CANCELLED` 响应，避免请求方干等到超时。
+
+## 下一步
+
+现在你已经能构建智能体、在它们之间交接并分发任务了。到目前为止，一切都运行在单个进程中。接下来，我们把规模扩展到多进程与多机器。
+
+<Card
+  title="分布式智能体"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/distributed-agents"
+>
+  让智能体在共享总线上的不同进程与机器间运行
+</Card>

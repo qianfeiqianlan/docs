@@ -1,0 +1,155 @@
+---
+title: "Pipecat Voice Reader"
+sidebarTitle: "Pipecat Voice"
+"og:title": "Pipecat Voice Reader - 富表达对话"
+description: "PipecatVoiceReader、PipecatVoiceSource 与 PipecatVoiceClassifier 参考：在 CPU 上听辨每轮用户语音的语气、情绪与语速。"
+---
+
+## 概述
+
+Pipecat Voice Reader 是一个面向[富表达对话](/zh-CN/api-reference/server/expressive/overview)、在 CPU 上运行的小模型，听辨一段语音听起来如何：说话人的嗓音语气、反讽、悲伤、笑声，以及声音的唤醒度与语速。
+
+- [`PipecatVoiceReader`](#pipecatvoicereader) 听辨每一轮用户语音，是一个告诉 LLM 用户怎么说的感知生产者。[`PipecatVoiceSource`](#pipecatvoicesource) 以来源的形式，为与其他分类器配合的读取器提供同样的读取结果。[`PipecatVoiceClassifier`](#pipecatvoiceclassifier) 把同一个模型套在[分类器](/zh-CN/api-reference/server/classifiers/overview)接口之后。
+
+读取用户文字的模型见 [Pipecat Tone](/zh-CN/api-reference/server/expressive/pipecat-tone)。两者结合的完整流程参见[富表达对话](/zh-CN/pipecat/features/expressive-conversation)。
+
+<Warning>
+  该模型为候选发布版，仅支持英语。其读取结果是供 LLM
+  结合文字权衡的线索，而非定论，输出可能随版本变化。评测与局限见[模型卡](https://huggingface.co/pipecat-ai/voice-reader)。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="模型"
+    icon="cube"
+    href="https://huggingface.co/pipecat-ai/voice-reader"
+  >
+    Hugging Face 上的 Pipecat Voice Reader
+  </Card>
+  <Card
+    title="示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/expressive-conversation/expressive-conversation-voice-reader.py"
+  >
+    语音读取器与语气读取器并用的机器人示例
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[expressivity]"
+```
+
+同一附加依赖也会安装 [Pipecat Tone](/zh-CN/api-reference/server/expressive/pipecat-tone)。Pipecat Voice Reader 需要 Pipecat 1.16.0 或更高版本。
+
+## PipecatVoiceReader
+
+在用户每次停下时听其语音（至多最近 8 秒），并把读取结果设为该轮转写的 `perception`。放在 STT 服务与用户聚合器之间，且管道中要有 VAD。读取在事件循环之外运行，转写会等待它，至多 `timeout` 秒。短于 0.8 秒的语音不读取。它是一个 [`PerceptionReader`](/zh-CN/api-reference/server/expressive/overview#perceptionreader)，唯一的来源是 [`PipecatVoiceSource`](#pipecatvoicesource)。
+
+```python
+from pipecat.expressive.processors.voice_reader import PipecatVoiceReader
+```
+
+### 配置
+
+<ParamField path="variant" type='Literal["base", "tiny"]' default='"base"'>
+  模型规模。`"base"` 对语气与悲伤的识别最好，`"tiny"` 约占一半 CPU。
+</ParamField>
+
+<ParamField path="revision" type="str" default='"rc6"'>
+  模型在 Hugging Face 上的发布版本。每个 Pipecat
+  版本固定其测试过的发布，因此读取结果只在你升级 Pipecat
+  时变化。自行固定版本可传其他标签（`"rc4"` 起），传 `"main"` 则跟随最新。
+</ParamField>
+
+<ParamField path="model_dir" type="str | Path | None" default="None">
+  从本地文件夹加载模型而非下载，目录结构须与某个发布的变体文件夹一致。此时
+  `variant` 与 `revision` 不再使用。
+</ParamField>
+
+<ParamField path="precision" type='Literal["int8", "fp32"]' default='"int8"'>
+  加载的权重精度。
+</ParamField>
+
+<ParamField path="threads" type="int" default="2">
+  一次读取使用的 CPU 线程数。
+</ParamField>
+
+<ParamField path="sad" type="bool" default="False">
+  是否同时报告 `sad` 信号。
+</ParamField>
+
+<ParamField path="timeout" type="float | None" default="None">
+  用户停止说话后，转写等待读取结果的秒数，默认 `2`。超时后转写不经读取直接通过。
+</ParamField>
+
+### 信号
+
+| 信号            | 读取形式 | 读取内容                                                                           |
+| --------------- | -------- | ---------------------------------------------------------------------------------- |
+| `tone`          | 标签     | 可能性最高的两种嗓音语气及其置信度：`positive`、`neutral`、`sad` 或 `frustrated`。 |
+| `arousal`       | 数值     | 声音听起来的唤醒度，从 0（平淡、低能量）到 1（高度起伏）。                         |
+| `laughter`      | 数值     | 该轮含笑声的概率，0 到 1。                                                         |
+| `speech_rate`   | 数值     | 语速，单位为每秒音节数。                                                           |
+| `sarcasm_voice` | 数值     | 仅凭声音听起来反讽的概率，0 到 1。请与读取文字的来源的 `sarcasm` 一起权衡。        |
+| `sad`           | 数值     | 听者会在这轮里听出悲伤的概率，0 到 1。仅在 `sad=True` 时报告。                     |
+
+## PipecatVoiceSource
+
+Pipecat Voice Reader 作为 `PerceptionReader` 的一个来源，报告同样的信号。把它与其他分类器的来源一起交给读取器，例如读取文字的 [`PipecatToneSource`](/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattonesource)。其他来源的信号不能用这些名字。
+
+```python
+from pipecat.expressive.processors.tone_reader import PipecatToneSource
+from pipecat.expressive.processors.voice_reader import PipecatVoiceSource
+
+reader = PerceptionReader(sources=[PipecatToneSource(), PipecatVoiceSource()])
+```
+
+接受与 [`PipecatVoiceReader`](#配置) 相同的 `variant`、`revision`、`model_dir`、`precision`、`threads`、`sad` 与 `timeout`。
+
+## PipecatVoiceClassifier
+
+以该模型为后端的[分类器](/zh-CN/api-reference/server/classifiers/overview)。只回答模型内置的问题（列在 `questions` 中），其他问题抛出 `ClassifierError`。`setup()` 负责加载模型。
+
+```python
+from pipecat.classifiers.voice.classifier import PipecatVoiceClassifier
+```
+
+### 配置
+
+接受与 [`PipecatVoiceReader`](#配置) 相同的 `variant`、`revision`、`model_dir`、`precision` 与 `threads`。
+
+### 问题
+
+| 问题          | 类型             | 询问内容                                                       |
+| ------------- | ---------------- | -------------------------------------------------------------- |
+| `tone`        | `ChoiceQuestion` | 声音听起来如何：`positive`、`neutral`、`sad` 或 `frustrated`。 |
+| `sarcasm`     | `YesNoQuestion`  | 听者是否会听出这轮是反讽。                                     |
+| `laughter`    | `YesNoQuestion`  | 这轮里是否有笑声。                                             |
+| `sad`         | `YesNoQuestion`  | 听者是否会听出这轮有悲伤。                                     |
+| `arousal`     | `ScoreQuestion`  | 声音的唤醒度如何。                                             |
+| `upset`       | `ScoreQuestion`  | 说话人有多大程度心烦意乱。                                     |
+| `speech_rate` | `ScoreQuestion`  | 语速，0 到 12 音节/秒。                                        |
+
+每次调用在 `inputs` 中恰好接受一个 `ClassifierAudio` 片段，时长 0.8 到 8 秒，采样率 16 kHz。片段数量不符或时长超出范围都会抛出 `ClassifierError`。模型只听音频，state 会被忽略。
+
+模型的 `sarcasm` 很少超过 0.5，因此其 `is_yes` 很少为真。请将其概率与 `sarcasm_threshold` 比较——该阈值是该模型发布版本判定一轮为反讽的概率线。`setup()` 加载模型之前，访问 `sarcasm_threshold` 会抛出 `ClassifierError`。
+
+```python
+classifier = PipecatVoiceClassifier()
+await classifier.setup(task_manager)
+
+results = await classifier.ask(
+    {},
+    classifier.questions,
+    inputs=[ClassifierAudio(audio=pcm, sample_rate=16000)],
+)
+tone = results["tone"].choice
+```
+
+## 注意事项
+
+- **模型下载**：模型在管道建立时加载，每个进程一次，由相同 variant 的所有读取器共享。首次加载会从 Hugging Face 下载，拖慢管道启动，因此请提前下载（例如构建镜像时），或传入 `model_dir`。
+- **模型无法加载**：作为错误上报，读取器随之不可用，转写不经读取直接通过。管道是否继续由 worker 的 [`processor_unusable_policy`](/zh-CN/api-reference/server/pipeline/pipeline-worker) 决定。
+- **富表达对话未开启**：读取器需要 `PipelineParams(enable_expressive_conversation=True)`，LLM 才能读取感知结果。

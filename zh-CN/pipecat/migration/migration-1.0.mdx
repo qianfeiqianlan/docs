@@ -1,0 +1,416 @@
+---
+title: "迁移到 Pipecat 1.0"
+sidebarTitle: "Pipecat 1.0"
+description: "Pipecat 1.0 迁移指南：从 0.0.x 升级时被移除的废弃 API 清单与替代方案，涵盖 LLMContext、LLMUserAggregatorParams、VAD 与轮次检测配置、服务与传输导入路径、帧类及传输参数变更。"
+---
+
+Pipecat 1.0 移除了 0.0.x 系列中的大量废弃 API。如果你已经在使用非废弃的替代方案，这些变更大多不会影响到你。
+
+升级之前，先在代码库中搜索下面列出的废弃导入与用法，确定需要修改的地方。
+
+<Warning>
+  Pipecat 1.0 要求 **Python 3.11 至 3.14**。已不再支持 Python 3.10。
+</Warning>
+
+<Warning>
+  **被移除的参数会被静默忽略，而不是报错。**`TransportParams` 和
+  `PipelineParams` 是会丢弃未知字段的 Pydantic 模型，因此残留的 0.0.x 参数（如
+  `vad_analyzer`、`turn_analyzer`、`allow_interruptions`）会被直接接受，
+  不报任何错误或警告。你的应用可以正常启动、看起来升级成功，而轮次检测实际上已经
+  失效（漏掉用户语音、机器人没有响应）。不要以应用能否启动作为判断依据：请从
+  传输/管道配置中删除这些参数，并按下面的说明迁移到 `LLMUserAggregatorParams`。
+</Warning>
+
+## 1. 通用 LLMContext
+
+`LLMContext` 是一种通用上下文，可与所有 LLM 服务商配合使用。它支持在运行时动态切换 `LLMService`，在各服务之间传递兼容的上下文。Pipecat 为每个 LLM 服务维护了适配器（adapter），并在推理时自动应用。
+
+使用标准 messages 格式，配合 [`FunctionSchema` 和 `ToolsSchema`](/zh-CN/pipecat/learn/function-calling)，以服务商无关的方式定义工具。
+
+### 迁移前（1.0）
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+
+# Service-specific context
+context = OpenAILLMContext(messages, tools)
+
+# Service-specific aggregator factory
+context_aggregator = llm.create_context_aggregator(context)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+### 迁移后（1.0）
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.adapters.llm.schemas.function_schema import FunctionSchema
+from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+
+# Universal context — works with any LLM provider
+tools = ToolsSchema(standard_tools=[
+    FunctionSchema(
+        name="get_weather",
+        description="Get current weather",
+        properties={"location": {"type": "string", "description": "City name"}},
+        required=["location"],
+    )
+])
+context = LLMContext(messages=messages, tools=tools)
+
+# Universal aggregator
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+### 移除内容
+
+| 移除项                                   | 替代方案                               |
+| ---------------------------------------- | -------------------------------------- |
+| `OpenAILLMContext`                       | `LLMContext`                           |
+| `OpenAILLMContextFrame`                  | `LLMContextFrame`                      |
+| `AnthropicLLMContext`                    | `LLMContext`                           |
+| `AWSBedrockLLMContext`                   | `LLMContext`                           |
+| `GatedOpenAILLMContextAggregator`        | `GatedLLMContextAggregator`            |
+| `llm.create_context_aggregator(context)` | `LLMContextAggregatorPair(context)`    |
+| `VisionImageFrame`                       | `LLMContext.add_image_frame_message()` |
+
+## 2. 轮次管理
+
+轮次管理已统一收敛到用户上下文聚合器的配置中。打断、静音和空闲检测策略现在都通过 `LLMUserAggregatorParams` 配置。
+
+### 迁移前（1.0）
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.user_idle_processor import UserIdleProcessor
+
+# Interruptions configured on the pipeline task
+task = PipelineTask(
+    pipeline,
+    params=PipelineParams(allow_interruptions=True),
+)
+
+# Separate idle processor
+idle = UserIdleProcessor(timeout=5.0, callback=handle_idle)
+
+# STTMuteFilter
+stt_mute_filter = STTMuteFilter(
+    config=STTMuteConfig(strategies={STTMuteStrategy.FIRST_SPEECH})
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    stt_mute_filter,
+    idle,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+### 迁移后（1.0）
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.turns.user_start import (
+    TranscriptionUserTurnStartStrategy,
+    VADUserTurnStartStrategy,
+)
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+# Everything configured on the aggregator
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            start=[
+                VADUserTurnStartStrategy(),
+                TranscriptionUserTurnStartStrategy(),
+            ],
+            stop=[
+                TurnAnalyzerUserTurnStopStrategy(
+                    turn_analyzer=LocalSmartTurnAnalyzerV3()
+                ),
+            ],
+        ),
+        user_mute_strategies=[
+            # Mute strategies
+        ],
+        user_turn_stop_timeout=5.0,
+        user_idle_timeout=8.0,
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+<Note>
+  **`allow_interruptions` 去哪了？**`allow_interruptions` 是一个面向非语音 AI
+  应用的遗留参数。如果你想阻止打断发生，建议改用用户静音策略。
+  详见[用户静音策略参考](/zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies)。
+</Note>
+
+### 移除内容
+
+| 移除项                                   | 替代方案                                                    |
+| ---------------------------------------- | ----------------------------------------------------------- |
+| `PipelineParams.allow_interruptions`     | `LLMUserAggregatorParams` 上的 `user_turn_strategies`       |
+| `PipelineParams.interruption_strategies` | `LLMUserAggregatorParams` 上的 `user_turn_strategies`       |
+| `UserResponseAggregator`                 | `LLMUserAggregator`（通过 `LLMContextAggregatorPair` 创建） |
+| `UserIdleProcessor`                      | `LLMUserAggregatorParams` 上的 `user_idle_timeout`          |
+| `STTMuteFilter`                          | `LLMUserAggregatorParams` 上的 `user_mute_strategies`       |
+| `MinWordsInterruptionStrategy`           | `MinWordsUserTurnStartStrategy`                             |
+| `TranscriptionUserTurnStopStrategy`      | `SpeechTimeoutUserTurnStopStrategy`                         |
+
+## 3. VAD 与轮次分析器配置
+
+VAD 和轮次检测配置已从传输参数移至用户聚合器。此外，`VADParams` 的默认 `stops_secs` 从 0.8 改为 0.2，确保 STT 服务以最优延迟生成带有充足静音填充的转写文本。
+
+`UserTurnStrategies`（`stop`）现在控制用户轮次结束前要等待多久：
+
+- `SpeechTimeoutUserTurnStopStrategy` 提供可配置的 `user_speech_timeout` 参数，用于控制用户轮次结束前的等待时长。
+- `TurnAnalyzerUserTurnStopStrategy` 使用 `smart-turn` 模型动态调整等待时长，无需任何配置。
+
+### 迁移前（1.0）
+
+```python
+from pipecat.transports.services.daily import DailyParams, DailyTransport
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        vad_enabled=True,
+        vad_audio_passthrough=True,
+        vad_analyzer=SileroVADAnalyzer(params=VADParams(stop_secs=0.2)),
+        turn_analyzer=LocalSmartTurnAnalyzerV3(params=SmartTurnParams()),
+    ),
+)
+```
+
+### 迁移后（1.0）
+
+默认使用 `TurnAnalyzerUserTurnStopStrategy` 停止策略，其中包含 `LocalSmartTurnAnalyzerV3` 轮次分析器。
+
+```python
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+)
+
+# VAD is now configured on the aggregator
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+### 移除内容
+
+| 移除项                                  | 替代方案                                                                      |
+| --------------------------------------- | ----------------------------------------------------------------------------- |
+| `TransportParams.vad_analyzer`          | `LLMUserAggregatorParams.vad_analyzer`                                        |
+| `TransportParams.vad_enabled`           | 已移除（设置了分析器后 VAD 即启用）                                           |
+| `TransportParams.vad_audio_passthrough` | 已移除                                                                        |
+| `TransportParams.turn_analyzer`         | `UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy()])`（现为默认值） |
+| `VADParams.stop_secs` 默认值（0.8）     | 现默认为 0.2；轮次时长由停止策略控制                                          |
+
+## 4. 服务导入路径
+
+所有扁平形式的服务导入已被移除，服务现在统一使用子模块导入。
+
+### 模式变化
+
+```python
+# Before (1.0)
+from pipecat.services.openai import OpenAILLMService
+
+# After (1.0)
+from pipecat.services.openai.llm import OpenAILLMService
+```
+
+### 重命名/移动的服务模块
+
+| 旧模块                                    | 新模块                                |
+| ----------------------------------------- | ------------------------------------- |
+| `pipecat.services.gemini_multimodal_live` | `pipecat.services.google.gemini_live` |
+| `pipecat.services.aws_nova_sonic`         | `pipecat.services.aws.nova_sonic`     |
+| `pipecat.services.openai_realtime`        | `pipecat.services.openai.realtime`    |
+| `pipecat.services.riva` (STT)             | `pipecat.services.nvidia.stt`         |
+| `pipecat.services.riva` (TTS)             | `pipecat.services.nvidia.tts`         |
+| `pipecat.services.nim`                    | `pipecat.services.nvidia.llm`         |
+
+### 移除的服务类
+
+以下服务类已被移除。
+
+| 移除的类                       | 替代类                     |
+| ------------------------------ | -------------------------- |
+| `PollyTTSService`              | `AWSPollyTTSService`       |
+| `OpenAIRealtimeBetaLLMService` | `OpenAIRealtimeLLMService` |
+| `GoogleLLMOpenAIBetaService`   | `GoogleLLMService`         |
+
+## 5. 传输导入路径
+
+传输模块的导入路径从 `services` 子目录迁移到了各传输专属的子目录。
+
+| 旧导入路径                                     | 新导入路径                             |
+| ---------------------------------------------- | -------------------------------------- |
+| `pipecat.transports.services.daily`            | `pipecat.transports.daily.transport`   |
+| `pipecat.transports.services.livekit`          | `pipecat.transports.livekit.transport` |
+| `pipecat.transports.network.websocket_server`  | `pipecat.transports.websocket.server`  |
+| `pipecat.transports.network.websocket_client`  | `pipecat.transports.websocket.client`  |
+| `pipecat.transports.network.fastapi_websocket` | `pipecat.transports.websocket.fastapi` |
+| `pipecat.sync`                                 | `pipecat.utils.sync`                   |
+
+## 6. 帧（Frame）
+
+多个帧类被重命名或移除。请更新代码中所有直接引用。
+
+| 移除项                               | 替代方案                                                      |
+| ------------------------------------ | ------------------------------------------------------------- |
+| `TransportMessageFrame`              | `OutputTransportMessageFrame`                                 |
+| `TransportMessageUrgentFrame`        | `OutputTransportMessageUrgentFrame`                           |
+| `InputTransportMessageUrgentFrame`   | `InputTransportMessageFrame`                                  |
+| `KeypadEntryFrame`                   | `DTMFFrame`                                                   |
+| `StartInterruptionFrame`             | `InterruptionFrame`                                           |
+| `BotInterruptionFrame`               | `InterruptionWorkerFrame`                                     |
+| `TranscriptionMessage`               | 改用事件：`on_user_turn_stopped`、`on_assistant_turn_stopped` |
+| `TranscriptionUpdateFrame`           | 改用事件：`on_user_turn_stopped`、`on_assistant_turn_stopped` |
+| `DailyTransportMessageFrame`         | `DailyOutputTransportMessageFrame`                            |
+| `DailyTransportMessageUrgentFrame`   | `DailyOutputTransportMessageUrgentFrame`                      |
+| `LiveKitTransportMessageFrame`       | `LiveKitOutputTransportMessageFrame`                          |
+| `LiveKitTransportMessageUrgentFrame` | `LiveKitOutputTransportMessageFrame`                          |
+
+## 7. 各服务特有的参数变更
+
+各服务单独重命名或移除了配置参数。在下面的表中找到你使用的服务，查看具体变更。
+
+| 服务                       | 移除的参数                       | 替代方案                                           |
+| -------------------------- | -------------------------------- | -------------------------------------------------- |
+| `DeepgramSTTService`       | `url`                            | `base_url`                                         |
+| `DeepgramSTTService`       | `vad_events`                     | 已移除                                             |
+| `FishAudioTTSService`      | `model`（该语音的 reference ID） | `settings=FishAudioTTSService.Settings(voice=...)` |
+| `GladiaSTTService`         | `InputParams.language`           | 已移除                                             |
+| `GladiaSTTService`         | `InputParams.confidence`         | 已移除                                             |
+| `GeminiTTSService`         | `api_key`                        | 已移除                                             |
+| `GeminiLiveLLMService`     | `base_url`                       | `http_options`                                     |
+| `GoogleVertexLLMService`   | `InputParams`                    | 已移除（`project_id` 现为必填）                    |
+| `MiniMaxHttpTTSService`    | `english_normalization`          | `text_normalization`                               |
+| `SimliVideoService`        | `simli_config`                   | `api_key` 与 `face_id`（必填字符串）               |
+| `AnthropicLLMService`      | `enable_prompt_caching_beta`     | `enable_prompt_caching`                            |
+| `AWSNovaSonicLLMService`   | `send_transcription_frames`      | 已移除                                             |
+| `OpenAIRealtimeLLMService` | `send_transcription_frames`      | 已移除                                             |
+
+## 8. 传输参数
+
+所有 `camera_*` 传输参数已重命名为 `video_*`。与 VAD 相关的传输参数已被移除——VAD 现在配置在用户聚合器上（参见[第 3 节](#3-vad-与轮次分析器配置)）。
+
+| 移除项                                   | 替代方案                               |
+| ---------------------------------------- | -------------------------------------- |
+| `camera_in_enabled`                      | `video_in_enabled`                     |
+| `camera_in_is_live`                      | `video_in_is_live`                     |
+| `camera_in_width` / `camera_in_height`   | `video_in_width` / `video_in_height`   |
+| `camera_out_enabled`                     | `video_out_enabled`                    |
+| `camera_out_is_live`                     | `video_out_is_live`                    |
+| `camera_out_width` / `camera_out_height` | `video_out_width` / `video_out_height` |
+| `camera_out_bitrate`                     | `video_out_bitrate`                    |
+| `camera_out_framerate`                   | `video_out_framerate`                  |
+| `camera_out_codec`                       | `video_out_codec`                      |
+| `vad_enabled`                            | 已移除                                 |
+| `vad_audio_passthrough`                  | 已移除                                 |
+
+## 9. 其他 API 变更
+
+API 其余部分的较小破坏性变更。
+
+### 管道（Pipeline）
+
+| 移除项                               | 替代方案                                     |
+| ------------------------------------ | -------------------------------------------- |
+| `PipelineParams.observers`           | 将 `observers` 传给 `PipelineTask` 构造函数  |
+| `PipelineTask.on_pipeline_ended`     | `on_pipeline_finished`                       |
+| `PipelineTask.on_pipeline_cancelled` | `on_pipeline_finished`                       |
+| `PipelineTask.on_pipeline_stopped`   | `on_pipeline_finished`                       |
+| `DailyRunner.configure_with_args()`  | 改用配合 `RunnerArguments` 的 `WorkerRunner` |
+
+### TTS 服务
+
+| 移除项                       | 替代方案                 |
+| ---------------------------- | ------------------------ |
+| `TTSService.say()`           | 推送一个 `TTSSpeakFrame` |
+| `text_aggregator` 初始化参数 | 改用 `LLMTextProcessor`  |
+| `text_filter` 初始化参数     | `text_filters`           |
+
+### 处理器
+
+| 移除项                                        | 替代方案                                                      |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| `AudioBufferProcessor.user_continuous_stream` | `user_audio_passthrough`                                      |
+| `UserBotLatencyLogObserver`                   | `UserBotLatencyObserver`（使用 `on_latency_measured` 事件）   |
+| `TranscriptProcessor`                         | 改用事件：`on_user_turn_stopped`、`on_assistant_turn_stopped` |
+| `add_pattern_pair()`                          | `add_pattern()`                                               |
+
+### RTVI
+
+- 废弃的 RTVI 模型（`RTVIConfig`、`RTVIServiceConfig`）已移除
+- `RTVIActionFrame` 已移除
+- `RTVIProcessor.handle_function_call_start` 已移除。`RTVIProcessor.handle_function_call`
+  已废弃，并将在 2.0.0 中移除：`RTVIObserver` 会以 `llm-function-call-in-progress`
+  事件把函数调用事件发送给客户端
+
+### 其他
+
+| 移除项                                                      | 替代方案                                |
+| ----------------------------------------------------------- | --------------------------------------- |
+| `LLMAssistantAggregatorParams` 中的 `expect_stripped_words` | 已移除                                  |
+| `UserImageRequestFrame` 的 `context` 字段                   | 已移除                                  |
+| 旧的多参数 `on_push_frame` 观察器签名                       | 改用新签名                              |
+| `pipecat.utils.tracing.class_decorators`                    | 已移除                                  |
+| `NoisereduceFilter`                                         | 改用 `KrispVivaFilter` 或其他音频过滤器 |
+| `KrispFilter`                                               | 改用 `KrispVivaFilter`                  |
+| `pipecat.turns.mute`                                        | `pipecat.turns.user_mute`               |

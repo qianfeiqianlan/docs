@@ -1,0 +1,143 @@
+---
+title: "Mistral 大语言模型（LLM）"
+sidebarTitle: "Mistral"
+description: "MistralLLMService 经由 OpenAI 兼容接口访问 Mistral 语言模型（LLM），继承 OpenAILLMService 的流式响应。"
+---
+
+## 概述
+
+`MistralLLMService` 经由 OpenAI 兼容接口提供 Mistral 语言模型的访问。它继承自
+`OpenAILLMService`，支持流式响应、函数调用与视觉能力，并针对工具使用和消息处理
+做了 Mistral 专属优化。
+
+<CardGroup cols={3}>
+  <Card
+    title="Mistral LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.mistral.llm.html"
+  >
+    Mistral 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-mistral.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="Mistral 文档" icon="book" href="https://docs.mistral.ai/api/">
+    Mistral API 官方文档与功能说明
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Mistral 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[mistral]"
+```
+
+## 前置条件
+
+### Mistral 账号设置
+
+使用 Mistral LLM 服务之前，需要：
+
+1. **Mistral 账号**：通过 [Mistral Studio](https://mistral.ai/) 注册
+2. **API 密钥**：在控制面板生成 API 密钥
+3. **模型选择**：从可用模型中选择（Mistral Small、Mistral Large 等）
+
+### 必需的环境变量
+
+- `MISTRAL_API_KEY`：用于身份验证的 Mistral API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Mistral API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.mistral.ai/v1">
+  Mistral API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=MistralLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="MistralLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `MistralLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。本服务不发送
+`max_completion_tokens`，因此该参数无效；请改用 `max_tokens`。
+
+此外，该服务增加了：
+
+<ParamField path="prompt_cache_key" type="str" default="None">
+  把同一对话的请求归组在一起的键，使后续轮次能复用先前轮次填充的提示词缓存。
+  Mistral 对缓存的提示词 token 按优惠价计费。每个对话使用一个新值，绝不要在对话
+  之间共享。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.mistral.llm import MistralLLMService
+
+llm = MistralLLMService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    settings=MistralLLMService.Settings(model="mistral-small-latest"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.mistral.llm import MistralLLMService
+
+llm = MistralLLMService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    settings=MistralLLMService.Settings(
+        model="mistral-large-latest",
+        temperature=0.7,
+        top_p=0.9,
+        max_tokens=1024,
+    ),
+)
+```
+
+### 运行时更新设置
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.mistral.llm import MistralLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=MistralLLMSettings(
+            temperature=0.3,
+            max_tokens=512,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **函数调用**：Mistral 支持工具/函数调用。服务内置去重逻辑，防止同一函数调用
+  在对话轮次之间被重复执行。
+- **Mistral API 约束**：服务会自动处理 Mistral 的特殊要求，例如确保工具结果消
+  息之后跟一条助手消息，以及系统消息只出现在对话开头。
+- **视觉**：支持通过 base64 编码的 JPEG 内容输入图像。
+- **默认模型**：未指定模型时使用 `mistral-small-latest`。

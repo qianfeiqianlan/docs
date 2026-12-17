@@ -1,0 +1,139 @@
+---
+title: "Groq 语音合成（TTS）"
+sidebarTitle: "Groq"
+description: "GroqTTSService 语音合成（TTS）：从 Groq API 快速合成，多种音色可选，WAV 输出解码为 PCM 供语音智能体使用。"
+---
+
+## 概述
+
+`GroqTTSService` 使用 Groq 的 TTS API 提供快速的语音合成，有多种音色可选。
+
+<CardGroup cols={2}>
+  <Card
+    title="Groq TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.groq.tts.html"
+  >
+    Groq TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-groq.py"
+  >
+    配合 Groq STT 与 LLM 的完整示例
+  </Card>
+  <Card
+    title="Groq 文档"
+    icon="book"
+    href="https://console.groq.com/docs/api-reference#models"
+  >
+    Groq API 官方文档与模型
+  </Card>
+  <Card title="音色选项" icon="microphone" href="https://console.groq.com/">
+    浏览可用的音色模型与功能
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Groq 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[groq]"
+```
+
+## 前置条件
+
+### Groq 账号设置
+
+使用 Groq TTS 服务前，需要：
+
+1. **Groq 账号**：在 [Groq 控制台](https://console.groq.com/login) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从可用的音色模型中选择
+
+### 必需的环境变量
+
+- `GROQ_API_KEY`：用于身份验证的 Groq API 密钥
+
+## 配置
+
+### GroqTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Groq API 密钥。
+</ParamField>
+
+<ParamField path="model_name" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GroqTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GroqTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="output_format" type="str" default="wav">
+  音频输出格式。必须是 `"wav"`：服务把每个响应按 WAV 解码，其他格式只会产生
+  `ErrorFrame` 而不是音频。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。不会发送给 Groq：音频帧携带的是 Groq 返回的 WAV
+  的采样率，因此该值不会改变输出的音频。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GroqTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GroqTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `GroqTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                            | 说明                                                                     |
+| ---------- | ----------------- | --------------------------------- | ------------------------------------------------------------------------ |
+| `model`    | `str`             | `"canopylabs/orpheus-v1-english"` | 模型标识符。_（继承自基础 TTS 设置。）_                                  |
+| `voice`    | `str`             | `"autumn"`                        | 音色标识符。_（继承自基础 TTS 设置。）_                                  |
+| `language` | `Language \| str` | `"en"`                            | 用于把文本切分为句子的语言；不会发送给 Groq。_（继承自基础 TTS 设置。）_ |
+| `speed`    | `float`           | `1.0`                             | 语速控制。                                                               |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+from pipecat.services.groq.tts import GroqTTSService
+
+tts = GroqTTSService(
+    api_key=os.getenv("GROQ_API_KEY"),
+    settings=GroqTTSService.Settings(
+        voice="autumn",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = GroqTTSService(
+    api_key=os.getenv("GROQ_API_KEY"),
+    settings=GroqTTSService.Settings(
+        model="canopylabs/orpheus-v1-english",
+        voice="autumn",
+        language=Language.EN,
+    ),
+)
+```

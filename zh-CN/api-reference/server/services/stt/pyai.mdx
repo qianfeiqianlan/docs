@@ -1,0 +1,111 @@
+---
+title: "PyAI Hear 语音识别（STT）"
+sidebarTitle: "PyAI Hear"
+description: "PyAISTTService 把音频流式传输到 PyAI Hear 做语音识别（STT），在 Pipecat 管道中返回中间与最终转写。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="atomsai (PyAI)"
+  maintainerUrl="https://github.com/atomsai"
+  repo="https://github.com/atomsai/pyai-speech-integrations"
+/>
+
+## 概述
+
+`PyAISTTService` 在 Pipecat 管道中通过 PyAI Hear 提供流式语音识别。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码与示例"
+    icon="github"
+    href="https://github.com/atomsai/pyai-speech-integrations/tree/main/pipecat-pyai"
+  >
+    PyAI 维护的源代码（Apache-2.0 许可）与示例。
+  </Card>
+  <Card
+    title="PyAI 集成指南"
+    icon="book"
+    href="https://docs.pyai.com/guides/pipecat"
+  >
+    框架搭建与服务商配置。
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add pipecat-pyai==0.1.5
+```
+
+要求 Python 3.11 到 3.14。该包声明 Pipecat `>=1.3.0,<2.0`。
+一段两轮的音频流程在 Pipecat 1.8.1 上运行过；这不代表对该范围内每个版本的认证。0.1.4 版的 STT
+启动设置修正是单独核验的，与此前那次音频运行无关。0.1.5 版新增了独立 WebRTC 示例、公开的源码/文档链接，以及 TTS
+会话清理。其包与框架兼容性检查不产生任何音频。
+
+## 前置条件
+
+创建 PyAI 账号和一个带 `hear:stream` 权限范围的服务端密钥。运行音频之前，用
+`GET https://api.pyai.com/v1/me` 核实所选项目、计费环境与限额。用量按该密钥计费或受限；Pipecat
+托管、transport 与 LLM 的费用另计。
+
+### 必需的环境变量
+
+- `PYAI_API_KEY`：服务端 PyAI 密钥。不要放进浏览器代码或版本控制。
+
+## 配置
+
+```python
+from pipecat_pyai import PyAISTTService
+```
+
+### PyAISTTService
+
+<ParamField path="api_key" type="str | None">
+  默认：`None`。服务端 PyAI 密钥。省略时读取 `PYAI_API_KEY`。两者都未提供则抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.pyai.com">
+  PyAI API base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="pyai-hear">
+  PyAI 模型标识。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None">
+  默认：`None`。音频采样率（Hz）。省略时使用管道音频采样率。
+</ParamField>
+
+<ParamField path="language" type="str">
+  默认：空字符串（`""`）。空字符串启用自动检测。显式语言代码参见
+  [支持的语言](https://docs.pyai.com/reference/language-support)。
+</ParamField>
+
+其余关键字参数会转发给 Pipecat 的基础服务。
+
+### Settings
+
+在构造函数中配置服务商选项。适配器会初始化 Pipecat 的 settings 元数据，但不实现运行时服务商设置更新。要更改模型或语言，请新建一个服务；不要传入第二个
+`settings=` 参数。
+
+## Usage
+
+下面的函数用现有组件构建管道的输入部分。transport、VAD、LLM、worker 与断连处理参见
+[完整 WebRTC 演示](https://github.com/atomsai/pyai-speech-integrations/blob/main/demos/pipecat_bot.py)。
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_pyai import PyAISTTService
+
+
+def speech_input(transport, user_aggregator, llm):
+    return Pipeline([transport.input(), PyAISTTService(), user_aggregator, llm])
+```
+
+## 帧类型
+
+中间结果使用 `InterimTranscriptionFrame`；更正后的最终文本使用 `TranscriptionFrame`。在用户聚合器中配置
+VAD 来定稿口语轮次。

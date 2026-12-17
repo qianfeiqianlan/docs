@@ -1,0 +1,549 @@
+---
+title: "自定义消息"
+description: "在 Pipecat 客户端与机器人服务端之间收发自定义消息：连接时通过 requestData 传配置、sendClientMessage 与 sendClientRequest 的用法，以及接收服务端推送。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="React Native" icon="mobile">
+  <Callout icon="mobile" color="#FFC107">
+    你当前查看的是本页面的 React Native 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="iOS" icon="apple">
+  <Callout icon="apple" color="#FFC107">
+    你当前查看的是本页面的 iOS 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="Android" icon="android">
+  <Callout icon="android" color="#FFC107">
+    你当前查看的是本页面的 Android 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+Pipecat 客户端可以与运行机器人的服务端互发任意消息。这适用于在启动时传递配置、在会话中途触发动作、查询服务端状态，以及接收来自机器人的通知。
+
+## 连接时配置
+
+启动机器人时，你常常需要向服务端传递配置——系统提示词、偏好语言、用户偏好，或管道运行前服务端需要的任何其他数据。通过 `startBotAndConnect()` 的 `requestData` 传递。
+
+<View title="React" icon="react">
+
+```tsx
+import { usePipecatClient } from "@pipecat-ai/client-react";
+
+function MyComponent() {
+  const client = usePipecatClient();
+
+  const handleStart = async () => {
+    try {
+      await client.startBotAndConnect({
+        endpoint: "/api/start",
+        requestData: {
+          initial_prompt: "You are a pirate captain",
+          preferred_language: "en-US",
+        },
+      });
+    } catch (error) {
+      console.error("Error starting the bot:", error);
+    }
+  };
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```ts
+try {
+  await client.startBotAndConnect({
+    endpoint: "/api/start",
+    requestData: {
+      initial_prompt: "You are a pirate captain",
+      preferred_language: "en-US",
+    },
+  });
+} catch (error) {
+  console.error("Error starting the bot:", error);
+}
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+try {
+  await client.startBotAndConnect({
+    endpoint: "/api/start",
+    requestData: {
+      initial_prompt: "You are a pirate captain",
+      preferred_language: "en-US",
+    },
+  });
+} catch (error) {
+  console.error("Error starting the bot:", error);
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+通过 `APIRequest` 的 `requestData` 字段传递数据：
+
+```swift
+let startParams = APIRequest.init(
+  endpoint: URL(string: "https://your-server.com/api/start")!,
+  requestData: .object([
+    "initial_prompt": .string("You are a pirate captain"),
+    "preferred_language": .string("en-US"),
+  ])
+)
+
+client.startBotAndConnect(startBotParams: startParams) { (result: Result<SmallWebRTCStartBotResult, AsyncExecutionError>) in
+  switch result {
+  case .failure(let error):
+    print("Error starting the bot: \(error)")
+  case .success:
+    break
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+通过 `APIRequest` 的 `requestData` 字段传递数据：
+
+```kotlin
+client.startBotAndConnect(
+    APIRequest(
+        endpoint = "https://your-server.com/api/start",
+        requestData = Value.Object(
+            mapOf(
+                "initial_prompt" to Value.Str("You are a pirate captain"),
+                "preferred_language" to Value.Str("en-US"),
+            )
+        )
+    )
+)
+```
+
+</View>
+
+在服务端，你的端点会以请求体的形式收到这些数据，既可以把相关值转发给机器人进程，也可以用它们配置管道：
+
+<CodeGroup>
+
+```python FastAPI endpoint
+import os
+import subprocess
+
+@app.post("/api/start")
+async def start(request: Request) -> Dict[Any, Any]:
+    body = await request.json()
+    prompt = body.get("initial_prompt", "You are a pirate captain")
+    lang = body.get("preferred_language", "en-US")
+
+    room_url, token = await create_room_and_token()
+
+    proc = subprocess.Popen(
+        [f"python3 -m bot -u {room_url} -t {token} -p {prompt} -l {lang}"],
+        shell=True,
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+    )
+    bot_procs[proc.pid] = (proc, room_url)
+
+    return {"url": room_url, "token": token}
+
+```
+
+```python bot
+def extract_arguments():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-u", "--room-url", type=str)
+    parser.add_argument("-t", "--token", type=str)
+    parser.add_argument("-p", "--prompt", type=str, default="You are a pirate captain")
+    parser.add_argument("-l", "--language", type=str, default="en-US")
+    return parser.parse_args()
+
+async def main():
+    args = extract_arguments()
+
+    llm = GeminiLiveLLMService(
+        api_key=os.getenv("GOOGLE_API_KEY"),
+        settings=GeminiLiveLLMService.Settings(
+            system_instruction=args.prompt,
+            language=args.language,
+        ),
+    )
+```
+
+</CodeGroup>
+
+---
+
+## 向服务端发送消息
+
+使用 `sendClientMessage()` 向机器人发送一条即发即忘（fire-and-forget）的消息。服务端会处理它，但不会直接回复。
+
+<View title="React" icon="react">
+
+```tsx
+const client = usePipecatClient();
+
+client.sendClientMessage("set-language", { language: "en-US" });
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```ts
+client.sendClientMessage("set-language", { language: "en-US" });
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+client.sendClientMessage("set-language", { language: "en-US" });
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+try client.sendClientMessage(
+  msgType: "set-language",
+  data: .object(["language": .string("en-US")])
+)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+client.sendClientMessage(
+    "set-language",
+    Value.Object(mapOf("language" to Value.Str("en-US")))
+)
+```
+
+</View>
+
+在服务端，通过 `on_client_message` 事件处理器处理，也可以在 `FrameProcessor` 内部处理：
+
+<CodeGroup>
+
+```python event handler
+from pipecat.services.settings import STTSettings
+
+@rtvi.event_handler("on_client_message")
+async def on_client_message(rtvi, msg):
+    if msg.type == "set-language":
+        language = msg.data.get("language", "en-US")
+        await worker.queue_frames(
+            [STTUpdateSettingsFrame(delta=STTSettings(language=language))]
+        )
+```
+
+```python FrameProcessor
+from pipecat.services.settings import STTSettings
+
+class CustomFrameProcessor(FrameProcessor):
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, RTVIClientMessageFrame):
+            if frame.type == "set-language":
+                language = frame.data.get("language", "en-US")
+                await self.push_frame(
+                    STTUpdateSettingsFrame(delta=STTSettings(language=language))
+                )
+                return
+        await self.push_frame(frame, direction)
+```
+
+</CodeGroup>
+
+---
+
+## 向服务端请求数据
+
+使用 `sendClientRequest()` 发送消息并等待响应。适合查询服务端状态，或触发需要确认成功/失败的动作。
+
+<View title="React" icon="react">
+
+```tsx
+const client = usePipecatClient();
+
+try {
+  const response = await client.sendClientRequest("get-language", {});
+  console.log("Current language:", response.language);
+} catch (error) {
+  console.error("Request failed:", error);
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```ts
+try {
+  const response = await client.sendClientRequest("get-language", {});
+  console.log("Current language:", response.language);
+} catch (error) {
+  console.error("Request failed:", error);
+}
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+try {
+  const response = await client.sendClientRequest("get-language", {});
+  console.log("Current language:", response.language);
+} catch (error) {
+  console.error("Request failed:", error);
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+Task {
+  do {
+    let response = try await client.sendClientRequest(msgType: "get-language")
+    if let language = response.d?.asObject?["language"]?.asString {
+      print("Current language: \(language)")
+    }
+  } catch {
+    print("Request failed: \(error)")
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+client.sendClientRequest("get-language", Value.Object())
+    .withCallback { result ->
+        // The response data arrives as a JsonElement
+        val response = result.valueOrNull
+        val language = response?.data?.jsonObject
+            ?.get("language")?.jsonPrimitive?.content
+        Log.d("Bot", "Current language: $language")
+    }
+```
+
+</View>
+
+在服务端，可以在 `on_client_message` 事件处理器中用 `send_server_response()` 或 `send_error_response()` 做出响应，也可以在 `FrameProcessor` 中推送一个携带请求 `RTVIClientMessageFrame` 的 `RTVIServerResponseFrame`。要返回错误响应，把 `error` 代替 `data` 设置即可：
+
+<CodeGroup>
+```python event handler
+@rtvi.event_handler("on_client_message")
+async def on_client_message(rtvi, msg):
+    if msg.type == "get-language":
+        await rtvi.send_server_response(msg, {"language": get_current_language()})
+    else:
+        await rtvi.send_error_response(msg, "Unknown request type")
+```
+
+```python FrameProcessor
+class CustomFrameProcessor(FrameProcessor):
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, RTVIClientMessageFrame):
+            if frame.type == "get-language":
+                await self.push_frame(
+                    RTVIServerResponseFrame(
+                        client_msg=frame,
+                        data={"language": get_current_language()},
+                    )
+                )
+                return
+            else:
+                await self.push_frame(
+                    RTVIServerResponseFrame(
+                        client_msg=frame,
+                        error="Unknown request type",
+                    )
+                )
+        await self.push_frame(frame, direction)
+```
+
+</CodeGroup>
+
+---
+
+## 接收来自服务端的消息
+
+服务端可以随时向客户端主动推送消息——例如通知客户端某个设置已经更改。
+
+<View title="React" icon="react">
+
+在组件内用 `useRTVIClientEvent` 订阅 `ServerMessage`：
+
+```tsx
+import { RTVIEvent, RTVIMessage } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+type LanguageData = {
+  msg: string;
+  language: string;
+};
+
+function LanguageListener() {
+  useRTVIClientEvent(
+    RTVIEvent.ServerMessage,
+    useCallback((message: RTVIMessage) => {
+      const data: LanguageData = message.data as LanguageData;
+      if (data.msg === "language-updated") {
+        console.log("Language updated to:", data.language);
+      }
+    }, []),
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+在客户端上监听 `ServerMessage` 事件，或把 `onServerMessage` 作为构造函数回调传入：
+
+```ts
+client.on(RTVIEvent.ServerMessage, (message) => {
+  if (message.data.msg === "language-updated") {
+    console.log("Language updated to:", message.data.language);
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+使用 `useEffect` 配合清理函数监听 `ServerMessage` 事件：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useEffect } from "react";
+
+function LanguageListener() {
+  useEffect(() => {
+    const handler = (message) => {
+      if (message.data.msg === "language-updated") {
+        console.log("Language updated to:", message.data.language);
+      }
+    };
+    client.on(RTVIEvent.ServerMessage, handler);
+    return () => client.off(RTVIEvent.ServerMessage, handler);
+  }, []);
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+在 `PipecatClientDelegate` 中实现 `onServerMessage`，以接收服务端主动推送的消息。SDK 会解码消息载荷并以 `Value` 传入：
+
+```swift
+func onServerMessage(data: Any) {
+  Task { @MainActor in
+    guard let value = data as? Value else { return }
+    let obj = value.asObject
+    guard obj["msg"]?.asString == "language-updated",
+          let language = obj["language"]?.asString else { return }
+    print("Language updated to: \(language)")
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+在你的 `PipecatEventCallbacks` 中重写 `onServerMessage`，以接收服务端主动推送的消息：
+
+```kotlin
+override fun onServerMessage(data: Value) {
+    val obj = data as? Value.Object ?: return
+    val msg = (obj.value["msg"] as? Value.Str)?.value
+    if (msg == "language-updated") {
+        val language = (obj.value["language"] as? Value.Str)?.value
+        Log.d("Bot", "Language updated to: $language")
+    }
+}
+```
+
+</View>
+
+在服务端，通过推送 `RTVIServerMessageFrame` 发送消息：
+
+```python
+from pipecat.utils.types import is_given
+
+class CustomFrameProcessor(FrameProcessor):
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, STTUpdateSettingsFrame) and frame.delta:
+            if is_given(frame.delta.language):
+                await self.push_frame(
+                    RTVIServerMessageFrame(
+                        data={"msg": "language-updated", "language": frame.delta.language}
+                    )
+                )
+        await self.push_frame(frame, direction)
+```
+
+在管道之外（例如事件处理器中），改为把帧放入 worker 队列：`await worker.queue_frame(RTVIServerMessageFrame(data={...}))`。
+
+---
+
+## API 参考
+
+<CardGroup cols={2}>
+  <Card
+    title="客户端方法"
+    icon="js"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    `sendClientMessage`、`sendClientRequest`、`registerFunctionCallHandler`
+  </Card>
+  <Card
+    title="回调与事件"
+    icon="bell"
+    href="/zh-CN/api-reference/client/js/callbacks"
+  >
+    `onServerMessage`、`onMessageError` 及相关事件
+  </Card>
+</CardGroup>

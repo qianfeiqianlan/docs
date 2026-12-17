@@ -1,0 +1,223 @@
+---
+title: "评估体系生命周期"
+sidebarTitle: "生命周期"
+description: "本地 Pipecat Evals 评估如何与平台测试、生产监控和团队级评估衔接：脚本化场景守住代码层行为，平台层扩展到来电人群、音频信号指标、trace 校验与人工复核。"
+---
+
+Pipecat Evals 为智能体质量提供了一个可持续的第一层：随着代码、提示词、模型和工具的变化，对你的智能体应当保持的行为做快速、本地、可重复的检查——脚本化场景检查一次精确的交互，模拟来电者检查一个完整的目标。随着智能体走向生产，评估面也随之扩展：本地场景继续保持活跃，同时大规模的来电人群、音频信号指标、基于 trace 的校验、提交的生产通话以及人工复核流程，为产品、QA 和运营团队提供共享的质量信号。
+
+成熟的评估体系会让两层同时保持活跃：
+
+- **Pipecat Evals**，提供贴近代码库的可执行规格。
+- **[评估平台](/zh-CN/pipecat/evals/overview)**，提供接近生产的对话、更丰富的语音分析、仪表盘、监控、人工复核与长期质量趋势。
+
+## 生命周期一览
+
+<Frame>
+  <img src="/images/evals-lifecycle.png" />
+</Frame>
+
+## 从本地开始
+
+只要智能体出现了值得守护的行为，就应开始使用 Pipecat Evals。
+这通常发生在部署之前，智能体还在笔记本上或某个拉取请求里运行的时候。
+
+好的本地评估看起来就像一份份小的可执行规格：
+
+- “智能体在接通时打招呼。”
+- “智能体在两轮之后还记得用户的名字。”
+- “智能体在回答订单状态问题之前先调用 `lookup_order`。”
+- “用户打断一段长回答时，智能体能恢复。”
+- “第一句回复在预期的延迟预算内开始。”
+- “想订一张晚上 6 点两人桌的来电者成功订到，且每句回复都保持礼貌。”
+
+前五项是[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)；
+最后一项是一次[模拟](/zh-CN/pipecat/evals/simulated-scenarios)：LLM 扮演来电者，评审模型阅读整段对话。这正是 Pipecat Evals 最擅长的地方。文本模式让你在迭代提示词、逻辑与函数调用时保持循环又快又省。音频模式则在合并或发布之前，为 VAD、STT、TTS、轮次交替和语音转写补上一道端到端检查。
+
+[评估套件](/zh-CN/pipecat/evals/suites)页面把 Pipecat 自己的发布评估描述为一份包含 100 多个示例智能体的清单。同样的通过/失败结果对编码助手也很有用，因为它给了助手一条具体的命令去运行，以及一份清晰的失败产物去修复。
+
+## 把本地评估放进 CI
+
+一旦有了一些场景，就在每次有意义的变更上运行它们。一小批行为关键场景能为工程师和编码助手给出明确的通过/失败信号。
+
+在以下情况下用 Pipecat Evals 做 CI：
+
+- 智能体仍在快速变化。
+- 问题是“这次代码或提示词变更是否保住了某个预期行为？”
+- 预期行为可以表达为一段脚本化对话，或一个来电者的目标。
+- 失败应当阻塞一个拉取请求。
+- 调试产物应当以日志或 trace 文件的形式与代码放在一起。
+
+一个经验法则：本地评估应当覆盖那些容易表述、但靠人工重新发现代价很高的尖角。
+
+## 何时引入仿真与评估平台
+
+当你要测试的风险超出一个小小的本地场景时，就该引入平台了。保留 Pipecat 套件，然后在其上叠加更广的覆盖、共享的工作流程和生产反馈。
+
+| 信号                       | Pipecat Evals 覆盖不到的部分                                      | 应当补充的东西                                                    |
+| -------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 大规模来电多样性很重要     | 本地模拟一次只扮演一个人设，在你的笔记本或 CI 里运行              | 带多样人设、边缘情况与滥用尝试的模拟来电人群                      |
+| 语音行为本身就是产品       | 转写文本看不到 TTS 打转、削波、掉字、音素拉伸、音色漂移和奇怪停顿 | 音频信号指标、语音瑕疵评分，以及直接给音频打分的音频 LLM 评审模型 |
+| 部署的传输路径很重要       | 本地评估传输不是真实的 WebSocket、Pipecat Cloud、SIP 或电话链路   | 在用户实际命中的部署链路上测试                                    |
+| 体量与并发很重要           | 本地套件不跑持续负载、突发流量、排队和服务限额                    | 针对并发、延迟、错误率与饱和度的负载测试                          |
+| 隐藏的执行状态很重要       | 转写文本看不到工具是否成功、参数、下游错误与时序                  | 基于 trace 的检查：工具调用、span 属性、错误、时序与自定义指标    |
+| 产品、QA 或运营需要参与    | YAML 与 CI 日志不是共享的复核工作区                               | 复核队列、按复核人分配、标注、一致性评分与仪表盘                  |
+| 智能体已对用户上线         | 合并前检查发现不了生产漂移和新的真实失败                          | 为线上通话打分并在回退时告警的生产监控                            |
+| 确定性的音频回归           | 合成音频无法逐字重放出问题的那通通话                              | 把精确转写与预录音频作为固定的回归用例                            |
+| 对比不同版本、服务商或配置 | 本地的通过/失败做不了趋势分析或对比评估                           | 持久化的运行记录、指标、录音、trace 与分数分布                    |
+
+## 选择合适的层级
+
+把本地评估想成**智能体的行为单元测试**。把评估平台想成**智能体在真实世界中的系统测试与质量运营**。
+
+<CardGroup cols={2}>
+  <Card title="用 Pipecat Evals 做" icon="terminal" iconType="duotone">
+    本地开发、拉取请求门禁、编码助手循环、脚本化行为规格、带目标的模拟
+    来电者、函数调用断言、延迟预算、逐回复质量指标，以及快速的文本模式
+    迭代。
+  </Card>
+
+  <Card
+    title="用评估平台做"
+    icon="flask-vial"
+    iconType="duotone"
+  >
+    大规模的来电人群与多样性、真实的语音与电话链路、负载、音频信号指标、
+    trace 指标、提交的生产通话、仪表盘、人工复核、定时运行，以及智能体
+    原生的 CLI、MCP 或技能式工作流。
+  </Card>
+</CardGroup>
+
+## 示例：预约挂号
+
+假设你的 Pipecat 智能体负责预约。先从一个保护核心行为的本地场景开始：
+
+```yaml appointment_booking.yaml
+name: appointment_booking
+
+scenarios:
+  - name: tuesday_afternoon
+    turns:
+      - user: "Can you book me for Tuesday at 3 PM Pacific?"
+        expect:
+          - event: function_call
+            calls:
+              - name: book_appointment
+                args:
+                  day: "Tuesday"
+                  time: "3 PM"
+                  timezone: "America/Los_Angeles"
+          - event: response
+            eval: "confirms the appointment request with the user"
+```
+
+这正是你想放进自己仓库的那类检查。如果一次提示词改动弄丢了工具调用，CI 应当失败。
+
+下一个问题是：智能体能否带一位真实来电者走完整个流程。本地模拟无需离开仓库就能回答它：
+
+```yaml book_appointment.yaml
+name: book_appointment
+
+scenarios:
+  - name: flexible
+    persona: |
+      Sam, booking a check-up. Asks for Tuesday at 3 PM first; if that's taken,
+      accepts any afternoon slot this week. Gives a name and phone number when asked.
+    goal: "Book an appointment this week, preferably Tuesday at 3 PM, then end the call."
+    success: "the bot booked an appointment at a time the caller accepted, and read the day and time back"
+
+    metrics:
+      - name: recovery
+        criterion: "when the reply turns down a requested time, it offers concrete alternatives; a reply that turns down no time passes"
+        min_score: 1
+      - measure: function_calls
+        calls: [book_appointment]
+
+    runs: 3
+```
+
+在这个智能体接触真实用户之前，质量问题会变得更宽：
+
+- 智能体能否通过一条真实电话线应付一百个不同的来电者，包括不耐烦的那些？
+- 来电者身处嘈杂房间时，智能体还能正常工作吗？
+- 预约 API 真的成功了吗，还是智能体只是嘴上说说？
+- 可约时段有限时，用户是否在变得沮丧？
+- 模型或语音服务商更换之后，预约成功率是否在漂移？
+
+这些是平台层面的问题。同一条预约流程可以变成一个平台仿真套件，在上线前覆盖不同的来电人群、语音条件、传输路径、负载与工具结果。上线之后，生产对话可以持续供给监控、复核和未来的回归覆盖。
+
+## 上线前先仿真
+
+本地脚本化场景刻意保持干脆，而本地模拟一次只扮演一位来电者。平台仿真把同一条流程铺开到来电人群、语音条件、传输路径、负载、滥用尝试与工具行为上。
+
+对需要精确重放的回归，使用固定的转写、脚本化轮次或预录音频。对工具密集的流程，附带 trace，让评估能检查转写之下发生了什么：工具调用、参数、span 属性、错误、时序，以及来自 [OpenTelemetry](/zh-CN/api-reference/server/utilities/opentelemetry) 的自定义数值指标。
+
+对预约智能体来说，一份转写可能显示：
+
+> "You're all set for Tuesday at 3 PM."
+
+仿真还能检查 `book_appointment` 是否以请求的日期、时间和时区被调用，工具是否返回成功，以及后续 span 是否远离错误、重试失败与取消。
+
+当判断本身很重要时，把选定的对话路由到人工复核。复核队列、标签、分配与一致性评分能把含糊的判定转成更好的指标、更紧的真实标准（ground truth）和更好的未来用例。
+
+## 监控生产对话
+
+用户上线之后，把已完成的生产对话送进平台做监控。随时间对同样的质量信号打分，把含糊的判定路由进复核，并按智能体版本、传输、场景和客户分群跟踪趋势。
+
+## 把发现反馈回测试
+
+生产监控与人工复核应当制造下一批评估输入：为干脆的回归写新的本地脚本化场景，为出问题的流程写新的本地模拟，为更广的用户行为写新的平台仿真用例，为隐藏的工具失败写新的 trace 指标，为反复出现的生产模式写新的监控指标。
+
+## 实际落地路径
+
+从小处开始，分层生长：
+
+1. **创建 5-10 个脚本化场景**，覆盖智能体最重要的行为。
+2. **在 CI 里运行这套套件**，并要求在合并提示词、模型、工具或管道变更之前必须通过。
+3. **为每条有任务要完成的流程加一个模拟**——一次预订、一次信息登记、一张订单——并设 `runs: 3`，让流程必须不止一次成立。
+4. **在发布前加音频模式检查**，覆盖对 STT、TTS、VAD 和轮次交替最敏感的流程。
+5. **加平台仿真**，当你需要大规模来电人群、电话或 WebSocket 覆盖、负载测试、trace 检查与音频信号指标时。
+6. **为工具密集的工作流接入 trace 埋点**，让评估能验证幕后发生了什么。
+7. **把平台控制暴露给你的编码助手**，通过 CLI、MCP 或智能体技能入口，让修复本地评估的同一个助手也能启动仿真、查看失败并对监控结果做分诊。
+8. **用户上线后把生产通话送进监控**，再把反复出现的失败转成新的模拟、指标、人工复核项目或本地场景。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat Evals 快速开始"
+    icon="rocket"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/quickstart"
+  >
+    针对现有智能体编写并运行第一个本地场景。
+  </Card>
+
+<Card
+  title="第三方平台"
+  icon="flask-vial"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/overview"
+>
+  了解现有的仿真与监控平台集成。
+</Card>
+
+<Card
+  title="脚本化与模拟场景"
+  icon="file-pen"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/scripted-scenarios"
+>
+  学习两种 YAML
+  格式：脚本的轮次与期望，[模拟](/zh-CN/pipecat/evals/simulated-scenarios)的人设与目标。
+</Card>
+
+  <Card
+    title="平台配置示例"
+    icon="diagram-project"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/platforms/coval"
+  >
+    看一条具体的配置路径，覆盖仿真、监控、trace 与团队复核流程。
+  </Card>
+</CardGroup>

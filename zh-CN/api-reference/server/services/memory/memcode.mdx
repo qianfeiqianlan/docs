@@ -1,0 +1,154 @@
+---
+title: "Memcode 记忆服务"
+sidebarTitle: "Memcode"
+description: "pipecat-memcode 为 Pipecat 语音智能体提供基于 OAuth 的 Memcode 跨会话记忆：独立的回忆与最终轮次捕获处理器。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Memcode"
+  maintainerUrl="https://memcode.in"
+  repo="https://github.com/vivekgupta-memcode/pipecat-memcode"
+/>
+
+## 概述
+
+`pipecat-memcode` 借助 [Memcode](https://memcode.in) 为 Pipecat 语音智能体
+提供个人化的跨会话记忆。一个 `MemcodeMemoryService` 拥有两个协同工作的
+处理器：
+
+- `recall_processor()` 运行在用户上下文聚合器之后、应用 LLM 之前。它在严格的
+  延迟预算内搜索，并注入一个有大小上限、仅供参考的上下文块。
+- `capture_processor()` 运行在助手上下文聚合器之后。它在一个受跟踪的后台任务
+  中只保存已定稿的用户/助手对话对。
+
+回忆与捕获失败时都会放行：记忆超时、身份验证错误或服务故障绝不会阻断语音
+回复。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/vivekgupta-memcode/pipecat-memcode"
+  >
+    包的源代码、基础示例、变更日志与 issue
+  </Card>
+  <Card
+    title="Memcode 指南"
+    icon="book"
+    href="https://memcode.in/docs?view=integrations&integration=pipecat"
+  >
+    OAuth 设置、管道位置与运行时行为
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add pipecat-memcode
+```
+
+首个版本面向 Python 3.11 至 3.14 与 Pipecat 1.10.x。
+
+## 身份验证
+
+通过 Authorization Code、S256 PKCE 与动态客户端注册，把每个已登录的参与者
+连接到 Memcode。使用固定的公开 `software_id` `ai.pipecat.memcode` 注册，让
+Memcode 能把 Pipecat 分析归因记在服务端。该标识符不是凭据，也不能证明已安装。
+注册在每个部署中执行一次；授权对每个 Memcode 账号完成一次。把轮换的 refresh
+token 存储在加密的服务端存储中，以原子方式替换每组 token，并用所有 Worker
+共享的分布式锁或事务实现 SDK token 存储的 `refresh_lease(key)`。租约必须覆盖
+token 的重新加载、刷新与保存，使并发的 Worker 无法复用已轮换的 refresh
+token。把得到的用户绑定 `AsyncAccessTokenProvider` 提供给服务。
+
+OAuth token 的 subject 决定个人记忆账户。该集成不接受也不发送 `user_id`。
+
+<Note>
+  交互式授权应在应用引导或账号设置阶段完成，而不是在处理语音轮次时进行。
+  每个已认证的参与者使用一个服务与一个 token 上下文。token 提供器由应用
+  负责：在连接或应用清理时关闭 `AsyncMemcodeOAuthClient`，以及（如使用）其
+  `DelegatingMemoryTokenProvider`。
+</Note>
+
+## 配置
+
+### `MemcodeMemoryService`
+
+<ParamField path="client" type="AsyncMemcodeClient" default="None">
+  已有的按用户异步 Memcode 客户端。提供本参数或 `access_token_provider` 之一。
+</ParamField>
+
+<ParamField
+  path="access_token_provider"
+  type="AsyncAccessTokenProvider"
+  default="None"
+>
+  解析并刷新用户绑定 bearer token 的异步提供器。
+</ParamField>
+
+<ParamField path="api_url" type="str" default='"https://memory.memcode.in"'>
+  服务自己管理 SDK 客户端时使用的 Memcode Memory API 源（origin）。
+</ParamField>
+
+<ParamField path="session_id" type="str" default="generated">
+  用于派生重试安全的幂等键的稳定、非机密的通话或房间 ID。
+</ParamField>
+
+<ParamField
+  path="config"
+  type="MemcodeMemoryConfig"
+  default="MemcodeMemoryConfig()"
+>
+  回忆、上下文、摄取与关闭策略。
+</ParamField>
+
+`MemcodeMemoryConfig` 的重要默认值包括 `search_top_k=5`、
+`search_timeout_seconds=1.5`、`ingest_timeout_seconds=5.0`、
+`shutdown_timeout_seconds=2.0` 与 `max_context_characters=4000`。
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat_memcode import MemcodeMemoryConfig, MemcodeMemoryService
+
+memory = MemcodeMemoryService(
+    api_url="https://memory.memcode.in",
+    access_token_provider=token_provider,
+    session_id=call_id,
+    config=MemcodeMemoryConfig(
+        search_top_k=5,
+        search_timeout_seconds=1.5,
+    ),
+)
+
+context = LLMContext([{"role": "developer", "content": "Be helpful."}])
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        memory.recall_processor(),
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+        memory.capture_processor(),
+    ]
+)
+```
+
+回忆使用 Memcode 的 `search_v2`，只取记忆结果。捕获以确定性的幂等键提交
+`ingest_v2`，且只等待持久化的摄取回执；Memcode 的异步抽取不会阻塞管道。
+收到 `EndFrame` 时，待写入内容会在一个有上限的刷新窗口内落盘。取消或清理时，
+剩余的受管任务与客户端会被幂等地释放。
+
+## 兼容性
+
+这个社区包由 Memcode 在 Pipecat 核心之外维护。确切的最新已测 Pipecat 与
+`memcode-sdk` 版本请查阅其变更日志。

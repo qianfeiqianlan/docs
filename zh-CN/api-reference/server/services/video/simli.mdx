@@ -1,0 +1,187 @@
+---
+title: "Simli 数字人视频"
+sidebarTitle: "Simli"
+description: "SimliVideoService 通过 WebRTC 创建实时 Simli AI 数字人视频，由 Pipecat 智能体的音频驱动。"
+---
+
+## 概述
+
+`SimliVideoService` 与 Simli 集成，通过 WebRTC 流打造实时 AI
+数字人视频体验。该服务处理音频输入，生成同步的数字人视频与音频输出，并处理实时流、音频重采样与对话打断，适用于有吸引力的对话式 AI 应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Simli 视频 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.simli.video.html"
+  >
+    Simli 视频集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-simli-video-service.py"
+  >
+    数字人流式传输的完整示例
+  </Card>
+  <Card title="Simli 文档" icon="book" href="https://docs.simli.com/overview">
+    Simli 官方 API 文档与指南
+  </Card>
+  <Card title="Simli 平台" icon="microphone" href="https://www.simli.com/">
+    访问数字人人脸并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Simli 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[simli]"
+```
+
+## 前置条件
+
+### Simli 账号设置
+
+使用 Simli 视频服务前，你需要：
+
+1. **Simli 账号**：在 [Simli 平台](https://www.simli.com/) 注册
+2. **API 密钥**：从账号控制台生成 API 密钥
+3. **人脸选择**：选择或创建用于视频生成的数字人人脸
+4. **WebRTC 设置**：配置实时流式能力
+
+### 必需的环境变量
+
+- `SIMLI_API_KEY`：用于身份验证的 Simli API 密钥
+- `SIMLI_FACE_ID`：你的数字人人脸 ID
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Simli API 密钥。
+</ParamField>
+
+<ParamField path="face_id" type="str" required>
+  Simli Face ID。对 Trinity 数字人，可指定 `"faceId/emotionId"`
+  以使用默认之外的情绪。
+</ParamField>
+
+<ParamField path="simli_url" type="str" default="https://api.simli.ai">
+  Simli 服务器的 URL。企业用户可在自定义部署时更改。
+</ParamField>
+
+<ParamField path="is_trinity_avatar" type="bool" default="None" deprecated>
+  _自 1.16.0 起弃用，2.0.0 移除。_无替代项；该参数不起任何作用。
+</ParamField>
+
+<ParamField path="max_session_length" type="int" default="None">
+  会话时长的绝对上限（秒）。超过后数字人即使正在说话也会断开。
+</ParamField>
+
+<ParamField path="max_idle_time" type="int" default="None">
+  数字人可以空闲（不说话）的最长时间（秒），超过即断开。
+</ParamField>
+
+<ParamField path="enable_logging" type="bool" default="None">
+  接受该参数但不起作用：该值不会传给 Simli。
+</ParamField>
+
+<ParamField path="framing" type="SimliFraming" default="None">
+  Trinity-2 人脸的取景；其他人脸保持自身帧尺寸。`None` 保持 Simli
+  的默认值（768x768，数字人位于底部居中）。把输出传输的 `video_out_width` 与
+  `video_out_height` 设为与 `streaming_width`、`streaming_height`
+  一致。参见下文[取景](#取景)。
+</ParamField>
+
+<ParamField path="settings" type="SimliVideoSettings" default="None">
+  服务设置。用 `SimliVideoService.Settings(...)` 进行配置。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None">
+  <Warning>
+    **自 0.0.106 起弃用**：改用直接构造函数参数（`max_session_length`、
+    `max_idle_time`、`enable_logging`）或
+    `settings=SimliVideoService.Settings(...)`。
+  </Warning>
+  会话配置的其他输入参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### 取景
+
+`SimliVideoService.Framing(...)` 的字段。保持为 `None` 的字段沿用 Simli 的默认值。
+
+| 参数                | 类型          | 默认值 | 说明                                                                                                           |
+| ------------------- | ------------- | ------ | -------------------------------------------------------------------------------------------------------------- |
+| `streaming_width`   | `int`         | `None` | 视频宽度（像素），至少 512。与 `streaming_height` 必须构成 1:1、16:9 或 9:16 的画面，例如 1366x768。默认 768。 |
+| `streaming_height`  | `int`         | `None` | 视频高度（像素），至少 512。默认 768。                                                                         |
+| `avatar_position_x` | `float`       | `None` | 数字人在画面横向的位置，从 0（左）到 1（右）。默认 0.5。                                                       |
+| `avatar_position_y` | `float`       | `None` | 数字人在画面纵向的位置，从 0（上）到 1（下）。默认 1。                                                         |
+| `camera`            | `SimliCamera` | `None` | 会话开始时的镜头偏移，用 `SimliVideoService.Camera(...)` 设置。`None` 保持数字人自身的取景。                   |
+| `background_id`     | `str`         | `None` | 上传到你 Simli 账号的背景 ID，显示在数字人背后。                                                               |
+| `foreground_id`     | `str`         | `None` | 上传到你 Simli 账号的前景 ID，叠加在数字人之上。                                                               |
+
+### InputParams
+
+<Warning>
+  **自 0.0.106 起弃用**：改用直接构造函数参数（`max_session_length`、
+  `max_idle_time`、`enable_logging`），而不是 `SimliVideoService.InputParams`。
+</Warning>
+
+| 参数                 | 类型   | 默认值 | 说明                                                         |
+| -------------------- | ------ | ------ | ------------------------------------------------------------ |
+| `enable_logging`     | `bool` | `None` | 是否启用 Simli 日志。                                        |
+| `max_session_length` | `int`  | `None` | 会话时长的绝对上限（秒）。超过后数字人即使正在说话也会断开。 |
+| `max_idle_time`      | `int`  | `None` | 数字人可以空闲（不说话）的最长时间（秒），超过即断开。       |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.simli.video import SimliVideoService
+
+simli = SimliVideoService(
+    api_key=os.getenv("SIMLI_API_KEY"),
+    face_id=os.getenv("SIMLI_FACE_ID"),
+)
+```
+
+### 带会话配置
+
+```python
+simli = SimliVideoService(
+    api_key=os.getenv("SIMLI_API_KEY"),
+    face_id=os.getenv("SIMLI_FACE_ID"),
+    max_session_length=600,
+    max_idle_time=120,
+)
+```
+
+### 使用 Settings（替代方式）
+
+```python
+simli = SimliVideoService(
+    api_key=os.getenv("SIMLI_API_KEY"),
+    face_id=os.getenv("SIMLI_FACE_ID"),
+    settings=SimliVideoService.Settings(),
+)
+```
+
+## 注意事项
+
+- **服务架构**：从 0.0.106 版本起，`SimliVideoService` 继承 `AIService`
+  并支持用 `SimliVideoService.Settings(...)` 配置，与 HeyGen、Tavus
+  等其他视频服务保持一致。
+- **音频重采样**：该服务在内部把音频重采样到 16kHz 供 Simli API
+  使用，并把收到的音频重采样回管道采样率。
+- **音频来源**：数字人朗读来自 TTS 服务的 `TTSAudioRawFrame`，或来自实时流式输出语音的语音到语音服务的
+  `SpeechOutputAudioRawFrame`（如 `OpenAILiveLLMService`）。音频一到就发给
+  Simli，数字人的语音以相同的帧类型推送。
+- **打断**：`InterruptionFrame` 会清空 Simli 的缓冲区。用户说话但没有打断机器人时则不会。
+- **已弃用参数**：
+  - `SimliVideoService.InputParams` 自 0.0.106 起弃用。改用直接构造函数参数（`max_session_length`、`max_idle_time`、`enable_logging`）。
+  - `simli_config` 与 `use_turn_server`
+    参数已被移除。直接把 `api_key` 与 `face_id` 用作构造函数参数。

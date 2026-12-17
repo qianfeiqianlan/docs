@@ -1,0 +1,160 @@
+---
+title: "Oruk 语音识别（STT）"
+sidebarTitle: "Oruk"
+description: "Oruk 实时语音与短语情绪估计，已说完话语另可用 Orukeet 与 Fourier 在本地 CPU 上转写。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Oruk labs"
+  maintainerUrl="https://github.com/Oruk-AI"
+  repo="https://github.com/Oruk-AI/pipecat-oruk"
+/>
+
+## 概述
+
+`OrukSTTService` 把音频流式传输到 Oruk 的实时预览版，返回中间转写、最终文本以及独立的短语情绪估计。它利用上游的 Pipecat VAD 事件提交话语，也可以接受显式分段的音频。可选的说话人事件用于识别一个轮次内的边界。
+
+短语估计描述的是声音表达，并不是对一个人内在情绪状态的经核实的判定。
+
+## 安装
+
+安装独立维护的包并锁定该候选发布版本：
+
+```bash
+uv add "pipecat-oruk==0.1.0rc3"
+```
+
+仓库的浏览器 transport 示例请使用
+`uv add "pipecat-oruk[agent]==0.1.0rc3"`。
+
+## 前置条件
+
+创建 [Oruk 账号](https://oruk.ai/signup)，在开发者门户获取 API 密钥，并在服务器环境中设置
+`ORUK_API_KEY`。密钥要保存在服务器上；它在经认证的 WebSocket 升级中使用。
+
+## 配置
+
+### 构造函数参数
+
+<ParamField path="api_key" type="str | None" default="None">
+  API 密钥。省略时从环境读取 `ORUK_API_KEY`。
+</ParamField>
+
+<ParamField path="vad" type="bool" default="True">
+  在上游 VAD 停止事件时提交话语。请在本服务之前加一个
+  `VADProcessor`。对外部分段的音频，设为 `False`，并在每段话语之后排队
+  `OrukCommitFrame()`。
+</ParamField>
+
+<ParamField path="wait_for_emotions" type="bool" default="False">
+  默认立即产出最终文本，短语估计随后单独到达。设为 `True`
+  可等待干净的轮次完成，并把所有返回的短语事件并入最终转写的元数据。中间文本仍然立即给出。
+</ParamField>
+
+<ParamField path="options" type="RealtimeOptions | None" default="None">
+  初始语言、短语分段、说话人分离与轮次限制。配置与缓冲区限制参见
+  [集成参考](https://github.com/Oruk-AI/pipecat-oruk#configure-and-troubleshoot)。
+</ParamField>
+
+<ParamField path="settings" type="STTSettings | None" default="None">
+  用 `OrukSTTService.Settings(language="fr")` 设置语言。模型固定为
+  `oruk-realtime`；语言更新只在轮次之间接受。
+</ParamField>
+
+## Usage
+
+下面的管道片段假定 transport、聚合器、LLM 与 TTS 由你的应用提供。把管道的输入音频配置为
+16 kHz 单声道 PCM16，并避免在用户聚合器里再加一个 VAD。
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat_oruk import OrukSTTService
+
+vad = VADProcessor(
+    vad_analyzer=SileroVADAnalyzer(params=VADParams(start_secs=0.2, stop_secs=0.2))
+)
+stt = OrukSTTService(wait_for_emotions=True)
+
+pipeline = Pipeline([
+    transport.input(),
+    vad,
+    stt,
+    user_aggregator,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+源代码仓库包含一个完整的
+[浏览器智能体示例](https://github.com/Oruk-AI/pipecat-oruk/blob/main/examples/pipecat_agent.py)
+和一个只需 Oruk 密钥的[纯语音 WebRTC 示例](https://github.com/Oruk-AI/pipecat-oruk/blob/main/examples/pipecat_browser/README.md)。
+
+### 读取短语情绪估计
+
+短语估计独立于转写增量，可能在最终文本之后才到达。读取 `OrukPhraseEmotionFrame`
+或注册 `on_phrase_emotion` 处理器。按流、轮次与短语标识匹配结果；不要把估计挂到最近的转写增量上。说话人 ID
+在每次连接时重新编号。该集成不提供词对齐或转写置信度分数。
+
+输出字段与事件处理器示例参见[结果帧与事件处理器](https://github.com/Oruk-AI/pipecat-oruk#read-results)。
+
+## 本地 Orukeet 转写
+
+若要在本地 CPU 上识别，社区包还提供 `pipecat_oruk.local.OrukeetSTTService`。它转写完整的
+VAD 话语，无需 API 密钥，也不上传音频。从已发布的 `0.1.0rc3`
+版本安装 local extra：
+
+```bash
+uv add "pipecat-oruk[local]==0.1.0rc3"
+```
+
+配合 16 kHz 单声道 PCM16 管道，在本服务之前放 `VADProcessor`：
+
+```python
+from pipecat_oruk.local import OrukeetSTTService
+
+stt = OrukeetSTTService()
+await stt.prewarm()  # In async setup, before accepting audio.
+# Pipeline([transport.input(), vad, stt, ...])
+```
+
+[可运行文件示例](https://github.com/Oruk-AI/pipecat-oruk/blob/fda0c0067bb6b21c1f5490720f3c1e521ea47d85/examples/pipecat_local_file.py)
+使用真实的 Silero VAD 并打印最终转写。模型支持 25 种语言的自动检测，但该服务不返回语言代码、中间文本、词时间戳、说话人标签或短语情绪估计。拒绝强制指定语言。识别在工作线程中运行；单个实例会对原生推理做串行化，管道清理会等待进行中的任务完成。
+
+首次加载会从一个固定的 Hugging Face revision 获取
+[Orukeet INT8 ONNX 导出](https://huggingface.co/oruk/orukeet)，对每个运行时文件做 SHA-256
+校验，并保留许可与声明。所需的 `config.json` 走普通的 Hugging Face 模型下载计量。缓存完整时不再发出任何 HTTP
+请求。设 `cache_dir` 使用自定义 Hub 缓存，设 `local_files_only=True`
+要求使用缓存文件。权重采用 **CC BY-SA 4.0** 并注明 NVIDIA
+基础模型来源；适配器代码采用 MIT 许可。
+
+此本地路径用 Pipecat **1.8.1**、Python **3.12** 与 ONNX Runtime **1.24.4** 在 macOS arm64
+上做过检查：反复运行英语、德语、西班牙语和法语识别、静音、离线重载，以及经实际 VAD
+管道的两段话语。这些检查确认的是集成行为，而非速度或准确率的对比结果。参见
+[本地服务参考](https://github.com/Oruk-AI/pipecat-oruk/tree/fda0c0067bb6b21c1f5490720f3c1e521ea47d85#local-orukeet-transcription)。
+
+## 使用 Fourier 进行本地英语转写
+
+Oruk 的适配器还支持 [Fourier 2B](https://huggingface.co/oruk/oruk-fourier-2b)
+在 CPU 上做英语听写。把 `FourierSTTService` 放在 `VADProcessor` 之后，输入为 16 kHz
+单声道 PCM16。每段话语产出一个已定稿的文本帧。
+
+[本地安装与 WAV 示例](https://huggingface.co/oruk/oruk-fourier-2b/blob/main/examples/pipecat/README.md)
+使用 Oruk 适配器的一个固定 Git revision。首次运行下载 2.19 GB
+模型权重。后续运行可离线使用缓存。权重仅授权本地非商业用途。
+
+## 兼容性
+
+候选发布版 `0.1.0rc3` 已在 Python **3.11–3.14** 上用 Pipecat **1.8.1**
+测试。该包接受 Pipecat 1.8.x；其他 patch 版本未单独验证。上游 Oruk 实时 API 同样处于预览阶段。
+
+[生产演示](https://github.com/Oruk-AI/pipecat-oruk/blob/main/docs/DEMO.md)
+记录了真实的 WebRTC 转写、短语估计、取消、重连与计量。它不证明情绪准确率，也不是经核实的口播 LLM/TTS
+对话。后续兼容性检查参见
+[变更日志](https://github.com/Oruk-AI/pipecat-oruk/blob/main/CHANGELOG.md)。

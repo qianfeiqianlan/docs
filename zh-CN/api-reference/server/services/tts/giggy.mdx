@@ -1,0 +1,94 @@
+---
+title: "Giggy 语音合成（TTS）"
+sidebarTitle: "Giggy"
+description: "GiggyHttpTTSService 提供富有表现力的 HTTP 语音合成（TTS），在 Pipecat 管道中以渐进式 PCM 音频输出。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="giggy-ai"
+  maintainerUrl="https://github.com/giggy-ai"
+  repo="https://github.com/giggy-ai/pipecat-giggy"
+/>
+
+## 概述
+
+Giggy 让更多开发者用上富有表现力的语音 AI。该集成把 Giggy 的付费流式语音 API
+接入 Pipecat，让开发者在保留现有转写、语言模型与传输服务商的同时，为自己的智能体配上独特的声音。
+
+`GiggyHttpTTSService` 将 Pipecat 连接到 Giggy 的 HTTP 语音端点，使用 Giggy 音色
+UUID，并以 24 kHz 渐进式单声道 PCM16 输出。该集成由语音 API 提供方 Giggy
+维护。它支持运行时更新音色/语速、首音频与用量指标，以及打断时取消合成。
+
+## 安装
+
+```sh
+uv add pipecat-giggy
+```
+
+需要 Python 3.11 至 3.14。最后一次测试基于 Python 3.12 与 Pipecat 1.12.0。
+该包目前固定使用这一 Pipecat 版本。
+
+## 前置条件
+
+分步说明以及 API 密钥、音色与 Streaming 的设置指引，参见
+[Giggy Pipecat 设置指南](https://giggy.ai/docs/speech-api?utm_source=pipecat&utm_medium=referral&utm_campaign=pipecat_integration&utm_content=pipecat_docs#api-pipecat)。
+
+- 一个 [Giggy 账号与 API 密钥](https://giggy.ai)。
+- 来自 `GET /v1/voices` 或 `GET /v1/my-voices` 的 Giggy 音色 UUID。
+- Streaming 额度。该端点使用付费的 Streaming 准入；参见
+  [Giggy 定价](https://giggy.ai/pricing)。
+- 在应用环境中设置 `GIGGY_API_KEY` 与 `GIGGY_VOICE_ID`。
+
+## 配置
+
+| 参数              | 默认值  | 说明                          |
+| ----------------- | ------- | ----------------------------- |
+| `api_key`         | 必需    | Giggy API 密钥                |
+| `voice_id`        | 必需    | 公开或自有 Giggy 音色 UUID    |
+| `aiohttp_session` | 必需    | 由调用方持有的 HTTP 会话      |
+| `sample_rate`     | `24000` | 唯一支持的 Streaming 输出速率 |
+| `speed`           | `1.0`   | 语速，0.25-4（含端点）        |
+
+其他关键字参数会传给 Pipecat 的 `TTSService`。运行时更新使用
+`TTSUpdateSettingsFrame(delta=...)` 中的
+`GiggyHttpTTSService.Settings(voice="voice-uuid", speed=1.1)`。模型固定为
+`giggyspeech`。
+
+## Usage
+
+```python
+import os
+import aiohttp
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+from pipecat_giggy import GiggyHttpTTSService
+
+async def run_pipeline(transport, stt, llm):
+    async with aiohttp.ClientSession() as session:
+        tts = GiggyHttpTTSService(
+            api_key=os.environ["GIGGY_API_KEY"],
+            voice_id=os.environ["GIGGY_VOICE_ID"],
+            aiohttp_session=session,
+        )
+        # Supply your application's transport, STT, and LLM processors.
+        worker = PipelineWorker(
+            Pipeline([transport.input(), stt, llm, tts, transport.output()]),
+            params=PipelineParams(audio_out_sample_rate=24000),
+        )
+        runner = WorkerRunner()
+        await runner.add_workers(worker)
+        await runner.run()
+```
+
+会话由应用持有，必须保持打开直到管道停止。你的传输/轮次检测处理器产生
+`InterruptionFrame`，输出传输随后清空排队中的播放。取消会关闭进行中的 HTTP
+响应，但不保证 GPU 立即被抢占。失败的请求不会重试。该 TTS 服务不提供麦克风转写或词时间戳。
+
+单文件可运行的 WAV 示例、超时行为、维护与变更日志见[源代码仓库](https://github.com/giggy-ai/pipecat-giggy)。
+
+## 演示
+
+在 Giggy 的仓库中[观看 Angela Fowler 演示](https://github.com/giggy-ai/pipecat-giggy/releases/download/v0.1.0/giggy-angela-starts-with-speech.mp4)。它展示了真实的语音合成、一次模拟的用户打断以及语音的继续。画面中的文字是合成文本，不是麦克风转写。

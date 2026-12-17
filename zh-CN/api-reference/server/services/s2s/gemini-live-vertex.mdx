@@ -1,0 +1,266 @@
+---
+title: "Gemini Live Vertex AI"
+"og:title": "Gemini Live Vertex AI - 语音到语音（S2S）服务"
+description: "GeminiLiveVertexLLMService 经 Vertex AI 运行 Gemini Live 语音到语音（S2S）对话，使用 Google Cloud 凭据进行身份验证。"
+---
+
+## 概述
+
+`GeminiLiveVertexLLMService` 通过 Vertex AI 支持与 Google 的 Gemini 模型进行
+自然的实时对话。它内置音频转写、语音活动检测（VAD）与上下文管理，具备
+音频、视频与文本处理的多模态能力，可用于构建交互式 AI 体验。
+
+<Tip>
+  想开始构建？请先阅读 [Gemini Live
+  指南](/zh-CN/pipecat/features/gemini-live)了解一般概念，再按下面的 Vertex AI
+  专属设置操作。
+</Tip>
+
+<CardGroup cols={2}>
+  <Card
+    title="Gemini Live Vertex API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.gemini_live.vertex.llm.html"
+  >
+    Gemini Live Vertex AI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-gemini-live-vertex.py"
+  >
+    完整的 Gemini Live Vertex AI 函数调用示例
+  </Card>
+  <Card
+    title="Vertex AI Gemini 文档"
+    icon="book"
+    href="https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/multimodal-live"
+  >
+    Vertex AI Gemini Live API 官方文档
+  </Card>
+  <Card
+    title="Gemini Live 模型卡"
+    icon="book"
+    href="https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/2-5-flash-live-api"
+  >
+    Gemini Live 可用模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Gemini Live Vertex AI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google Cloud 设置
+
+使用 Gemini Live Vertex AI 服务之前，需要：
+
+1. **Google Cloud 项目**：在
+   [Google Cloud 控制台](https://console.cloud.google.com/) 创建项目
+2. **Vertex AI API**：在项目中启用 Vertex AI API
+3. **服务账号**：创建具有 `roles/aiplatform.user` 与 `roles/ml.developer`
+   权限的服务账号
+4. **身份验证**：设置服务账号凭据或应用默认凭据（ADC）
+
+### 必需的环境变量
+
+- `GOOGLE_VERTEX_TEST_CREDENTIALS`：服务账号凭据的 JSON 字符串（使用 ADC 时
+  可不填）
+- `GOOGLE_CLOUD_PROJECT_ID`：你的 Google Cloud 项目 ID
+- `GOOGLE_CLOUD_LOCATION`：Vertex AI 区域（例如 `"us-east4"`）
+
+### 关键特性
+
+- **企业级身份验证**：基于服务账号的安全身份验证
+- **多模态处理**：同时处理音频、视频与文本输入
+- **实时流式传输**：低延迟的音频与视频处理
+- **语音活动检测**：自动语音检测与轮次管理
+- **函数调用**：高级工具集成与 API 调用能力
+- **上下文管理**：智能的对话历史与系统指令处理
+
+## 配置
+
+### GeminiLiveVertexLLMService
+
+本服务在 `GeminiLiveLLMService` 的基础上加入 Vertex AI 身份验证。它接受与
+[Gemini Live](/zh-CN/api-reference/server/services/s2s/gemini-live) 服务相同的全部
+参数，差异如下：
+
+<ParamField path="credentials" type="str" default="None">
+  Google 服务账号凭据的 JSON 字符串。未提供时回退到 `credentials_path` 或
+  应用默认凭据（ADC）。
+</ParamField>
+
+<ParamField path="credentials_path" type="str" default="None">
+  服务账号 JSON 文件的路径。未提供 `credentials` 时使用。
+</ParamField>
+
+<ParamField path="location" type="str" required>
+  Vertex AI 端点所在的 GCP 区域（例如 `"us-east4"`）。
+</ParamField>
+
+<ParamField path="project_id" type="str" required>
+  Google Cloud 项目 ID。
+</ParamField>
+
+<ParamField path="model" type="str" default="google/gemini-3.8-live" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveVertexLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="Charon" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveVertexLLMService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="system_instruction" type="str" default="None">
+  模型的系统提示词。也可以通过 LLM 上下文提供。
+</ParamField>
+
+<ParamField
+  path="tools"
+  type="ToolsSchema | List[FunctionSchema | DirectFunction] | List[dict]"
+  default="None"
+>
+  模型可用的工具：一个 `ToolsSchema`、由直接函数和/或 `FunctionSchema` 对象
+  组成的普通列表，或服务商原生工具 dict 的列表。也可以通过 LLM 上下文提供。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="InputParams()" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GeminiLiveVertexLLMService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="GeminiLiveVertexLLMService.Settings"
+  default="None"
+>
+  服务设置。完整参考见 [Gemini Live
+  Settings](/zh-CN/api-reference/server/services/s2s/gemini-live#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。
+</ParamField>
+
+<ParamField path="start_video_paused" type="bool" default="False">
+  是否以暂停视频输入的状态启动。
+</ParamField>
+
+<ParamField
+  path="inference_on_context_initialization"
+  type="bool"
+  default="True"
+>
+  上下文首次设置时是否生成回复。设为 `False` 可等用户输入后再响应。
+</ParamField>
+
+<ParamField path="http_options" type="HttpOptions" default="None">
+  Google API 客户端的 HTTP 选项。
+</ParamField>
+
+### Settings
+
+Vertex AI 变体使用与基础 Gemini Live 服务相同的 Settings。不支持在对话中途用
+`LLMUpdateSettingsFrame` 修改：服务会保存更改并记录警告，但不会应用到进行中
+的会话。完整参考见
+[Gemini Live Settings](/zh-CN/api-reference/server/services/s2s/gemini-live#settings)。
+
+## Usage
+
+### 使用服务账号凭据的基本设置
+
+```python
+import os
+from pipecat.services.google.gemini_live.vertex.llm import GeminiLiveVertexLLMService
+
+llm = GeminiLiveVertexLLMService(
+    credentials=os.getenv("GOOGLE_VERTEX_TEST_CREDENTIALS"),
+    project_id=os.getenv("GOOGLE_CLOUD_PROJECT_ID"),
+    location=os.getenv("GOOGLE_CLOUD_LOCATION"),
+    settings=GeminiLiveVertexLLMService.Settings(
+        voice="Charon",
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 使用凭据文件
+
+```python
+llm = GeminiLiveVertexLLMService(
+    credentials_path="/path/to/service-account.json",
+    project_id="my-gcp-project",
+    location="us-east4",
+    settings=GeminiLiveVertexLLMService.Settings(
+        voice="Puck",
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 使用应用默认凭据（ADC）
+
+```python
+# When running on GCP or with gcloud auth application-default login
+llm = GeminiLiveVertexLLMService(
+    project_id="my-gcp-project",
+    location="us-east4",
+    settings=GeminiLiveVertexLLMService.Settings(
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+### 使用设置
+
+```python
+from pipecat.services.google.gemini_live.llm import GeminiVADParams
+
+llm = GeminiLiveVertexLLMService(
+    credentials=os.getenv("GOOGLE_VERTEX_TEST_CREDENTIALS"),
+    project_id=os.getenv("GOOGLE_CLOUD_PROJECT_ID"),
+    location="us-east4",
+    settings=GeminiLiveVertexLLMService.Settings(
+        model="google/gemini-3.8-live",
+        voice="Charon",
+        system_instruction="You are a helpful assistant.",
+        temperature=0.7,
+        max_tokens=2048,
+        vad=GeminiVADParams(
+            silence_duration_ms=500,
+        ),
+    ),
+)
+```
+
+## 方法
+
+`set_audio_input_paused()` 与 `set_video_input_paused()` 的行为与
+[Gemini Live](/zh-CN/api-reference/server/services/s2s/gemini-live#methods) 相同。
+
+## 注意事项
+
+- **没有 `api_key` 参数**：与基础的 `GeminiLiveLLMService` 不同，Vertex AI
+  使用服务账号凭据或 ADC 进行身份验证。传入 `api_key` 会抛出 `ValueError`。
+- **身份验证优先级**：服务按以下顺序尝试凭据：(1) `credentials` JSON 字符串，
+  (2) `credentials_path` 文件，(3) 应用默认凭据（ADC）。三者都拿不到凭据时，
+  构造函数抛出 `ValueError`。
+- **不支持 File API**：Gemini File API 在 Vertex AI 上不可用。文件处理请改用
+  Google Cloud Storage。访问 `file_api` 会抛出 `NotImplementedError`。
+- **模型命名**：Vertex AI 使用与 Google AI 变体不同的模型标识符（例如
+  `"google/gemini-3.8-live"`）。
+- **异步工具限制**：Vertex AI 的 Gemini Live 端点不支持 NON_BLOCKING 工具
+  调用。以 `cancel_on_interruption=False` 注册的函数会回退为同步行为（工具
+  运行期间对话暂停），并且首次使用时服务会记录错误并推送一个非致命的
+  `ErrorFrame`。请使用 `cancel_on_interruption=True`（默认值）；工具需要
+  异步语义时，请改用非实时 LLM 服务。
+- **其余所有特性**（VAD、上下文压缩、思考、函数调用等）与基础的
+  [Gemini Live](/zh-CN/api-reference/server/services/s2s/gemini-live) 服务完全相同。

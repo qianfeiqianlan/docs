@@ -1,0 +1,401 @@
+---
+title: "Plivo WebSocket 集成"
+sidebarTitle: "Plivo WebSocket"
+description: "使用 Plivo Media Streaming 经 WebSocket 为 Pipecat 机器人实现呼入与呼出：XML 应用配置、查询参数传递自定义数据与 PlivoFrameSerializer 自动挂断。"
+---
+
+## 准备工作
+
+- 一个已激活、带 API 凭据的 [Plivo](https://www.plivo.com) 账号
+- 一个或多个已开通的 Plivo 电话号码
+- 一个可公网访问的服务器或隧道服务，例如 [ngrok](https://ngrok.com/)
+- STT、TTS 与 LLM 服务的 API 密钥
+
+<CardGroup cols={2}>
+  <Card
+    title="Plivo 呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot/inbound"
+  >
+    经 WebSocket 使用 Plivo Media Streaming 的完整呼入实现
+  </Card>
+
+  <Card
+    title="Plivo 呼出示例"
+    icon="phone-arrow-up-right"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot/outbound"
+  >
+    使用 Plivo Media Streaming 与 WebSocket 传输的外呼实现
+  </Card>
+</CardGroup>
+
+## 电话号码设置
+
+呼入与呼出功能都需要 Plivo 电话号码：
+
+- 前往 [plivo.com](https://www.plivo.com) 购买电话号码
+- 确保你的号码支持 Voice（语音）能力
+- 为呼入号码配置 XML 应用（下文介绍）
+
+## 环境搭建
+
+为 Plivo 与 AI 服务配置环境变量：
+
+```shell .env
+PLIVO_AUTH_ID=...
+PLIVO_AUTH_TOKEN=...
+OPENAI_API_KEY=...
+DEEPGRAM_API_KEY=...
+CARTESIA_API_KEY=...
+```
+
+## 呼入
+
+呼入让用户拨打你的 Plivo 号码，并经 WebSocket Media Streaming 接入你的 Pipecat 机器人。
+
+### 工作原理
+
+以下是有人拨打你的 Plivo 号码时的事件序列：
+
+1. **Plivo 收到呼入通话**，目标是你的电话号码
+2. **Plivo 携带通话详情调用你的 XML 服务器**
+3. **你的服务器返回 XML**，建立起一条 WebSocket 连接
+4. **Plivo 向你的服务器打开 WebSocket**，携带实时音频
+5. **你的机器人使用 Pipecat 管道处理音频**
+6. **机器人以音频回应**，经 WebSocket 发回 Plivo
+7. **Plivo 实时向主叫方播放音频**
+
+### 搭建你的 XML 服务器
+
+你的服务器负责处理 Plivo 的 webhook 与 WebSocket 连接，实现实时音频流传输。当 Plivo 收到来电时，你的服务器会：
+
+1. **接收 webhook**，其中带有通话详情（CallUUID、主叫方信息）
+2. **返回 XML**，建立一条连到你服务器的 WebSocket 连接
+3. **接受来自 Plivo 的 WebSocket** 连接
+4. **从 WebSocket 消息中解析通话数据**
+5. **带着解析出的通话信息运行 Pipecat 机器人**
+
+这个服务器在 Plivo 的电话基础设施与你的 Pipecat 机器人管道之间编排实时音频流。
+
+### 用查询参数传递自定义数据
+
+你可以在 XML 响应的 WebSocket URL 中添加查询参数，把自定义数据传给你的机器人。这种方式对呼入与呼出场景都适用：
+
+```python server.py
+# Example: Adding custom parameters to the WebSocket URL
+xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">
+    wss://your-server.com/ws?user_id={user_id}&amp;session_type=support&amp;campaign_id=summer_sale
+  </Stream>
+</Response>"""
+```
+
+这些参数可以在你的服务器代码中访问，用于依据具体通话上下文定制机器人的行为。
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/plivo-chatbot/inbound/server.py"
+>
+  查看包含 XML 生成与 WebSocket 处理的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼入配置你的 Pipecat 机器人
+
+你的机器人接收 WebSocket 连接，并解析通话数据以提取通话信息。关键组件如下：
+
+**WebSocket 解析**：Pipecat 内置的解析器从 Plivo 的 WebSocket 消息中提取通话数据：
+
+```python bot.py
+from pipecat.runner.utils import parse_telephony_websocket
+
+async def run_bot(websocket: WebSocket):
+    # Parse Plivo WebSocket data
+    transport_type, call_data = await parse_telephony_websocket(websocket)
+
+    # Extract call information
+    stream_id = call_data["stream_id"]
+    call_id = call_data["call_id"]  # Plivo's CallUUID
+```
+
+**传输创建**：使用 Plivo 序列化器配置 WebSocket 传输：
+
+```python bot.py
+# Create Plivo serializer with call details
+serializer = PlivoFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    auth_id=os.getenv("PLIVO_AUTH_ID"),
+    auth_token=os.getenv("PLIVO_AUTH_TOKEN"),
+)
+
+# Configure WebSocket transport
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+
+# Your bot pipeline setup here...
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/plivo-chatbot/inbound/bot.py"
+>
+  查看包含 WebSocket 解析、传输配置与管道配置的完整 bot.py
+</Card>
+
+### 配置 Plivo XML 应用
+
+把你的 Plivo 电话号码配置为使用你的 XML 应用：
+
+1. 前往 [Plivo Console](https://console.plivo.com)
+2. 依次进入 Voice → XML Applications
+3. 用你服务器的 webhook URL 创建一个新的 XML Application
+4. 把该 XML Application 分配给你的电话号码
+
+### 运行示例
+
+本地开发时，使用 [ngrok](https://ngrok.com/) 暴露你的本地服务器：
+
+```shell
+# Start your server
+python server.py
+
+# In another terminal, start ngrok
+ngrok http 8000
+
+# Use the ngrok URL in your Plivo XML Application
+```
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot/inbound"
+>
+  查看包含分步搭建、XML 配置与测试的完整 README
+</Card>
+
+## 呼出
+
+呼出让你的机器人使用 Plivo 的外呼能力、经 WebSocket Media Streaming 向电话号码发起通话。
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器向目标电话号码发起一通 Plivo 通话**
+3. **Plivo 建立通话**并打开 WebSocket 连接
+4. **你的机器人加入 WebSocket**并搭建管道
+5. **对方接听**，与你的机器人连通
+6. **机器人处理对话**，实时传输音频流
+
+### 为呼出配置你的服务器
+
+呼出服务器负责创建外呼并管理 WebSocket 连接。当你触发一次呼出通话时，你的服务器会：
+
+1. **接收呼出请求**，其中带有目标电话号码与参数
+2. **使用 Voice API 创建 Plivo 通话**，附带建立 WebSocket 的 XML
+3. **接受来自 Plivo 的 WebSocket** 连接
+4. **从 WebSocket 消息中解析通话数据**
+5. **带着通话信息运行 Pipecat 机器人**
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/plivo-chatbot/outbound/server.py"
+>
+  查看包含外呼创建与 WebSocket 处理的完整 FastAPI 服务器代码
+</Card>
+
+### 向你的机器人传递自定义数据
+
+对于呼出通话，你常常需要传入自定义数据来个性化对话——例如用户信息、活动详情或来自你应用的上下文。呼出示例支持传入一个 `body` 对象，你的机器人可通过 `runner_args.body` 获取它。
+
+**携带自定义数据触发通话：**
+
+```bash
+curl -X POST https://your-server.com/start \
+  -H "Content-Type: application/json" \
+  -d '{
+    "phone_number": "+1234567890",
+    "body": {
+      "user": {
+        "id": "user123",
+        "firstName": "John",
+        "lastName": "Doe",
+        "accountType": "premium"
+      },
+      "campaign": "renewal_reminder",
+      "context": "subscription expiring in 3 days"
+    }
+  }'
+```
+
+**工作方式：**
+
+1. `/start` 端点接收带 `phone_number` 与可选 `body` 的请求
+2. `body` 经过 base64 编码，沿 TeXML URL 链路传递
+3. WebSocket 连接建立后，服务器解码 body，并经 `runner_args.body` 传给你的机器人
+4. 你的机器人访问这些自定义数据来个性化对话
+
+**在机器人中访问自定义数据：**
+
+```python bot.py
+async def bot(runner_args: RunnerArguments):
+    body_data = runner_args.body or {}
+    first_name = body_data.get("user", {}).get("firstName", "there")
+    # Use first_name to personalize greetings, prompts, etc.
+```
+
+这种做法在本地开发与 Pipecat Cloud 生产部署中的行为保持一致。
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人的配置与呼入类似，Plivo 会自动提供通话信息。
+
+**通话信息**：从 Plivo 的 WebSocket 消息中提取通话详情：
+
+```python bot.py
+# Parse WebSocket data (same as dial-in)
+transport_type, call_data = await parse_telephony_websocket(websocket)
+
+# Extract call information
+stream_id = call_data["stream_id"]
+call_id = call_data["call_id"]  # Plivo's CallUUID
+
+# Access custom data from runner args
+body_data = runner_args.body or {}
+user_name = body_data.get("user", {}).get("firstName", "there")
+
+# Customize bot behavior for outbound calls
+greeting = f"Hi {user_name}! This is an automated call. How can I help you today?"
+```
+
+**传输配置**：与呼入相同的传输配置：
+
+```python bot.py
+# Create Plivo serializer
+serializer = PlivoFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    auth_id=os.getenv("PLIVO_AUTH_ID"),
+    auth_token=os.getenv("PLIVO_AUTH_TOKEN"),
+)
+
+# Configure transport
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/plivo-chatbot/outbound/bot.py"
+>
+  查看包含外呼处理与通话信息使用的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次外呼
+3. **接听你的手机**：机器人会拨打指定的号码
+4. **与机器人对话**：和你的 AI 智能体交谈
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot/outbound"
+>
+  查看包含分步搭建、API 用法与外呼配置的完整 README
+</Card>
+
+## 关键特性
+
+### 音频格式与采样率
+
+Plivo Media Streaming 使用 8kHz 单声道音频、μ-law 编码。请相应地配置你的管道：
+
+```python
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        audio_in_sample_rate=8000,
+        audio_out_sample_rate=8000,
+    ),
+)
+```
+
+### 自动挂断通话
+
+`PlivoFrameSerializer` 会在你的管道结束时结束通话。该功能默认开启（`auto_hang_up=True`），且需要 `call_id`、`auth_id` 与 `auth_token`——缺少任何一项，序列化器都会在构造时抛出 `ValueError`：
+
+```python
+serializer = PlivoFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    auth_id=os.getenv("PLIVO_AUTH_ID"),
+    auth_token=os.getenv("PLIVO_AUTH_TOKEN"),
+)
+```
+
+若要在管道结束后保持通话，可用 `params=PlivoFrameSerializer.InputParams(auto_hang_up=False)` 将其关闭。Plivo XML 中的 `keepCallAlive="true"` 属性可以防止通话在流结束时被拆除，因此通话会一直保持，直到有其他东西将其结束。
+
+完整参数列表参见 [`PlivoFrameSerializer` 参考](/zh-CN/api-reference/server/services/serializers/plivo)。
+
+## 部署
+
+### 本地开发
+
+测试时使用 [ngrok](https://ngrok.com/) 暴露你的本地服务器：
+
+```shell
+python server.py
+ngrok http 8000
+# Use the ngrok URL in your Plivo XML Application
+```
+
+### Pipecat Cloud 部署
+
+若要部署到生产环境而无需自行管理基础设施，请使用 Pipecat Cloud：
+
+<Card
+  title="Pipecat Cloud 上的 Plivo WebSocket"
+  icon="cloud"
+  href="/zh-CN/pipecat-cloud/guides/telephony/plivo-websocket"
+>
+  部署 Plivo WebSocket 机器人，自动扩缩容、基础设施托管
+</Card>
+
+### 自托管生产部署
+
+若要完全自托管的生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发的 WebSocket 连接
+- 已正确配置 Plivo API 凭据
+- 具备完善的错误处理与日志
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot)获取完整实现
+- 了解 [Daily + Twilio SIP 集成](./twilio-daily-sip)，应对高级电话语音场景
+- 查看 [Daily PSTN 集成](./daily-pstn)，由 Daily 直接开通电话号码

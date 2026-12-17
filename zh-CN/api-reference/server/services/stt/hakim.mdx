@@ -1,0 +1,135 @@
+---
+title: "Hakim 语音识别（STT）"
+sidebarTitle: "Hakim"
+description: "HakimSTTService 通过到 Hakim 转写 API 的持久 WebSocket 连接提供以阿拉伯语为先的实时语音识别（STT）。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="tryHakimAI"
+  maintainerUrl="https://github.com/tryHakimAI"
+  repo="https://github.com/tryHakimAI/hakim-pipecat"
+/>
+
+## 概述
+
+`HakimSTTService` 使用 [Hakim](https://tryhakim.ai) 以阿拉伯语为先的实时语音转写 API 把音频转写成文本。它是一个 `WebsocketSTTService`，打开一条到
+`WSS /v1/audio/transcriptions/stream` 的持久连接，持续转发音频，并依靠 Pipecat 自己的 VAD 来发出轮次结束信号——与本框架中其他连续流式 STT 插件（如 AssemblyAI、Deepgram）采用相同的模式。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/tryHakimAI/hakim-pipecat"
+  >
+    Hakim 集成的源代码、示例与 issue
+  </Card>
+  <Card title="Hakim 文档" icon="book" href="https://tryhakim.ai/docs">
+    了解更多 Hakim 语音服务
+  </Card>
+  <Card
+    title="API 密钥"
+    icon="key"
+    href="https://tryhakim.ai"
+  >
+    在控制面板（Settings -> API keys）创建并管理 Hakim API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发，由 Hakim 团队构建并维护。尚未发布到
+PyPI，请直接从 GitHub 安装：
+
+```bash
+uv pip install git+https://github.com/tryHakimAI/hakim-pipecat.git
+```
+
+## 前置条件
+
+### Hakim 账号设置
+
+使用 Hakim STT 服务之前，需要：
+
+1. **Hakim 账号**：在 [tryhakim.ai](https://tryhakim.ai) 注册
+2. **API 密钥**：在控制面板（Settings -> API keys）生成密钥（格式：`hk_live_...`），并带
+   `stt:write` 权限范围
+
+### 必需的环境变量
+
+- `HAKIM_API_KEY`：你的 Hakim API 密钥。构造函数未传 `api_key` 时回落到该环境变量。
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Hakim API 密钥。未提供时回落到 `HAKIM_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="language" type="Language" default="Language.AR">
+  转写的语言提示。
+</ParamField>
+
+<ParamField path="input_audio_format" type="str" default="pcm16">
+  输入流的音频格式，取值 `"pcm16"`、`"opus"` 或 `"mulaw"`。Pipecat 的 transport
+  默认输出 PCM16，因此默认值无需任何客户端转码即可匹配。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="16000">
+  必须与实际发送给服务的音频帧采样率一致。
+</ParamField>
+
+<ParamField path="region" type="str" default="auto">
+  把会话固定到特定区域端点，取值 `"auto"`、`"de"`、`"uae"` 或 `"ksa"`。`"auto"`
+  选择最近的健康区域。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  完全覆盖区域表（测试环境 / 自托管）。优先于 `region`。
+</ParamField>
+
+<ParamField path="settings" type="HakimSTTService.Settings" default="None">
+  运行时可更新的设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `HakimSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可更新配置。
+
+| 参数         | 类型   | 默认值      | 说明                                                                                                           |
+| ------------ | ------ | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `timestamps` | `str`  | `"segment"` | 取值 `"word"`、`"segment"` 或 `"none"`。                                                                       |
+| `diarize`    | `bool` | `False`     | 说话人分离。仅对每通道一名说话人的立体声音频（如通话录音）有用——单声道 `diarize=True` 会转写但不带说话人标签。 |
+| `partials`   | `bool` | `True`      | 是否产出中间（非最终）转写。                                                                                   |
+
+<Note>
+  权威且最新的配置选项参见[源代码仓库](https://github.com/tryHakimAI/hakim-pipecat)。
+</Note>
+
+## Usage
+
+```python
+import os
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.transcriptions.language import Language
+from hakim_pipecat import HakimSTTService
+
+stt = HakimSTTService(
+    api_key=os.getenv("HAKIM_API_KEY"),
+    language=Language.AR,
+)
+
+pipeline = Pipeline([
+    transport.input(),               # audio/user input
+    stt,                              # Hakim STT transcription
+    context_aggregator.user(),        # add user text to context
+    llm,                              # LLM generates response
+    tts,                               # text to speech synthesis
+    transport.output(),               # stream audio back to user
+    context_aggregator.assistant(),   # store assistant response
+])
+```
+
+## 兼容性
+
+已用 Pipecat v1.5.0 测试。最新测试版本与变更日志参见[源代码仓库](https://github.com/tryHakimAI/hakim-pipecat)。

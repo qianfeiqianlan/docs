@@ -1,0 +1,143 @@
+---
+title: "OpenAI 图像生成"
+sidebarTitle: "OpenAI"
+description: "OpenAIImageGenService 用 OpenAI 图像生成模型从文本提示词生成图像，支持多种尺寸、质量与内容审核配置。"
+---
+
+## 概述
+
+`OpenAIImageGenService` 使用 OpenAI 的图像生成模型提供高质量图像生成能力。它把文本提示词转换为图像，提供多种尺寸选项与模型配置，既能生成艺术风格图像，也能生成照片级真实感图像。
+
+<CardGroup cols={3}>
+  <Card
+    title="OpenAI 图像生成 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openai.image.html"
+  >
+    Pipecat 的 OpenAI 图像生成集成 API 方法
+  </Card>
+  <Card
+    title="OpenAI 文档"
+    icon="book"
+    href="https://platform.openai.com/docs/guides/images"
+  >
+    OpenAI 图像生成官方 API 文档与指南
+  </Card>
+  <Card
+    title="OpenAI Platform"
+    icon="image"
+    href="https://platform.openai.com/"
+  >
+    访问图像生成模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 OpenAI 图像生成服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+### OpenAI 账号设置
+
+使用 OpenAI 图像生成服务之前，需要：
+
+1. **OpenAI 账号**：在 [OpenAI Platform](https://platform.openai.com/) 注册
+2. **API 密钥**：在账号控制台面板生成 OpenAI API 密钥
+3. **模型访问**：确保能访问图像生成模型
+4. **HTTP 会话**：配置用于下载图像的 aiohttp 会话
+
+### 必需的环境变量
+
+- `OPENAI_API_KEY`：用于认证的 OpenAI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 OpenAI API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于下载生成图像的 HTTP 会话。你必须自行创建并管理它。
+</ParamField>
+
+<ParamField
+  path="image_size"
+  type="Literal['256x256', '512x512', '1024x1024', '1792x1024', '1024x1792']"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIImageGenService.Settings(image_size=...)`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  OpenAI API 的自定义 base URL。为 `None` 时使用默认 OpenAI 端点。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIImageGenService.Settings(model=...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="OpenAIImageGenService.Settings"
+  default="None"
+>
+  运行时可配置的生成设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `OpenAIImageGenService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数         | 类型          | 默认值                  | 说明                                                                                                                                                                                              |
+| ------------ | ------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`      | `str`         | `"gpt-image-2.5-flare"` | 图像生成模型标识。_（继承自基础设置。）_                                                                                                                                                          |
+| `image_size` | `str \| None` | `None`                  | 生成图像的目标尺寸。                                                                                                                                                                              |
+| `quality`    | `str \| None` | `None`                  | 渲染质量。接受所选模型支持的档位（`low`、`medium`、`high`，GPT Image 2.5 模型还有 `xhigh`/`max`）。档位越低生成越快，但细节更少。`None` 表示由 OpenAI 为该模型选择质量。                          |
+| `moderation` | `str \| None` | `None`                  | OpenAI 对生成图像应用的内容审核级别：`"low"` 表示更宽松的过滤，或 `"auto"`。`None` 表示保持 OpenAI 的默认级别。                                                                                   |
+| `complexity` | `str \| None` | `None`                  | 模型在渲染前做多少规划：`"low"`、`"medium"` 或 `"high"`。级别越高，对密集文字与复杂布局越有帮助，但延迟也越高。仅 GPT Image 2.6 模型接受该参数；更早的模型会拒绝请求。`None` 表示保持模型默认值。 |
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.openai.image import OpenAIImageGenService
+
+async with aiohttp.ClientSession() as session:
+    image_gen = OpenAIImageGenService(
+        api_key=os.getenv("OPENAI_API_KEY"),
+        aiohttp_session=session,
+        settings=OpenAIImageGenService.Settings(image_size="1024x1024"),
+    )
+```
+
+### 使用设置
+
+```python
+image_gen = OpenAIImageGenService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    aiohttp_session=session,
+    settings=OpenAIImageGenService.Settings(
+        model="gpt-image-2.5-flare",
+        image_size="1792x1024",
+        quality="low",
+    ),
+)
+```
+
+## 注意事项
+
+- **需要 HTTP 会话**：必须提供 `aiohttp.ClientSession`，用于从 OpenAI 返回的 URL 下载生成图像。
+- **图像尺寸因模型而异**：各模型接受的尺寸见 OpenAI 的[图像生成
+  指南](https://platform.openai.com/docs/guides/images)。

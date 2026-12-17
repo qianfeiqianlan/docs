@@ -1,0 +1,237 @@
+---
+title: "外部轮次管理"
+description: "使用 UserTurnProcessor 或外部服务处理轮次检测：配置 ExternalUserTurnStrategies 委托轮次裁决、实时语音到语音服务模式与并行管道共享轮次事件。"
+---
+
+## 概述
+
+在某些场景中，轮次检测发生在外部——要么通过一个专用处理器，要么通过一个外部服务。Pipecat 提供了 `ExternalUserTurnStrategies`，这是一个[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)，它把轮次处理委托给这些外部来源。
+
+以下情况可能需要外部轮次管理：
+
+- **多个上下文聚合器**：带多个 LLM 的并行管道需要一个单一的、共享的轮次事件来源
+- **自带轮次检测的外部服务**：[Deepgram Flux](/zh-CN/api-reference/server/services/stt/deepgram)、[Speechmatics](/zh-CN/api-reference/server/services/stt/speechmatics) 等服务提供自己的轮次检测
+
+在这两种情况下，都是由上下文聚合器上的 `ExternalUserTurnStrategies` 把轮次处理委托给外部来源。自带轮次检测的服务会自行请求这些策略；`UserTurnProcessor` 管道则显式配置它们。
+
+## External Services
+
+一些语音转文本（STT）服务提供内置的轮次检测。这些服务不自己推送轮次帧，而是用 `ProposedUserStartedSpeakingFrame` 或 `ProposedUserStoppedSpeakingFrame` 提出每个轮次边界，由 `ExternalUserTurnStrategies` 把提案裁决为真正的 `UserStartedSpeakingFrame` 或 `UserStoppedSpeakingFrame`，并广播打断。
+
+也就是说，掌控打断（barge-in）的是策略，而不是服务。大多数服务把这一点暴露为 `should_interrupt` 构造参数，并把它直接传给自己推荐的策略，因此 `should_interrupt=False` 是阻止机器人被打断的常规做法。只有在你自行固定策略时，才需要使用 `ExternalUserTurnStrategies(enable_interruptions=False)`。
+
+通常无需配置任何东西：自带轮次检测的服务会自行推荐 `ExternalUserTurnStrategies`。若要在服务的策略之上追加策略（例如 `FilterIncompleteUserTurnStrategies`），请在 [`UserTurnStrategiesParams`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#userturnstrategiesparams) 上设置 `stop_merge_mode=MergeMode.EXTEND`。只有想覆盖该推荐时才显式传入 `ExternalUserTurnStrategies`：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
+
+# Configure aggregator to use external turn strategies
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=ExternalUserTurnStrategies()
+    ),
+)
+```
+
+<Note>
+  当 STT 服务驱动轮次检测时，用户聚合器上的 VAD（`LLMUserAggregatorParams` 中的
+  `vad_analyzer=SileroVADAnalyzer()`）是可选的。核心轮次管理并不需要它，但带上它可以启用有用的
+  STT 指标。如果不关心这些指标，可以去掉。
+</Note>
+
+## Realtime (Speech-to-Speech) Services
+
+实时（语音到语音）LLM 服务（OpenAI Realtime、Azure Realtime、Grok/xAI Realtime、Inworld、Gemini Live、AWS Nova Sonic 与 Ultravox）直接消费用户音频并自行管理对话流程。这类服务启动时，`LLMContextAggregatorPair` 会自动切换到实时模式，因此无需配置。其 `realtime_service_mode` 参数可以覆盖该行为：`False` 保持级联行为；`True` 为不自报身份的第三方实时服务强制开启实时模式。
+
+实时模式在三个方面调整聚合器对的行为：
+
+1. **上下文写入与 `UserStoppedSpeakingFrame` 解耦。**改为由助手响应开始触发用户消息写入。这样即使实时服务不提供轮次帧、本地轮次检测（VAD）也被禁用，上下文仍然正确。
+2. **`UserStoppedSpeakingFrame` 可以不等待转写就触发。**当本地轮次检测驱动对话时，该帧触发助手响应——让它更早触发可以降低延迟。聚合器对会为支持该选项的[轮次结束策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)翻转 `wait_for_transcript=False`。
+3. **追加的消息直达实时服务。**排在用户聚合器之前的 `LLMMessagesAppendFrame`（例如 RTVI `send-text` 消息）会穿过它到达实时服务。支持该能力的服务会在帧经过时把消息纳入自己的会话，模型因此能立刻拿到它们。随后助手聚合器把消息加入上下文，并决定模型何时回答——等到机器人和用户都停止说话后再作答。
+
+与实时模式相独立：会用服务端 VAD 提出轮次边界的服务（OpenAI Realtime、Azure Realtime、Grok、Inworld）会用 `ExternalUserTurnStrategies` 替换默认轮次策略，由它把这些提案裁决为 `UserStartedSpeakingFrame` / `UserStoppedSpeakingFrame`，并驱动 `on_user_turn_started` / `on_user_turn_stopped`。不提出任何提案的服务——要么从不提出（Gemini Live、Nova Sonic、Ultravox），要么服务端轮次检测在运行时被禁用（例如 `turn_detection=False` 的 OpenAI Realtime）——则保留默认策略，让本地驱动的轮次检测（例如本地 VAD）来触发这些事件。传入自定义 `user_turn_strategies` 会退出这种替换，除非 `UserTurnStrategiesParams` 以扩展列表的方式合并。
+
+<Note>
+  在实时模式下，请订阅
+  [`on_user_turn_message_added`](/zh-CN/api-reference/server/utilities/turn-management/turn-events#on_user_turn_message_added)
+  来接收最终确定的用户消息。`on_user_turn_stopped` 仍会触发，但其
+  `UserTurnStoppedMessage.content` 为
+  `None`，因为消息要到助手响应开始才最终确定。
+</Note>
+
+## UserTurnProcessor
+
+`UserTurnProcessor` 是一个帧处理器，当你需要让多个上下文聚合器共享单一的轮次事件来源时，用它管理用户轮次生命周期。它发出 `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame` 帧，并处理打断。
+
+<Note>
+  `UserTurnProcessor`
+  只管理用户轮次的开始与结束事件。它不处理转写聚合，转写聚合仍是上下文聚合器的职责。
+</Note>
+
+### 构造函数参数
+
+<ParamField
+  path="user_turn_strategies"
+  type="UserTurnStrategies"
+  default="UserTurnStrategies()"
+>
+  用于开始和结束用户轮次的已配置策略。可用选项见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+</ParamField>
+
+<ParamField
+  path="user_turn_strategies_params"
+  type="UserTurnStrategiesParams | None"
+  default="None"
+>
+  策略如何做决定。`None` 使用 `UserTurnStrategiesParams()`。见
+  [`UserTurnStrategiesParams`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#userturnstrategiesparams)。
+</ParamField>
+
+<ParamField path="user_turn_stop_timeout" type="float" default="5.0">
+  活跃用户轮次在无活动多少秒后结束。计时器在用户不说话时运行，并在每次 VAD
+  事件和转写到来时重置。当某个结束策略已安排了自己的裁决时，计时器会等待。
+</ParamField>
+
+<ParamField path="user_idle_timeout" type="float" default="0">
+  检测用户空闲状态的超时秒数。机器人说完话后，用户空闲（未说话）达到该时长时，处理器会发出
+  `on_user_turn_idle` 事件。设为 `0`
+  禁用空闲检测。后台工作进行期间计时器不运行。详见[检测空闲用户](/zh-CN/pipecat/fundamentals/detecting-user-idle)。
+</ParamField>
+
+<ParamField path="user_waiting_timeout" type="float" default="0">
+  检测等待中的用户的超时秒数：在后台工作进行期间，对话保持安静多久后处理器会发出
+  `on_user_waiting` 事件。设为 `0`
+  禁用。详见[检测空闲用户](/zh-CN/pipecat/fundamentals/detecting-user-idle)。
+</ParamField>
+
+<ParamField path="user_idle_on_client_connected" type="bool" default="False">
+  对用户的等待是否也从客户端连接时开始计时，这样，对话以该用户开口开始而他却始终安静（例如没有问候语的通话）时，会被报告为空闲。机器人先说话会取消它。详见[检测空闲用户](/zh-CN/pipecat/fundamentals/detecting-user-idle)。
+</ParamField>
+
+<ParamField path="user_waiting_timeout" type="float" default="0">
+  后台工作进行期间（例如异步函数调用）保持安静多少秒后，处理器会发出
+  `on_user_waiting` 事件。设为 `0` 禁用等待检测。
+</ParamField>
+
+### Event Handlers
+
+`UserTurnProcessor` 为轮次生命周期事件提供事件处理器：
+
+```python
+@user_turn_processor.event_handler("on_user_turn_started")
+async def on_user_turn_started(processor, strategy):
+    # Called when a user turn starts
+    pass
+
+@user_turn_processor.event_handler("on_user_turn_inference_triggered")
+async def on_user_turn_inference_triggered(processor, strategy):
+    # Called when there is enough signal to start LLM inference
+    pass
+
+@user_turn_processor.event_handler("on_user_turn_stopped")
+async def on_user_turn_stopped(processor, strategy):
+    # Called when a user turn stops
+    pass
+
+@user_turn_processor.event_handler("on_user_turn_resumed")
+async def on_user_turn_resumed(processor, params):
+    # Called when the user starts speaking again in an open turn.
+    # params.inference_triggered says whether the turn's inference had started.
+    pass
+
+@user_turn_processor.event_handler("on_user_turn_stop_timeout")
+async def on_user_turn_stop_timeout(processor):
+    # Called when a user turn stops after user_turn_stop_timeout of inactivity
+    pass
+
+@user_turn_processor.event_handler("on_user_waiting")
+async def on_user_waiting(processor):
+    # Called when the user has waited quietly on background work for
+    # user_waiting_timeout
+    pass
+```
+
+### 与并行管道配合使用
+
+在带多个上下文聚合器的并行管道中，把 `UserTurnProcessor` 放在并行管道之前，并为每个上下文聚合器配置 `ExternalUserTurnStrategies`。`UserTurnProcessor` 自身没有 VAD，因此要在它前面放一个 `VADProcessor`，为其策略提供所需的说话事件：
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.parallel_pipeline import ParallelPipeline
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_processor import UserTurnProcessor
+from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies, UserTurnStrategies
+
+vad_processor = VADProcessor(vad_analyzer=SileroVADAnalyzer())
+
+# Create the external user turn processor with your preferred strategies
+user_turn_processor = UserTurnProcessor(
+    user_turn_strategies=UserTurnStrategies(
+        stop=[
+            TurnAnalyzerUserTurnStopStrategy(
+                turn_analyzer=LocalSmartTurnAnalyzerV3()
+            )
+        ]
+    ),
+)
+
+# Create contexts for each LLM
+openai_context = LLMContext(openai_messages)
+groq_context = LLMContext(groq_messages)
+
+# Configure aggregators to use external turn strategies
+openai_context_aggregator = LLMContextAggregatorPair(
+    openai_context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=ExternalUserTurnStrategies()
+    ),
+)
+groq_context_aggregator = LLMContextAggregatorPair(
+    groq_context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=ExternalUserTurnStrategies()
+    ),
+)
+
+# Build the pipeline with UserTurnProcessor before the parallel branches
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        vad_processor,
+        user_turn_processor,  # Handles turn management for all branches
+        ParallelPipeline(
+            [
+                openai_context_aggregator.user(),
+                openai_llm,
+                transport.output(),
+                openai_context_aggregator.assistant(),
+            ],
+            [
+                groq_context_aggregator.user(),
+                groq_llm,
+                groq_context_aggregator.assistant(),
+            ],
+        ),
+    ]
+)
+```
+
+## 相关内容
+
+- [用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies) - 配置轮次检测策略
+- [并行管道](/zh-CN/api-reference/server/pipeline/parallel-pipeline) - 并发运行多个管道分支
+- [轮次事件](/zh-CN/api-reference/server/utilities/turn-management/turn-events) - 处理轮次生命周期事件

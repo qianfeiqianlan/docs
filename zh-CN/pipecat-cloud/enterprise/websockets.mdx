@@ -1,0 +1,136 @@
+---
+title: "Pipecat Enterprise WebSocket 接入"
+sidebarTitle: "WebSocket 与电话"
+description: "为自托管区域暴露 WebSocket 端点以承载电话与客户端会话：Ingress 与 Gateway API 等暴露模式、注册 wss:// 公网端点、令牌鉴权（websocket_auth）与电话服务商拨入。"
+---
+
+import {
+  productName,
+  productNameSingular,
+  hostedName,
+} from "/snippets/self-hosted-vars.mdx";
+
+WebSocket 会话**直连你的区域**——音频绝不经过 Pipecat Cloud。要在 {productNameSingular}（自托管区域）中使用 [WebSocket 传输](/zh-CN/pipecat-cloud/guides/generic-websocket)或[电话服务商](/zh-CN/pipecat-cloud/guides/telephony/overview)，你需要把区域的 WebSocket 路由暴露在一个公网 `wss://` 主机名上，并将该主机名注册为区域的 WebSocket 端点。只使用 Daily WebRTC 传输的智能体无需这些操作。
+
+## 呼叫连接到哪里
+
+简短的回答——因为它决定你如何设计网络：**电话呼叫或 WebSocket 会话直连你的区域。**终结 WebSocket 并将其转发给你智能体的激活服务运行在你的集群中，而不是 Pipecat Cloud。控制平面只在返回会话 URL 的 `/start` 调用中出现——那是来自你服务器的一次短促 API 请求，不携带任何音频；而对于服务商直拨入（provider-direct dial-in），连这一步都不需要。参见[架构](/zh-CN/pipecat-cloud/enterprise/architecture)。
+
+## 会话如何到达你的区域
+
+在 {hostedName}（Daily 托管区域）中，WebSocket 客户端连接 `wss://{region}.api.pipecat.daily.co/ws/…`。在 {productNameSingular} 中，对应的地址是**你注册的 WebSocket 端点**：
+
+1. 你的应用（或电话服务商的函数）以 `"transport": "websocket"` 调用 [`/start`](/api-reference/pipecat-cloud/rest-reference/endpoint/start)，与任何区域完全一致。
+2. Pipecat Cloud 返回一个位于你注册端点之下的 `wsUrl`——`wss://ws.acme-us-east.example.com/ws/generic/<agent>.<org>`——以及一个为你的区域签名的会话令牌。
+3. 客户端连接该 URL。你的 Ingress 把它路由到区域的激活服务，由后者启动或复用智能体并转发流。
+
+请始终使用 `/start` 响应返回的 `wsUrl`，不要自行拼装；其中只有主机名属于你。
+
+## 对外暴露端点
+
+区域安装包可以为你渲染路由，也可以完全交给你自己的基础设施。无论选择哪种模式，路径集合都是固定的——`/ws/twilio`、`/ws/telnyx`、`/ws/plivo`、`/ws/exotel` 和 `/ws/generic/…`——而一切基础设施层面的事务（控制器、主机名、DNS、TLS、超时）都由你负责。
+
+<Tabs>
+  <Tab title="Ingress">
+    为 WebSocket 路径渲染一个标准 `Ingress`。WebSocket 行为——尤其是空闲超时——取决于具体控制器，需通过注解（annotation）设置。本例使用 AWS Load Balancer Controller 与 ACM 证书：
+
+    ```yaml
+    wsExposure:
+      mode: ingress
+      ingress:
+        host: ws.acme-us-east.example.com
+        className: alb
+        annotations:
+          alb.ingress.kubernetes.io/scheme: internet-facing
+          alb.ingress.kubernetes.io/target-type: ip
+          alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+          alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:…
+          # WebSocket sessions are long-lived: the default 60 s idle timeout ends calls.
+          alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=4000
+    ```
+
+    对于从 Secret 终结 TLS 的控制器（例如 cert-manager 签发的证书），使用 `wsExposure.ingress.tls`。
+
+  </Tab>
+  <Tab title="Gateway API">
+    渲染一个绑定到你自运营 `Gateway` 的 `HTTPRoute`。TLS 在 Gateway 的监听器上终结。Gateway API 对 WebSocket 有一等支持，并支持按路由设置超时；该路由默认禁用请求超时，因为 WebSocket 会话的寿命超过任何请求时限。
+
+    ```yaml
+    wsExposure:
+      mode: httpRoute
+      httpRoute:
+        parentRefs:
+          - name: my-gateway
+            namespace: gateway-system
+            sectionName: wss
+        hostnames:
+          - ws.acme-us-east.example.com
+    ```
+
+    安装时会检查 Gateway API CRD 是否存在。
+
+  </Tab>
+  <Tab title="Gateway（release 自有）">
+    渲染一个 Gateway API `Gateway` 加上 `HTTPRoute`，形态与 Ingress 模式类似，因此负载均衡器、主机名和证书共享 release 的生命周期——安装时创建，卸载时移除。云负载均衡器设置通过 Gateway API 可移植的 `infrastructure.annotations` 传递。本例是 Oracle Cloud 布局：以 Envoy Gateway 为实现、OCI 网络负载均衡器，以及来自 cert-manager 的证书：
+
+    ```yaml
+    wsExposure:
+      mode: gateway
+      gateway:
+        host: ws.acme-oci.example.com
+        className: eg
+        annotations:
+          cert-manager.io/cluster-issuer: letsencrypt
+        infrastructureAnnotations:
+          oci.oraclecloud.com/load-balancer-type: nlb
+        tls:
+          secretName: pipecat-ws-tls
+    envoy-gateway:
+      enabled: true
+    ```
+
+    任何 Gateway API 实现都可以；设置 `envoy-gateway.enabled: true` 让安装包为你安装 Envoy Gateway，或把 `className` 指向你已在运行的实现。此模式下 `httpRoute.parentRefs` 与 `httpRoute.hostnames` 必须留空——渲染会直接报错，而不是悄悄覆盖它们。
+
+  </Tab>
+  <Tab title="自带基础设施">
+    保持 `wsExposure.mode: none`（默认值），自行路由到激活服务——可以用负载均衡器、服务网格，或由你的 GitOps 流水线管理的路由。对于上述路径集合，目标是系统命名空间中 `8080` 端口上的 Service `pipecat-bot-starter`。把所有空闲或请求超时调到远高于你预期的最长会话时长。
+  </Tab>
+</Tabs>
+
+<Warning>
+  无论区域前面是什么组件，都必须允许长连接。60
+  秒空闲超时——许多负载均衡器的默认值——会在通话中途切断语音会话。
+</Warning>
+
+在没有智能体之前，要确认路由是否工作，可以通过 HTTPS 请求该主机名：`curl -I https://ws.acme-us-east.example.com` 应返回**有效 TLS 下的 404**。`/` 下没有任何内容；404 就是健康的标志。
+
+## 注册公网端点
+
+主机名保存在区域记录上，也是 `/start` 构造 `wsUrl` 时唯一使用的东西：
+
+```bash
+pipecat cloud regions register pce-acme-us-east --ws-public-endpoint wss://ws.acme-us-east.example.com
+```
+
+注册是 upsert（存在则更新）操作，因此这条命令只更新既有区域的端点。之后修改它无需重装、也无需重新登记：重新运行命令，新会话立即使用新主机名。请使用 `wss://` 协议（而不是 `https://`），且结尾不要带斜杠——该值会原样使用。
+
+在控制台中，在 **Settings → Regions** 页面编辑区域，并设置 **WebSocket public endpoint** 字段。
+
+<Note>
+  过期的端点是唯一一种你自己的诊断看不见的 WebSocket 故障：区域健康且已连接，但
+  `/start` 发给客户端的 URL 已无法解析。如果在更换主机名后会话不再能连接，请先用
+  `pipecat cloud regions show` 检查注册的端点。
+</Note>
+
+## 令牌鉴权
+
+[WebSocket 鉴权](/zh-CN/pipecat-cloud/guides/websocket-authentication)在 {productName} 中的工作方式相同：以 `websocket_auth = "token"` 部署智能体，`/start` 返回的令牌必须随连接一起提供。签名密钥是你区域专属的——它在登记（enrollment）时签发，并随区域的证书一起轮换——因此为一个区域签发的令牌在另一个区域无效。错误或缺失的令牌会在 WebSocket 升级握手之前被拒绝。
+
+## 电话服务商
+
+[电话指南](/zh-CN/pipecat-cloud/guides/telephony/overview)中的两种拨入模式都可用，只需把你注册的主机名替换 `api.pipecat.daily.co`：
+
+- **由服务商函数调用 `/start`** 并流式传输到返回的 `wsUrl`（附加令牌）——适用于 `websocket_auth` 设为 `token` 或 `none` 的情况，是推荐的、经过完整鉴权的路径。
+- **把服务商直接指向服务商路径**，例如带 `_pipecatCloudServiceHost` 参数的 `wss://ws.acme-us-east.example.com/ws/twilio`，或 `/ws/telnyx?serviceHost=…`——仅适用于以 `websocket_auth = "none"` 部署的智能体，因为该流程中没有任何环节能签发令牌。
+
+service host 为 `<agent>.<organization>`，与 {hostedName} 完全一致。它在区域之间迁移智能体时不会变化，因此嵌入了它的服务商配置可以继续工作。

@@ -1,0 +1,140 @@
+---
+title: "Moonshine 语音识别（STT）"
+sidebarTitle: "Moonshine"
+description: "MoonshineSTTService 离线语音识别（STT）：小巧快速的 Moonshine ASR 模型经 ONNX Runtime 在本地 CPU 上运行，无需 GPU 或 API 密钥。"
+---
+
+## 概述
+
+`MoonshineSTTService` 使用 Moonshine 小巧快速的 ASR 模型提供离线语音识别，模型经 ONNX Runtime 在本地 CPU 上运行。无需 GPU，也不需要 API 密钥——模型在首次使用时下载一次，随后缓存在本地，实现注重隐私的转写。
+
+<CardGroup cols={2}>
+  <Card
+    title="Moonshine STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.moonshine.stt.html"
+  >
+    Moonshine STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="Moonshine 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-moonshine.py"
+  >
+    Moonshine STT 的完整示例
+  </Card>
+  <Card
+    title="Moonshine 文档"
+    icon="book"
+    href="https://github.com/moonshine-ai/moonshine"
+  >
+    Moonshine ASR 模型细节与研究
+  </Card>
+  <Card
+    title="Moonshine Voice 包"
+    icon="microphone"
+    href="https://pypi.org/project/moonshine-voice/"
+  >
+    Moonshine 模型的 Python 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[moonshine]"
+```
+
+## 前置条件
+
+### 本地模型准备
+
+使用 Moonshine STT 服务之前，需要：
+
+1. **模型选择**：选择合适的 Moonshine 模型尺寸（tiny、base、small-streaming、medium-streaming）
+2. **存储空间**：确保有足够的磁盘空间下载模型（首次使用后模型会被缓存）
+3. **CPU 资源**：Moonshine 经 ONNX Runtime 在 CPU 上高效运行
+
+### 配置选项
+
+- **模型尺寸**：按需在准确率与性能之间权衡
+- **语言支持**：Moonshine 支持阿拉伯语、汉语、英语、德语、日语、韩语、西班牙语、他加禄语、乌克兰语和越南语
+- **无需 API 密钥**：完全在本地运行，隐私无忧
+
+<Tip>无需 API 密钥或 GPU——Moonshine 在 CPU 上高效运行，隐私完全可控。</Tip>
+
+## 配置
+
+<ParamField path="settings" type="MoonshineSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [MoonshineSTTService
+  Settings](#moonshinesttsettings)。
+</ParamField>
+
+## MoonshineSTTSettings
+
+通过 `MoonshineSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                  | 说明                                                                                                                                                                                                                                                                          |
+| ---------- | ----------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`    | `str \| Model`    | `Model.SMALL_STREAMING` | Moonshine 模型架构。可用模型：`TINY`、`BASE`、`TINY_STREAMING`、`BASE_STREAMING`、`SMALL_STREAMING`（默认）、`MEDIUM_STREAMING`。英语发布的型号范围最广，且是唯一提供 `MEDIUM_STREAMING` 的语言；其他大多数语言提供一到四个模型。请求不可用的架构时会回落到该语言的最佳模型。 |
+| `language` | `Language \| str` | `Language.EN`           | 转写语言。Moonshine 为阿拉伯语、汉语、英语、德语、日语、韩语、西班牙语、他加禄语、乌克兰语和越南语提供模型；区域变体（如 `Language.ES_MX`）会解析到其基础代码。语言为 `None` 或没有对应的 Moonshine 模型时，构造函数抛出 `ValueError`。_（继承自基础 STT 设置。）_            |
+
+## Usage
+
+### 基本设置
+
+```python
+from pipecat.services.moonshine.stt import MoonshineSTTService
+
+stt = MoonshineSTTService()
+```
+
+### 使用自定义模型
+
+```python
+from pipecat.services.moonshine.stt import MoonshineSTTService, Model
+
+stt = MoonshineSTTService(
+    settings=MoonshineSTTService.Settings(
+        model=Model.MEDIUM_STREAMING,
+    ),
+)
+```
+
+### 使用自定义语言
+
+```python
+from pipecat.services.moonshine.stt import MoonshineSTTService, Model
+from pipecat.transcriptions.language import Language
+
+stt = MoonshineSTTService(
+    settings=MoonshineSTTService.Settings(
+        model=Model.SMALL_STREAMING,
+        language=Language.ES,
+    ),
+)
+```
+
+### 以字符串指定模型
+
+```python
+from pipecat.services.moonshine.stt import MoonshineSTTService
+
+stt = MoonshineSTTService(
+    settings=MoonshineSTTService.Settings(
+        model="base",
+    ),
+)
+```
+
+## 注意事项
+
+- **首次运行下载**：所选模型在首次使用时从 Moonshine 模型中心下载并缓存在本地。后续运行从缓存加载。
+- **运行时重载模型**：模型与语言绑定，因此通过 `STTUpdateSettingsFrame` 修改 `language` 或 `model` 会重载模型。重载失败时保留已加载的模型并推送 `ErrorFrame`。
+- **分段转写**：`MoonshineSTTService` 继承自 `SegmentedSTTService`，即在 VAD 检测到用户停止说话后处理完整的音频段。
+- **仅用 CPU**：Moonshine 经 ONNX Runtime 在 CPU 上高效运行，无需 GPU。因此非常适合资源受限的环境。
+- **音频格式**：Moonshine 读取 16 kHz 的 16 位单声道 PCM 音频。服务会把每段音频重采样到 16 kHz，因此管道的任意输入采样率都可用。
+- **模型变体**：支持流式的模型（`TINY_STREAMING`、`BASE_STREAMING`、`SMALL_STREAMING`、`MEDIUM_STREAMING`）可以与非流式变体一样以批处理模式运行。较大的流式模型（`SMALL_STREAMING`、`MEDIUM_STREAMING`）只有流式版本。
+- **语言支持**：Moonshine 支持阿拉伯语、汉语、英语、德语、日语、韩语、西班牙语、他加禄语、乌克兰语和越南语。区域变体（如 `Language.ES_MX`）会解析到其基础代码。所有语言与尺寸的模型均采用 MIT 许可，唯独非英语的传统非流式模型（`TINY` 与 `BASE`）采用非商业用途的
+  [Moonshine Community License](https://www.moonshine.ai/license)。
+- **无外部依赖**：与基于 API 的 STT 服务不同，Moonshine 在初始模型下载之后不需要 API 密钥，也不需要网络连接。

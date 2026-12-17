@@ -1,0 +1,283 @@
+---
+title: "Small WebRTC 传输（Transport）"
+sidebarTitle: "Small WebRTC"
+description: "SmallWebRTCTransport 在客户端与你的 Pipecat 机器人之间建立无服务器的点对点 WebRTC 连接，无需任何服务商。"
+---
+
+## 概述
+
+`SmallWebRTCTransport` 在客户端与你的 Pipecat 应用之间建立点对点（“无服务器”）WebRTC 连接。它以 WebRTC 实现双向音频、视频与数据通道的实时通信。该传输开源且自包含，不依赖任何其他基础设施。
+
+<Tip>
+  关于如何在 `SmallWebRTCTransport` 与 `DailyTransport` 等其他 WebRTC
+  传输之间取舍的详细说明，参见
+  [这篇文章](https://www.daily.co/blog/you-dont-need-a-webrtc-server-for-your-voice-agents/)。
+</Tip>
+
+<CardGroup cols={2}>
+  <Card
+    title="SmallWebRTC Transport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.smallwebrtc.transport.html"
+  >
+    传输方法与配置选项
+  </Card>
+  <Card
+    title="SmallWebRTC Connection API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.smallwebrtc.connection.html"
+  >
+    连接管理与信令方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/pipecat-cloud"
+  >
+    完整的点对点语音智能体示例
+  </Card>
+  <Card
+    title="WebRTC 文档"
+    icon="book"
+    href="https://webrtc.org/getting-started/overview"
+  >
+    WebRTC 协议官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 SmallWebRTCTransport，安装所需依赖：
+
+```bash
+# For audio-only pipelines
+uv add "pipecat-ai[webrtc]"
+
+# For pipelines with video support
+uv add "pipecat-ai[webrtc-video]"
+```
+
+<Note>
+  `webrtc` extra 安装 `aiortc` 与 `opencv-python-headless`。`webrtc-video` extra
+  安装相同的软件包。视频管道请使用后者：`webrtc` extra 将在 2.0.0 中移除
+  OpenCV，而没有它时接收非 RGB 视频会抛出 `ImportError`。
+</Note>
+
+## 前置条件
+
+### WebRTC 应用设置
+
+使用 SmallWebRTCTransport 之前，需要：
+
+1. **信令服务器**：实现 WebRTC offer/answer 交换（必需）
+2. **客户端实现**：为浏览器或应用搭建 WebRTC 客户端
+3. **ICE 配置**：配置用于 NAT 穿透的 STUN/TURN 服务器（本地网络可选）——参见 [ICE 服务器配置](#ice-服务器配置)
+4. **开发 Runner**：使用 Pipecat 的开发 runner 快速搭建（推荐）
+
+<Tip>
+  这是点对点传输实现，因此不需要任何 API 密钥。跨不同网络的生产部署 可能需要配置
+  STUN/TURN 服务器做 NAT 穿透。
+</Tip>
+
+### 配置选项
+
+- **开发 Runner**：自动搭建服务器基础设施与 Web 界面（推荐）
+- **手动实现**：面向高级用例的自定义信令服务器
+- **ICE 服务器**：用于网络穿透的 STUN/TURN 配置
+- **媒体配置**：音频/视频参数与格式处理
+
+### 关键特性
+
+- **无服务器架构**：无需中间服务器的直接点对点连接
+- **生产可用**：经过充分测试，已用于 Pipecat 示例
+- **双向媒体**：全双工音频与视频流
+- **数据通道**：应用消息与信令支持
+- **开发工具**：内置带 Web 界面的开发 runner
+
+## 配置
+
+### SmallWebRTCTransport
+
+<ParamField path="webrtc_connection" type="SmallWebRTCConnection" required>
+  管理信令与对端连接的底层 WebRTC 连接处理器。
+</ParamField>
+
+<ParamField path="params" type="TransportParams" required>
+  音频、视频与 VAD 设置的传输配置参数。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+## Usage
+
+SmallWebRTCTransport 需要 WebRTC 握手用的信令服务器，以及你的 Pipecat 机器人实现。最简单的方式是使用 Pipecat 的开发 runner，它会自动处理全部服务器基础设施。
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc)，其中涵盖：
+
+- 带自动 Web 界面的开发 runner 配置
+- 手动实现信令服务器
+- WebRTC 客户端集成
+- 面向生产部署的 ICE 服务器配置
+
+## Event Handlers
+
+SmallWebRTCTransport 为客户端连接生命周期与应用消息提供事件处理器。通过传输实例上的 `@event_handler` 装饰器注册处理器。
+
+### 事件总览
+
+| 事件                     | 说明                     |
+| ------------------------ | ------------------------ |
+| `on_client_connected`    | 客户端 WebRTC 连接已建立 |
+| `on_client_disconnected` | 客户端 WebRTC 连接已关闭 |
+| `on_app_message`         | 收到来自客户端的应用消息 |
+
+### 连接生命周期
+
+#### on_client_connected
+
+客户端建立 WebRTC 对等连接时触发。
+
+每个客户端触发一次。客户端用 `restart_pc` 重建对等连接以在通话中途恢复时，不会再次触发。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, webrtc_connection):
+    print("Client connected")
+```
+
+**参数：**
+
+| 参数                | 类型                    | 说明            |
+| ------------------- | ----------------------- | --------------- |
+| `transport`         | `SmallWebRTCTransport`  | 传输实例        |
+| `webrtc_connection` | `SmallWebRTCConnection` | WebRTC 连接对象 |
+
+#### on_client_disconnected
+
+客户端的 WebRTC 对等连接关闭时触发。机器人自己关闭连接时不触发。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, webrtc_connection):
+    print("Client disconnected")
+```
+
+**参数：**
+
+| 参数                | 类型                    | 说明            |
+| ------------------- | ----------------------- | --------------- |
+| `transport`         | `SmallWebRTCTransport`  | 传输实例        |
+| `webrtc_connection` | `SmallWebRTCConnection` | WebRTC 连接对象 |
+
+### 消息
+
+#### on_app_message
+
+通过 WebRTC 数据通道收到来自客户端的应用消息时触发。
+
+```python
+@transport.event_handler("on_app_message")
+async def on_app_message(transport, message, sender):
+    print(f"Message from {sender}: {message}")
+```
+
+**参数：**
+
+| 参数        | 类型                   | 说明                |
+| ----------- | ---------------------- | ------------------- |
+| `transport` | `SmallWebRTCTransport` | 传输实例            |
+| `message`   | `Any`                  | 消息，从 JSON 解析  |
+| `sender`    | `str`                  | 发送者的对等连接 ID |
+
+## ICE 服务器配置
+
+WebRTC 使用 ICE（Interactive Connectivity Establishment）在两个对等端之间寻找最佳网络路径。ICE 依赖两类辅助服务器：
+
+- **STUN**（Session Traversal Utilities for NAT）——帮助客户端在位于 NAT 设备之后时发现自己的公网 IP 地址与端口。WebRTC 利用这些信息尝试建立直接的点对点连接。
+- **TURN**（Traversal Using Relays around NAT）——中继兜底，在严格 NAT 或防火墙导致无法直连时使用。此时所有媒体流量都经由 TURN 服务器转发。
+
+ICE 服务器**对本地网络开发是可选的**，但一旦对等端位于不同网络，就变得重要起来。
+
+### 什么时候需要 ICE 服务器？
+
+| 场景                                     | 需要 STUN | 需要 TURN  |
+| ---------------------------------------- | --------- | ---------- |
+| 两个对等端在同一本地网络                 | 否        | 否         |
+| 对等端在不同网络（Linux）                | 是        | 通常不需要 |
+| 对等端在不同网络（macOS / 严格 NAT）     | 是        | 是         |
+| macOS 上的 Docker（无 `--network=host`） | 是        | 是         |
+| 生产部署                                 | 是        | 推荐       |
+
+### 服务器端配置
+
+创建 `SmallWebRTCConnection` 时传入 ICE 服务器。可以提供简单的 URL 字符串或完整的 `IceServer` 对象（aiortc `RTCIceServer` 的别名），但不能两者混用，混用会抛出 `TypeError`：
+
+```python
+from pipecat.transports.smallwebrtc.connection import SmallWebRTCConnection, IceServer
+
+webrtc_connection = SmallWebRTCConnection(
+    ice_servers=[
+        IceServer(urls=["stun:stun.l.google.com:19302"]),
+        IceServer(
+            urls=["turn:your-turn-server.example.com:3478"],
+            username="your-username",
+            credential="your-password",
+        ),
+    ]
+)
+```
+
+### 在开发 Runner 中使用 ICE 服务器
+
+如果用[开发 runner](/zh-CN/api-reference/server/utilities/runner/guide)（`from pipecat.runner.run import main`）启动机器人，runner 会替你构建 `SmallWebRTCConnection`。请在启动机器人时命名服务器，而不是从 `bot()` 函数传入 `ice_servers`：
+
+```bash
+python bot.py -t webrtc \
+  --ice-servers stun:stun.l.google.com:19302 \
+  '{"urls": "turn:turn.example.com:3478", "username": "user", "credential": "pass"}'
+```
+
+每一项可以是裸的 STUN 或 TURN URL，也可以是带 `urls` 的 JSON 对象——对需要它们的 TURN 服务器再加上 `username` 与 `credential`。同样的值也可以来自 `PIPECAT_ICE_SERVERS` 环境变量，它接受逗号分隔或 JSON 数组形式。
+
+runner 用它们做自己的候选地址收集，并在 `/start` 响应中交给客户端，因此连接的两端使用相同的服务器。它们优先于客户端 `/start` 请求中的 `enableDefaultIceServers` 标志——该标志只会给客户端 Google 的公共 STUN 服务器，此外什么都没有。机器人自己的连接只使用 runner 启动时所配的服务器：没有配置时，机器人只收集 host 候选地址。
+
+<Note>
+  生产环境中，WebRTC 应用必须通过 HTTPS 运行。浏览器会阻止不安全来源上的
+  麦克风与摄像头 WebRTC 访问。
+</Note>
+
+## 高级配置
+
+### PIPECAT_SCTP_MAX_CHUNK_SIZE
+
+控制 aiortc 数据通道使用的 SCTP DATA-chunk 最大载荷大小（字节）。默认为 `1100`。
+
+```bash
+PIPECAT_SCTP_MAX_CHUNK_SIZE=1100
+```
+
+<Note>
+  这是进程级全局设置：同一进程中的所有 SmallWebRTC 连接共享同一个值。
+  它在首次导入 `pipecat.transports.smallwebrtc.connection` 时读取一次，
+  因此要在该导入之前设置。
+</Note>
+
+**什么时候调低**
+
+如果数据通道在你的网络上无声停滞，就调低这个值。每个块携带约 105 字节的 SCTP + DTLS + UDP + IP 开销，因此默认值 1100 产生约 1205 字节的数据报，任何 MTU ≥ 1210 的路径都装得下。在 MTU 更小的路径上，内核会以 `EMSGSIZE` 丢弃更大的数据报，aiortc 以相同大小重传，通道从此停滞。
+
+**什么时候调高**
+
+只有当你处于 MTU 1500 的受控局域网，且发送的大数据通道消息确实受额外分片影响时才调高。高于约 1175 的值会超出 IPv6 路径、Tailscale overlay 以及许多消费级 VPN 常见的 1280 字节 MTU。
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件总览
+- [Pipecat 开发 Runner 的传输工具](/zh-CN/api-reference/server/utilities/runner/transport-utils)
+- [客户端 SDK 集成](/zh-CN/api-reference/client/js/transports/small-webrtc)

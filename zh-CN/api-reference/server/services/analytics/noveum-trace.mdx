@@ -1,0 +1,94 @@
+---
+title: "Noveum Trace"
+"og:title": "Noveum Trace - Pipecat 可观测性集成"
+description: "社区维护的可观测性集成：把 Pipecat 管道事件映射为 Noveum 追踪与 span，覆盖对话轮次、STT、LLM、TTS、工具调用、指标与可选音频捕获。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Noveum"
+  maintainerUrl="https://github.com/Noveum"
+  repo="https://github.com/Noveum/noveum-trace"
+/>
+
+## 概述
+
+`NoveumPipecatTracer` 是一个可观测性集成，把 Pipecat
+管道事件映射为 [Noveum](https://noveum.ai)
+追踪与 span——对话轮次、STT、LLM、TTS、工具/函数调用、指标、错误，以及可选的音频捕获。追踪可在
+Noveum 控制台中查看，用于语音智能体的调试、分析与评估。
+
+<CardGroup cols={2}>
+  <Card
+    title="集成文档"
+    icon="book"
+    href="https://noveum.ai/en/docs/integration-examples/pipecat/overview"
+  >
+    Noveum Trace 的 Pipecat 集成文档
+  </Card>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Noveum/noveum-trace"
+  >
+    Noveum Trace SDK 的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/noveum-trace/"
+  >
+    PyPI 上的 `noveum-trace` 包
+  </Card>
+  <Card title="Noveum 平台" icon="chart-line" href="https://noveum.ai">
+    查看追踪的 AI 可观测性与评估平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add "noveum-trace[pipecat]"
+```
+
+## 前置条件
+
+需要 Noveum 账号与 API 密钥。凭据通过 `noveum_trace.init()`
+配置——tracer 本身不接受 `api_key` 或 `project`
+参数。把 API 密钥放进 `NOVEUM_API_KEY` 环境变量，或直接传给 `init()`。
+
+## Usage
+
+初始化 Noveum Trace，然后用两次调用的 API 把 tracer 挂到你的管道与任务上：
+
+```python
+import os
+
+import noveum_trace
+from noveum_trace.integrations.pipecat import NoveumPipecatTracer
+from pipecat.pipeline.pipeline import Pipeline
+
+noveum_trace.init(
+    project="my-voice-agent",
+    api_key=os.environ["NOVEUM_API_KEY"],
+)
+
+tracer = NoveumPipecatTracer(record_audio=True)
+
+pipeline = tracer.observe_pipeline(Pipeline([...]))
+task = await tracer.register_task_handlers(task, transport=transport)
+```
+
+挂接之后，管道运行时对话轮次与各服务的 span 会导出到你的 Noveum 项目。
+
+<Note>
+  音频与转写捕获均可配置：`record_audio` 控制音频上传，`capture_text`
+  控制转写/文本捕获。在敏感数据上使用该集成之前，请先检查这两项设置。
+</Note>
+
+## 兼容性
+
+需要 `pipecat-ai >= 0.0.108` 与 Python 3.11 到 3.14。最新测试版本与变更日志见[源代码仓库](https://github.com/Noveum/noveum-trace)。

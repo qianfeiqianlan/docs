@@ -1,0 +1,155 @@
+---
+title: "Krisp VIVA 音频滤镜"
+sidebarTitle: "Krisp VIVA"
+description: "KrispVivaFilter 用 Krisp VIVA 模型在 Pipecat 管道中隔离实时音频里的用户人声，可选 TTS 检测延迟启用语音隔离。"
+---
+
+## 概述
+
+`KrispVivaFilter`
+是一个音频处理器，使用 Krisp VIVA SDK 在实时音频流中隔离用户人声。它继承自
+`BaseAudioFilter`，用 Krisp 的语音隔离算法滤除背景噪声与他人人声，以此处理音频帧、提升音频质量。
+
+可选支持 TTS 检测：把语音隔离延迟到机器人语音播放结束之后，避免对随后的人声产生抑制伪影。提供
+`tts_model_path` 或设置 `KRISP_VIVA_TTS_MODEL_PATH` 环境变量即可启用该功能。
+
+使用 Krisp 需要 Krisp SDK 许可证。前往 [Krisp.ai](https://krisp.ai/developers/)
+开始使用。
+
+## 安装
+
+安装 Krisp VIVA SDK 的方法参见 [Krisp 指南](/zh-CN/pipecat/features/krisp-viva)。
+
+## 环境变量
+
+你需要提供 Krisp 降噪模型文件（.kef 扩展名）的路径。可以设置
+`KRISP_VIVA_FILTER_MODEL_PATH` 环境变量，也可以在构造函数中设置 `model_path`。
+
+SDK v1.6.1 及更高版本还需要通过 `api_key` 构造参数或 `KRISP_VIVA_API_KEY`
+环境变量提供 Krisp API 密钥。
+
+可选地，通过 `KRISP_VIVA_TTS_MODEL_PATH` 或 `tts_model_path`
+构造参数提供 TTS 检测模型路径，以启用延迟语音隔离。
+
+## 构造函数参数
+
+<ParamField path="model_path" type="str" default="None">
+Krisp NC 模型文件（.kef 扩展名）的路径。
+
+可以直接设置 `model_path`。也可以把 `KRISP_VIVA_FILTER_MODEL_PATH`
+环境变量设为模型文件路径。
+
+如果未设置 `KRISP_VIVA_FILTER_MODEL_PATH`，滤镜会回退到
+`KRISP_VIVA_MODEL_PATH` 环境变量，并发出一条 `DeprecationWarning`。
+
+<Warning>
+  `KRISP_VIVA_MODEL_PATH` 自 0.0.99 起弃用，2.0.0 移除。改用
+  `KRISP_VIVA_FILTER_MODEL_PATH`。
+</Warning>
+
+</ParamField>
+
+<ParamField path="frame_duration" type="int" default="10">
+  帧时长（毫秒）：`10`、`15`、`20`、`30` 或 `32`。取其他值会让滤镜在启动时失败。
+</ParamField>
+
+<ParamField path="noise_suppression_level" type="float" default="100.0">
+  滤镜的语音隔离强度
+</ParamField>
+
+<ParamField path="api_key" type="str" default='""'>
+  用于许可授权的 Krisp SDK API 密钥（SDK v1.6.1+ 必需）。为空时回退到
+  `KRISP_VIVA_API_KEY` 环境变量。同一进程中使用多个 Krisp
+  组件时，只有最先初始化的组件所用的 API 密钥会生效。
+</ParamField>
+
+<ParamField path="tts_model_path" type="str" default="None">
+Krisp TTS 检测模型文件（.kef 扩展名）的路径。为 `None`
+时使用 `KRISP_VIVA_TTS_MODEL_PATH` 环境变量。未设置时 TTS 检测关闭，NC
+立即启动。
+
+</ParamField>
+
+<ParamField path="tts_threshold" type="float" default="0.5">
+  概率阈值（0–1），帧的概率高于该值即被判定为包含 TTS。仅在设置了
+  `tts_model_path` 时生效。
+
+</ParamField>
+
+<ParamField path="tts_detection_timeout" type="float" default="3.0">
+  启动 NC 前等待 TTS 出现的秒数。在该窗口内未检测到 TTS 时，NC
+  滤镜立即激活。仅在设置了 `tts_model_path` 时生效。
+
+</ParamField>
+
+## 支持的采样率
+
+滤镜支持以下采样率：
+
+- 8000 Hz
+- 16000 Hz
+- 24000 Hz
+- 32000 Hz
+- 44100 Hz
+- 48000 Hz
+
+## 注意事项
+
+启用 TTS 检测（设置了 `tts_model_path`）时，滤镜会让音频原样通过，直到机器人语音结束或超时到期。这样可防止降噪滤镜抑制紧随机器人 TTS
+播放之后的真人语音。一旦不再检测到 TTS（或超时到期），降噪会在会话的剩余时间里保持激活。
+
+Krisp SDK 在每个进程中只于首次使用时初始化一次，并在进程生命周期内保持有效。如果在同一进程中使用多个 Krisp
+组件（滤镜、VAD、轮次检测），它们共享同一个 SDK 实例，且只有第一个组件的 `api_key` 会生效。
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  用于开关滤镜的专用控制帧。把该帧排入管道，即可切换用作 `audio_in_filter`
+  的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Disable voice isolation
+await worker.queue_frame(FilterEnableFrame(False))
+
+# Re-enable voice isolation
+await worker.queue_frame(FilterEnableFrame(True))
+```
+
+</ParamField>
+
+## 用法示例
+
+```python
+from pipecat.audio.filters.krisp_viva_filter import KrispVivaFilter
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Respond bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_in_filter=KrispVivaFilter(), # Enable Krisp voice isolation
+        audio_out_enabled=True,
+    ),
+)
+```
+
+## 仅在可用时使用 Krisp
+
+要在装了 Krisp 的环境使用它、在其他环境直接运行，可用
+`krisp_viva_filter_if_available()`。没有 `krisp_audio` 时也能导入；Krisp
+已安装且存在模型文件时，它返回一个 `KrispVivaFilter`，否则记录一条 info
+日志并返回 `None`。`is_krisp_viva_filter_available()` 返回 Krisp 是否可用。
+
+```python
+from pipecat.audio.filters.krisp_viva_availability import krisp_viva_filter_if_available
+
+params = DailyParams(
+    audio_in_enabled=True,
+    audio_in_filter=krisp_viva_filter_if_available(),
+    audio_out_enabled=True,
+)
+```

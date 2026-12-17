@@ -1,0 +1,481 @@
+---
+title: "Daily PSTN 电话语音"
+description: "Daily PSTN 完整指南：购买号码后配置呼入与呼出，用 DailyTransport 承载通话，并通过 DailySIPTransferFrame 实现冷转接与暖转接。"
+---
+
+## 准备工作
+
+- 一个已激活、带 API 密钥的 [Daily](https://www.daily.co) 开发者账号
+- 至少一个通过 Daily 购买的电话号码（下文介绍）
+- 本地开发：需要 ngrok 把你的机器人暴露到互联网
+
+<CardGroup cols={3}>
+  <Card
+    title="呼入示例"
+    icon="phone-arrow-down-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-in"
+  >
+    使用 Pipecat 开发 Runner 的完整呼入实现
+  </Card>
+
+<Card
+  title="呼出示例"
+  icon="phone-arrow-up-right"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-out"
+>
+  基于 Daily PSTN 集成的外呼实现
+</Card>
+
+  <Card
+    title="冷转接示例"
+    icon="arrow-right-arrow-left"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-cold-transfer"
+  >
+    面向高级呼叫路由的冷转接实现
+  </Card>
+</CardGroup>
+
+## 电话号码管理
+
+在配置呼入或呼出之前，你需要先通过 Daily 购买电话号码。
+
+<Card title="Daily 电话号码管理指南" icon="phone" href="./daily-phone-numbers">
+  使用 Daily 的 REST API 搜索、购买和管理电话号码的完整指南
+</Card>
+
+## 呼入
+
+呼入让用户拨打你的电话号码，并直接接入你的 Pipecat 机器人。
+
+### 工作原理
+
+以下是有人拨打你的 Daily 电话号码时的事件序列：
+
+1. **Daily 收到呼入通话**，目标是你的电话号码
+2. **Daily 调用你的 webhook 端点**
+3. **webhook 创建一个 Daily 房间**，带 SIP 配置
+4. **webhook 启动你的机器人**，附带房间详情与主叫方信息
+5. **主叫方被置于等待状态**，播放等待音乐
+6. **机器人加入 Daily 房间**并发出就绪信号
+7. **Daily 将通话转发**到该 Daily 房间
+8. **主叫方与机器人接通**，开始对话
+
+### 本地开发
+
+Pipecat 开发 Runner 为 Daily PSTN 呼入提供了内置的 webhook 处理，因此无需单独的 webhook 服务器。
+
+#### 1. 以呼入支持运行你的机器人
+
+```bash
+uv run bot.py -t daily
+```
+
+这会在 7860 端口启动一个带 `/daily-dialin-webhook` 端点的 FastAPI 服务器。Runner 默认挂载该端点；`--no-dialin` 可将其关闭。
+
+#### 2. 将你的机器人暴露到互联网
+
+```bash
+ngrok http 7860
+```
+
+复制 ngrok URL（例如 `https://abc123.ngrok.io`）。
+
+<Tip>
+  使用 `ngrok http 7860 --subdomain your-subdomain` 可获得一个可复用的 URL。
+</Tip>
+
+#### 3. 配置你的 Daily 电话号码
+
+把你电话号码的 `room_creation_api` webhook 设置为：
+
+```
+https://your-ngrok-url.ngrok.io/daily-dialin-webhook
+```
+
+<Card
+  title="Daily 呼入配置 API"
+  icon="link"
+  href="https://docs.daily.co/reference/rest-api/domainDialinConfig"
+>
+  为你的电话号码配置 webhook URL 的操作说明
+</Card>
+
+```shell Create pinless dial-in config
+curl --request POST \
+--url https://api.daily.co/v1/domain-dialin-config \
+--header 'Content-Type: application/json' \
+--header 'Authorization: Bearer YOUR_DAILY_API_KEY' \
+--data '{
+    "type": "pinless_dialin",
+    "phone_number": "DAILY_PROVISIONED_NUMBER_HERE",
+    "room_creation_api": "https://your-ngrok-url.ngrok.io/daily-dialin-webhook"
+}'
+```
+
+这条请求只会为尚无配置的号码创建配置。如果号码已有配置，请改为[更新配置](https://docs.daily.co/reference/rest-api/dial-in/update-config)。
+
+<Warning>
+  请确保你的 `DAILY_API_KEY` 关联了该电话号码。把主叫方接入房间的
+  `pinlessCallUpdate` API 调用需要用到它。
+</Warning>
+
+### 为呼入配置你的 Pipecat 机器人
+
+机器人通过 `RunnerArguments` 接收呼入信息，其中包含：
+
+- `room_url`：本次通话的 Daily 房间 URL
+- `token`：用于认证的 Daily 房间令牌
+- `body`：包含通话详情的 `DailyDialinRequest`
+
+**机器人入口点**：
+
+```python bot.py
+from pipecat.runner.types import DailyDialinRequest, RunnerArguments
+from pipecat.transports.daily.transport import DailyTransport, DailyParams, DailyDialinSettings
+
+async def bot(runner_args: RunnerArguments):
+    # Parse dial-in request from runner
+    request = DailyDialinRequest.model_validate(runner_args.body)
+
+    # Configure dial-in settings with webhook data
+    daily_dialin_settings = DailyDialinSettings(
+        call_id=request.dialin_settings.call_id,
+        call_domain=request.dialin_settings.call_domain
+    )
+
+    # Create transport with dial-in configuration
+    transport = DailyTransport(
+        runner_args.room_url,
+        runner_args.token,
+        "Voice Bot",
+        DailyParams(
+            api_key=request.daily_api_key,
+            api_url=request.daily_api_url,
+            dialin_settings=daily_dialin_settings,
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        )
+    )
+
+    # Your bot setup and pipeline creation here...
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-pstn-dial-in/bot.py"
+>
+  查看包含参数处理、传输配置与管道配置的完整 bot.py
+</Card>
+
+### 用主叫方信息定制你的机器人
+
+利用主叫方的电话号码来个性化对话：
+
+```python
+async def bot(runner_args: RunnerArguments):
+    # Parse dial-in request
+    request = DailyDialinRequest.model_validate(runner_args.body)
+
+    # Get caller's phone number
+    caller_phone = request.dialin_settings.From
+
+    # Look up customer information from your database
+    customer = await get_customer_by_phone(caller_phone)
+
+    # Customize the system prompt
+    messages = [
+        {
+            "role": "developer",
+            "content": f"You are a helpful assistant for {customer.name}. "
+                      f"Their account status is {customer.status}. "
+                      "Keep responses concise and conversational."
+        }
+    ]
+
+    # Use the customized context in your bot...
+```
+
+### 运行示例
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-in"
+>
+  查看包含分步搭建、环境变量与排错技巧的完整 README
+</Card>
+
+## 呼出
+
+呼出让你的机器人主动向电话号码发起通话。与呼入不同，通话由你的机器人发起，而不是等待来电。
+
+<Warning>
+  向电话号码呼出，需要你的 Daily 域名先获得批准。请填写
+  [呼出申请表单](https://docs.google.com/forms/d/e/1FAIpQLSe3hTnIchbS1NgOsO8HGrzyBk5B1WuwWT_qqfNQde14_L-Y_Q/viewform) 提出申请。
+
+向 SIP 地址呼出则无需该批准。SIP 地址是以 `sip:` 方案开头的 URI（例如
+`sip:1234@sip.example.com`）；通过 `start_dialout` 的 `sip_uri` 参数传入。参见
+[Daily SIP](/zh-CN/pipecat/telephony/daily-sip)。
+
+</Warning>
+
+### 工作原理
+
+以下是呼出通话的事件序列：
+
+1. **你的应用触发一次呼出**（通过 API 调用或用户操作）
+2. **服务器创建 Daily 房间**，启用呼出能力
+3. **机器人加入 Daily 房间**并搭建管道
+4. **机器人向目标电话号码发起呼出**
+5. **Daily 将通话接通**到该电话号码
+6. **对方接听**，与你的机器人连通
+7. **机器人处理与被叫方的对话**
+
+### 为呼出配置你的服务器
+
+呼出服务器比呼入简单，因为你是发起通话，而不是接收 webhook。你的服务器需要：
+
+1. **创建启用呼出的 Daily 房间**
+2. **带着目标电话号码启动机器人进程**
+3. **处理触发外呼的 API 请求**
+
+<Card
+  title="完整服务器实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-pstn-dial-out/server.py"
+>
+  查看包含房间创建与呼出触发的完整 FastAPI 服务器代码
+</Card>
+
+### 为呼出配置你的 Pipecat 机器人
+
+呼出机器人接收目标电话号码，并创建一个不带呼入设置的传输：
+
+**机器人入口点**：`bot()` 函数接收 `RunnerArguments`，其 `body` 保存着你的服务器启动机器人时发送的请求体。在示例服务器中，它是：
+
+- `room_url`：本次通话的 Daily 房间 URL
+- `token`：用于认证的 Daily 房间令牌
+- `dialout_settings.phone_number`：要拨打的目标电话号码
+
+**传输创建**：这些值用于配置 `DailyTransport`：
+
+```python bot.py
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def bot(args: RunnerArguments):
+    body = args.body
+
+    # Create transport for dial-out (no dial-in settings needed)
+    transport = DailyTransport(
+        body["room_url"],
+        body["token"],
+        "Voice Bot",
+        DailyParams(
+            api_url=os.getenv("DAILY_API_URL", "https://api.daily.co/v1"),
+            api_key=os.getenv("DAILY_API_KEY"),
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=False,
+        )
+    )
+
+    # Dial out once the bot has joined the room
+    @transport.event_handler("on_joined")
+    async def on_joined(transport, data):
+        phone_number = body["dialout_settings"]["phone_number"]
+        await transport.start_dialout({"phoneNumber": phone_number})
+
+    # Pass transport to your bot pipeline
+    # Your bot setup and pipeline creation here...
+```
+
+<Card
+  title="完整机器人实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/blob/main/phone-chatbot/daily-pstn-dial-out/bot.py"
+>
+  查看包含呼出配置与管道搭建的完整 bot.py
+</Card>
+
+### 运行示例
+
+测试呼出功能：
+
+1. **启动你的服务器**：运行你的 FastAPI 服务器
+2. **触发通话**：发送 API 请求发起一次呼出
+3. **接听你的手机**：机器人会拨打指定的号码
+4. **与机器人对话**：和你的 AI 智能体交谈
+
+<Card
+  title="完整搭建说明"
+  icon="book-open"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-out"
+>
+  查看包含分步搭建、API 用法与配置细节的完整 README
+</Card>
+
+## 通话转接
+
+Daily 支持两种转接模式：
+
+- **冷转接（cold transfer）**——机器人把主叫方移交给另一个号码，然后退出。主叫方直接与目的地接通；机器人不再参与。
+- **暖转接（warm transfer）**——机器人留在通话中，先拨打专家坐席，趁主叫方等待时向其简报情况，再把所有人桥接在一起。
+
+被转接的那一方可以是接线员、主管或专家：任何能通过电话号码或 SIP 地址联系到的人。下文的冷转接示例从 `OPERATOR_NUMBER` 读取该目的地。
+
+<Note>
+  机器人离开本身并不会结束通话。只要房间里还有至少一名不在电话线路上的参与者
+  （例如浏览器用户），或者两条通话腿（leg）相互连接，通话腿就会保持连接。
+  当房间里只剩一条通话腿时，Daily 会将其挂断（如果你设置了
+  `max_idle_timeout_sec`，则在其之后）。因此，机器人可以先拨通一个人、将其与
+  主叫方接通，然后离开。要把机器人撤下、并把主叫方彻底移出 Daily，请使用 基于
+  SIP REFER 的冷转接。
+</Note>
+
+## 冷转接
+
+冷转接把主叫方移交给另一个号码，然后机器人退出。
+
+### 冷转接的工作原理
+
+1. **机器人收到转接请求**（通过函数调用或用户输入）
+2. **机器人告知主叫方**即将转接
+3. **机器人向目的地号码发起 SIP 通话转接**
+4. **Daily 把转接接通**到目的地
+5. **机器人退出通话**（冷转接）
+6. **主叫方与目的地**继续对话
+
+### 实现冷转接
+
+通话转接通常实现为机器人可以调用的 LLM 函数。处理函数先推送播报帧，随后推送一个 [`DailySIPTransferFrame`](/zh-CN/api-reference/server/services/transport/daily)，传输会在播报播放完毕后执行转接：
+
+```python bot.py
+from pipecat.frames.frames import FunctionCallResultProperties, TTSSpeakFrame
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.transports.daily.transport import DailySIPTransferFrame
+
+async def dial_operator(params: FunctionCallParams):
+    """Transfer the caller to a supervisor when they ask for a human."""
+    operator_number = os.getenv("OPERATOR_NUMBER", "+12125550100")
+
+    announcement = TTSSpeakFrame("I'm transferring you to a supervisor now. Please hold.")
+    transfer = DailySIPTransferFrame(settings={"toEndPoint": operator_number})
+    # The caller talking over the announcement must not cancel the transfer
+    announcement.interruptible = False
+    transfer.interruptible = False
+
+    await params.llm.push_frame(announcement)
+    await params.llm.push_frame(transfer)
+
+    # The bot has nothing more to say
+    await params.result_callback(
+        {"status": "transferring"},
+        properties=FunctionCallResultProperties(run_llm=False),
+    )
+```
+
+### 处理转接事件
+
+你的机器人应当处理转接相关事件来管理通话流程：
+
+```python bot.py
+@transport.event_handler("on_dialout_answered")
+async def on_dialout_answered(transport, data):
+    logger.info(f"Transfer successful: {data}")
+    # Cold transfer: bot leaves, caller and operator continue
+    await worker.queue_frames([EndFrame()])
+```
+
+<Card
+  title="完整转接实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-cold-transfer"
+>
+  查看包含 LLM 函数调用、事件处理与错误管理的完整通话转接示例
+</Card>
+
+## 暖转接
+
+暖转接会在机器人向专家坐席简报通话情况之后，把主叫方接通给该坐席。与冷转接不同，**机器人在整通通话期间都留在房间里，充当主叫方与坐席之间的音频桥**。
+
+### 暖转接的工作原理
+
+1. **主叫方呼入**并与机器人交谈。
+2. **主叫方要求转接专家。** 机器人调用一个 `initiate_warm_transfer` LLM 函数，传入目标对象以及对主叫方问题的简短摘要。
+3. **机器人让主叫方保持等待**——它播放等待提示语、开启等待音乐，并对主叫方的音频做门控，使其听不到简报内容。
+4. **机器人通过 `start_dialout` 拨打专家坐席**。
+5. **坐席接听**（`on_dialout_answered`）。机器人在主叫方保持等待的同时向坐席简报。
+6. **所有人接通。** 机器人解除主叫方的等待状态，并留在房间里桥接音频。
+7. **通话结束**：接通成功后坐席挂断，或某位参与者离开——机器人用 `EndWorkerFrame` 结束自己的会话。
+
+### 房间配置
+
+房间只需启用呼出与 SIP。由于机器人会留在房间内，无需 `max_idle_timeout_sec` 或其他保活设置：
+
+```python server_utils.py
+from pipecat.transports.daily.utils import DailyRoomProperties, DailyRoomSipParams
+
+room_properties = DailyRoomProperties(
+    enable_dialout=True,
+    sip=DailyRoomSipParams(display_name=call_data.from_phone),
+)
+```
+
+### 关键组件
+
+该示例用几个可复用的组件构建出整个流程：
+
+- **一个协调器处理器**（`TransferCoordinator`）——一个 `FrameProcessor`，把转接当作一个小型状态机来驱动：发起转接 → 让主叫方等待并拨打坐席 → 接听后接通 → 挂断后结束。把状态集中在一个处理器里，可以避免把通话流程逻辑分散到各个事件处理函数中。
+- **等待音乐**通过 `SoundfileMixer` 实现，用 `MixerEnableFrame(True/False)` 切换，使主叫方在等待时听到音乐，而呼出接通后能听到坐席侧的振铃音。
+- **音频门控**使用静音策略和一个 `CustomerHoldFrame`，在简报期间保持主叫方音频静默，待所有人接通后再放开。
+
+<Card
+  title="完整暖转接实现"
+  icon="code"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-warm-transfer"
+>
+  查看完整的暖转接示例：转接协调器、等待音乐、音频门控、LLM
+  转接函数以及呼出事件处理。
+</Card>
+
+## 部署
+
+### Pipecat Cloud
+
+若要部署到生产环境而无需自行管理基础设施，请使用 Pipecat Cloud。Pipecat Cloud 会自动处理全部 webhook 基础设施、房间创建与机器人扩缩容。
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat Cloud 上的 Daily 呼入"
+    icon="phone-arrow-down-left"
+    href="/zh-CN/pipecat-cloud/guides/telephony/daily-dial-in"
+  >
+    部署呼入机器人并自动处理 webhook 的完整指南
+  </Card>
+  <Card
+    title="Pipecat Cloud 上的 Daily 呼出"
+    icon="phone-arrow-up-right"
+    href="/zh-CN/pipecat-cloud/guides/telephony/daily-dial-out"
+  >
+    部署呼出机器人并管理主叫号码（Caller ID）的完整指南
+  </Card>
+</CardGroup>
+
+### 自托管部署
+
+若要自托管生产部署，请确保你的服务器：
+
+- 可通过 HTTPS 公开访问
+- 能处理并发请求
+- 已正确配置 Daily API 凭据
+
+## 后续步骤
+
+- 浏览[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot)获取完整实现
+- 了解 [Daily 的 SIP 集成](./twilio-daily-sip)，应对更高级的电话语音场景
+- 查看 [Daily 的 REST API 文档](https://docs.daily.co/reference)了解更多配置选项

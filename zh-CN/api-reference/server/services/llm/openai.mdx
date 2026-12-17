@@ -1,0 +1,212 @@
+---
+title: "OpenAI 大语言模型（LLM）"
+sidebarTitle: "OpenAI"
+description: "OpenAILLMService 用于 GPT 聊天补全（LLM）：流式响应、函数调用、视觉输入与 OpenAI 兼容 base URL。"
+---
+
+## 概述
+
+`OpenAILLMService` 使用 OpenAI 的 API 提供聊天补全能力，支持流式响应、函数调用、
+视觉输入与高级上下文管理，配合最先进的大语言模型服务对话式 AI 应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenAI LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openai.base_llm.html"
+  >
+    OpenAI 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/getting-started/07-function-calling.py"
+  >
+    天气 API 函数调用示例
+  </Card>
+  <Card
+    title="OpenAI 文档"
+    icon="book"
+    href="https://platform.openai.com/docs/api-reference/chat"
+  >
+    OpenAI API 官方文档
+  </Card>
+  <Card
+    title="OpenAI 平台"
+    icon="microphone"
+    href="https://platform.openai.com/api-keys"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 OpenAI 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+### OpenAI 账号设置
+
+使用 OpenAI LLM 服务之前，需要：
+
+1. **OpenAI 账号**：在 [OpenAI 平台](https://platform.openai.com/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：从可用模型中选择（GPT-4.1、GPT-4o、GPT-4o-mini 等）
+4. **用量限制**：按需设置计费与用量限制
+
+### 必需的环境变量
+
+- `OPENAI_API_KEY`：用于身份验证的 OpenAI API 密钥
+
+## 配置
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAILLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  OpenAI API 密钥。为 `None` 时使用 `OPENAI_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  OpenAI API 的自定义 base URL。代理或自托管部署时覆盖。
+</ParamField>
+
+<ParamField path="organization" type="str" default="None">
+  OpenAI 组织 ID。
+</ParamField>
+
+<ParamField path="project" type="str" default="None">
+  OpenAI 项目 ID。
+</ParamField>
+
+<ParamField path="default_headers" type="Mapping[str, str]" default="None">
+  随每个请求发送的附加 HTTP 头。
+</ParamField>
+
+<ParamField path="service_tier" type="str | None" default="None">
+  要请求的服务层级，如 `"auto"`、`"flex"` 或 `"priority"`。为 `None` 时省略该参
+  数，采用 OpenAI 的默认层级。
+</ParamField>
+
+<ParamField path="settings" type="OpenAILLMService.Settings" default="None">
+  运行时可配置的模型设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAILLMService.Settings(...)`。
+</ParamField>
+
+<ParamField path="retry_timeout_secs" type="float" default="5.0">
+  请求超时时间（秒）。启用 `retry_on_timeout` 时用于判断何时重试。
+</ParamField>
+
+<ParamField path="retry_on_timeout" type="bool" default="False">
+  请求超时后是否重试一次。重试尝试没有超时限制。
+</ParamField>
+
+### Settings
+
+通过 `OpenAILLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                    | 类型    | 默认值      | 说明                                                    |
+| ----------------------- | ------- | ----------- | ------------------------------------------------------- |
+| `model`                 | `str`   | `"gpt-4.1"` | OpenAI 模型标识符。_（继承自基础设置。）_               |
+| `system_instruction`    | `str`   | `None`      | 模型的系统指令/提示词。_（继承自基础设置。）_           |
+| `temperature`           | `float` | `NOT_GIVEN` | 采样温度（0.0 到 2.0）。值越低越聚焦，越高越有创造性。  |
+| `max_tokens`            | `int`   | `NOT_GIVEN` | 生成的最大 Token 数。                                   |
+| `top_p`                 | `float` | `NOT_GIVEN` | Top-p（nucleus）采样（0.0 到 1.0），控制输出的多样性。  |
+| `top_k`                 | `int`   | `None`      | Top-k 采样参数。本服务不发送该参数，因此无效。          |
+| `frequency_penalty`     | `float` | `NOT_GIVEN` | 对高频 Token 的惩罚（-2.0 到 2.0）。正值抑制重复。      |
+| `presence_penalty`      | `float` | `NOT_GIVEN` | 对新话题的惩罚（-2.0 到 2.0）。正值鼓励模型谈论新话题。 |
+| `seed`                  | `int`   | `NOT_GIVEN` | 用于确定性输出的随机种子。                              |
+| `max_completion_tokens` | `int`   | `NOT_GIVEN` | 要生成的最大补全 Token 数。                             |
+
+<Note>
+  `NOT_GIVEN` 值会完全从 API 请求中省略，由 OpenAI API 使用自己的默认值。这与
+  `None` 不同——`None` 会被显式发送。
+</Note>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(model="gpt-4o"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4.1",
+        temperature=0.7,
+        max_completion_tokens=1000,
+        frequency_penalty=0.5,
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `LLMUpdateSettingsFrame` 修改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.openai.base_llm import OpenAILLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAILLMSettings(
+            temperature=0.3,
+            max_completion_tokens=500,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **OpenAI 兼容服务商**：许多第三方 LLM 服务商提供 OpenAI 兼容 API。把
+  `base_url` 设为服务商的端点，即可将 `OpenAILLMService` 用于它们。
+- **重试行为**：`retry_on_timeout=True` 时，第一次尝试使用 `retry_timeout_secs`
+  超时。若超时，会进行第二次不设超时上限的尝试。
+- **函数调用**：支持 OpenAI 的工具/函数调用格式。用 `llm.register_function()`
+  注册函数处理器，自动处理工具调用。
+- **系统指令优先级**：如果 `system_instruction` 设置与上下文中的初始系统消息同时
+  设置，两者都会发送，`system_instruction` 在前，并记录一条警告。
+
+## Event Handlers
+
+`OpenAILLMService` 支持以下事件处理器，继承自 [LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用                 |
+| `on_function_calls_started`   | 收到函数调用且即将开始执行时调用       |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用 |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

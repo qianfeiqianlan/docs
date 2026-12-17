@@ -1,0 +1,118 @@
+---
+title: "Krisp VIVA Turn"
+"og:title": "Krisp VIVA Turn - Krisp VIVA 轮次检测"
+description: "KrispVivaTurn 参考：用 Krisp VIVA SDK 的轮次检测 v3（Tt）API 替代基于 VAD 的轮次结束检测，逐帧实时处理音频并结合 VAD 标志。"
+---
+
+## 概述
+
+`KrispVivaTurn` 是一个轮次分析器，使用 Krisp 的 VIVA SDK 轮次检测 v3（Tt）API 判断用户何时说完。Tt API 随每帧音频接受一个外部 VAD 标志，让模型能够利用语音活动信息做出更准确的轮次检测。[Smart Turn 模型](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview)在 VAD 检测到停顿时分批分析音频，而 `KrispVivaTurn` 用 Krisp 的流式模型逐帧实时处理音频。
+
+<CardGroup cols={2}>
+  <Card
+    title="Krisp VIVA 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-krisp-viva.py"
+  >
+    同时演示 Krisp VIVA 语音隔离与轮次检测的完整示例
+  </Card>
+  <Card
+    title="Krisp Developers"
+    icon="globe"
+    href="https://krisp.ai/developers"
+  >
+    获取 Krisp SDK 与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+`KrispVivaTurn` 需要 Krisp Python SDK。安装步骤参见
+[Krisp VIVA 集成](/zh-CN/pipecat/features/krisp-viva)。
+
+## 环境变量
+
+需要提供 Krisp 轮次检测模型文件的路径（.kef 扩展名）。可以设置
+`KRISP_VIVA_TURN_MODEL_PATH` 环境变量，或在构造函数中传入 `model_path`。
+
+SDK v1.6.1 及更高版本还需要通过 `api_key` 构造参数或
+`KRISP_VIVA_API_KEY` 环境变量提供 Krisp API 密钥。
+
+```bash
+KRISP_VIVA_TURN_MODEL_PATH=/path/to/krisp-viva-tt-v2.kef
+KRISP_VIVA_API_KEY=your_api_key_here
+```
+
+## 配置
+
+`KrispTurnParams` 类配置轮次检测行为：
+
+<ParamField path="threshold" type="float" default="0.5">
+  轮次完成的概率阈值（0.0 到 1.0）。值越高，判定轮次完成所需的置信度越高。
+</ParamField>
+
+<ParamField path="frame_duration_ms" type="int" default="20">
+  轮次检测的帧时长（毫秒）。支持取值：10、15、20、30、32。
+</ParamField>
+
+## 构造函数参数
+
+<ParamField path="model_path" type="str | None" default="None">
+  Krisp 轮次检测模型文件的路径（.kef 扩展名）。未提供时回退到
+  `KRISP_VIVA_TURN_MODEL_PATH` 环境变量。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（未提供时由传输设置）。
+</ParamField>
+
+<ParamField path="params" type="KrispTurnParams" default="KrispTurnParams()">
+  轮次检测的配置参数。
+</ParamField>
+
+<ParamField path="api_key" type="str" default='""'>
+  用于授权的 Krisp SDK API 密钥（SDK v1.6.1 及更高版本必填）。为空时回退到
+  `KRISP_VIVA_API_KEY` 环境变量。
+</ParamField>
+
+## 示例
+
+```python
+from pipecat.audio.turn.krisp_viva_turn import KrispVivaTurn
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+# Configure Krisp turn detection via user turn strategies
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(
+                turn_analyzer=KrispVivaTurn()
+            )]
+        ),
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+## 工作方式
+
+`KrispVivaTurn` 以流式模型处理音频，结合 VAD 逐帧实时分析每帧音频：
+
+1. **VAD 增强处理**：每帧输入音频都由 Krisp 轮次检测 v3 模型连同指示是否存在语音的 VAD 标志一起处理。模型综合音频与 VAD 信息，输出用户轮次已完成的概率。
+2. **语音跟踪**：VAD 信号用于跟踪语音的开始与结束，为轮次检测模型提供上下文。
+3. **越过阈值**：检测到语音之后，当模型概率超过配置的 `threshold` 时，轮次即被判定为完成。
+
+这与[Smart Turn 模型](/zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview)不同——后者缓冲音频，在 VAD 检测到停顿时做批量推理。`KrispVivaTurn` 在音频流入的过程中持续做出判断，因此轮次检测可能更快。
+
+## 注意事项
+
+- 需要有效的 Krisp SDK 授权与轮次检测模型文件
+- 可与任何 VAD 分析器配合使用（推荐 Silero）
+- 会发出带端到端处理时长的 `TurnMetricsData`，度量从 VAD 语音到静音的切换到模型越过概率阈值的时间间隔

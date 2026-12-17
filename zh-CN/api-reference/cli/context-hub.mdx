@@ -1,0 +1,398 @@
+---
+title: "pipecat context-hub（上下文中心）"
+sidebarTitle: "context-hub"
+description: "用 pipecat context-hub 在 CLI 中查询 Pipecat Context Hub，并通过 context-hub install 把它注册为编码智能体的 MCP 服务器。"
+---
+
+通过 Pipecat CLI 运行 [Pipecat Context Hub](/zh-CN/api-reference/context-hub/overview)。`pipecat context-hub install` 会把该中心注册为编码智能体的 MCP 服务器并构建本地索引；查询命令打印的内容与 MCP 工具返回的 JSON 相同，便于在 shell 中做一次性查询。
+
+## 安装
+
+`pipecat context-hub` 随 CLI 一起提供，`uv tool install "pipecat-ai[cli]"` 即可。该中心也可以脱离 Pipecat CLI 独立运行——这条路径、工具列表和自定义数据源见 [Context Hub 参考](/zh-CN/api-reference/context-hub/overview)。
+
+它在 `cli` extra 之上额外增加约 195 MB。机器人运行时不受影响：`cli` 是可选依赖，不安装它的部署镜像保持精简。
+
+<Tip>
+  如果 `pipecat context-hub` 无法识别，说明你的 CLI 还没有这条命令。 用 `uv tool
+  upgrade pipecat-ai` 升级。
+</Tip>
+
+<Tip>
+  下面的每条命令也都可以用 `pipecat ch` 调用，例如 `pipecat ch status`。
+</Tip>
+
+## context-hub install
+
+把 MCP 服务器注册到编码智能体并构建索引。除非给定 `--client`，否则会配置它检测到的每个客户端 CLI（Claude Code、Codex），然后执行首次刷新。
+
+自带 CLI 的客户端通过其 CLI 完成配置，配置文件的修改由它自己完成。对于手工配置的客户端（Cursor、VS Code、Zed），命令会打印 JSON 及其应写入的位置，而不代写不属于它的文件。
+
+重复运行会收敛而不是跳过：已匹配的条目保持不动，不匹配的条目则被替换。
+
+**退出码：**`0` 表示已配置某个客户端；`1` 表示客户端 CLI 拒绝了注册；`3` 表示没有自动配置任何客户端、改为打印配置供手动粘贴——Cursor、VS Code 和 Zed 总是走这条路，没有安装任何客户端 CLI 的机器也是如此；`4` 表示替换不匹配条目失败、且先前的注册也无法恢复，该客户端最终什么都没有注册。
+
+**用法：**
+
+```shell
+pipecat context-hub install [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--client" type="string">
+  要配置的客户端：`claude-code`、`codex`、`cursor`、`vscode` 或 `zed`。
+  可重复。默认为检测到的所有客户端 CLI。
+</ParamField>
+
+<ParamField path="--no-refresh" type="flag">
+  跳过构建索引。首次查询前请先运行 `pipecat context-hub refresh`。
+</ParamField>
+
+<ParamField path="--print-config" type="flag">
+  仅打印 MCP 配置和服务器命令，不做任何更改。
+</ParamField>
+
+<Tip>
+  MCP
+  服务器在你的编码工具启动会话时加载，因此请在打开要使用它的会话之前运行本命令。
+</Tip>
+
+## context-hub refresh
+
+重建索引，尽可能跳过未变化的源。首次运行会克隆被索引的仓库、下载本地嵌入模型，并为约 17,000 条记录生成嵌入——需要三分钟以上和约 900 MB 磁盘空间。后续运行只重新摄取内容有变化的源，通常需要一到两分钟。
+
+**用法：**
+
+```shell
+pipecat context-hub refresh [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--force" type="flag">
+  强制完整刷新，忽略缓存状态。
+</ParamField>
+
+<ParamField path="--reset-index" type="flag">
+  重建前删除本地索引状态。持久化的索引不健康时使用。
+</ParamField>
+
+<ParamField path="--framework-version" type="string">
+  把框架仓库固定到特定 git tag。默认为最新的发布
+  tag，使结果与你的项目所运行的发布版本一致。可传入具体 tag（如
+  `v1.7.0`）、`latest`（与默认相同）或 `head` 改为跟踪默认分支——开发 Pipecat
+  本身或基于未发布代码构建时这是正确选择。也可通过
+  `PIPECAT_HUB_FRAMEWORK_VERSION` 设置。
+</ParamField>
+
+## context-hub status
+
+报告索引健康状况：新鲜度、记录数、构建索引所用的 pipecat 版本，以及重排序器状态。输出 JSON。
+
+**用法：**
+
+```shell
+pipecat context-hub status
+```
+
+## context-hub serve
+
+通过 stdio 启动 MCP 服务器。`pipecat context-hub start` 是其别名。你很少手动运行它——你的编码工具会用 `pipecat context-hub install` 写入的配置来启动它。
+
+索引为空或无法打开时以退出码 `2` 结束，而不是对着一个对任何查询都返回空结果的索引启动。
+
+**用法：**
+
+```shell
+pipecat context-hub serve
+```
+
+## context-hub search-docs
+
+在已索引的 Pipecat 文档上进行语义搜索。
+
+**用法：**
+
+```shell
+pipecat context-hub search-docs [OPTIONS] QUERY
+```
+
+**参数：**
+
+<ParamField path="QUERY" type="string" required>
+  要搜索的内容。使用 ` + ` 或 ` & ` 同时搜索多个概念， 如 `"TTS +
+  STT"`——每个概念单独搜索，结果交错返回。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--area" type="string">
+  文档路径前缀，如 `guides` 或 `server/services`。
+</ParamField>
+
+<ParamField path="--limit" type="integer" default="10">
+  返回结果的最大条数（1-50）。
+</ParamField>
+
+## context-hub search-api
+
+搜索框架内部结构：类、签名、帧和继承关系。
+
+**用法：**
+
+```shell
+pipecat context-hub search-api [OPTIONS] QUERY
+```
+
+**参数：**
+
+<ParamField path="QUERY" type="string" required>
+  要搜索的内容。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--module" type="string">
+  模块路径前缀，如 `pipecat.services`。
+</ParamField>
+
+<ParamField path="--class-name" type="string">
+  类名前缀，如 `DailyTransport`。
+</ParamField>
+
+<ParamField path="--chunk-type" type="string">
+  以下取值之一：`module_overview`、`class_overview`、`method`、`function`、
+  `type_definition`。
+</ParamField>
+
+<ParamField path="--is-dataclass" type="flag">
+  仅限 dataclass 类型。
+</ParamField>
+
+<ParamField path="--yields" type="string">
+  产出某种帧类型的方法。
+</ParamField>
+
+<ParamField path="--calls" type="string">
+  调用特定方法的方法。
+</ParamField>
+
+<ParamField path="--pipecat-version" type="string">
+  按与此 `pipecat-ai` 版本的兼容性对结果评分。
+</ParamField>
+
+<ParamField path="--compatible-only" type="flag">
+  排除需要更新版本的结果。需要 `--pipecat-version`。
+</ParamField>
+
+<ParamField path="--limit" type="integer" default="10">
+  返回结果的最大条数（1-50）。
+</ParamField>
+
+## context-hub search-examples
+
+按能力查找可运行的 Pipecat 示例。
+
+**用法：**
+
+```shell
+pipecat context-hub search-examples [OPTIONS] QUERY
+```
+
+**参数：**
+
+<ParamField path="QUERY" type="string" required>
+  要查找示例的能力。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--repo" type="string">
+  按仓库 slug 过滤，如 `pipecat-ai/pipecat-examples`。
+</ParamField>
+
+<ParamField path="--language" type="string">
+  `python` 或 `typescript`——仅支持这两种被解析的语言。
+</ParamField>
+
+<ParamField path="--domain" type="string">
+  `backend`（Python 机器人/管道代码）、`frontend`（JS/TS 客户端）、`config` 或
+  `infra`。
+</ParamField>
+
+<ParamField path="--tag" type="string">
+  能力标签。可重复。
+</ParamField>
+
+<ParamField path="--execution-mode" type="string">
+  `local` 或 `cloud`，由能力标签推断。
+</ParamField>
+
+<ParamField path="--pipecat-version" type="string">
+  按与此 `pipecat-ai` 版本的兼容性对结果评分。
+</ParamField>
+
+<ParamField path="--compatible-only" type="flag">
+  排除需要更新版本的结果。需要 `--pipecat-version`。
+</ParamField>
+
+<ParamField path="--limit" type="integer" default="10">
+  返回结果的最大条数（1-50）。
+</ParamField>
+
+<ParamField path="--foundational-class" type="string">
+  旧版过滤器，已弃用。只有重组前的示例带有它，按它过滤会静默排除新布局的示例。请改用
+  `--domain` 和 `--tag`。
+</ParamField>
+
+## context-hub get-doc
+
+按 ID 或路径获取完整的文档页面或其中一节。在 `search-docs` 之后使用。
+
+**用法：**
+
+```shell
+pipecat context-hub get-doc [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--doc-id" type="string">
+  `search-docs` 结果中的块 ID。
+</ParamField>
+
+<ParamField path="--path" type="string">
+  文档路径，如 `/guides/telephony/overview`。
+</ParamField>
+
+<ParamField path="--section" type="string">
+  仅返回该节标题。
+</ParamField>
+
+## context-hub get-example
+
+获取一个示例的完整源文件。在 `search-examples` 之后使用。
+
+**用法：**
+
+```shell
+pipecat context-hub get-example [OPTIONS] EXAMPLE_ID
+```
+
+**参数：**
+
+<ParamField path="EXAMPLE_ID" type="string" required>
+  `search-examples` 结果中的示例 ID。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--no-readme" type="flag">
+  跳过示例的 README 内容。
+</ParamField>
+
+## context-hub get-code-snippet
+
+按符号、按意图、或按路径加行号范围获取目标代码片段。
+
+**用法：**
+
+```shell
+pipecat context-hub get-code-snippet [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--symbol" type="string">
+  符号名，如 `DailyTransport.send_dtmf`。
+</ParamField>
+
+<ParamField path="--intent" type="string">
+  意图描述；会搜索示例代码。
+</ParamField>
+
+<ParamField path="--path" type="string">
+  文件路径。与 `--line-start` 搭配进行范围查找。
+</ParamField>
+
+<ParamField path="--line-start" type="integer">
+  范围的起始行。
+</ParamField>
+
+<ParamField path="--line-end" type="integer">
+  范围的结束行。
+</ParamField>
+
+<ParamField path="--module" type="string">
+  符号模式下的模块路径前缀过滤。
+</ParamField>
+
+<ParamField path="--class-name" type="string">
+  符号模式下的类名前缀过滤。
+</ParamField>
+
+<ParamField path="--content-type" type="string">
+  框架代码用 `source`，示例用 `code`。
+</ParamField>
+
+<ParamField path="--pipecat-version" type="string">
+  按与此 `pipecat-ai` 版本的兼容性对结果评分。
+</ParamField>
+
+<ParamField path="--max-lines" type="integer" default="100">
+  返回的最大行数（1-500）。
+</ParamField>
+
+## context-hub check-deprecation
+
+检查模块路径、类或方法是否已弃用。发现已移动或被替换符号的最快方式。
+
+**用法：**
+
+```shell
+pipecat context-hub check-deprecation [OPTIONS] SYMBOL
+```
+
+**参数：**
+
+<ParamField path="SYMBOL" type="string" required>
+  模块路径、类或方法，如 `PipelineTask` 或 `pipecat.services.grok.llm`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--at-version" type="string">
+  评估该符号在此版本（如
+  `2.0.0`）的生命周期状态。同一符号在不同版本可能是现行、已弃用或已移除。默认为构建索引所用的版本。
+</ParamField>
+
+## 示例
+
+```shell
+# Set the hub up for your coding agent, then keep it current
+pipecat context-hub install
+pipecat context-hub refresh --framework-version latest
+
+# Is this symbol still the right one?
+pipecat context-hub check-deprecation PipelineTask
+
+# Find a working example, then read it
+pipecat context-hub search-examples "twilio bot" --domain backend
+pipecat context-hub get-example <example-id>
+
+# Look up an exact signature
+pipecat context-hub search-api "WebsocketServerParams" --limit 3
+
+# Index health, including the pipecat version it was built from
+pipecat context-hub status
+```
+
+## 下一步
+
+<Card
+  title="Pipecat Context Hub"
+  icon="database"
+  href="/zh-CN/api-reference/context-hub/overview"
+>
+  中心的索引内容、MCP 工具列表、自定义数据源，以及脱离 Pipecat CLI 的 安装方式
+</Card>

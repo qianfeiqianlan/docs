@@ -1,0 +1,105 @@
+---
+title: "调试日志观察器"
+sidebarTitle: "Debug Observer"
+description: "DebugLogObserver 记录流经 Pipecat 管道的每一帧，并支持按帧类型灵活配置过滤。"
+---
+
+`DebugLogObserver` 为 Pipecat 管道中的帧活动提供详细日志，让你完整看到帧内容，并提供灵活的过滤选项。
+
+## 主要特性
+
+- 记录所有帧类型及其内容
+- 按指定帧类型过滤
+- 按来源或目标组件过滤
+- 自动格式化帧字段
+- 对复杂数据结构的特殊处理
+
+## Usage
+
+### 记录所有帧
+
+记录流经管道的所有帧：
+
+```python
+from pipecat.observers.loggers.debug_log_observer import DebugLogObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[DebugLogObserver()],
+)
+```
+
+### 按帧类型过滤
+
+只记录指定的帧类型：
+
+```python
+from pipecat.frames.frames import TranscriptionFrame, InterimTranscriptionFrame
+from pipecat.observers.loggers.debug_log_observer import DebugLogObserver
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[
+        DebugLogObserver(frame_types=(
+            TranscriptionFrame,
+            InterimTranscriptionFrame
+        ))
+    ],
+)
+```
+
+### 高级来源/目标过滤
+
+按帧的类型和来源/目标进行过滤：
+
+```python
+from pipecat.frames.frames import InterruptionFrame, UserStartedSpeakingFrame, LLMTextFrame
+from pipecat.observers.loggers.debug_log_observer import DebugLogObserver, FrameEndpoint
+from pipecat.transports.base_output import BaseOutputTransport
+from pipecat.services.stt_service import STTService
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[
+        DebugLogObserver(frame_types={
+            # Only log InterruptionFrame when source is BaseOutputTransport
+            InterruptionFrame: (BaseOutputTransport, FrameEndpoint.SOURCE),
+
+            # Only log UserStartedSpeakingFrame when destination is STTService
+            UserStartedSpeakingFrame: (STTService, FrameEndpoint.DESTINATION),
+
+            # Log LLMTextFrame regardless of source or destination
+            LLMTextFrame: None
+        })
+    ],
+)
+```
+
+## 日志输出格式
+
+观察器会记录每个帧的完整细节：
+
+```
+[Source] → [Destination]: [FrameType] [field1: value1, field2: value2, ...] at [timestamp]s
+```
+
+例如：
+
+```
+OpenAILLMService#0 → DailyTransport#0: LLMTextFrame text: 'Hello, how can I help you today?' at 1.24s
+```
+
+## 配置选项
+
+| 参数             | 类型                                                                                       | 说明                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `frame_types`    | `tuple[type[Frame], ...] \| dict[type[Frame], tuple[type, FrameEndpoint] \| None] \| None` | 要记录的帧类型，可带来源/目标过滤。`None`（默认值）记录所有帧 |
+| `exclude_fields` | `set[str] \| None`                                                                         | 不记录的字段名（默认为二进制字段）                            |
+
+## FrameEndpoint 枚举
+
+`FrameEndpoint` 枚举用于来源/目标过滤：
+
+- `FrameEndpoint.SOURCE`: 按来源组件过滤
+- `FrameEndpoint.DESTINATION`: 按目标组件过滤

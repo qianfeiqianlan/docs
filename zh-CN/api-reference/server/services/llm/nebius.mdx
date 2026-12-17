@@ -1,0 +1,174 @@
+---
+title: "Nebius 大语言模型（LLM）"
+sidebarTitle: "Nebius"
+description: "NebiusLLMService 在 Nebius Token Factory 的 OpenAI 兼容 API 上生成聊天补全（LLM），支持流式响应。"
+---
+
+## 概述
+
+`NebiusLLMService` 使用 Nebius Token Factory 的 OpenAI 兼容 API 提供聊天补全能
+力。它支持流式响应与函数调用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Nebius LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.nebius.llm.html"
+  >
+    Nebius 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-nebius.py"
+  >
+    Nebius 函数调用示例
+  </Card>
+  <Card title="Nebius 文档" icon="book" href="https://nebius.com/">
+    Nebius 官方文档
+  </Card>
+  <Card
+    title="Nebius Token Factory"
+    icon="globe"
+    href="https://tokenfactory.nebius.com/"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Nebius LLM 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[nebius]"
+```
+
+## 前置条件
+
+### Nebius 账号设置
+
+使用 Nebius LLM 服务之前，需要：
+
+1. **Nebius 账号**：在 [Nebius](https://nebius.com/) 注册
+2. **API 密钥**：在 Token Factory 控制面板生成 API 密钥
+3. **模型选择**：从可用模型中选择（默认：`Qwen/Qwen3-30B-A3B-Instruct-2507`）
+
+### 必需的环境变量
+
+- `NEBIUS_API_KEY`：用于身份验证的 Nebius API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于访问 Nebius API 的 API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://api.tokenfactory.nebius.com/v1/"
+>
+  Nebius API 的 base URL。使用其他端点时覆盖。
+</ParamField>
+
+<ParamField path="settings" type="NebiusLLMService.Settings" default="None">
+  运行时可配置的模型设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+构造函数还接受 `default_headers`、`service_tier`、`retry_on_timeout` 和
+`retry_timeout_secs`，见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai) 的说明。
+
+### Settings
+
+通过 `NebiusLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                    | 类型    | 默认值                               | 说明                                                     |
+| ----------------------- | ------- | ------------------------------------ | -------------------------------------------------------- |
+| `model`                 | `str`   | `"Qwen/Qwen3-30B-A3B-Instruct-2507"` | Nebius 模型标识符。可用模型请查看 Nebius Token Factory。 |
+| `system_instruction`    | `str`   | `None`                               | 模型的系统指令/提示词。                                  |
+| `temperature`           | `float` | `NOT_GIVEN`                          | 采样温度（0.0 到 2.0）。值越低越聚焦，越高越有创造性。   |
+| `max_tokens`            | `int`   | `NOT_GIVEN`                          | 生成的最大 Token 数。                                    |
+| `top_p`                 | `float` | `NOT_GIVEN`                          | Top-p（nucleus）采样（0.0 到 1.0），控制输出的多样性。   |
+| `top_k`                 | `int`   | `None`                               | Top-k 采样参数。本服务不发送该参数，因此无效。           |
+| `frequency_penalty`     | `float` | `NOT_GIVEN`                          | 对高频 Token 的惩罚（-2.0 到 2.0）。正值抑制重复。       |
+| `presence_penalty`      | `float` | `NOT_GIVEN`                          | 对新话题的惩罚（-2.0 到 2.0）。正值鼓励引入新话题。      |
+| `seed`                  | `int`   | `NOT_GIVEN`                          | 用于确定性输出的随机种子。                               |
+| `max_completion_tokens` | `int`   | `NOT_GIVEN`                          | 要生成的最大补全 Token 数。                              |
+
+<Note>
+  `NOT_GIVEN` 值会完全从 API 请求中省略，由 Nebius API 使用自己的默认值。这与
+  `None` 不同——`None` 会被显式发送。
+</Note>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.nebius.llm import NebiusLLMService
+
+llm = NebiusLLMService(
+    api_key=os.getenv("NEBIUS_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+import os
+from pipecat.services.nebius.llm import NebiusLLMService
+
+llm = NebiusLLMService(
+    api_key=os.getenv("NEBIUS_API_KEY"),
+    settings=NebiusLLMService.Settings(
+        model="Qwen/Qwen3-30B-A3B-Instruct-2507",
+        temperature=0.7,
+        max_tokens=1000,
+    ),
+)
+```
+
+### 运行时更新设置
+
+可以在对话中途用 `LLMUpdateSettingsFrame` 修改模型设置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.nebius.llm import NebiusLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=NebiusLLMSettings(
+            temperature=0.3,
+        )
+    )
+)
+```
+
+## 注意事项
+
+- **OpenAI 兼容性**：Nebius 的 API 与 OpenAI 兼容，可以使用熟悉的模式与参数。
+- **函数调用**：支持 OpenAI 风格的工具/函数调用格式。
+- **流式传输**：支持流式响应，适合实时交互。
+- **Developer 角色**：Nebius 不支持 `developer` 消息角色。带该角色的消息会作为
+  `user` 消息发送。
+
+## Event Handlers
+
+`NebiusLLMService` 支持以下事件处理器，继承自 [LLMService](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                          | 说明                                   |
+| ----------------------------- | -------------------------------------- |
+| `on_completion_timeout`       | LLM 补全请求超时时调用                 |
+| `on_function_calls_started`   | 收到函数调用且即将开始执行时调用       |
+| `on_function_calls_cancelled` | 一个或多个进行中的函数调用被取消后调用 |
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    print("LLM completion timed out")
+```

@@ -1,0 +1,119 @@
+---
+title: "PyAI Speak 语音合成（TTS）"
+sidebarTitle: "PyAI Speak"
+description: "PyAITTSService 从 PyAI Speak 流式获取 PCM 音频实现语音合成（TTS），使用服务端密钥并从 PyAI 音色目录中选择音色。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="atomsai (PyAI)"
+  maintainerUrl="https://github.com/atomsai"
+  repo="https://github.com/atomsai/pyai-speech-integrations"
+/>
+
+## 概述
+
+`PyAITTSService` 在 Pipecat 管道中经 PyAI Speak 提供流式 PCM 语音合成。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码与示例"
+    icon="github"
+    href="https://github.com/atomsai/pyai-speech-integrations/tree/main/pipecat-pyai"
+  >
+    PyAI 维护的源代码（Apache-2.0 许可）与示例。
+  </Card>
+  <Card
+    title="PyAI 集成指南"
+    icon="book"
+    href="https://docs.pyai.com/guides/pipecat"
+  >
+    框架安装与服务商配置。
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add pipecat-pyai==0.1.5
+```
+
+需要 Python 3.11 至 3.14。该包声明的 Pipecat 版本为
+`>=1.3.0,<2.0`。已在 Pipecat 1.8.1
+上实测过一轮两轮次的音频流程；这并不代表对该版本范围内的每个版本都做了认证。0.1.4
+版的 STT 启动设置修正另行验证，未包含在上述音频测试中。0.1.5
+版新增独立 WebRTC 示例、公开的源代码/文档链接以及 TTS
+会话清理。其包与框架兼容性检查不产生音频。
+
+## 前置条件
+
+创建 PyAI 账号以及一个具有 `speak:synthesize` 权限范围的服务端密钥。在运行音频前，
+用 `GET https://api.pyai.com/v1/me`
+核实所选项目、计费环境与配额。用量按该密钥计费或受限；Pipecat
+托管、传输与 LLM 的费用另行计算。
+
+### 必需的环境变量
+
+- `PYAI_API_KEY`：服务端 PyAI 密钥。不要放进浏览器代码或版本控制。
+
+## 配置
+
+```python
+from pipecat_pyai import PyAITTSService
+```
+
+### PyAITTSService
+
+<ParamField path="voice" type="str" required>
+  必须是 `GET https://api.pyai.com/v1/voices` 返回的、支持流式的音色 ID。
+</ParamField>
+
+<ParamField path="api_key" type="str | None">
+  默认：`None`。服务端 PyAI 密钥。省略时读取 `PYAI_API_KEY`。两者都未提供时抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.pyai.com">
+  PyAI API base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="pyai-speak">
+  PyAI 模型标识符。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None">
+  默认：`None`。音频采样率（Hz）。省略时使用管道音频采样率。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession | None">
+  默认：`None`。可选的由调用方持有的 HTTP 会话。省略时服务会自建并在结束时关闭。
+</ParamField>
+
+其他关键字参数会透传给 Pipecat 的基础服务。
+
+### Settings
+
+服务商选项在构造函数中配置。该适配器会初始化 Pipecat
+设置元数据，但未实现运行时服务商设置更新。要更改模型或音色，请新建一个服务实例；
+不要再次传入 `settings=` 参数。
+
+## Usage
+
+下面的函数用已有组件构建管道的输出部分。传输、VAD、LLM、worker
+与断开处理见[完整 WebRTC 演示](https://github.com/atomsai/pyai-speech-integrations/blob/main/demos/pipecat_bot.py)。
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_pyai import PyAITTSService
+
+
+def speech_output(llm, transport, assistant_aggregator):
+    tts = PyAITTSService(voice="stock_emma_en_gb")
+    return Pipeline([llm, tts, transport.output(), assistant_aggregator])
+```
+
+## 帧
+
+生成的 PCM 以 `TTSAudioRawFrame` 对象送达。文本与朗读分帧由 Pipecat
+基础 TTS 服务处理。

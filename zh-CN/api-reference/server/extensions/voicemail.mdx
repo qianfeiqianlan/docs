@@ -1,0 +1,139 @@
+---
+title: "VoicemailDetector"
+"og:title": "VoicemailDetector - 语音信箱检测"
+description: "VoicemailDetector 与 TTSGate 参考：外呼电话基于分类器的语音信箱检测，读取 STT 转写并门控 TTS 语音，含参数与事件。"
+---
+
+## 概述
+
+`VoicemailDetector` 判断一通外呼电话是接通到了真人还是进了语音信箱。它倾听对方说了什么，并向[分类器](/zh-CN/api-reference/server/classifiers/overview)提问。在得出结论之前，它的
+`TTSGate` 会扣住机器人的话，因此语音信箱的问候语永远不会被机器人盖过，而真人也能在结论一出时就听到机器人的回答。
+
+设置指南参见[语音信箱检测](/zh-CN/pipecat/fundamentals/voicemail)。
+
+<CardGroup cols={2}>
+  <Card
+    title="Voicemail Detection Guide"
+    icon="voicemail"
+    href="/zh-CN/pipecat/fundamentals/voicemail"
+  >
+    设置语音信箱检测并留言
+  </Card>
+  <Card
+    title="Example Implementation"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-voicemail-detection.py"
+  >
+    一个带语音信箱检测的完整外呼机器人
+  </Card>
+</CardGroup>
+
+```python
+from pipecat.extensions.voicemail.voicemail_detector import VoicemailDetector
+```
+
+## 配置
+
+<ParamField path="classifier" type="BaseClassifier" required>
+  在真人与语音信箱之间做出判断的组件，例如
+  [`JevClassifier`](/zh-CN/api-reference/server/classifiers/jev) 或
+  [`LLMClassifier`](/zh-CN/api-reference/server/classifiers/llm)。检测器管理其生命周期：随管道一起设置和清理分类器。
+</ParamField>
+
+<ParamField path="decision_timeout" type="float" default="1.0">
+  呼叫者停止说话后、让最近一次回答定论所需的静音秒数。问候语在停顿之后会继续说下去，而真人会停下来等待，因此对"hi,
+  this is Sam"这类片段的判断要等到呼叫者真正停下后才生效。
+</ParamField>
+
+<ParamField path="voicemail_response_delay" type="float" default="2.0">
+  语音信箱结论得出后、`on_voicemail_detected`
+  触发前所需的静音秒数，让留言在问候语结束、录音开始之后进行。说话声（例如问候语的剩余部分）会重新开始等待。
+</ParamField>
+
+<ParamField path="llm" type="LLMService | None" default="None" deprecated>
+  _自 1.12.0 起弃用，2.0.0 移除。_用于分类的 LLM 服务。它会被包进一个
+  `LLMClassifier`。改为传 `classifier=LLMClassifier(llm=llm)`。
+</ParamField>
+
+<ParamField
+  path="custom_system_prompt"
+  type="str | None"
+  default="None"
+  deprecated
+>
+  _自 1.12.0 起弃用，2.0.0 移除。_给 `llm` 的系统提示词，置于 `LLMClassifier`
+  自身指令之前。改为传一个带你自己 `instructions` 的 `LLMClassifier`。
+</ParamField>
+
+## 方法
+
+### detector
+
+```python
+def detector() -> VoicemailDetector
+```
+
+应放在 STT 服务之后、用户上下文聚合器之前的处理器。它就是检测器本身。
+
+### gate
+
+```python
+def gate() -> TTSGate
+```
+
+应放在 TTS 服务之后的 `TTSGate`。判定未决时，它缓冲 TTS 帧（`TTSStartedFrame`、`TTSTextFrame`、`TTSAudioRawFrame`、`TTSStoppedFrame`）并放行其余一切。对话结论会按顺序释放缓冲帧；语音信箱结论则丢弃它们，因为那些话本是说给真人听的。
+
+## 判定如何做出
+
+1. 每条转写之后，检测器都会就目前为止的全部转写内容向分类器提出一道选择题：`"conversation"` 还是
+   `"voicemail"`。一个问题尚在途时到达的转写会合并进下一个问题一起问。
+2. 检测器保留最近的回答，但在呼叫者还在说话时不对其采取行动。
+3. 呼叫者安静满 `decision_timeout` 且在途的问题都已得到回答后，最近的回答成为结论。结论是最终的。
+4. 如果分类器从未回答——每次调用都失败或超时——检测器按对话处理，因此真人绝不会等一个不肯开口的机器人。
+
+结论为 **conversation**（对话）时，门放行被扣住的语音，`on_conversation_detected` 触发。
+
+结论为 **voicemail**（语音信箱）时，门丢弃被扣住的语音，管道被打断。此后检测器停止向下游传递对方的帧（只有 system、end、stop 和智能体生命周期帧仍会流动），因此问候语永远不会到达对话
+LLM。安静满 `voicemail_response_delay` 后，`on_voicemail_detected` 触发一次。
+
+## 事件处理器
+
+| 事件                       | 说明                                                            |
+| -------------------------- | --------------------------------------------------------------- |
+| `on_conversation_detected` | 来电的是真人。被扣住的语音已释放。                              |
+| `on_voicemail_detected`    | 电话进了语音信箱，且问候语已安静满 `voicemail_response_delay`。 |
+
+两个处理器都接收检测器，它是一个帧处理器，因此 handler 可以通过它推送帧：
+
+```python
+@voicemail_detector.event_handler("on_conversation_detected")
+async def on_conversation_detected(detector):
+    logger.info("A person answered")
+
+
+@voicemail_detector.event_handler("on_voicemail_detected")
+async def on_voicemail_detected(detector):
+    await detector.push_frame(TTSSpeakFrame("Hi, this is Alex. Please call me back."))
+    await detector.push_frame(EndWorkerFrame())
+```
+
+## 指标
+
+检测器把其分类器的
+[`on_metrics`](/zh-CN/api-reference/server/classifiers/overview#on_metrics)
+数据作为 `MetricsFrame` 推入管道，因此每次分类的耗时（使用 `JevClassifier`
+时还包括其 token 用量）会与管道的其他指标一起呈现。
+
+## 要求
+
+- 检测器为级联管道设计：它读取 STT 服务的转写，并扣住 TTS 服务的输出。
+- `LLMClassifier` 需要一个支持 `run_inference()` 的服务，因此实时（语音到语音）LLM
+  无法充当其后端。
+
+## 1.12.0 中移除
+
+检测器过去会运行一个自带 LLM 的并行管道。以下部分已从
+`pipecat.extensions.voicemail.voicemail_detector` 移除：
+
+- `NotifierGate`、`ClassifierGate`、`ConversationGate` 与 `ClassificationProcessor`
+- `VoicemailDetector.CLASSIFIER_RESPONSE_INSTRUCTION` 与 `VoicemailDetector.DEFAULT_SYSTEM_PROMPT`

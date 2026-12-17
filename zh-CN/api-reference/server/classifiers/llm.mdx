@@ -1,0 +1,125 @@
+---
+title: "LLMClassifier"
+sidebarTitle: "LLM"
+"og:title": "LLMClassifier - LLM 分类器"
+description: "LLMClassifier 用任何支持 run_inference() 的 Pipecat LLM 服务回答分类器问题，每次调用以一个 JSON 回复作答。"
+---
+
+## 概述
+
+`LLMClassifier` 用一个 Pipecat LLM 服务回答[分类器问题](/zh-CN/api-reference/server/classifiers/overview)。关于同一状态的全部问题会通过服务的 `run_inference()` 在管道之外用一次调用发给 LLM，LLM 用一个 JSON 对象回复，其中每个问题各有一条答案。
+
+除了你已在用的 LLM，它不需要额外的依赖或 API 密钥，因此是个不错的起点。与 [`JevClassifier`](/zh-CN/api-reference/server/classifiers/jev) 相比的取舍：
+
+- **延迟**：每次调用都是一次完整的 LLM 请求。
+- **校准**：概率是 LLM 写什么就是什么，并未经过校准。阈值只能当作粗略值。
+- **指标**：`on_metrics` 只报告调用耗时，不含 token 用量。
+
+任何实现了 `run_inference()` 的服务都可以支撑 `LLMClassifier`，例如 OpenAI、Anthropic、Google 和 AWS Bedrock 的 LLM 服务。Realtime（语音到语音）服务不行。
+
+<CardGroup cols={2}>
+  <Card
+    title="分类器问题示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers.py"
+  >
+    对通话转写提出是非、选择与评分问题。使用 `--llm` 和一个模型名运行。
+  </Card>
+  <Card
+    title="针对图像的提问"
+    icon="image"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers-images.py"
+  >
+    对图像提问，例如来自摄像头的帧。使用 `--llm` 和一个模型名运行。
+  </Card>
+</CardGroup>
+
+```python
+from pipecat.classifiers.llm.classifier import LLMClassifier
+```
+
+## 配置
+
+<ParamField path="llm" type="LLMService" required>
+  回答问题的 LLM
+  服务。它被直接调用，因此无需位于管道中，也可以就是你管道正在用的同一个服务实例。
+</ParamField>
+
+<ParamField path="instructions" type="str | None" default="None">
+  给 LLM 的系统指令。默认指令告诉 LLM 它是一个分类器，并描述它必须写出的 JSON
+  回复格式。如果替换它，请保留对该回复格式的约定。
+</ParamField>
+
+<ParamField path="max_tokens" type="int | None" default="None">
+  回复长度的上限，适用于支持该参数的服务。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  等待 LLM 回复的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  分类器名称，出现在日志与指标中。
+</ParamField>
+
+## Usage
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import YesNoQuestion
+from pipecat.classifiers.llm.classifier import LLMClassifier
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(model="gpt-6-luna"),
+)
+classifier = LLMClassifier(llm=llm)
+
+results = await classifier.yes_no(
+    "Hi, you've reached Dana. Leave a message.",
+    {"voicemail": YesNoQuestion(instructions="is this a voicemail greeting?")},
+)
+results["voicemail"].is_yes  # True
+results["voicemail"].probability  # 0.97
+```
+
+一个小而快的模型通常就足以完成分类。接受分类器的组件（如 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)）在你没有传入分类器时，会用它们自己的 LLM 构建一个 `LLMClassifier`。
+
+### 针对图像提问
+
+把 [`ClassifierImage`](/zh-CN/api-reference/server/classifiers/overview#classifierimage) 对象通过 `inputs=` 传给 `ask()`、`yes_no()`、`choice()` 或 `score()`。它们会与状态和问题放在同一条用户消息里发给 LLM，因此 LLM 必须能够看图。
+
+## 属性
+
+| 属性              | 类型          | 说明                                     |
+| ----------------- | ------------- | ---------------------------------------- |
+| `llm`             | `LLMService`  | 回答问题的 LLM 服务。                    |
+| `model`           | `str \| None` | LLM 服务当前的模型，从其设置中读取。     |
+| `supports_images` | `bool`        | 始终为 `True`，但 LLM 本身必须能够看图。 |
+
+## 工作原理
+
+分类器把状态和问题写进一条用户消息，描述每个问题所需的答案格式，并将其 `instructions` 作为系统指令一并发送。例如：
+
+```text
+Input:
+Hi, you've reached Dana. Leave a message.
+
+Question "voicemail": is this a voicemail greeting?
+Answer shape: {"probability": <probability that the answer is yes>}
+
+Reply with one JSON object of this shape: {"voicemail": <answer to "voicemail">}
+```
+
+它还会通过 `run_inference(response_schema=...)` 传入回复的 JSON schema。能强制执行 schema 的服务和模型（如 OpenAI、Anthropic 和 Google）会严格按该格式返回 JSON。其他服务会带着警告忽略 schema，分类器则依靠提示词解析回复，忽略 JSON 对象周围的代码围栏和文字。
+
+回复随后被转换为结果：
+
+- 概率会被限制在 0 到 1 的范围内。
+- 选择结果的 `confidence` 是所选选项的概率。
+- 评分问题的答案是一个每档各一的概率。概率之和不为 1 时会按比例缩放到和为 1，`score` 取按概率加权后的位置，`confidence` 取最大的档位概率。
+- 只问了一个问题且回复中的答案没有带名称时，该答案视为这个问题的答案。
+
+调用失败、超时或无法解析都会抛出 `ClassifierError`；所选选项不属于任何候选选项时同样抛出。

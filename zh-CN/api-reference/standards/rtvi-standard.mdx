@@ -1,0 +1,160 @@
+---
+title: "RTVI"
+"og:title": "RTVI - 实时语音接口标准"
+description: "RTVI（实时语音接口）标准：连接 Pipecat 客户端与服务器的开放协议，定义消息格式、关键特性、协议版本与各版本的协议参考。"
+---
+
+RTVI（Real-Time Voice Interface，实时语音接口）标准定义一组在客户端与服务器之间发送的消息类型与结构，旨在简化需要语音、视频与文本通信的客户端与 AI 应用之间的实时交互。它为构建能与 AI
+模型及运行这些模型的后端实时通信的应用提供一致的框架。
+
+<Note>
+  RTVI 标准的当前版本为 2.4.0（Pipecat 1.17.0）。各消息参见 [RTVI
+  2.4.0](/zh-CN/api-reference/standards/rtvi/2.4.0)，每个版本的变更参见[协议版本](#协议版本)。
+</Note>
+
+## 关键特性
+
+<CardGroup cols={2}>
+  <Card title="连接管理" icon="plug">
+    RTVI 提供灵活的连接模型，让客户端能够连接 AI 服务并协调状态。
+  </Card>
+  <Card title="转写" icon="text">
+    标准内置对音频流实时转写的支持。
+  </Card>
+  <Card title="客户端-服务器消息" icon="comments">
+    标准定义了客户端与服务器之间收发消息的协议，使请求与响应得以高效通信。
+  </Card>
+  <Card title="高级 LLM 交互" icon="robot">
+    标准支持与大语言模型（LLM）的高级交互，包括上下文管理、函数调用处理与搜索结果。
+  </Card>
+  <Card title="服务专属洞察" icon="lightbulb">
+    RTVI 支持通过事件洞察语音到语音工作流中典型服务的输入/输出与状态。
+  </Card>
+  <Card title="指标与监控" icon="chart-line">
+    RTVI 提供收集指标、监控服务端服务性能的机制。
+  </Card>
+  <Card title="用户界面" icon="window-maximize">
+    RTVI 让服务端智能体能够通过无障碍快照、UI 事件与命令观察并驱动客户端 GUI。
+  </Card>
+</CardGroup>
+
+## 术语
+
+- **客户端**：与 RTVI 服务器交互的前端应用或用户界面。
+- **服务器**：运行 AI 框架并处理客户端请求的后端服务。
+- **用户**：与客户端应用交互的最终用户。
+- **机器人（Bot）**：与用户交互的 AI，技术上是 LLM 与文本转语音（TTS）服务的组合体。
+
+## RTVI 消息格式
+
+RTVI 协议定义的消息遵循以下格式：
+
+```json
+{
+    "id": string,
+    "label": "rtvi-ai",
+    "type": string,
+    "data": unknown
+}
+```
+
+<ParamField path="id" type="string" required={false}>
+  消息的唯一标识符，用于关联请求与响应。
+</ParamField>
+<ParamField path="label" type="string" required={true} default="rtvi-ai">
+  把该消息标识为 RTVI 消息的标签。此字段必填，且应始终设为 `'rtvi-ai'`。
+</ParamField>
+<ParamField path="type" type="string" required={true}>
+  所发送消息的类型。此字段必填，应设为该版本[协议参考](#协议参考)中的消息类型之一。
+</ParamField>
+<ParamField path="data" type="unknown" required={false}>
+  消息的载荷，可以是与消息类型相关的任何数据结构。
+</ParamField>
+
+服务器收到 `type` 未知的消息，或 `data` 未通过校验的消息时，会以携带该消息
+`id` 的
+[`error-response`](/api-reference/standards/rtvi/latest#error-response)
+应答。
+
+## 概念
+
+### 请求与应答
+
+客户端发送的每条消息都有 `id`，服务器的应答携带相同的 `id`：`bot-ready`
+应答 `client-ready`；`server-response` 或 `error-response` 应答
+`client-message`；`error-response`
+应答服务器无法处理的任何消息，例如 `type`
+未知的消息。完全不是有效 RTVI 的消息则得到 `error`，因为它没有可供应答的
+`id`。完整规则见[服务器行为](/api-reference/standards/rtvi/latest#server-behaviors)。
+
+### 服务器可关闭的消息
+
+某些服务器消息只在服务器上的设置开启时才发送：例如
+`vad-user-*-speaking` 消息与音频电平默认关闭，大多数说话状态与转写消息默认开启。每条消息的参考都会说明它是否受设置控制及默认值。在
+Pipecat 中，这些设置就是
+[`RTVIObserverParams`](/zh-CN/api-reference/server/rtvi/rtvi-observer)
+的字段。
+
+### 机器人输出与播报进度
+
+`bot-output` 携带机器人要说或要显示的内容，切分为段（如句子），每段有自己的
+`segment_id`。对协议 2.0.0 及以后的客户端：
+
+- 机器人要说的文本带 `will_be_spoken: true`，等待 `bot-started-speaking`：
+  - TTS 服务上报词级时间戳时，服务器在播报前以 `spoken_status: "new"`
+    发送该段，随后每说出一个词再发一次（`"in-progress"`），最后一次为
+    `"completed"`。`spoken_progress`
+    把文本拆成 `accumulated_text`（已说出）与 `remaining_text`（尚未说出）。每条消息都携带该段完整的
+    `text` 与相同的 `segment_id`。
+  - 否则，服务器在播报完成后只发送一次，状态为 `"completed"`。
+- 机器人不会说的文本（如仅用于显示的文本）只发送一次，带
+  `will_be_spoken: false` 与 `spoken_status: "new"`。
+- 用户打断机器人时，服务器发送 `bot-interrupted`，并丢弃为不会发生的播报而暂存的段。
+
+词不会作为单独的 `bot-output` 消息发送：词级进度在
+`spoken_progress` 中。协议 1.x 的客户端会把每个说出的词作为独立消息接收，改读
+`spoken` 字段。
+
+### 输出类型
+
+`output_type` 说明 `bot-output` 携带的是哪类文本：
+
+- `sentence` 与 `word` 是机器人要说出的文本。
+- `backchannel` 是机器人在用户说话时附和的简短应答，如"嗯哼"。发送给协议
+  2.2.0 及以后的客户端。
+- `expression_sound` 与 `expression_pause`
+  是机器人在[富表达对话](/zh-CN/pipecat/features/expressive-conversation)中发出的声音或做出的停顿。`text`
+  是声音名称（如 `"laugh"`）或以毫秒计的停顿时长（如 `"600"`）。两者各占一段，在执行的当下以
+  `"completed"` 发送一次。发送给协议 2.3.0 及以后的客户端。
+- 其他类型来自服务器自己的文本聚合器，如 `code` 或 `url`。
+
+## 协议版本
+
+客户端在 `client-ready` 中发送自己的协议版本，服务器在 `bot-ready`
+中发送自己的版本。服务器以客户端版本的格式为每个客户端服务：
+
+- 与服务器同一主版本的客户端完全兼容。
+- 任何 1.x 版本的客户端仍会得到服务，采用 1.x 的 `bot-output` 格式。
+- 其他任何客户端版本，或缺失、畸形的版本，都会收到一条警告可能出现兼容性问题的
+  `error-response`。连接仍继续进行。
+
+次版本新增的消息只发送给该版本及以后的客户端（在客户端发送
+`client-ready`
+之前也会发给任何客户端，因为服务器尚不知道其版本）；客户端只应在机器人的
+`bot-ready` 宣告支持某条新客户端消息的版本之后才发送它。
+
+| 版本                                               | Pipecat | client-js | 变更                                                                                                                                                                                         |
+| -------------------------------------------------- | ------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [2.4.0](/zh-CN/api-reference/standards/rtvi/2.4.0) | 1.17.0  | —         | `flow-node-entered` 消息：Pipecat Flows 对话每进入一个节点就告知客户端。在 `client-ready` 之前，服务器按对自己版本客户端的方式发送消息。                                                     |
+| [2.3.0](/zh-CN/api-reference/standards/rtvi/2.3.0) | 1.15.0  | 1.16.0    | `bot-output` 中的 `delivery`；`expression_sound` 与 `expression_pause` 输出类型；`user-input` 中的 `perception`。承载 [RCS](/zh-CN/api-reference/standards/real-time-context-standard) 0.1。 |
+| 2.2.0                                              | 1.13.0  | 1.14.0    | `send-file` 客户端消息；`bot-ready` 中的 `capabilities`；`stt-raw-text`、`llm-raw-text` 与 `tts-raw-text`；`backchannel` 文本类型。                                                          |
+| 2.1.0                                              | 1.6.0   | 1.13.0    | `dtmf` 携带 `buttons` 列表而非单个 `button`。                                                                                                                                                |
+| 2.0.0                                              | 1.4.0   | 1.12.0    | `bot-output` 新增 `will_be_spoken`、`spoken_status`、`spoken_progress` 与 `segment_id`，并经它们上报词级进度，取代单独的 `word` 消息。                                                       |
+
+## 协议参考
+
+每个协议版本都有一页参考，列出每条消息及其字段，由该版本的机器可读
+[AsyncAPI](https://www.asyncapi.com/) 文档生成：
+
+- [RTVI 2.4.0](/zh-CN/api-reference/standards/rtvi/2.4.0)（当前版本）
+- [RTVI 2.3.0](/zh-CN/api-reference/standards/rtvi/2.3.0)

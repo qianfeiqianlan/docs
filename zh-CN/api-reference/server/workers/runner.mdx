@@ -1,0 +1,182 @@
+---
+title: "WorkerRunner"
+"og:title": "WorkerRunner - Worker 编排器"
+description: "WorkerRunner 参考：编排 Pipecat 多智能体系统的生命周期——启动、监督与停止 Worker，拥有共享总线与注册表，并提供 add_workers、run、end、cancel 等方法。"
+---
+
+## 概述
+
+`WorkerRunner` 运行各个智能体直至完成，并充当多智能体会话的宿主。它拥有支撑整个会话的共享
+[`WorkerBus`](/zh-CN/api-reference/server/bus/bus#workerbus) 与
+[`WorkerRegistry`](/zh-CN/api-reference/server/workers/types#workerregistry)，并响应总线消息以协调生命周期。
+
+```python
+from pipecat.workers.runner import WorkerRunner
+```
+
+<Note>
+  `PipelineRunner` 是 `WorkerRunner` 的已弃用别名；使用它的现有代码仍然有效，
+  但应迁移到 `WorkerRunner`。
+</Note>
+
+```python
+runner = WorkerRunner()
+
+agent = MyAgent("my_agent", ...)
+await runner.add_workers(agent)
+
+await runner.run()
+```
+
+用 `add_workers()` 加入的智能体会挂接到 runner 的总线和注册表，因此智能体的构造函数不需要接收总线。
+
+## 配置
+
+<ParamField path="name" type="str | None" default="None">
+  此 runner 的唯一名称。默认为基于 UUID 的名称。在分布式部署中必须跨所有 runner
+  唯一。
+</ParamField>
+
+<ParamField path="bus" type="WorkerBus | None" default="None">
+  [`WorkerBus`](/zh-CN/api-reference/server/bus/bus#workerbus)
+  实例。未提供时创建一个
+  [`AsyncQueueBus`](/zh-CN/api-reference/server/bus/bus#asyncqueuebus)。
+</ParamField>
+
+<ParamField path="handle_sigint" type="bool" default="True">
+  是否以 [`cancel()`](#cancel) 的方式处理 SIGINT——取消 runner。
+</ParamField>
+
+<ParamField path="handle_sigterm" type="bool" default="False">
+  是否以 [`cancel()`](#cancel) 的方式处理 SIGTERM——取消 runner。
+</ParamField>
+
+<ParamField path="force_gc" type="bool" default="False">
+  主 Worker 完成后是否强制垃圾回收。
+</ParamField>
+
+<ParamField path="check_dangling_tasks" type="bool" default="True">
+  当所有 Worker 都结束后，是否对共享任务管理器上仍在运行的任务发出警告。
+</ParamField>
+
+<ParamField path="task_manager" type="BaseTaskManager | None" default="None">
+  处理 asyncio 任务的可选任务管理器。为 `None`
+  时以当前运行中的事件循环创建默认的 `TaskManager`。
+</ParamField>
+
+<ParamField path="loop" type="asyncio.AbstractEventLoop | None" default="None">
+  要使用的事件循环。为 `None` 时使用当前运行中的事件循环。
+
+  <Warning>
+    自 1.5.0 起弃用，2.0.0 移除。改用 `task_manager`（它拥有自己的事件循环）。
+  </Warning>
+</ParamField>
+
+## 属性
+
+### bus
+
+```python
+runner.bus -> WorkerBus
+```
+
+此 runner 承载的总线，由所有已加入的智能体共享。
+
+### registry
+
+```python
+runner.registry -> WorkerRegistry
+```
+
+此 runner 拥有的共享智能体注册表。
+
+## 方法
+
+### add_workers
+
+```python
+async def add_workers(self, *workers: BaseWorker) -> None
+```
+
+把一个或多个智能体加入此 runner。每个智能体都会挂接到 runner 的总线和注册表，并在后台启动。可以在
+`run()` 之前或之后调用。在 `run()` 已启动之后调用时，每个智能体立即启动；否则智能体先排队，在
+run 设置阶段启动。
+
+| 参数       | 类型                                                            | 说明                     |
+| ---------- | --------------------------------------------------------------- | ------------------------ |
+| `*workers` | [`BaseWorker`](/zh-CN/api-reference/server/workers/base-worker) | 要加入的一个或多个智能体 |
+
+### get_worker
+
+```python
+def get_worker(self, name: str) -> BaseWorker | None
+```
+
+按名称返回已加入此 runner 的智能体。
+
+| 参数   | 类型  | 说明               |
+| ------ | ----- | ------------------ |
+| `name` | `str` | 要查找的智能体名称 |
+
+**返回：** 该智能体；此 runner 下没有该名称时返回 `None`。
+
+只有同一 runner 上的智能体才有本地实例可返回。其他 runner
+上的智能体可以经总线寻址，但没有对象可交回，因此对它们返回 `None`。
+
+```python
+async def research(params: FunctionCallParams, query: str):
+    ui_jobs = params.worker_runner.get_worker("ui-jobs")
+```
+
+### run
+
+```python
+async def run(self, worker: BaseWorker | None = None, *, auto_end: bool = True) -> None
+```
+
+运行所有已加入的智能体并阻塞，直至 runner 被停止。默认（`auto_end=True`）情况下，所有根智能体完成后
+runner 即结束。对跨多个会话反复增删智能体的长驻宿主，传 `auto_end=False`，这样没有智能体时
+runner 也不会退出。
+
+| 参数       | 类型                 | 默认值 | 说明                                                                                                    |
+| ---------- | -------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
+| `worker`   | `BaseWorker \| None` | `None` | 要运行的可选智能体。已弃用——改为在调用 `run()` 之前用 `add_workers()` 注册。                            |
+| `auto_end` | `bool`               | `True` | 为 `True` 时，所有根智能体完成后 runner 即结束。为 `False` 时持续阻塞，直到调用 `end()` 或 `cancel()`。 |
+
+### end
+
+```python
+async def end(self, reason: str | None = None) -> None
+```
+
+优雅地结束所有智能体并关停。向根智能体发送结束消息；父智能体自动把停机传播给子智能体。消息随
+runner 退出发出，携带此处给出的原因。幂等。
+
+| 参数     | 类型          | 默认值 | 说明                                                                |
+| -------- | ------------- | ------ | ------------------------------------------------------------------- |
+| `reason` | `str \| None` | `None` | 人类可读的结束原因。随 runner 退出时发出的结束消息送达每个 Worker。 |
+
+### cancel
+
+```python
+async def cancel(self, reason: str | None = None) -> None
+```
+
+发出停机信号，`run()` 收到后取消每个仍在运行的 Worker 并等待其结束。消息随 runner
+退出发出，携带此处给出的原因。幂等；重复调用被忽略。
+
+| 参数     | 类型          | 默认值 | 说明                                                                |
+| -------- | ------------- | ------ | ------------------------------------------------------------------- |
+| `reason` | `str \| None` | `None` | 人类可读的取消原因。随 runner 退出时发出的取消消息送达每个 Worker。 |
+
+## Event Handlers
+
+```python
+@runner.event_handler("on_ready")
+async def on_ready(runner):
+    print("All agents started")
+```
+
+| 事件       | 说明                                               |
+| ---------- | -------------------------------------------------- |
+| `on_ready` | 在 runner 完成设置且所有已加入的智能体启动之后触发 |

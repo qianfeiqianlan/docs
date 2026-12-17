@@ -1,0 +1,107 @@
+---
+title: "轮次跟踪观察器"
+description: "TurnTrackingObserver 跟踪 Pipecat 管道中的对话轮次，并发出轮次开始与结束事件。"
+---
+
+`TurnTrackingObserver` 监视并跟踪 Pipecat 管道中的对话轮次，在轮次开始和结束时提供事件。它能智能识别一轮用户-机器人交互周期何时开始、何时完成。
+
+## 轮次生命周期
+
+一轮代表一次完整的用户-机器人交互周期：
+
+1. **开始**：用户开始说话时（第一轮则是管道启动时）
+2. **处理**：用户说话，机器人处理并回应
+3. **结束**：机器人说完之后，且满足以下之一：
+   - 用户再次开始说话
+   - 经过一段超时时间且没有进一步活动
+
+如果轮次进行中管道结束（`EndFrame` 或 `CancelFrame`），该轮会以 `was_interrupted=True` 结束。
+
+## 事件
+
+观察器发出两个主要事件：
+
+- **`on_turn_started`**: 新一轮开始时
+  - 参数：`turn_number`（int）
+- **`on_turn_ended`**: 一轮完成时
+  - 参数：`turn_number`（int）、`duration`（float，单位秒）、`was_interrupted`（bool）
+
+## Usage
+
+用 `enable_turn_tracking=True`（默认值）初始化 `PipelineWorker` 时会自动创建观察器：
+
+```python
+from pipecat.pipeline.worker import PipelineWorker
+
+worker = PipelineWorker(
+    pipeline,
+    # Turn tracking is enabled by default
+)
+
+# Access the observer
+turn_observer = worker.turn_tracking_observer
+
+# Register event handlers
+@turn_observer.event_handler("on_turn_started")
+async def on_turn_started(observer, turn_number):
+    logger.info(f"Turn {turn_number} started")
+
+@turn_observer.event_handler("on_turn_ended")
+async def on_turn_ended(observer, turn_number, duration, was_interrupted):
+    status = "interrupted" if was_interrupted else "completed"
+    logger.info(f"Turn {turn_number} {status} in {duration:.2f}s")
+```
+
+## 配置
+
+要配置观察器，自己创建一个 `TurnTrackingObserver` 并把它传入 `PipelineWorker` 的 `observers` 列表：
+
+<ParamField path="turn_end_timeout_secs" type="float" default="2.5">
+  机器人停止说话后自动结束该轮的超时时间（秒）。
+</ParamField>
+
+<ParamField path="max_frames" type="int | None" default="None" deprecated>
+  _自 1.12.0 起弃用，2.0.0 移除。_无替代项。观察器对每个帧只接收一次。
+</ParamField>
+
+```python
+from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
+
+# Create a custom observer instance
+custom_turn_tracker = TurnTrackingObserver(
+    turn_end_timeout_secs=3.5,     # Turn end timeout (default: 2.5)
+)
+
+# Add it as a regular observer
+worker = PipelineWorker(
+    pipeline,
+    observers=[custom_turn_tracker],
+    # Disable the default one if adding your own
+    enable_turn_tracking=False,
+)
+```
+
+## 打断
+
+当用户在机器人还在说话时开始说话，观察器会自动检测打断。此时：
+
+- 当前轮被标记为已打断（`was_interrupted=True`）
+- 立即开始新一轮
+
+## 工作原理
+
+观察器监视特定的帧类型来跟踪对话流：
+
+- **StartFrame**: 启动第一轮
+- **UserStartedSpeakingFrame**: 开始用户语音，或触发新一轮
+- **BotStartedSpeakingFrame**: 标记机器人语音开始
+- **BotStoppedSpeakingFrame**: 启动轮次结束超时
+
+机器人停止说话后，观察器等待配置的超时时间。如果期间没有新的机器人语音，该轮结束；否则它继续作为同一轮的一部分。
+
+## 用例
+
+- **分析**：度量轮次时长、打断率和对话流
+- **日志**：记录按轮次划分的日志，便于诊断和分析
+- **可视化**：在界面上展示按轮次划分的对话时间线
+- **追踪**：按对话轮次分组 span 和指标

@@ -1,0 +1,158 @@
+---
+title: "Plivo 帧序列化器"
+sidebarTitle: "Plivo"
+description: "PlivoFrameSerializer 让 Pipecat 管道通过 Plivo 的 Audio Streaming WebSocket 协议处理电话通话：双向音频转换、DTMF 事件处理与自动挂断。"
+---
+
+## 概述
+
+`PlivoFrameSerializer` 支持与 Plivo 的 Audio Streaming WebSocket 协议集成，让你的 Pipecat 应用通过 Plivo 的语音服务处理电话通话，提供双向音频转换、DTMF 事件处理与自动通话终止。
+
+<CardGroup cols={2}>
+  <Card
+    title="Plivo 序列化器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.serializers.plivo.html"
+  >
+    Pipecat 的 Plivo Audio Streaming 集成 API 方法
+  </Card>
+  <Card
+    title="完整示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot"
+  >
+    配合 Plivo 的完整电话语音示例
+  </Card>
+  <Card
+    title="Plivo 文档"
+    icon="book"
+    href="https://www.plivo.com/docs/voice/api/stream/"
+  >
+    Plivo Audio Streaming 官方文档
+  </Card>
+  <Card
+    title="Plivo 控制台"
+    icon="microphone"
+    href="https://console.plivo.com/"
+  >
+    管理电话号码与流式传输配置
+  </Card>
+</CardGroup>
+
+## 安装
+
+`PlivoFrameSerializer` 不需要 Pipecat 核心库之外的任何额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Plivo 账号设置
+
+使用 PlivoFrameSerializer 前，需要：
+
+1. **Plivo 账号**：在 [Plivo 控制台](https://console.plivo.com/) 注册
+2. **电话号码**：购买一个具备语音能力的 Plivo 电话号码
+3. **Audio Streaming**：把电话号码配置为 WebSocket 流式传输
+4. **Webhook 配置**：设置用于通话处理的 webhook 端点
+
+### 必需的环境变量
+
+- `PLIVO_AUTH_ID`：用于身份验证的 Plivo Auth ID
+- `PLIVO_AUTH_TOKEN`：用于 API 操作的 Plivo Auth Token
+
+### 必需的配置
+
+- **Stream ID**：Plivo 在 Audio Streaming 连接期间提供
+- **Call ID**：启用自动挂断时需要（可选）
+
+### 核心特性
+
+- **双向音频**：在 Pipecat 与 Plivo 音频格式之间转换
+- **DTMF 处理**：处理来电者的按键事件
+- **自动挂断**：通过 Plivo 的 REST API 终止通话
+- **μ-law 编码**：处理 Plivo 的标准音频编码格式
+
+## 配置
+
+<ParamField path="stream_id" type="str" required>
+  Plivo 的 Stream ID。
+</ParamField>
+
+<ParamField path="call_id" type="str" default="None">
+  关联的 Plivo Call ID。启用 `auto_hang_up` 时需要。
+</ParamField>
+
+<ParamField path="auth_id" type="str" default="None">
+  Plivo Auth ID。启用 `auto_hang_up` 时需要。
+</ParamField>
+
+<ParamField path="auth_token" type="str" default="None">
+  Plivo Auth Token。启用 `auto_hang_up` 时需要。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None">
+  音频与挂断行为的配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                         | 类型            | 默认值 | 说明                                                                                             |
+| ---------------------------- | --------------- | ------ | ------------------------------------------------------------------------------------------------ |
+| `audio_in_sample_rate`       | `int`           | `8000` | Plivo 发来的音频采样率（Hz）。入站音频会转换为管道的输入采样率。                                 |
+| `audio_out_sample_rate`      | `int`           | `8000` | 发送给 Plivo 的音频采样率（Hz）。                                                                |
+| `plivo_sample_rate`          | `int \| None`   | `None` | *自 1.16.0 起弃用，2.0.0 移除。*改用 `audio_in_sample_rate` 与 `audio_out_sample_rate`。         |
+| `sample_rate`                | `int \| None`   | `None` | *自 1.16.0 起弃用，2.0.0 移除。*无效果：入站音频会转换为 `PipelineParams.audio_in_sample_rate`。 |
+| `auto_hang_up`               | `bool`          | `True` | 是否在 `EndFrame` 或 `CancelFrame` 时自动终止通话。                                              |
+| `ignore_rtvi_messages`       | `bool`          | `True` | 序列化期间是否忽略 RTVI 协议消息。                                                               |
+| `resampler_clear_after_secs` | `float \| None` | `0.2`  | *自 1.16.0 起弃用，2.0.0 移除。*无效果。无替代项。                                               |
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.serializers.plivo import PlivoFrameSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+
+serializer = PlivoFrameSerializer(
+    stream_id=stream_id,
+    call_id=call_id,
+    auth_id=os.getenv("PLIVO_AUTH_ID"),
+    auth_token=os.getenv("PLIVO_AUTH_TOKEN"),
+)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    )
+)
+```
+
+### 关闭自动挂断
+
+```python
+serializer = PlivoFrameSerializer(
+    stream_id=stream_id,
+    params=PlivoFrameSerializer.InputParams(
+        auto_hang_up=False,
+    ),
+)
+```
+
+## 注意事项
+
+- **自动挂断需要凭据**：`auto_hang_up` 启用（默认）时，必须提供 `call_id`、`auth_id` 与 `auth_token`。缺少任何一项，初始化时都会抛出 `ValueError`。
+- **音频格式**：Plivo 使用 8kHz mu-law（PCMU）音频编码。序列化器会自动在该格式与 Pipecat 的 PCM 音频之间转换。
+- **DTMF 支持**：来电者的按键数字事件被转换为 `InputDTMFFrame` 对象。

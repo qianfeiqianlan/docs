@@ -1,0 +1,241 @@
+---
+title: "Neuphonic 语音合成（TTS）"
+sidebarTitle: "Neuphonic"
+description: "NeuphonicTTSService（实时 WebSocket 流式合成并支持打断）与 NeuphonicHttpTTSService（HTTP 合成）的语音合成（TTS）。"
+---
+
+## 概述
+
+Neuphonic 通过两种服务实现提供高质量语音合成：`NeuphonicTTSService`（基于
+WebSocket）支持实时流式与打断，`NeuphonicHttpTTSService`（基于 HTTP）使用
+server-sent events。需要低延迟的交互式应用推荐使用 `NeuphonicTTSService`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Neuphonic TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.neuphonic.tts.html"
+  >
+    Neuphonic TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-neuphonic.py"
+  >
+    WebSocket 流式的完整示例
+  </Card>
+  <Card
+    title="Neuphonic 文档"
+    icon="book"
+    href="https://docs.neuphonic.com/how-to-use-agents/"
+  >
+    Neuphonic TTS API 官方文档
+  </Card>
+  <Card title="音色库" icon="microphone" href="https://docs.neuphonic.com/">
+    浏览可用的音色与功能
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Neuphonic 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[neuphonic]"
+```
+
+## 前置条件
+
+### Neuphonic 账号设置
+
+使用 Neuphonic TTS 服务前，需要：
+
+1. **Neuphonic 账号**：在 [Neuphonic](https://docs.neuphonic.com/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从可用音色模型中选择
+
+### 必需的环境变量
+
+- `NEUPHONIC_API_KEY`：用于身份验证的 Neuphonic API 密钥
+
+## 配置
+
+### NeuphonicTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Neuphonic API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NeuphonicTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.neuphonic.com">
+  Neuphonic API 的 WebSocket URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="22050">
+  输出音频采样率（Hz）。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="pcm_linear">
+  音频编码格式。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NeuphonicTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="NeuphonicTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### NeuphonicHttpTTSService
+
+HTTP 服务使用 SSE（server-sent events）流式传输音频。
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Neuphonic API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NeuphonicHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="url" type="str" default="https://api.neuphonic.com">
+  Neuphonic HTTP API 的 base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="22050">
+  输出音频采样率（Hz）。
+</ParamField>
+
+<ParamField path="encoding" type="str | None" default="pcm_linear">
+  音频编码格式。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NeuphonicHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="NeuphonicHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `NeuphonicTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数          | 类型              | 默认值        | 说明                                                                                                                    |
+| ------------- | ----------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `model`       | `str`             | `None`        | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                         |
+| `voice`       | `str`             | `None`        | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                 |
+| `language`    | `Language \| str` | `Language.EN` | 合成语言。_（继承自基础 TTS 设置。）_                                                                                   |
+| `speed`       | `float`           | `1.0`         | 语速控制。                                                                                                              |
+| `temperature` | `float \| None`   | `None`        | 合成随机性（0.0–1.0）。未设置时使用 Neuphonic 的默认值。                                                                |
+| `ipa_key`     | `str \| None`     | `None`        | 区域变体（`es-castilian` 或 `pt-br`），决定文本中 `<phoneme:...>` 标签按哪种发音朗读。未设置时使用 Neuphonic 的默认值。 |
+
+## Usage
+
+### 基本设置（WebSocket）
+
+```python
+import os
+
+from pipecat.services.neuphonic.tts import NeuphonicTTSService
+
+tts = NeuphonicTTSService(
+    api_key=os.getenv("NEUPHONIC_API_KEY"),
+    settings=NeuphonicTTSService.Settings(
+        voice="your-voice-id",
+    ),
+)
+```
+
+### 自定义设置（WebSocket）
+
+```python
+from pipecat.services.neuphonic.tts import NeuphonicTTSService
+from pipecat.transcriptions.language import Language
+
+tts = NeuphonicTTSService(
+    api_key=os.getenv("NEUPHONIC_API_KEY"),
+    sample_rate=22050,
+    settings=NeuphonicTTSService.Settings(
+        voice="your-voice-id",
+        language=Language.FR,
+        speed=1.2,
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.neuphonic.tts import NeuphonicHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = NeuphonicHttpTTSService(
+        api_key=os.getenv("NEUPHONIC_API_KEY"),
+        settings=NeuphonicHttpTTSService.Settings(
+            voice="your-voice-id",
+        ),
+        aiohttp_session=session,
+    )
+```
+
+## 注意事项
+
+- **WebSocket 与 HTTP**：WebSocket 服务（`NeuphonicTTSService`）支持打断处理与
+  keepalive 连接，更适合交互式对话。HTTP 服务（`NeuphonicHttpTTSService`）使用
+  server-sent events，集成更简单。
+- **Keepalive**：WebSocket 服务每 10 秒自动发送 keepalive 消息以维持连接。
+- **设置更新触发重连**：`NeuphonicTTSService`
+  在设置更改时会断开并重连 WebSocket。
+- **默认采样率**：两个服务默认 22050 Hz，与大多数其他 TTS 服务不同。
+
+## Event Handlers
+
+Neuphonic WebSocket TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                          |
+| --------------------- | ----------------------------- |
+| `on_connected`        | 已连接到 Neuphonic WebSocket  |
+| `on_disconnected`     | 已从 Neuphonic WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误       |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Neuphonic")
+```

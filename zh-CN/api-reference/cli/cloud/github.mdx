@@ -1,0 +1,167 @@
+---
+title: "pipecat cloud github（GitHub 连接）"
+sidebarTitle: "github"
+description: "pipecat cloud github 把组织连接到 GitHub：检查 GitHub App 安装状态，并列出可访问的仓库与分支。"
+---
+
+`github` 命令组通过安装 Pipecat Cloud GitHub App 把 Pipecat Cloud 组织连接到 GitHub。连接之后，智能体可以从仓库而非镜像构建——参见 [`project link`](/zh-CN/api-reference/cli/cloud/project#link) 与 [`deploy --repo`](/zh-CN/api-reference/cli/cloud/deploy)。
+
+连接按组织生效，而不是按智能体。一次安装覆盖组织中的所有智能体。
+
+<Card
+  title="从 GitHub 部署"
+  icon="github"
+  href="/zh-CN/pipecat-cloud/guides/deploy-from-github"
+>
+  从连接账号到推送即部署的完整流程
+</Card>
+
+## connect
+
+在 GitHub 账号上安装 Pipecat Cloud GitHub App 并关联到你的组织，或关联一个已安装在 GitHub 上的安装。
+
+**用法：**
+
+```shell
+pipecat cloud github connect [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要连接的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--existing" type="boolean" default="false">
+  关联一个已存在于 GitHub 的安装，而不是安装 App：例如你作为该 GitHub
+  组织的成员时安装或经 owner 批准的安装，或者你个人账号或你拥有的 GitHub
+  组织上的安装。需要 `pipecatcloud` 1.4.0 或更高版本。
+</ParamField>
+
+命令会在浏览器中打开 GitHub App 安装页面，然后等待组织完成连接——没有任何内容需要复制回终端。安装完成后，GitHub 会把你带回 Pipecat Cloud
+控制台，你在 GitHub 上为 App 授权，连接随即完成。如果控制台要求登录，请用与 CLI 相同的 Pipecat Cloud 用户登录。如果它显示错误，按 Ctrl+C 并按提示操作。
+
+使用 `--existing` 时，命令打开的是 GitHub 的授权页面，你在控制台上确认要关联的安装。适用于 owner 已批准你安装 App 的请求、App 是直接从 GitHub 侧安装的，或在 [`github disconnect`](#disconnect) 之后重新连接的场景。哪些人可以关联安装，参见[关联已有安装](/zh-CN/pipecat-cloud/guides/deploy-from-github)。
+
+如果你无法在该 GitHub 账号上安装 App，GitHub 会改为向一位 owner 发送请求，控制台显示
+**Request sent**。按 Ctrl+C；等对方批准后，运行 `github connect --existing`。
+
+如果浏览器无法打开，会打印 URL 供你手动打开。命令会在 26 分钟后放弃，使用
+`--existing` 时为 14 分钟；如果你在那之后才在浏览器中完成操作，`github status`
+会显示连接结果。如果 Pipecat Cloud 拒绝 CLI 的登录或它对组织的访问，命令会提前停止等待并打印错误。
+
+连接一个已连接的组织不算错误——命令会报告现有安装并保持不变。要连接另一个 GitHub 账号，先运行 [`github disconnect`](#disconnect)。
+
+## status
+
+显示组织的 GitHub 连接状态。
+
+**用法：**
+
+```shell
+pipecat cloud github status [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要检查的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+报告已连接的 GitHub 账号及其类型、安装 ID、App 处于活跃还是暂停状态，以及 GitHub 上的管理链接。如果组织未连接，会说明这一点，并指向
+`github connect`；对已存在于 GitHub 的安装则指向 `github connect --existing`。
+
+<Warning>
+  安装被暂停会阻断部署。`status` 会标记它；从 GitHub 侧恢复 App 即可继续。
+</Warning>
+
+## disconnect
+
+断开组织与 GitHub 的连接。
+
+**用法：**
+
+```shell
+pipecat cloud github disconnect [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要断开的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--yes / -y" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+Pipecat Cloud 停用该安装，并移除**组织中的所有仓库链接**，因此已关联的智能体不再自动部署。已在运行的内容不受影响。
+
+App 本身仍安装在 GitHub 上。要在 GitHub 上卸载它以彻底收回访问权限，或之后用 [`github connect --existing`](#connect) 重新连接。
+
+## repos
+
+列出 GitHub App 可访问的仓库。
+
+**用法：**
+
+```shell
+pipecat cloud github repos [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要列出仓库的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+显示每个仓库的完整名称、默认分支和可见性。列表反映你在 GitHub 上授予 App 的权限——如果缺少某个仓库，请在 GitHub 侧扩大 App 的仓库访问范围，而不是在这里操作。
+
+## branches
+
+列出一个仓库的分支。
+
+**用法：**
+
+```shell
+pipecat cloud github branches [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="repo" type="string" required>
+  仓库，格式为 `owner/repo`。其他格式会在发起请求前被拒绝。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--query / -q" type="string">
+  要搜索的前缀。走一次服务端搜索，能触及普通列表上限之外的分支——分支很多的仓库请用它。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要列出分支的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud github branches my-org/my-bot --query release/
+```
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    title="关联智能体"
+    icon="link"
+    href="/zh-CN/api-reference/cli/cloud/project#link"
+  >
+    把已有智能体指向一个仓库和分支
+  </Card>
+  <Card
+    title="从仓库创建"
+    icon="rocket"
+    href="/zh-CN/api-reference/cli/cloud/deploy"
+  >
+    `deploy --repo` 从 GitHub 构建新智能体
+  </Card>
+</CardGroup>

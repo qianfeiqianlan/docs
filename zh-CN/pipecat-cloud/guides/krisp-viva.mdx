@@ -1,0 +1,165 @@
+---
+title: "Pipecat Cloud 上的 Krisp VIVA"
+sidebarTitle: "Krisp VIVA 语音隔离"
+description: "在 Pipecat Cloud 上启用 Krisp VIVA 语音隔离：通过 KrispVivaFilter 滤除背景噪声与人声，减少误打断，让 STT 转写与 VAD 打断检测更可靠。"
+---
+
+## 概述
+
+语音智能体容易受到背景人声和噪声的影响，尤其是会触发误打断的其他人声。一旦发生，机器人会在句子中间不必要地停下来，造成糟糕的用户体验。Pipecat Cloud 的 Krisp 集成会对输入音频进行处理，在环境噪声和背景人声到达智能体之前将其滤除，带来更干净的音频输入、更少的误打断和更好的转写质量。
+
+<Info>
+  Krisp 会在音频到达智能体的语音识别（STT）和 VAD 系统之前进行处理，
+  有助于确保只有目标用户的声音才会触发打断。
+</Info>
+
+## 启用 Krisp VIVA
+
+在 Pipecat Cloud 上启用 Krisp VIVA 包含以下步骤：
+
+### 1. 使用 Pipecat 基础镜像
+
+Krisp VIVA 的依赖已预装在官方 Pipecat 基础镜像中。你无需在 `requirements.txt` 或 `pyproject.toml` 中添加任何 Krisp VIVA 相关的包。
+
+<Note>`dailyco/pipecat-base` 镜像自 `0.1.8` 版本起支持 Krisp VIVA。</Note>
+
+### 2. 将 KrispVivaFilter() 添加到你的传输
+
+在机器人代码中导入 `KrispVivaFilter()`，并把它添加到你的传输：
+
+```python
+from pipecat.audio.filters.krisp_viva_filter import KrispVivaFilter
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Voice AI Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_in_filter=KrispVivaFilter(),  # Add Krisp VIVA filter here
+        audio_out_enabled=True,
+    ),
+)
+```
+
+### 3. 在部署中启用 Krisp VIVA
+
+部署智能体时，可以通过以下方式启用 Krisp VIVA：
+
+<Tabs>
+  <Tab title="配置文件">
+
+在你的 `pcc-deploy.toml` 中：
+
+    ```toml
+    agent_name = "voice-starter"
+    secret_set = "voice-starter-secrets"
+
+    [krisp_viva]
+    audio_filter = "tel"
+
+    [scaling]
+    min_agents = 0
+    ```
+
+  </Tab>
+  <Tab title="CLI">
+
+    ```bash
+    pipecat cloud deploy --krisp-viva-audio-filter tel
+    ```
+
+  </Tab>
+    <Tab title="REST API">
+
+通过 REST API 创建或更新智能体时，包含 `krispViva` 参数：
+
+```bash
+curl -X POST https://api.pipecat.daily.co/v1/agents \
+  -H "Authorization: Bearer YOUR_PRIVATE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "serviceName": "voice-starter",
+    "image": "your-repo/voice-starter:0.1",
+    "secretSet": "voice-starter-secrets",
+    "krispViva": {
+      "audioFilter": "tel"
+    },
+    "autoScaling": {
+      "minAgents": 1,
+      "maxAgents": 10
+    }
+  }'
+```
+
+更新已有的智能体：
+
+```bash
+curl -X POST https://api.pipecat.daily.co/v1/agents/voice-starter \
+  -H "Authorization: Bearer YOUR_PRIVATE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "krispViva": {
+      "audioFilter": "tel"
+    }
+  }'
+```
+
+详情参见 [REST API 参考](/api-reference/pipecat-cloud/rest-reference/endpoint/agent-create)。
+
+  </Tab>
+  <Tab title="控制台">
+
+在 Pipecat Cloud 控制台中：
+
+1. 进入你的智能体
+2. 打开 Settings > Agent Configuration
+3. 从下拉框中选择想要的模型
+4. 保存更改，系统会自动以所选模型重新部署你的智能体
+
+  </Tab>
+</Tabs>
+
+支持的取值：
+
+- `tel`：支持最高 16kHz 的音频
+- `pro`：支持最高 32kHz 的音频
+
+<Tip>Pipecat 默认以 16kHz 处理输入音频，因此 `tel` 适用于大多数用例。</Tip>
+
+## 测试集成效果
+
+验证 Krisp 是否生效：
+
+1. 部署启用了 Krisp 的智能体
+2. 在有背景噪声或有人说话的环境中连接你的智能体；试着打开电视或播客
+3. 观察背景噪声和人声是否会影响智能体的行为
+
+## 定价
+
+Krisp 处理按活动会话分钟数计费：
+
+| 用量档位           | 价格         |
+| ------------------ | ------------ |
+| 每月前 10,000 分钟 | 免费         |
+| 超出部分           | $0.0015/分钟 |
+
+<Note>
+  对于启用 Krisp 部署的智能体，活动会话分钟数会计入 Krisp 用量，
+  累积到你的月度账单中。
+</Note>
+
+## 本地开发
+
+本地开发环境无法使用 Krisp，因为它依赖专有的 SDK 和模型，这些只能在 Pipecat Cloud 上分发。在本地运行时，请确保不要导入 `KrispVivaFilter`，也不要把它应用到你的传输。
+
+## 故障排查
+
+如果 Krisp 语音隔离出现问题：
+
+- 确认部署配置中已启用 Krisp VIVA
+- 确认已将 `KrispVivaFilter()` 添加到你的传输配置
+- 检查日志中是否有 Krisp 相关的错误信息
+- 如果智能体报错 `Missing module: No module named 'pipecat_ai_krisp'`，说明它导入的是旧版 `KrispFilter` 过滤器，Pipecat Cloud 不支持该过滤器。请改用 `KrispVivaFilter`。
+- 确认你**没有**在 `requirements.txt` 或 `pyproject.toml` 中添加任何 Krisp 相关依赖，它们并非必需，还可能引发冲突。

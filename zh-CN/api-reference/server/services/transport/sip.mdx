@@ -1,0 +1,481 @@
+---
+title: "SIP 传输（Transport）"
+sidebarTitle: "SIP"
+description: "SIPTransport、SIPConnection 与 SIPParams 提供原生 SIP 通话：拨入、拨出、DTMF、转接与视频。"
+---
+
+## 概述
+
+`SIPTransport` 让一条管道成为 SIP 端点。机器人注册一个 SIP 账号（或通过免注册中继拨出），接听来电、发起外呼，并与管道交换音频、视频和 DTMF。它的事件与呼叫控制方法与 [`DailyTransport`](/zh-CN/api-reference/server/services/transport/daily) 的拨入/拨出接口同名，因此机器人只需更换构造函数与参数即可在两者之间切换。
+
+传输只是端点的一半。[`SIPConnection`](#sipconnection) 持有 SIP 一侧：账号、协议栈设置，以及一路通话。传输持有管道一侧：输入输出的帧，以及机器人处理的事件。每个 `SIPTransport` 处理一路通话，并拥有交给它的那条连接。要在一条账号上承载多路对话，请创建多个传输，每个各有自己的连接；同时超过两路还需要在每条连接上提高 `max_concurrent_calls`。
+
+<CardGroup cols={2}>
+  <Card
+    title="baresip-python"
+    icon="book"
+    href="https://pypi.org/project/baresip-python/"
+  >
+    传输所基于的 SIP 协议栈
+  </Card>
+  <Card
+    title="开发 Runner"
+    icon="play"
+    href="/zh-CN/api-reference/server/utilities/runner/guide#sip-transport-sip"
+  >
+    用 `-t sip` 在本地运行 SIP 机器人
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[sip]"
+```
+
+`sip` extra 以二进制 wheel 安装 [baresip-python](https://pypi.org/project/baresip-python/)——SIP 协议栈：无需编译器，也无需系统级 SIP 软件。Linux（x86_64、aarch64）与 macOS（Apple Silicon 与 Intel）在 Python 3.11–3.14 上都有 wheel。没有 Windows wheel；在 Windows 上，请在 [WSL2](https://learn.microsoft.com/windows/wsl/) 下运行机器人，那里适用 Linux wheel。
+
+## 前置条件
+
+需要一个用于注册的 SIP 账号，或一个可以预配账号的 Daily 域。`SIPTransport` 不绑定任何 SIP 服务商：机器人需要注册服务器的凭据（`user` 与 `password`），或者一条信任它的中继。使用[开发 runner](/zh-CN/api-reference/server/utilities/runner/guide#sip-transport-sip)时，未配置账号的机器人会获得一个临时 Daily SIP client（需要 `DAILY_API_KEY`）。要自己在 Daily 的 SIP 网络上创建 SIP client，参见 [`DailyRESTHelper`](/zh-CN/api-reference/server/utilities/daily/rest-helper)。
+
+体验这条传输最快的方式就是这条零配置路径：设置 `DAILY_API_KEY` 后，`python bot.py -t sip -d` 会预配一个临时 SIP client，打印其可拨 URI（`Created Daily SIP client: sip:pipecat-<id>@<domain>.sip-us.daily.co`），并在机器人退出时删除它。用任意 SIP 软电话拨打该 URI，机器人就会接听。[runner 指南](/zh-CN/api-reference/server/utilities/runner/guide#sip-transport-sip)介绍了另外两种账号来源：Daily SIP 中继，以及任意注册服务器上的普通 SIP 账号。
+
+## 安全
+
+默认情况下机器人会接听每一个来电（`auto_answer=True`），因此任何能访问其 SIP 地址并知道 URI 的人都能启动一条管道。请限制谁能呼叫它：
+
+- **优先使用 SIP 中继**（`reg_interval=0`），除非你的 SIP 服务器与机器人处于隔离网络中。在 SIP 服务器或运营商上配置中继，只转发来自已知 IP 地址或凭据有效的呼叫。传输自身不强制这一点。
+- **不要把 `sipFrom` 当作身份验证。**`From` 头由呼叫方设置，所以只把它用于路由，而不是访问控制。[来电筛查示例](#来电筛查)是一个呼叫过滤器，不是安全边界。
+- **在不受信任的网络上加密。**使用 `transport="tls"` 与 `media_encryption=SIPMediaEncryption.SRTP`。
+- **限制暴露面。**把 `max_concurrent_calls` 保持在你打算并发运行的通话数（默认 `2`）。更多来电会以 486 拒绝。
+
+## 配置
+
+```python
+from pipecat.transports.sip.connection import SIPConnection
+from pipecat.transports.sip.media_encryption import SIPMediaEncryption
+from pipecat.transports.sip.transport import SIPParams, SIPTransport
+```
+
+### SIPTransport
+
+<ParamField path="connection" type="SIPConnection" required>
+  通话运行其上的 SIP 账号与协议栈设置。一条连接属于一个传输实例。
+</ParamField>
+
+<ParamField path="params" type="SIPParams | None" default="None">
+  传输配置。默认为 `SIPParams()`。
+</ParamField>
+
+<ParamField path="input_name" type="str | None" default="None">
+  输入处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str | None" default="None">
+  输出处理器的可选名称。
+</ParamField>
+
+### SIPParams
+
+`SIPParams` 扩展自 `TransportParams`；下面列出的字段是它新增或覆盖默认值的部分。
+
+| 参数                    | 类型          | 默认值 | 说明                                                                                                                                     |
+| ----------------------- | ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto_answer`           | `bool`        | `True` | 来电到达即接听，并在启用了视频方向时接受视频。设为 `False` 时，通话持续振铃，直到你调用 `connection.answer()` 或 `connection.reject()`。 |
+| `trunk`                 | `str \| None` | `None` | 把 `phoneNumber` 拨出转换为 `sip:+E164@trunk` 的域（或 `host:port`）。没有它，拨出需要完整的 `sipUri`。                                  |
+| `audio_out_10ms_chunks` | `int`         | `2`    | 每个出站音频缓冲中 10 ms 块的数量。默认发送 20 ms 缓冲，与典型 RTP 打包时长一致。                                                        |
+
+### SIPConnection
+
+`SIPConnection` 就是 SIP 端点本身：账号（`user@domain` 及其凭据）、注册或中级行为、进程级共享的协议栈设置，以及一次一路通话。传输不创建它，因为连接也是应用握住的 SIP 侧句柄：`auto_answer=False` 的机器人通过它接听或拒接（`connection.answer()`、`connection.reject()`）；`connection.aor` 是注册地址；`connection.media_encrypted` 报告当前通话的音频是否以 SRTP 加密；`connection.final_stats` 保存挂断时的统计；`consult_connection()` 生成协商转接所拨的第二条腿。`transport.connection` 返回它，包括 [`create_transport()`](#用-runner-创建传输)构建的情况。它的构造参数都是普通类型；底层绑定从不出现在应用代码中。
+
+一条连接服务一个传输实例，因为传输会把处理器绑定到交给它的那条连接上。共享相同 `user` 与 `domain` 的连接共享一次注册：来电交给第一条空闲的连接，而发现所有连接都忙的呼叫会以 486 拒绝。这些连接必须在 `transport`、`registrar`、`password`、`auth_user`、`audio_codecs`、`dtmf_mode`、`media_encryption` 与 `extra_params` 上保持一致。
+
+所有参数都是仅关键字参数。标记为进程级的参数配置整个进程共享的 SIP 协议栈；第一条连接的建立动作固定它们，之后一条与之不一致的连接会抛出 `ValueError`。
+
+<ParamField path="user" type="str" required>
+  `sip:user@domain` 的用户部分。
+</ParamField>
+
+<ParamField path="domain" type="str" required>
+  注册域。可带端口。
+</ParamField>
+
+<ParamField path="password" type="str" default='""'>
+  身份验证密码。可为空。
+</ParamField>
+
+<ParamField path="auth_user" type="str | None" default="None">
+  摘要认证用户名，当凭据存储保存它所用的键与 `user` 不同时使用（credential-list
+  中继）。
+</ParamField>
+
+<ParamField path="transport" type="str" default='"udp"'>
+  SIP 传输协议：`"udp"`、`"tcp"` 或 `"tls"`。走 TLS
+  时，服务器证书必须链接到受信任的 CA
+  并指明所连接的主机，否则注册与呼叫都会失败。对使用私有或自签名证书的服务器，把
+  `SIP_CA_FILE` 环境变量设为其 CA 证书；以 IP
+  地址访问的服务器需要证书中带有该地址。
+</ParamField>
+
+<ParamField path="registrar" type="str | None" default="None">
+  账号注册并向其发送所有呼叫的服务器。`None` 使用账号自己的域，即 `sip:<domain>;transport=<transport>`；当服务器是另一台主机时（例如域前方的会话边界控制器），应给出地址。注册与呼叫共享一条连接，注册刷新会让它保持存活，因此长通话中对端挂断也能到达机器人。对端看到的是注册服务器的地址而不是机器人的，所以中继上基于地址的访问列表必须放行注册服务器；不向其他域转接呼叫的注册服务器会拒绝这些呼叫。要直接呼叫这类域，可使用一条 `reg_interval=0` 且以该域为目标的连接，这需要它拥有自己的地址。不注册的账号没有注册服务器：它的呼叫直接发往所拨地址中的主机。`extra_params` 中的 `outbound=` 条目指定服务器本身，此时 `None` 不添加任何内容。
+</ParamField>
+
+<ParamField path="reg_interval" type="int" default="240">
+  两次注册刷新之间的秒数。刷新大约在间隔的 90% 时发出；走 TCP 或 TLS
+  时，它让来电到达所用的连接穿过 NAT 保持打开。默认值（每 216 s
+  刷新一次）适合常见的云 NAT 空闲超时；对更快丢弃空闲连接的 NAT 请调低。`0`
+  禁用注册（中继模式）：连接从不发送 REGISTER，直接拨目标。此时 SIP
+  服务器无法把来电路由到机器人，因此只有对端能直接访问机器人的监听 socket
+  时拨入才可用，且 `on_dialin_ready` 永不触发。
+</ParamField>
+
+<ParamField path="audio_codecs" type="tuple | None" default="None">
+  按协议栈名称排列的编解码器优先顺序，例如 `("opus/48000/2",
+  "PCMU/8000/1")`。`None` 使用协议栈默认值。
+</ParamField>
+
+<ParamField path="dtmf_mode" type="str" default='"rtpevent"'>
+  DTMF 的发送方式：`"rtpevent"`、`"info"` 或 `"auto"`。
+</ParamField>
+
+<ParamField
+  path="media_encryption"
+  type="SIPMediaEncryption"
+  default="SIPMediaEncryption.NONE"
+>
+  通话媒体加密。`NONE` 发起不加密的呼叫，对收到的呼叫两种都接受——呼叫方提供时用
+  SRTP 加密。`SRTP` 加密每一通呼叫，对不提供 SRTP 的来电在机器人看到之前就以 488
+  拒绝。SRTP 密钥经由信令传输，因此 `SRTP` 要与 `transport="tls"` 搭配。
+</ParamField>
+
+<ParamField path="extra_params" type="tuple | None" default="None">
+  原始 baresip 账号参数，每项一个 `"key=value"` 字符串，逐字追加到 SIP
+  address-of-record 之后，用于 Pipecat 未建模的账号指令。要做媒体 NAT
+  穿透，`("medianat=stun", "stunserver=stun:HOST:PORT")` 通告 STUN
+  服务器报告的地址，该地址可经由端点无关型 NAT 到达机器人。在对称 NAT（如 AWS
+  NAT Gateway）之后该地址不可达：通话需要一个会锁定机器人 RTP
+  源地址的对端，或者用 TURN 服务器的 `medianat=turn`。
+</ParamField>
+
+<ParamField path="jitter_buffer_mode" type="str | None" default="None">
+  接收抖动缓冲：`"off"`、`"fixed"` 或 `"adaptive"`。既无模式也无
+  `jitter_buffer_ms` 时，缓冲固定在 40–60
+  ms。缓冲在传输读取之前持有媒体，因此其大小会叠加到轮次延迟上。固定缓冲在每个包上付出其最小值；自适应缓冲在抖动下变宽，且在通话剩余时间里不再收窄。晚于最小值加一个包时间到达的包会被丢弃。进程级设置。
+</ParamField>
+
+<ParamField path="jitter_buffer_ms" type="tuple | None" default="None">
+  固定或自适应缓冲的 `(min, max)`（毫秒）。单独给出时选择 `"fixed"`。不能与
+  `"off"` 同用。进程级设置。
+</ParamField>
+
+<ParamField path="net_interface" type="str | None" default="None">
+  把协议栈限制在某个本地接口上，按名称或地址，例如对环回上的注册服务器用
+  `"127.0.0.1"`，或多宿主主机的某个地址。`None`
+  让操作系统按目的地选择源地址。进程级设置。
+</ParamField>
+
+<ParamField path="sip_port" type="int | None" default="None">
+  本地 SIP 端口，1 到 65535，例如
+  `5060`。协议栈会在它使用的每个接口上绑定该端口，因此地址由 `net_interface`
+  决定。UDP 与 TCP 监听该端口；对端无法与机器人建立 TLS 连接，因此固定端口在 TLS
+  上收不到来电。`None` 绑定临时端口，适合注册型连接。在把呼叫路由到固定
+  `host:port`
+  的运营商后面使用中继模式（`reg_interval=0`）时请设置它。接口发现会跳过环回，因此两端在同一台机器上的测试也需要
+  `net_interface="127.0.0.1"`。固定端口无法穿越
+  NAT，共享一台主机的机器人需要不同的端口。进程级设置。
+</ParamField>
+
+<ParamField path="expose_headers" type="tuple" default="()">
+  其值会包含进通话事件的 SIP 头名称。进程级设置。
+</ParamField>
+
+<ParamField path="max_concurrent_calls" type="int | None" default="2">
+  进程的并发通话上限；更多来电 INVITE 会以 486 拒绝。`None`
+  表示不限制。进程级设置。
+</ParamField>
+
+<ParamField path="rtp_timeout" type="int" default="30">
+  收不到音频（RTP 或 RTCP）多少秒后，通话以 `"rtp timeout"`
+  原因关闭。计时只针对音频流，因此没有画面的视频永远不会关闭通话。时钟在通话建立时启动，媒体每次变化时重新计时，因此任一侧的保持不会触发它。已接听但从未收到音频的通话会在接听后这么多秒关闭。`0`
+  禁用检测。进程级设置。
+</ParamField>
+
+<ParamField path="instance_id" type="str | None" default="None">
+  跨重启标识该端点的规范小写 UUID（RFC 5626
+  `+sip.instance`），支持它的注册服务器会借此替换重启后机器人的过期注册。`None`
+  不发送 instance 参数。进程级设置。
+</ParamField>
+
+<ParamField path="video_size" type="tuple" default="(640, 480)">
+  两个方向的视频宽与高。进程级设置。
+</ParamField>
+
+<ParamField path="video_fps" type="float" default="30.0">
+  发送帧率。进程级设置。
+</ParamField>
+
+<ParamField path="video_bitrate" type="int" default="1000000">
+  VP8 编码器的目标码率（bit/s）。进程级设置。
+</ParamField>
+
+<ParamField path="native_log_level" type="str" default='"warning"'>
+  从原生 SIP 协议栈日志中捕获的最低严重级别：`"debug"`、`"info"`、`"warning"` 或
+  `"error"`。记录会出现在 Pipecat 的日志输出中。进程级设置。
+</ParamField>
+
+<ParamField path="sip_trace" type="bool" default="False">
+  逐字记录收发的每条 SIP 消息。trace
+  包含通话元数据与摘要认证材料，生产环境请保持关闭。进程级设置。
+</ParamField>
+
+<ParamField path="extra_config" type="tuple | None" default="None">
+  SIP 协议栈配置的原始行，每项一个 `"key value"` 字符串，采用 baresip
+  的配置语法，用于 Pipecat
+  未建模的协议栈设置。它们排在其他参数生成的行之后，协议栈对同一设置只读第一行，因此某个参数已经生成的设置的行会被忽略。`("sip_verify_server
+  no",)` 关闭 TLS 证书校验，仅用于开发服务器。进程级设置。
+</ParamField>
+
+<ParamField path="route_inbound" type="bool" default="True">
+  该账号上的来电是否路由到这条连接。只拨出不接听的连接请设为 `False`。
+</ParamField>
+
+## Usage
+
+### 拨入
+
+```python
+connection = SIPConnection(user="1001", domain="sip.example.com", password="...")
+transport = SIPTransport(
+    connection,
+    SIPParams(audio_in_enabled=True, audio_out_enabled=True),
+)
+
+@transport.event_handler("on_dialin_ready")
+async def on_dialin_ready(transport, aor):
+    print(f"Registered as {aor}")
+
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, participant):
+    ...
+```
+
+### 拨出
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport, data=None):
+    session_id, error = await transport.start_dialout({"sipUri": "sip:1002@sip.example.com"})
+    if error:
+        print(error)
+```
+
+### 用 Runner 创建传输
+
+在开发 runner 下，或在 Pipecat Cloud 上，`create_transport()` 会从 runner 参数构建连接，因此机器人代码在任何地方都一样：
+
+```python
+from pipecat.runner.utils import create_transport
+
+transport_params = {
+    "sip": lambda: SIPParams(audio_in_enabled=True, audio_out_enabled=True),
+}
+
+async def bot(runner_args):
+    transport = await create_transport(runner_args, transport_params)
+```
+
+### 来电筛查
+
+设为 `auto_answer=False` 后，来电会持续振铃，直到机器人在连接的 `incoming` 事件上接听或拒接。`sipFrom` 由呼叫方设置、可以伪造，因此基于它的筛查能过滤呼叫但不能认证它们；参见[安全](#安全)。
+
+```python
+transport = SIPTransport(connection, SIPParams(auto_answer=False))
+
+@transport.connection.event_handler("incoming")
+async def on_incoming(connection, data):
+    if data["sipFrom"] in blocked:
+        await connection.reject(603)
+    else:
+        await connection.answer()
+```
+
+### 视频
+
+以启用的视频方向发起或接听的通话承载 VP8 视频。视频以 RGB `InputImageRawFrame` 与 `OutputImageRawFrame` 穿过管道。设置 `video_out_enabled` 后，传输会根据 `video_out_width`、`video_out_height` 与 `video_out_framerate` 设置通话的视频尺寸与帧率。拒绝视频的对端会留下正常的音频通话。
+
+## 方法
+
+所有呼叫控制方法都返回错误描述 `str`，成功时返回 `None`。它们不抛异常。
+
+### start_dialout
+
+```python
+await transport.start_dialout(settings=None) -> tuple[str, str | None]
+```
+
+发起呼叫并返回 `(session_id, error)`。`settings` 接受：
+
+| 键            | 说明                                                                           |
+| ------------- | ------------------------------------------------------------------------------ |
+| `sipUri`      | 直接的 SIP 目标。                                                              |
+| `phoneNumber` | 电话号码，与 `SIPParams.trunk` 搭配使用。                                      |
+| `video`       | `True` 提供收发双向视频。方向字符串提供该方向；`"inactive"` 协商视频但不启用。 |
+| `headers`     | 额外 INVITE 头的 dict。                                                        |
+
+传输已有进行中的通话时返回错误。
+
+### stop_dialout
+
+```python
+await transport.stop_dialout(participant_id) -> str | None
+```
+
+挂断会话 id 为 `participant_id` 的拨出通话。
+
+### set_hangup_headers
+
+```python
+await transport.set_hangup_headers(headers) -> str | None
+```
+
+为结束通话的消息设置自定义头（名称到值的 dict），无论它如何结束：机器人在 `EndFrame`、`stop_dialout()` 或管道被取消时发送的 BYE；通话在 `rtp_timeout` 秒内收不到音频时发送的 BYE；以及对端自己挂断时的应答。每次调用会替换之前设置的头，`None` 清空它们。在通话被接听之前返回错误；此外以下情况也返回错误：名称为空或包含冒号或空格的头；协议栈自行写入的头（`Via`、`From`、`To`、`Call-ID`、`CSeq`、`Max-Forwards`、`Content-Length`）；值为 `None` 或跨行的头；以及总计达到 2048 字节及以上的头。这些头属于当前通话，通话结束即被丢弃。
+
+### send_dtmf
+
+```python
+await transport.send_dtmf(settings) -> str | None
+```
+
+在当前通话上发送 DTMF 音。`settings` 接受 `tones`（数字），可选 `sessionId` 与 `method`（`"telephone-event"` 或 `"sip-info"`）。线上方法由连接的 `dtmf_mode` 决定；`method` 与之不匹配时返回错误。
+
+### sip_refer
+
+```python
+await transport.sip_refer(settings) -> str | None
+```
+
+发送一条 SIP REFER，请求呼叫方呼叫 `settings["toEndPoint"]`（盲转）。成功后通话关闭。接受可选的 `sessionId`，以及可选的 `sipHeaders` 头 dict——例如 `User-to-User`——请求呼叫方把它放到随后发起的通话上。所有头都放进 `sipHeaders`：如果给出的 `toEndPoint` 在 `?` 之后已带有头，则返回错误。
+
+### sip_attended_transfer
+
+```python
+await transport.sip_attended_transfer(settings) -> str | None
+```
+
+在一条咨询腿上拨打 `settings["toEndPoint"]`，等待其接听，然后发送带 Replaces 头的 REFER，让两个对端直接相连。机器人的两条腿都关闭，当前通话以 `"transferred"` 原因报告关闭。转接失败时，原通话恢复。接受可选的 `sessionId`，以及可选的 `sipHeaders` 头 dict，随发往目标的咨询呼叫一起发送。
+
+`sip_refer()` 与 `sip_attended_transfer()` 需要能处理 REFER 的对端，例如 SIP PBX 或注册服务器（FreeSWITCH、Asterisk、Kamailio），而不是运营商 PSTN 中继。
+
+### sip_call_transfer
+
+```python
+await transport.sip_call_transfer(settings) -> str | None
+```
+
+总是返回错误；Daily 的云端中转转接没有 SIP 等价物。改用 `sip_refer()` 或 `sip_attended_transfer()`。
+
+### SIPConnection.reject
+
+```python
+await connection.reject(status=486, reason=None, headers=None)
+```
+
+以 300 到 699 之间的 SIP 状态码拒绝正在振铃的来电：例如 `486`（忙，默认）、`480`（暂时不可用）、`503`（请尝试其他位置）或 `603`（拒接）。`reason` 覆盖标准原因短语，`headers` 向响应添加头，例如 `{"Retry-After": "30"}`。与传输的方法不同，它会抛异常：状态码超出范围或头无法发送时抛 `ValueError`。
+
+### 视频控制
+
+```python
+await transport.set_video_direction(direction) -> str | None
+await transport.add_video() -> str | None
+await transport.remove_video() -> str | None
+await transport.request_keyframe() -> None
+```
+
+`set_video_direction()` 通过发送 re-INVITE 在通话中途改变视频方向；在对端应答期间音频通话不受影响。方向是机器人在 SDP 中的一侧：
+
+| 方向         | 机器人发送视频 | 机器人接收视频 | 典型用途                                                  |
+| ------------ | -------------- | -------------- | --------------------------------------------------------- |
+| `"sendrecv"` | 是             | 是             | 打开视频；`add_video()` 发送的就是它。                    |
+| `"sendonly"` | 是             | 否             | 向不发视频的呼叫方发送视频。                              |
+| `"recvonly"` | 否             | 是             | 观看呼叫方（视觉），不回发任何内容。                      |
+| `"inactive"` | 否             | 否             | 暂停视频并保持已协商状态；`remove_video()` 发送的就是它。 |
+
+有三个条件。通话必须已经承载视频流——以 `video` 设置拨打，或作为视频 offer 被接听；纯音频通话无法长出视频流，方法会返回错误。通话刚建立时，协议栈可能回答“请稍后重试”，因为第一个 offer 的 ACK 还在路上；请求的方向会被记住，稍后再调用一次即可收敛。最后由对端决定：拒绝 re-INVITE 的对端会让原方向继续有效，方法返回协议栈的错误。重新协商完成时，传输上的 `on_participant_updated` 触发，连接的 `renegotiated` 与 `media_restarted` 事件也会触发；缓存帧几何信息的消费方应在 `media_restarted("video")` 之后重新读取。
+
+`add_video()` 与 `remove_video()` 分别等价于 `set_video_direction("sendrecv")` 与 `set_video_direction("inactive")`。`request_keyframe()` 向对端请求一个视频关键帧，供中途加入、想比下一个自然关键帧更早拿到可解码画面的消费方使用；它不返回任何值。
+
+## 注意事项
+
+- **转接**：成功的转接会关闭机器人的通话一侧。不支持 `sip_call_transfer`。
+- **中继模式**：`reg_interval=0` 与 `SIPParams.trunk` 相互独立，后者只负责从 `phoneNumber` 构建 `sip:+E164@trunk` URI。PSTN 中继通常两者都用。把 `on_connected` 当作就绪信号，因为 `on_dialin_ready` 不会触发。
+- **声道**：`audio_in_channels` 与 `audio_out_channels` 接受 `1` 或 `2`；其他值抛出 `ValueError`。传输会在两者与通话编解码器的声道数之间转换，采样率也变化时经由单声道中转，因此只有管道与通话共享采样率时，双声道才能保持独立。
+- **DTMF**：非键盘输入的数字（`A`–`D`）会触发 `on_dtmf_event`，但不产生 `InputDTMFFrame`。
+- **调试**：连接上的 `sip_trace` 与 `native_log_level`（在 runner 下为 `SIP_TRACE` 与 `SIP_NATIVE_LOG_LEVEL`）能看到信令及协议栈对它的解读；[runner 指南](/zh-CN/api-reference/server/utilities/runner/guide#debugging-a-sip-bot)中的症状表覆盖注册失败、单通音频与永远到不了的中继呼叫。
+- **与 DailyTransport 的差异**：`on_connected` 不携带载荷，跨传输的处理器应接受 `data=None`。拨出没有按通话的 `callerId`、`codecs` 或 `videoSettings`；请使用连接的 `user`、`audio_codecs` 与 `video_size`。房间、`on_app_message`、转写与录制事件在此传输上不存在。
+
+## Event Handlers
+
+命名遵循 `DailyTransport`，因此一个机器人可以同时服务两种传输。差异如下：
+
+- **只在 `SIPTransport` 上**：`on_call_quality_stats`——通话关闭时的媒体统计（时长、包数、丢包、抖动、往返时延），以及 `on_sip_info`——对端发来的 SIP INFO 请求。Daily 没有等价物。
+- **只在 `DailyTransport` 上**，此处从不触发：`on_joined`、`on_app_message`、`on_active_speaker_changed`、`on_network_connection_status_updated`，以及录制与转写事件（`on_recording_started`、`on_recording_stopped`、`on_recording_error`、`on_transcription_message`、`on_transcription_stopped`、`on_transcription_error`）。在 `SIPTransport` 上为它们注册的处理器永远不会被调用，因此为两种传输编写的机器人仍能正常工作。
+- **同名但载荷或时机不同**：这里的 `on_connected` 不携带数据（接受 `data=None`）；`on_participant_updated` 报告保持、恢复与视频重新协商，而不是 Daily 的参与者属性变化；`on_first_participant_joined` 每通电话触发一次，因为每通电话都是自己的会话。
+
+| 事件                          | 参数                             | 说明                                                                             |
+| ----------------------------- | -------------------------------- | -------------------------------------------------------------------------------- |
+| `on_connected`                | `transport`                      | 连接已建立。                                                                     |
+| `on_left`                     | `transport`                      | 连接已关闭。                                                                     |
+| `on_before_leave`             | `transport`                      | 即将离开。同步。                                                                 |
+| `on_error`                    | `transport, error`               | 发生传输错误。                                                                   |
+| `on_call_state_updated`       | `transport, state`               | 通话状态变化：`"ringing"`、`"established"` 或 `"closed"`。                       |
+| `on_dialin_ready`             | `transport, aor`                 | 账号已注册；`aor` 是注册的 address-of-record。                                   |
+| `on_dialin_connected`         | `transport, data`                | 一通来电已建立。                                                                 |
+| `on_dialin_stopped`           | `transport, data`                | 一通来电结束。转接之后 `data["reason"]` 为 `"transferred"`。                     |
+| `on_dialin_error`             | `transport, data`                | 一通来电无法接听。                                                               |
+| `on_dialin_warning`           | `transport, data`                | 来电上的音频警告。                                                               |
+| `on_dialout_connected`        | `transport, data`                | 一通拨出呼叫正在对端振铃。                                                       |
+| `on_dialout_answered`         | `transport, data`                | 一通拨出呼叫已被接听。                                                           |
+| `on_dialout_stopped`          | `transport, data`                | 一通拨出呼叫结束，包括连接之前就关闭的。                                         |
+| `on_dialout_error`            | `transport, data`                | 一通拨出呼叫失败。                                                               |
+| `on_dialout_warning`          | `transport, data`                | 拨出呼叫上的音频警告。                                                           |
+| `on_dtmf_event`               | `transport, data`                | 收到一个 DTMF 数字。`data["tone"]` 是该数字。                                    |
+| `on_sip_info`                 | `transport, data`                | 收到 SIP INFO 请求。`data` 含 `sessionId`、`contentType` 与 `body`（原始字节）。 |
+| `on_first_participant_joined` | `transport, participant`         | 通话已建立；每通电话触发一次，先于 `on_participant_joined`。                     |
+| `on_participant_joined`       | `transport, participant`         | 一通电话已建立。                                                                 |
+| `on_client_connected`         | `transport, participant`         | 一通电话已建立；会向下游推送 `ClientConnectedFrame`。                            |
+| `on_participant_left`         | `transport, participant, reason` | 一通电话结束；`reason` 为 `"leftCall"`。                                         |
+| `on_client_disconnected`      | `transport, participant`         | 一通已建立的电话结束。                                                           |
+| `on_participant_updated`      | `transport, participant`         | 对端保持或恢复了通话，或视频重新协商。                                           |
+| `on_call_quality_stats`       | `transport, stats`               | 最终通话质量统计，在通话关闭时触发。                                             |
+
+拨号事件的 `data` dict 携带 `sessionId` 与 `sipCallId`。拨入数据附加 `sipFrom`、`sipTo` 与 `sipHeaders`；拨出数据附加 `origin` 与 `destination`；错误与警告数据携带 `errorMsg`。
+
+```python
+@transport.event_handler("on_dialout_stopped")
+async def on_dialout_stopped(transport, data):
+    print(f"Call {data['sessionId']} ended: {data['reason']}")
+```
+
+### SIPConnection 事件
+
+`SIPConnection` 有自己的事件处理器，用 `connection.add_event_handler(name, handler)` 注册。多数机器人使用上面的传输事件；连接的 `incoming` 事件是 `auto_answer=False` 的机器人接听或拒接来电的方式。
+
+| 事件               | 参数                                         | 说明                                           |
+| ------------------ | -------------------------------------------- | ---------------------------------------------- |
+| `connected`        | `connection`                                 | 连接已建立。                                   |
+| `disconnected`     | `connection`                                 | 连接已关闭。                                   |
+| `registered`       | `connection, aor`                            | 账号已注册。                                   |
+| `incoming`         | `connection, data`                           | 一通来电到达并正在振铃。                       |
+| `call_progress`    | `connection, data`                           | 一通呼叫正在振铃。                             |
+| `call_established` | `connection, data`                           | 一通呼叫已建立。                               |
+| `call_closed`      | `connection, data`                           | 一通呼叫已关闭。                               |
+| `call_failed`      | `connection, data`                           | 一通拨出呼叫失败。                             |
+| `dtmf`             | `connection, digit_event, session_id`        | 收到一个 DTMF 数字。                           |
+| `info`             | `connection, data`                           | 收到 SIP INFO 请求；即 `on_sip_info` 的载荷。  |
+| `remote_hold`      | `connection, data`                           | 对端保持或恢复了通话。                         |
+| `renegotiated`     | `connection, data`                           | 通话中途媒体重新协商（添加、移除、更改视频）。 |
+| `audio_warning`    | `connection, warning, direction, session_id` | 通话上的音频警告。                             |
+| `media_restarted`  | `connection, kind`                           | 一条媒体流重启。                               |

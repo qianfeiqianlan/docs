@@ -1,0 +1,130 @@
+---
+title: "Google RTVI 观察器"
+description: "GoogleRTVIObserver 扩展基础 RTVIObserver，支持 bot-llm-search-response 消息类型，把 GoogleLLMService 的搜索结果提供给 RTVI 客户端。"
+---
+
+## 概述
+
+`GoogleRTVIObserver` 扩展[基础 `RTVIObserver` 类型](./rtvi-observer)，增加了对 `bot-llm-search-response` 消息类型的支持，把 `GoogleLLMService` 的搜索结果提供给客户端。
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.rtvi.html"
+  >
+    完整的 API 文档与方法细节
+  </Card>
+  <Card
+    title="Gemini 文档"
+    icon="book"
+    href="https://ai.google.dev/gemini-api/docs/google-search"
+  >
+    Google Gemini API 官方文档与功能说明
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 `GoogleRTVIObserver` 前安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+还需要按 [Google LLM 服务](/zh-CN/api-reference/server/services/llm/google)的设置说明操作，确保 `GoogleLLMService` 配置正确。
+
+## 帧转换
+
+观察器把 `LLMSearchResponseFrame` 映射为 `RTVIBotLLMSearchResponseMessage`，并以 `bot-llm-search-response` 消息发送给客户端。
+
+## 搜索结果消息
+
+`bot-llm-search-response` 携带来自 LLM 知识库的搜索结果。只有 Google 的观察器会发送它，因此它不属于 [RTVI](/zh-CN/api-reference/standards/rtvi-standard) 规范。
+
+- **type**：`'bot-llm-search-response'`
+- **data**：
+  - **search_result**：`string`（可选）
+
+    原始搜索结果文本。
+
+  - **rendered_content**：`string`（可选）
+
+    格式化后的搜索结果版本。
+
+  - **origins**：`Array<Origin Object>`
+
+    搜索结果的来源信息与置信度分数。`Origin Object` 的结构如下：
+
+    ```json
+    {
+        "site_uri": string (optional),
+        "site_title": string (optional),
+        "results": Array<{
+            "text": string,
+            "confidence": number[]
+        }>
+    }
+    ```
+
+**示例：**
+
+```json
+{
+  "label": "rtvi-ai",
+  "type": "bot-llm-search-response",
+  "data": {
+    "origins": [
+      {
+        "results": [
+          {
+            "confidence": [0.9881149530410768],
+            "text": "* Juneteenth: A Freedom Celebration is scheduled for June 18th from 12:00 pm to 2:00 pm."
+          },
+          {
+            "confidence": [0.9692034721374512],
+            "text": "* A Juneteenth celebration at Fort Negley Park will take place on June 19th from 5:00 pm to 9:30 pm."
+          }
+        ],
+        "site_title": "vanderbilt.edu",
+        "site_uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHwif83VK9KAzrbMSGSBsKwL8vWfSfC9pgEWYKmStHyqiRoV1oe8j1S0nbwRg_iWgqAr9wUkiegu3ATC8Ll-cuE-vpzwElRHiJ2KgRYcqnOQMoOeokVpWqi"
+      },
+      {
+        "results": [
+          {
+            "confidence": [0.6554043292999268],
+            "text": "In addition to these events, Vanderbilt University is a large research institution with ongoing activities across many fields."
+          }
+        ],
+        "site_title": "wikipedia.org",
+        "site_uri": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQESbF-ijx78QbaglrhflHCUWdPTD4M6tYOQigW5hgsHNctRlAHu9ktfPmJx7DfoP5QicE0y-OQY1cRl9w4Id0btiFgLYSKIm2-SPtOHXeNrAlgA7mBnclaGrD7rgnLIbrjl8DgUEJrrvT0CKzuo"
+      }
+    ],
+    "rendered_content": "<style>\n.container ... </div>\n</div>\n",
+    "search_result": "Several events are happening at Vanderbilt University:\n\n* Juneteenth: A Freedom Celebration is scheduled for June 18th from 12:00 pm to 2:00 pm.\n* A Juneteenth celebration at Fort Negley Park will take place on June 19th from 5:00 pm to 9:30 pm.\n\n  In addition to these events, Vanderbilt University is a large research institution with ongoing activities across many fields.  For the most recent news, you should check Vanderbilt's official news website.\n"
+  }
+}
+```
+
+传给 `GoogleRTVIProcessor.create_rtvi_observer()` 的 `RTVIObserverParams` 会交给它创建的 `GoogleRTVIObserver`，因此你可以选择观察器发送哪些消息。`GoogleRTVIObserver` 也直接接受 `params`。
+
+## 用法示例
+
+要使用 `GoogleRTVIObserver`，把一个 `GoogleRTVIProcessor` 传给你的 `PipelineWorker`。这会自动创建并挂载 Google 专属的观察器：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.services.google.rtvi import GoogleRTVIProcessor
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    # Other processors...
+])
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_processor=GoogleRTVIProcessor(),
+)
+```

@@ -1,0 +1,120 @@
+---
+title: "Pipecat 客户端简介"
+sidebarTitle: "Pipecat 客户端"
+description: "使用 Pipecat 客户端 SDK 构建实时语音与多模态应用：内置麦克风采集、音频播放与传输（Transport）连接，配合服务端 STT、LLM、TTS 管道工作。"
+---
+
+Pipecat 客户端 SDK 把你的用户连接到运行在服务端的 Pipecat 智能体。它们负责实时媒体层——麦克风与摄像头访问、音频播放、传输（Transport）连接，以及来自机器人的事件流——让你可以专注于构建应用本身。
+
+<Card
+  title="快速开始"
+  icon="rocket"
+  href="/zh-CN/client/get-started/quickstart"
+>
+  构建并运行你的第一个 Pipecat 语音应用
+</Card>
+
+## 可用的 SDK
+
+<CardGroup cols={3}>
+  <Card
+    title="JavaScript"
+    icon="js"
+    color="#f7e014"
+    href="/zh-CN/api-reference/client/js/overview"
+  >
+    面向 Web 应用的核心 SDK
+  </Card>
+  <Card
+    title="React"
+    icon="react"
+    color="#56c4db"
+    href="/zh-CN/api-reference/client/react/overview"
+  >
+    面向 React 应用的 Hooks 与组件
+  </Card>
+  <Card
+    title="React Native"
+    icon="react"
+    color="#56c4db"
+    href="/zh-CN/api-reference/client/react-native/overview"
+  >
+    通过 React Native 支持 iOS 与 Android
+  </Card>
+  <Card
+    title="iOS"
+    icon="swift"
+    color="#F05138"
+    href="/zh-CN/api-reference/client/ios/overview"
+  >
+    iOS 原生 Swift SDK
+  </Card>
+  <Card
+    title="Android"
+    icon="android"
+    color="#78C257"
+    href="/zh-CN/api-reference/client/android/overview"
+  >
+    Android 原生 Kotlin SDK
+  </Card>
+  <Card
+    title="C++"
+    icon="c"
+    color="#679cd3"
+    href="/zh-CN/api-reference/client/cpp/overview"
+  >
+    面向桌面与嵌入式设备的原生 SDK
+  </Card>
+</CardGroup>
+
+## 整体如何协同工作
+
+Pipecat 的架构分为服务端与客户端两部分。服务端运行你的 AI 管道（Pipeline）——语音识别（STT）、LLM、语音合成（TTS）——客户端则通过实时传输（Transport）把你的用户接入其中。
+
+<Frame>
+  <img src="/images/client-server-architecture.png" />
+</Frame>
+
+客户端 SDK 实现了 [RTVI 标准](/zh-CN/api-reference/standards/rtvi-standard)——一个面向实时 AI 推理的开放协议——因此它们能与任何兼容 RTVI 的服务端配合工作，而不只是 Pipecat。
+
+## SDK 负责哪些事
+
+- **传输管理**——建立、维持与拆除连接
+- **媒体采集**——麦克风与摄像头设备的访问与流式传输
+- **音频播放**——渲染机器人的音频输出
+- **会话状态**——跟踪连接状态与机器人就绪状态
+- **事件流**——用于转写、机器人发言、错误等情况的回调与事件
+- **消息通信**——向机器人发送自定义消息并处理响应
+
+## 准备好开始构建了吗？
+
+<CardGroup cols={2}>
+  <Card
+    title="快速开始"
+    icon="rocket"
+    href="/zh-CN/client/get-started/quickstart"
+  >
+    几分钟内跑通一场语音对话
+  </Card>
+  <Card
+    title="核心概念"
+    icon="book-open"
+    href="/zh-CN/client/concepts/choosing-a-transport"
+  >
+    理解传输（Transport）、会话、事件与媒体
+  </Card>
+  <Card
+    title="API 参考"
+    icon="code"
+    href="/zh-CN/api-reference/client/js/overview"
+  >
+    所有 SDK 方法、Hooks 与回调的完整参考
+  </Card>
+  <Card
+    title="示例"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-examples"
+  >
+    覆盖全部平台的完整示例应用
+  </Card>
+</CardGroup>

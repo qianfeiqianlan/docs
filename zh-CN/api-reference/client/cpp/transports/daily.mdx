@@ -1,0 +1,122 @@
+---
+title: "Daily WebRTC 传输"
+"og:title": "Daily WebRTC 传输 - C++ SDK"
+sidebarTitle: "Daily"
+description: "Pipecat C++ SDK 的 DailyTransport：通过 WebRTC 把原生应用连接到机器人的 Daily 房间，例如 Pipecat Cloud 上的机器人。"
+---
+
+`pipecat::DailyTransport` 使用 WebRTC 把你的 C++ 应用连接到 Pipecat 机器人的 [Daily](https://www.daily.co/) 房间。机器人使用 Daily 的[服务端传输](/zh-CN/api-reference/server/services/transport/daily)，Pipecat Cloud 上的机器人正是如此。
+
+它属于 [C++ SDK](/zh-CN/api-reference/client/cpp/overview)，支持 Linux（`x86_64` 与 `aarch64`）、macOS（`aarch64`）和 Windows（`x86_64`）。
+
+## Usage
+
+创建客户端时给它一个 `pipecat::DailyTransport`：
+
+```cpp
+#include <pipecat/daily/transport.h>
+#include <pipecat/pipecat.h>
+
+int main() {
+    App app;  // Your pipecat::PipecatClientCallbacks.
+
+    pipecat::PipecatClientOptions options;
+    options.transport = std::make_unique<pipecat::DailyTransport>();
+    options.callbacks = &app;
+    pipecat::PipecatClient client(std::move(options));
+
+    // Start a bot on Pipecat Cloud in a new Daily room, and connect to it.
+    pipecat::APIRequest request;
+    request.endpoint = "https://api.pipecat.daily.co/v1/public/AGENT/start";
+    request.headers = {{"Authorization", "Bearer " + api_key}};
+    request.request_data = {{"createDailyRoom", true}};
+    client.start_bot_and_connect(request);
+
+    ...
+
+    client.disconnect();
+}
+```
+
+之后照常使用客户端，见 [C++ SDK 概览](/zh-CN/api-reference/client/cpp/overview#usage)。
+
+- 该传输会加入机器人的 Daily 房间。[Pipecat Cloud](/zh-CN/pipecat-cloud/fundamentals/active-sessions) 或 Pipecat 的 [development runner](/zh-CN/api-reference/server/utilities/runner/guide)（`python bot.py -t daily`）等启动端点在你用 `createDailyRoom` 请求时会创建房间。已有房间时，用 `client.connect({{"url", room_url}, {"token", token}})` 直接连接。
+- 音频默认为 16 位 PCM、16 kHz 单声道。可用 `pipecat::DailyTransportOptions` 更改。用户音频发出时不做回声消除，因此若通过扬声器播放机器人音频，请使用平台的回声消除或耳机。
+- 每个客户端需要自己的 `DailyTransport`，多个客户端可同时运行，例如与多个机器人对话。
+
+## 安装
+
+除了[客户端所需](/zh-CN/api-reference/client/cpp/overview)之外，还需要 [Daily Core C++ SDK](https://github.com/daily-co/daily-core-sdk) 0.23.0 或更新版本。从其 [releases](https://github.com/daily-co/daily-core-sdk/releases) 下载对应平台的包，解压，并把 `DailyCore_ROOT` 指向它。
+
+用 `FetchContent` 时，先打开该传输再使 SDK 可用，然后链接 `pipecat::daily`（它同时链接客户端与 Daily Core）：
+
+```cmake
+# With the FetchContent_Declare() from the C++ SDK overview.
+set(PIPECAT_BUILD_DAILY ON)
+FetchContent_MakeAvailable(pipecat)
+
+target_link_libraries(my_app PRIVATE pipecat::daily)
+```
+
+然后配置项目时加 `-DDailyCore_ROOT=/path/to/daily-core-sdk`。
+
+自行构建安装时，配置 SDK 时加 `-DPIPECAT_BUILD_DAILY=ON`：
+
+<Tabs>
+  <Tab title="Linux/macOS">
+
+```bash
+cmake . -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=Release \
+  -DPIPECAT_BUILD_DAILY=ON \
+  -DDailyCore_ROOT=/path/to/daily-core-sdk
+ninja -C build
+cmake --install build --prefix /path/to/pipecat
+```
+
+  </Tab>
+  <Tab title="Windows">
+
+```bash
+cmake --preset vcpkg -DPIPECAT_BUILD_DAILY=ON -DDailyCore_ROOT=C:/path/to/daily-core-sdk
+cmake --build build --config Release
+cmake --install build --config Release --prefix C:/path/to/pipecat
+```
+
+  </Tab>
+</Tabs>
+
+然后将其作为包的组件使用，`DailyCore_ROOT` 指向 Daily Core SDK：
+
+```cmake
+find_package(pipecat 1.0 REQUIRED COMPONENTS daily)
+target_link_libraries(my_app PRIVATE pipecat::daily)
+```
+
+<Note>
+  Daily Core 是共享库，因此需要随应用一起分发。在 Windows 上，把
+  `daily_core.dll` 放在你的 `.exe` 旁边。参见 Daily Core SDK README 中的
+  [分发库文件](https://github.com/daily-co/daily-core-sdk#shipping-the-library)。
+</Note>
+
+## 示例
+
+SDK 的 [text](https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/text) 与 [voice](https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/voice) 示例默认使用 Daily 传输，适用于你机器上或 Pipecat Cloud 上的机器人。
+
+## 文档
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/cpp/api-reference"
+  >
+    包含 `DailyTransport` 及其选项
+  </Card>
+  <Card
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/transports/daily"
+  >
+    GitHub 上的 Daily 传输
+  </Card>
+</CardGroup>

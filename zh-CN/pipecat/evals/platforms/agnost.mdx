@@ -1,0 +1,89 @@
+---
+title: "Agnost AI 评估平台"
+description: "Agnost AI 对 Pipecat 语音智能体运行在线评估（online evals）：将 OpenTelemetry 链路按用户与对话分组，用自然语言失败模式与 LLM 评审器为生产对话打分并告警。"
+---
+
+## 概述
+
+[Agnost AI](https://agnost.ai) 对聊天与语音智能体的生产环境对话运行在线评估。它把 Pipecat 的 [OpenTelemetry 链路](/zh-CN/api-reference/server/utilities/opentelemetry)按用户与对话分组，然后在每通对话结束后按你定义的评估项进行检查。它为真实通话而非模拟通话打分，因此与 Pipecat Evals 相得益彰——后者负责在变更上线之前对其进行测试。
+
+借助 Agnost AI，你可以：
+
+- 导出 Pipecat 内置的 OpenTelemetry 链路，无需额外的埋点包
+- 把每通通话读作用户与助手的轮次，其中包含函数调用、参数与结果、token 用量以及首字节时间
+- 用自然语言把一种失败描述成模式（pattern），找出匹配该模式的每一通对话
+- 用自己的 LLM 评审器（LLM judge）为每通对话打分，结果可以是通过/失败、数值或标签
+- 针对某个模式的匹配数发出告警，可经 Slack、Webhook 或邮件送达
+
+## 连接你的 Pipecat 智能体
+
+安装 Pipecat 的 tracing extra 与 OTLP HTTP 导出器：
+
+```bash
+uv add "pipecat-ai[tracing]" opentelemetry-exporter-otlp-proto-http
+```
+
+用你的项目 ID 把导出器指向 Agnost AI。项目 ID 可在 [Agnost AI 控制台](https://app.agnost.ai)中找到：
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://otel.agnost.ai/v1/traces
+OTEL_EXPORTER_OTLP_HEADERS="X-Agnost-Project-ID=your-project-id"
+```
+
+在创建 `PipelineWorker` 之前调用一次 `setup_tracing`，并为每通对话开启追踪。`conversation_id` 会成为 Agnost AI 的对话 ID，`enduser.id` 把多通对话归入同一个用户，而 `user.*` 与 `conversation.*` 属性会成为可用于过滤评估的元数据：
+
+```python
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.utils.tracing.setup import setup_tracing
+
+# The exporter reads the endpoint and project header from the environment.
+setup_tracing(service_name="support-voice-bot", exporter=OTLPSpanExporter())
+
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+    enable_tracing=True,
+    conversation_id=call_id,
+    additional_span_attributes={
+        "enduser.id": customer_id,
+        "user.plan": "enterprise",
+        "conversation.channel": "phone",
+    },
+)
+```
+
+`setup_tracing` 按批次导出，因此生命周期很短的机器人应在退出前调用 `trace.get_tracer_provider().force_flush()`。完整配置参见 [Agnost AI Pipecat 指南](https://docs.agnost.ai/pipecat)。
+
+## 在线评估
+
+Agnost AI 会在对话归于安静后再作评判，因此评估结论可以顾及后续的纠正与结果。在线评估分两类：
+
+- **模式（Patterns）**：用自然语言描述一个条件，例如“智能体在没有确认用餐人数的情况下订了餐位”。LLM 评审会阅读每通对话双方的内容，并把匹配的交流记录为证据。
+- **实时评估器（Live evaluators）**：一段 LLM-as-a-judge 提示词，按通过/失败、数值或标签为每通抽样的对话打分。
+
+两者都可以限定在匹配用户、对话或事件元数据的对话上。如何定义它们，参见[在线评估指南](https://docs.agnost.ai/online-evals)。
+
+这与 Pipecat Evals 互为补充：变更上线前，用 Pipecat Evals 做脚本化与模拟检查；用 Agnost AI 找出真实来电者的对话在哪些地方出错。持续命中的模式，是新增一个脚本化场景的好候选。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat 指南"
+    icon="plug"
+    iconType="duotone"
+    href="https://docs.agnost.ai/pipecat"
+  >
+    Agnost AI 关于导出 Pipecat 智能体链路的指南，附故障排查。
+  </Card>
+
+  <Card
+    title="在线评估"
+    icon="gauge"
+    iconType="duotone"
+    href="https://docs.agnost.ai/online-evals"
+  >
+    配置模式与实时评估器，并选择它们为哪些对话打分。
+  </Card>
+</CardGroup>

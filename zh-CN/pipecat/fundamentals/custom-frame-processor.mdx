@@ -1,0 +1,212 @@
+---
+title: "自定义帧处理器（FrameProcessor）"
+sidebarTitle: "自定义帧处理器"
+description: "如何编写自定义 Pipecat 帧处理器（FrameProcessor）：继承 FrameProcessor 基类、处理与转发帧、指定帧方向，以及 setup/cleanup 生命周期与 FrameProcessorSetup 配置。"
+---
+
+Pipecat 的架构由管道（Pipeline）、帧处理器（FrameProcessor）和帧（Frame）组成，完整介绍参见[核心概念](/zh-CN/pipecat/learn/pipeline)。回顾一下这套架构：帧处理器是管道中的工作者，接收帧，并根据收到的帧执行相应操作。
+
+Pipecat 内置了许多帧处理器，包括 `OpenAILLMService`、`CartesiaTTSService` 等服务，`LLMTextProcessor` 等工具类，以及其他组件。大多数应用都可以用这些内置帧处理器搭建，但你的应用代码常常需要自定义帧处理逻辑。例如，你可能想在管道中某个帧被推入时执行一个动作。
+
+## 示例：MetricsFrame 日志记录器
+
+下面这个自定义帧处理器会格式化并记录 MetricsFrame：
+
+```python
+from pipecat.frames.frames import Frame, MetricsFrame
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+class MetricsFrameLogger(FrameProcessor):
+    """MetricsFrameLogger formats and logs all MetericsFrames"""
+
+    def __init__(self):
+        super().__init__()
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, MetricsFrame):
+            logger.info(f"{frame.name}\n    {format_metrics(frame.data)}")
+            await self.push_frame(frame, direction)
+
+        # ALWAYS push all frames
+        else:
+            # SUPER IMPORTANT: always push every frame!
+            await self.push_frame(frame, direction)
+```
+
+这个帧处理器会留意 `MetricsFrame`：一旦发现，就格式化其中的数据并记录日志。
+
+它用到了下面这个 `format_metrics` 函数：
+
+```python
+def format_metrics(metrics, indent=0):
+    lines = []
+    tab = "\t" * indent
+
+    for metric in metrics:
+        lines.append(tab + type(metric).__name__)
+        for field, value in vars(metric).items():
+            if hasattr(value, "__dict__") and not isinstance(
+                value, (str, int, float, bool, type(None))
+            ):
+                lines.append(f"{tab}\t{field}={type(value).__name__}")
+                for k, v in vars(value).items():
+                    lines.append(f"{tab}\t\t{k}={repr(v)}")
+            else:
+                lines.append(f"{tab}\t{field}={repr(value)}")
+
+    return "\n".join(lines)
+```
+
+<Note>
+  参见使用 `MetricsFrameLogger`
+  帧处理器的[完整可运行示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-custom-frame-processor.py)
+</Note>
+
+## 添加到管道
+
+```python
+# Create and initialize the custom FrameProcessor
+metrics_frame_processor = MetricsFrameLogger()
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        transport.output(),
+        context_aggregator.assistant(),
+        metrics_frame_processor,  # Our custom FrameProcessor that pretty prints metrics frames
+    ]
+)
+```
+
+放在这个位置上，`MetricsFrameLogger` 帧处理器会收到管道中的每一个 MetricsFrame。
+
+## 关键要求
+
+帧处理器必须继承基类 `FrameProcessor`。这能确保你的自定义帧处理器正确处理 `StartFrame`、`EndFrame`、`InterruptionFrame` 之类的帧，而无需为它们编写专门逻辑；这份继承还带来了 `process_frame()` 和 `push_frame()` 能力：
+
+- **`process_frame()`**：让帧处理器接收帧，并根据收到的帧添加自定义的条件逻辑。
+- **`push_frame()`**：让帧处理器把帧推入管道。通常帧向下游（DOWNSTREAM）推送，但根据哪些处理器需要这份输出，你也可以向上游（UPSTREAM）推送或双向推送。
+
+### 必不可少的实现细节
+
+为确保正确继承基类，必须包含以下两处：
+
+1. 在 `__init__` 方法中调用 **`super().__init__()`**
+2. 在 `process_frame()` 方法中调用 **`await super().process_frame(frame, direction)`**
+
+```python
+class MyCustomProcessor(FrameProcessor):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)  # ✅ Required
+        # Your initialization code here
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)  # ✅ Required
+
+        # Your custom frame processing logic here
+        if isinstance(frame, SomeSpecificFrame):
+            # Handle the frame
+            pass
+
+        await self.push_frame(frame, direction)  # ✅ Required - pass frame through
+```
+
+## 初始化与清理
+
+处理器在任何帧到达之前完成初始化（setup），并在管道拆除时被清理（cleanup）。需要连接、客户端或管道音频配置的处理器，就在这里获取它们：
+
+```python
+from pipecat.processors.frame_processor import FrameProcessor, FrameProcessorSetup
+
+class MyCustomProcessor(FrameProcessor):
+    async def setup(self, setup: FrameProcessorSetup):
+        await super().setup(setup)          # ✅ Required
+        self._sample_rate = setup.audio_out_sample_rate
+        self._client = await connect()
+
+    async def cleanup(self):
+        await super().cleanup()             # ✅ Required
+        await self._client.close()
+```
+
+### FrameProcessorSetup
+
+| 字段                       | 类型                     | 默认值  | 说明                               |
+| -------------------------- | ------------------------ | ------- | ---------------------------------- |
+| `clock`                    | `BaseClock`              |         | 管道的时钟                         |
+| `task_manager`             | `BaseTaskManager`        |         | 创建并跟踪处理器的 asyncio 任务    |
+| `pipeline_worker`          | `PipelineWorker`         |         | 运行这条管道的 Worker              |
+| `audio_in_sample_rate`     | `int`                    | `16000` | 输入音频采样率（Hz）               |
+| `audio_out_sample_rate`    | `int`                    | `24000` | 输出音频采样率（Hz）               |
+| `enable_metrics`           | `bool`                   | `False` | 是否收集性能指标                   |
+| `enable_tracing`           | `bool`                   | `False` | 是否启用追踪（tracing）            |
+| `enable_usage_metrics`     | `bool`                   | `False` | 是否收集用量指标                   |
+| `observer`                 | `BaseObserver \| None`   | `None`  | 管道的观察器（observer），如已附加 |
+| `report_only_initial_ttfb` | `bool`                   | `False` | 是否只上报每个服务的首次 TTFB      |
+| `tracing_context`          | `TracingContext \| None` | `None`  | 用于分布式追踪的 tracing 上下文    |
+
+`metrics_enabled`、`usage_metrics_enabled` 和 `report_only_initial_ttfb` 也可以作为处理器自身的属性访问；初始化完成后，`processor_setup` 会返回整个对象。
+
+<Warning>
+  不要在 `process_frame()` 中从 `StartFrame`
+  读取这些配置。`StartFrame.audio_in_sample_rate` 及其同类属性自 v1.8.0
+  起已弃用，并在 2.0.0 中移除。
+</Warning>
+
+<Note>
+  处理器是**并发**初始化的，因此被其中两个共享的资源——比如输入与输出传输共用的客户端——需要加以保护。`pipecat.utils.shared`
+  中的 `acquires` 和 `releases`
+  就是做这件事的：第一个获取资源的所有者执行被装饰的方法，其余所有者等待它；`releases`
+  则只在最后一个所有者释放时执行。
+</Note>
+
+初始化时抛出异常的处理器会向上游推入一个 `ErrorFrame`，让应用得知自己的管道以降级状态启动。清理时抛出异常的处理器不会再拖累管道其余部分的拆除——失败会被记录下来，其他处理器仍会被正常释放。
+
+## 暂扣帧直至条件满足
+
+在初始化阶段建立连接的处理器，可能会在自己尚未就绪时就收到帧。`pause_processing_all_frames_until()` 会扣住到达处理器的所有帧，直到条件满足，再按顺序交付：
+
+```python
+async def setup(self, setup: FrameProcessorSetup):
+    await super().setup(setup)
+    self._ready = asyncio.Event()
+    await self.pause_processing_all_frames_until(self._ready.wait, timeout=10)
+```
+
+暂扣从正在处理的帧*之后*那一帧开始生效，因此触发它的 `StartFrame` 仍会继续向下游传递。生效期间两条队列都会被扣住，所以请设置 `timeout`；清理时暂停一定会被解除。
+
+## 关键责任：帧转发
+
+帧处理器会收到流经管道的**所有**帧。这赋予它们强大的能力，也带来重大责任：关键是必须把所有帧继续沿管道推下去，否则就会阻塞帧在管道中的流动，进而影响应用的正常运行。
+
+除了格式化并记录 MetricsFrame，`MetricsFrameLogger` 还有 `await self.push_frame(frame, direction)`，把帧继续传给管道中的下一个处理器。
+
+## 帧方向
+
+推帧时可以指定方向：
+
+```python
+# Push downstream (default)
+await self.push_frame(frame, FrameDirection.DOWNSTREAM)
+
+# Push upstream
+await self.push_frame(frame, FrameDirection.UPSTREAM)
+```
+
+大多数自定义帧处理器都会向下游推帧，但在把控制帧或错误通知回传到管道上游时，向上游推送会很有用。
+
+## 最佳实践
+
+1. **始终调用父类方法**：使用 `super().__init__()` 和 `await super().process_frame()`
+2. **转发所有帧**：确保每个帧都通过 `await self.push_frame(frame, direction)` 推送下去
+3. **按条件处理帧**：用 `isinstance()` 检查来处理特定的帧类型
+4. **做好错误处理**：把有风险的操作包进 try/catch 块
+5. **谨慎选择管道中的位置**：考虑处理器需要放在管道的哪个位置，才能收到所需的帧
+
+掌握这些模式后，你就能构建出强大的自定义帧处理器，为你的特定场景扩展 Pipecat 的能力。

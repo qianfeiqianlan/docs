@@ -1,0 +1,126 @@
+---
+title: "Harny 记忆服务"
+sidebarTitle: "Harny"
+description: "HarnyMemoryService 为 Pipecat 语音智能体接入 Harny 长期记忆：按用户回忆带日期的事实，事实变化时以新记忆为准。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Harny"
+  maintainerUrl="https://github.com/harny-ai"
+  repo="https://github.com/harny-ai/pipecat-harny"
+/>
+
+## 概述
+
+`pipecat-harny` 集成把 [Harny](https://harny.ai) 接入 Pipecat 语音管道。它提供
+一个 `FrameProcessor`：`HarnyMemoryService` 位于用户上下文聚合器与 LLM 服务
+之间。对每个新的用户轮次，它回忆关于该用户的带日期事实，把它们作为一条
+developer 消息加入 LLM 上下文，并在后台保存该用户所说的话。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/harny-ai/pipecat-harny"
+  >
+    Pipecat 集成的源代码、示例机器人与 issue
+  </Card>
+  <Card title="网站" icon="globe" href="https://harny.ai">
+    了解更多 Harny 相关信息
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-harny
+```
+
+需要 `pipecat-ai>=1.17.0` 与 Python 3.10+。
+
+## 前置条件
+
+无需先注册账号。在项目文件夹中运行：
+
+```bash
+pip install harny
+harny init --name "<business>" --about "<what the app does>" --customers "<who its customers are>"
+```
+
+该命令会创建应用，并把 `HARNY_API_KEY` 写入 `.env` 而不打印出来。切勿打印、
+记录或提交该密钥。
+
+## 配置
+
+### `HarnyMemoryService`
+
+插入在用户上下文聚合器**之后**、LLM 服务**之前**。
+
+<ParamField path="user" type="str" required>
+  你对这个人的自定义 ID。API 只读取该用户的记忆，因此一个应用密钥可以安全地
+  服务所有用户。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  Harny 应用密钥（`fsa_`）。未提供时回退到 `HARNY_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  Harny API 地址。未提供时回退到 `HARNY_API_URL`，再回退到
+  `https://api.harny.ai`。
+</ParamField>
+
+<ParamField path="level" type="str" default='"medium"'>
+  回忆多少证据：`low`、`medium`、`high` 或 `extra-high`。
+</ParamField>
+
+<ParamField path="limit" type="int" default="None">
+  每轮最多回忆的事实条数（1 到 200）。默认使用 API 自身的默认值。
+</ParamField>
+
+<ParamField path="recall_timeout_secs" type="float" default="2.0">
+  一轮等待回忆结果的最长时间。超时时帧会在没有记忆的情况下继续。
+</ParamField>
+
+<ParamField path="save_user_messages" type="bool" default="True">
+  每轮之后保存这个人所说的话。模型的回复永不保存。
+</ParamField>
+
+<ParamField path="position" type="int" default="1">
+  回忆出的事实插入到上下文消息中的位置。
+</ParamField>
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_harny import HarnyMemoryService
+
+memory = HarnyMemoryService(user="nadia")  # reads HARNY_API_KEY; "nadia" is YOUR id for the person
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    memory,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+<Note>
+  记忆问题绝不会导致通话失败。如果回忆被拒绝或太慢，该轮次会在没有记忆的
+  情况下继续，并记录一条带错误码的警告。
+</Note>
+
+## 兼容性
+
+该集成需要 `pipecat-ai>=1.17.0`，并已通过 `pipecat.tests.utils.run_test` 在
+Pipecat v1.17.0 上测试。最新测试版本与变更日志见
+[源代码仓库](https://github.com/harny-ai/pipecat-harny)。

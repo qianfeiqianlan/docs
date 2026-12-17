@@ -1,0 +1,60 @@
+---
+title: "管道心跳（Pipeline Heartbeats）"
+description: "用定期流过管道的 HeartbeatFrame 心跳帧监控 Pipecat 管道健康，确认帧仍在端到端流动，并在停滞时发出警告。"
+---
+
+## 概述
+
+管道心跳提供了一种监控管道健康状况的方式：让心跳帧周期性地流过系统。启用后，管道每秒发送一次心跳帧，并监测它们在管道中的流动进度。
+
+## 启用心跳
+
+在 `PipelineParams` 中把 `enable_heartbeats` 设为 `True` 即可启用心跳：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+pipeline = Pipeline([...])
+worker = PipelineWorker(pipeline, params=PipelineParams(enable_heartbeats=True))
+```
+
+## 工作方式
+
+启用心跳后：
+
+1. 管道每秒发送一个 `HeartbeatFrame`
+2. 该帧穿过管道中的所有处理器，从源到汇
+3. 管道监测心跳帧走完旅程所花的时间
+4. 如果 10 秒内没有收到心跳帧，会记录一条警告
+
+## 监控输出
+
+系统会记录：
+
+- 显示心跳处理时间的 trace 级日志
+- 监控窗口内未收到心跳时的警告消息
+
+警告消息示例：
+
+```
+WARNING    PipelineWorker#1: heartbeat frame not received for more than 5.0 seconds
+```
+
+## 使用场景
+
+心跳监控适用于：
+
+- 检测管道停滞或阻塞
+- 监控管道内的处理延迟
+- 定位特定处理器的性能问题
+- 确保管道保持响应
+
+## 配置
+
+心跳系统使用两个时间值：
+
+- **间隔（Interval）**（默认 1.0s）——发送心跳帧的频率。通过 `PipelineParams` 的
+  `heartbeats_period_secs` 配置。
+- **监控窗口（Monitor window）**（默认 10.0s）——未收到心跳时、记录警告前等待的时长。通过
+  `PipelineParams` 的 `heartbeats_monitor_secs` 配置。

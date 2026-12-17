@@ -1,0 +1,113 @@
+---
+title: "ParallelPipeline"
+"og:title": "ParallelPipeline - 并行管道"
+description: "ParallelPipeline 参考：并行运行多个管道分支，输入同步共享、输出汇合为单一流，适合多智能体、并行流处理与冗余服务路径。"
+---
+
+## 概述
+
+`ParallelPipeline` 允许你创建多个同时运行的独立处理分支，它们共享输入并协同输出。它对多智能体系统、并行流处理和创建冗余服务路径尤其有用。
+
+每个分支收到相同的下游帧，各自独立处理，结果再合并回单一流。系统帧（如 `StartFrame` 和
+`EndFrame`）会在所有分支之间同步。
+
+## 构造参数
+
+<ParamField path="*args" type="List[List[FrameProcessor]]" required>
+  多个处理器列表，每个列表定义一个并行分支。帧流经管道时，所有分支同时执行。
+</ParamField>
+
+## 用法示例
+
+### 多智能体对话
+
+创建一场有两个 AI 智能体、可各自与用户交互的对话：
+
+```python
+from pipecat.pipeline.parallel_pipeline import ParallelPipeline
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    ParallelPipeline(
+        # Agent 1: Customer service representative
+        [
+            stt_1,
+            context_aggregator_1.user(),
+            llm_agent_1,
+            tts_agent_1,
+        ],
+        # Agent 2: Technical specialist
+        [   stt_2,
+            context_aggregator_2.user(),
+            llm_agent_2,
+            tts_agent_2,
+        ]
+    ),
+    transport.output(),
+])
+```
+
+### 带故障转移的冗余服务
+
+搭建带自动故障转移的冗余服务：
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    ParallelPipeline(
+        # Primary LLM service
+        [   gate_primary,
+            primary_llm,
+            error_detector,
+        ],
+        # Backup LLM service (used only if primary fails)
+        [   gate_backup,
+            backup_llm,
+            fallback_processor,
+        ]
+    ),
+    tts,
+    transport.output(),
+])
+```
+
+### 跨分支通信
+
+用 Producer/Consumer 处理器在分支之间共享数据：
+
+```python
+# Create producer/consumer pair for cross-branch communication
+frame_producer = ProducerProcessor(filter=is_important_frame)
+frame_consumer = ConsumerProcessor(producer=frame_producer)
+
+pipeline = Pipeline([
+    transport.input(),
+    ParallelPipeline(
+        # Branch that generates important frames
+        [
+            stt,
+            llm,
+            tts,
+            frame_producer,  # Share frames with other branch
+        ],
+        # Branch that consumes those frames
+        [
+            frame_consumer,  # Receive frames from other branch
+            s2s_llm,         # Speech to Speech LLM (audio in)
+        ]
+    ),
+    transport.output(),
+])
+```
+
+## 工作方式
+
+1. `ParallelPipeline` 为每个分支添加特殊的源（source）和汇（sink）处理器
+2. 系统帧（如 `StartFrame` 和 `EndFrame`）会发送到所有分支
+3. 其他帧向下游流向所有分支的源
+4. 每个分支的结果在各自的汇处收集
+5. 管道确保正确的帧顺序：
+   - `StartFrame` 在任何缓冲帧之前推送（确保下游处理器先完成初始化）
+   - `EndFrame` 和 `CancelFrame` 在缓冲帧冲刷完之后推送（确保挂起的工作在关停前完成）

@@ -1,0 +1,123 @@
+---
+title: "Pipecat Cloud 项目与环境"
+sidebarTitle: "项目与环境"
+description: "解析 Pipecat Cloud 的项目与环境模型：production 环境、命名环境与 PR 预览如何组织，晋级（promotion）只迁移代码，以及区域、密钥集等项目级共享设置。"
+---
+
+**项目**（project）由一个智能体和它的各环境组成。每个环境本身就是一个独立的智能体，拥有自己的分支、密钥、扩缩容配置和会话；而项目则存放它们共享的设置：构建所依据的仓库布局，以及拉取请求是否生成预览。
+
+控制台在 **Projects** 下列出你的项目。在 CLI 中，它们对应 [`pipecat cloud project`](/zh-CN/api-reference/cli/cloud/project) 命令组：命令中写出项目名，`--env` 则指向它的某个环境：
+
+```shell
+pipecat cloud project status my-bot
+pipecat cloud project logs my-bot --env staging
+```
+
+## 生产环境
+
+项目本身就是一个 `production` 环境。production 背后并没有另一个独立智能体，因此 `production` 是保留名，不能用作环境名。
+
+这也正是晋级的目的地：环境被晋级到项目之上，而项目就是生产环境。
+
+`pipecat cloud project env list` 会把它列为第一行，`--env production` 即指向它，效果与不带 `--env` 直接写项目名相同。而作用于项目环境的命令 `env promote` 和 `env remove`，接收的则是其余环境名。
+
+## 环境
+
+环境是通过某个名字（例如 `staging` 或 `dev`）关联到项目的既有智能体。关联不会改变智能体运行的内容：它保留自己的仓库链接、密钥集、扩缩容配置和算力规格，并像以前一样照常服务会话。
+
+由于每个环境持有自己的仓库绑定，每个环境都从自己的分支部署。一个绑定 `main` 分支的项目，加上一个绑定 `staging` 分支的 `staging` 环境，就能从一个仓库得到两个智能体，各自发布自己的分支。
+
+<Tabs>
+  <Tab title="控制台">
+    打开项目的 **Settings → Environments**，点击 **Add
+    environment**。你可以为它创建一个新智能体（区域固定为项目的区域），也可以关联一个已有智能体。
+
+    页面顶部的环境菜单用于在项目的各环境之间切换，日志、会话和设置都会跟随你当前查看的环境。
+
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project env add my-bot staging --agent my-bot-staging
+    ```
+
+    智能体必须先存在。先用 [`pipecat cloud deploy`](/zh-CN/api-reference/cli/cloud/deploy)
+    按创建普通智能体的方式创建它，再进行关联。
+
+    ```shell
+    pipecat cloud project env list my-bot
+    ```
+
+  </Tab>
+</Tabs>
+
+### 命名规则
+
+环境名由 2 到 50 个小写字母、数字和连字符组成，且必须以字母或数字开头和结尾。有两个名字被保留：`production`（即项目本身），以及任何以 `pr-` 开头的名字（属于 [PR 预览](/zh-CN/pipecat-cloud/guides/pr-previews)）。
+
+智能体名保持全局唯一，因此环境对应的智能体需要自己的名字。按“项目名 + 环境名”的方式命名（例如 `my-bot-staging`），两者放在一起仍然清晰易读。
+
+### 移除环境
+
+解除环境关联后，留下的只是一个普通智能体，继续运行它原本运行的内容。被移除的只是关联关系。
+
+<Tabs>
+  <Tab title="控制台">
+    在项目 **Settings → Environments** 的对应行上使用 **Remove**。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project env remove my-bot staging
+    ```
+
+  </Tab>
+</Tabs>
+
+如果还想让智能体停止运行，请用 [`pipecat cloud project delete`](/zh-CN/api-reference/cli/cloud/project#delete) 删除它。
+
+## 晋级（Promotion）
+
+晋级一个环境，会把该环境正在运行的代码部署到项目上：即其当前部署背后的构建产物，或它部署时所用的镜像。晋级只移动代码。项目保留自己的密钥、扩缩容配置和算力规格，因此把 `staging` 晋级到生产环境时，发布的只是你测试过的代码，不会带上 staging 的配置。
+
+晋级不会重新构建。项目部署的是该环境已经在运行的同一个构建，这也是环境必须与项目同区域的原因。
+
+<Tabs>
+  <Tab title="控制台">
+    在项目 **Settings → Environments** 的对应行上使用 **Promote**。对话框会写明将要部署的构建或镜像，并在该环境自己的部署仍在滚动发布或不健康时给出警告。
+  </Tab>
+  <Tab title="CLI">
+    ```shell
+    pipecat cloud project env promote my-bot staging
+    ```
+
+    它会在部署前请求确认。在脚本中请传入 `--force`。
+
+  </Tab>
+</Tabs>
+
+如果项目从某个分支自动部署，那么下一次向该分支推送就会覆盖晋级结果，因此请从代码已经合并的环境发起晋级。
+
+## PR 预览
+
+项目可以为每个拉取请求提供一个专属环境，从拉取请求的 head 构建，并命名为 `pr-<number>`。预览是项目级设置：在项目上配置，作用于指向其部署分支的拉取请求。参见 [PR 预览](/zh-CN/pipecat-cloud/guides/pr-previews)。
+
+## 项目共享哪些设置
+
+| 设置                                                          | 作用范围                                   |
+| ------------------------------------------------------------- | ------------------------------------------ |
+| [GitHub 安装](/zh-CN/pipecat-cloud/guides/deploy-from-github) | 组织。组织中的每个项目都使用同一个安装。   |
+| [监视路径](/zh-CN/pipecat-cloud/guides/deploy-from-github)    | 项目。其环境与预览都遵循同一份列表。       |
+| [PR 预览](/zh-CN/pipecat-cloud/guides/pr-previews)            | 项目。环境不能有自己的预览。               |
+| 仓库、分支、Dockerfile 路径                                   | 每个智能体。项目与每个环境各自绑定自己的。 |
+| [密钥集](/zh-CN/pipecat-cloud/fundamentals/secrets)           | 每个智能体；密钥集可以在它们之间共享。     |
+| [扩缩容](/zh-CN/pipecat-cloud/fundamentals/scaling)与算力规格 | 每个智能体。                               |
+| [区域](/zh-CN/pipecat-cloud/guides/regions)                   | 项目。每个环境都位于项目的区域。           |
+
+控制台中组织范围的页面（包括会话、部署、分析、录音和存储）都可以按项目筛选，密钥集页面则会列出正在使用它的项目与环境。
+
+## 注意事项
+
+- **环境位于项目的区域。**关联其他区域的智能体会被拒绝。正是共享区域让晋级可以复用构建，也让两个智能体都能挂载同一批密钥集。
+- **环境不能嵌套。**拥有环境的项目不能成为其他项目的环境，环境也不能拥有自己的环境。
+- **开启了预览的项目不能成为环境。**请先关闭它的预览。
+- **PR 预览由其拉取请求管理。**不能重命名、移动到其他项目，也不能手动解除关联。
+- **环境遵循项目的监视路径。**在环境上设置监视路径会被拒绝，并提示你去项目上设置。

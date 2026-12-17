@@ -1,0 +1,119 @@
+---
+title: "从 AWS ECR 部署"
+sidebarTitle: "AWS ECR"
+description: "从 Amazon Elastic Container Registry（AWS ECR）部署 Pipecat Cloud 智能体：Docker 认证、镜像拉取密钥创建与 12 小时令牌自动刷新。"
+---
+
+如果你使用 AWS ECR 私有仓库来配合 Pipecat Cloud 部署，需要配置镜像拉取密钥向镜像仓库认证。**ECR 令牌每 12 小时过期一次**，因此还需要设置自动刷新令牌。
+
+## 认证 Docker
+
+首先，向 ECR 认证 Docker：
+
+```bash
+aws ecr get-login-password --region <region> | docker login --username AWS --password-stdin <aws_account_id>.dkr.ecr.<region>.amazonaws.com
+```
+
+## 配置镜像拉取密钥
+
+使用 Pipecat Cloud REST API 存储你的 ECR 镜像仓库凭据：
+
+```bash
+# Get ECR login token
+ECR_TOKEN=$(aws ecr get-login-password --region <region>)
+
+# Create image pull secret using REST API
+curl --request PUT \
+  --url https://api.pipecat.daily.co/v1/secrets/my-ecr-credentials \
+  --header 'Authorization: Bearer <your-private-api-token>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "secretValue": "'"$(echo -n "AWS:$ECR_TOKEN" | base64)"'",
+    "host": "https://<accountid>.dkr.ecr.<region>.amazonaws.com",
+    "isImagePullSecret": true
+  }'
+```
+
+替换以下占位符：
+
+- `<region>`：你的 AWS 区域（例如 `us-east-1`、`us-west-2`）
+- `<aws_account_id>`：你的 AWS 账号 ID
+- `<your-private-api-token>`：你的 Pipecat Cloud 私有 API 令牌
+
+## 配置部署
+
+创建包含 ECR 镜像配置的 `pcc-deploy.toml` 文件：
+
+```toml
+agent_name = "my-ecr-agent"
+image = "<aws_account_id>.dkr.ecr.<region>.amazonaws.com/your-repo:tag"
+secret_set = "my-agent-secrets"
+image_credentials = "my-ecr-credentials"
+
+[scaling]
+    min_agents = 0
+```
+
+## 构建并推送到 ECR
+
+使用 Pipecat Cloud CLI 构建你的智能体镜像并推送到 ECR：
+
+```bash
+# Build and push using your pcc-deploy.toml configuration
+pipecat cloud docker build-push
+```
+
+该命令会自动为正确的平台（`linux/arm64`）构建，并推送到你配置的 ECR 仓库。
+
+<Note>
+  Pipecat Cloud 可能在部署时以及扩容期间再次拉取你的镜像，因此凭据必须在新 Pod
+  启动时始终有效。
+</Note>
+
+## 部署你的智能体
+
+使用配置好的 `pcc-deploy.toml` 部署：
+
+```bash
+pipecat cloud deploy
+```
+
+## 自动刷新令牌（必需）
+
+**ECR 密码每 12 小时过期一次**，因此请设置定时任务来刷新令牌：
+
+```bash
+#!/bin/bash
+# refresh-ecr-token.sh
+
+# Get fresh ECR token
+ECR_TOKEN=$(aws ecr get-login-password --region <region>)
+
+# Update the existing image pull secret
+curl --request PUT \
+  --url https://api.pipecat.daily.co/v1/secrets/my-ecr-credentials \
+  --header 'Authorization: Bearer <your-private-api-token>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "secretValue": "'"$(echo -n "AWS:$ECR_TOKEN" | base64)"'",
+    "host": "https://<accountid>.dkr.ecr.<region>.amazonaws.com",
+    "isImagePullSecret": true
+  }'
+
+```
+
+使用 cron 或你偏好的调度器，让该脚本每 6-8 小时运行一次。
+
+## 运维注意事项
+
+**关键运维提示：**
+
+- **镜像拉取可能发生在扩容期间**，而不只是初次部署时——请保持密钥持续有效
+- **如果智能体无法就绪且没有日志**，请检查 ECR 凭据是否已过期
+- **建议为 ECR 令牌过期设置监控告警**
+- **先测试你的刷新脚本**，确保在生产环境中依赖它之前它确实可用
+
+<Note>
+  确保你的 AWS 凭据具有访问 ECR 所需的权限，包括 `ecr:GetAuthorizationToken` 和
+  `ecr:BatchGetImage` 策略。
+</Note>

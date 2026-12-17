@@ -1,0 +1,96 @@
+---
+title: "turn-1-mini"
+"og:title": "turn-1-mini - 本地轮次结束检测模型"
+description: "LocalTurn1MiniAnalyzer 本地轮次结束检测参考：以 p99lab 的 turn-1-mini 流式模型在单核 CPU 上判断用户何时说完，无需转写、API 密钥与 GPU。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="P99Lab"
+  maintainerUrl="https://github.com/P99Lab"
+  repo="https://github.com/P99Lab/pipecat-p99lab"
+/>
+
+## 概述
+
+`LocalTurn1MiniAnalyzer` 是一个判断用户何时说完话的轮次分析器。它在用户音频上运行
+[turn-1-mini](https://huggingface.co/p99lab/turn-1-mini)——一个 5.3M
+参数的因果流式模型。它不需要转写、API 密钥或 GPU：模型在单个 CPU 核心上本地运行。
+
+凡 Pipecat 接受轮次分析器的地方都可以使用它，接线方式与 Pipecat
+自带的轮次分析器完全相同。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/P99Lab/pipecat-p99lab"
+  >
+    该集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="模型卡"
+    icon="cube"
+    href="https://huggingface.co/p99lab/turn-1-mini"
+  >
+    turn-1-mini 权重（Apache-2.0）、评测与局限
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv pip install git+https://github.com/P99Lab/pipecat-p99lab
+```
+
+## 前置条件
+
+无需账号或 API 密钥。模型（22 MB）在首次使用时从 Hugging Face 下载，之后可离线工作。
+
+- **管道中有一个 VAD 分析器**，例如 `SileroVADAnalyzer`
+- **英语音频**：模型仅用英语训练和评测
+
+## 配置
+
+`LocalTurn1MiniAnalyzer(params=Turn1MiniParams(...))`
+
+| 参数                 | 默认值 | 说明                                                                                                       |
+| -------------------- | ------ | ---------------------------------------------------------------------------------------------------------- |
+| `threshold`          | `0.5`  | 分数高于该值即认为轮次已说完。值越低响应越快、越容易打断；值越高越有耐心。                                 |
+| `fallback_secs`      | off    | 可选：静音达到该时长、且静音期间分数曾达到 `fallback_threshold` 时结束轮次。可缩短简短回答后的长时间等待。 |
+| `fallback_threshold` | off    | 触发回退所需的分数。                                                                                       |
+
+预设：`Turn1MiniParams.fast()`（0.2）、`Turn1MiniParams.balanced()`（0.5，默认）与 `Turn1MiniParams.patient()`（0.7）。
+
+## Usage
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat_p99lab import LocalTurn1MiniAnalyzer
+
+turn_strategies = UserTurnStrategies(
+    stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalTurn1MiniAnalyzer())]
+)
+
+# Pass to the user aggregator:
+# LLMUserAggregatorParams(user_turn_strategies=turn_strategies, vad_analyzer=SileroVADAnalyzer())
+```
+
+完整示例见仓库的
+[`examples/foundational`](https://github.com/P99Lab/pipecat-p99lab/tree/main/examples/foundational)
+文件夹。
+
+## 兼容性
+
+已在 Pipecat v1.12.0 与 v0.0.108、Python 3.12 上测试。
+
+## 注意事项
+
+- 已知弱点：简短回答后接静音时，模型可能一直等到超时。`fallback_secs`
+  选项可解决该问题。
+- 由 turn-1-mini 的开发商 p99lab 维护。联系方式：research@p99lab.com

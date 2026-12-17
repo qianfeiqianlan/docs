@@ -1,0 +1,311 @@
+---
+title: "FlowConfig"
+"og:title": "FlowConfig（流配置）- Pipecat Flows"
+description: "Pipecat Flows 的 FlowConfig 参考：声明式对话流文档的字段、节点与函数模型、YAML/JSON 加载器以及校验规则。"
+---
+
+## 概述
+
+`FlowConfig` 把对话流描述为数据：有哪些节点、每个节点说什么、每个节点提供哪些工具、每个工具通向哪里。它不包含任何 Python 可调用对象。它引用的每个工具都是存在于你代码中的 Flows 直接函数，在构造
+[`Flow`](/zh-CN/api-reference/pipecat-flows/flow) 把配置与你的 handlers 连接起来时按名称解析。
+
+```python
+from pipecat.flows import FlowConfig
+
+config = FlowConfig.from_file("flow.yaml")
+```
+
+`FlowConfig` 是 Pydantic 模型，拒绝未知键。下文每个模型也是如此，只有 `Action`
+例外——它会把额外的键透传给自己的处理函数。
+
+<Tip>
+  想按步骤了解这一格式（而非字段清单），参见[对话流配置指南](/zh-CN/pipecat/flows/flow-configs)。
+</Tip>
+
+## 字段
+
+<ParamField path="initial_node" type="str" required>
+  对话流起始节点的名称。必须是 `nodes` 的键。
+</ParamField>
+
+<ParamField path="nodes" type="dict[str, FlowConfig.Node]" required>
+  对话流的节点，以名称为键。至少一个条目。
+</ParamField>
+
+<ParamField
+  path="global_functions"
+  type="list[FlowConfig.Function]"
+  default="[]"
+>
+  在每个节点都提供的工具。名称在其内部必须唯一，且不得与任何节点的 `functions`
+  冲突。
+</ParamField>
+
+<ParamField path="flows" type="dict[str, FlowConfig.Subflow]" default="{}">
+  对话流的节点可以运行的子流程，以 flow id 为键。参见[子流程](#子流程)。
+</ParamField>
+
+## 加载器
+
+### from_file
+
+```python
+FlowConfig.from_file(path: str | Path) -> FlowConfig
+```
+
+从 `.yaml`、`.yml` 或 `.json` 文件加载配置。后缀不是 `.json` 的文件一律按 YAML
+解析，可以使用 `!include`，其路径相对于文件自身所在目录。被包含的路径不限于该目录，因此只加载你掌控的文件。
+
+### from_yaml
+
+```python
+FlowConfig.from_yaml(text: str, *, base_dir: Path | None = None) -> FlowConfig
+```
+
+从 YAML 文本加载配置。`base_dir` 是 `!include` 路径的解析基准目录；省略时
+`!include` 不可用。include 能读取进程可读的任何文件，因此来源不可信的文本请省略
+`base_dir`。
+
+### from_json
+
+```python
+FlowConfig.from_json(text: str) -> FlowConfig
+```
+
+从 JSON 文本加载配置。
+
+### model_validate
+
+```python
+FlowConfig.model_validate(data: dict) -> FlowConfig
+```
+
+Pydantic 自带的加载器，用于已解析好的 dict。
+
+## 模型
+
+### FlowConfig.Node
+
+对话流的一个节点。它在 `nodes` 下的键就是它的名称。
+
+<ParamField path="task_messages" type="list[FlowConfig.Message]">
+  LLM 在该节点应当做什么。必填，除非节点用 `flow` 运行子流程——此时必须留空。
+</ParamField>
+
+<ParamField path="role_message" type="str | None" default="None">
+  机器人的角色或人设，进入该节点时作为 LLM
+  的系统指令发送。它在多次流转之间持续生效，直到另一个节点设置自己的角色消息。可包含
+  `{{ key }}` 占位符。
+</ParamField>
+
+<ParamField path="functions" type="list[FlowConfig.Function]" default="[]">
+  该节点提供的工具，是配置 `global_functions` 之外的补充。名称在节点内必须唯一。
+</ParamField>
+
+<ParamField path="pre_actions" type="list[FlowConfig.Action]" default="[]">
+  在该节点 LLM 响应之前执行的动作。
+</ParamField>
+
+<ParamField path="post_actions" type="list[FlowConfig.Action]" default="[]">
+  在该节点 LLM 响应之后执行的动作。
+</ParamField>
+
+<ParamField
+  path="context_strategy"
+  type='"append" | "reset" | None'
+  default="None"
+>
+  进入该节点时如何更新 LLM 上下文。默认使用 `FlowManager` 的策略。此处不能使用
+  `RESET_WITH_SUMMARY`。
+</ParamField>
+
+<ParamField path="respond_immediately" type="bool" default="True">
+  进入节点后 LLM 是否立即响应。
+</ParamField>
+
+<ParamField path="metadata" type="dict[str, JsonValue] | None" default="None">
+  应用附着在节点上的 JSON 数据，例如它所对应的编辑器元素的 id。Flows
+  从不使用它，也从不把它发给 LLM，但 RTVI
+  客户端在进入节点时会收到它，所以不要把终端用户不应看到的内容放进去。`Flow`
+  会把它复制到构建出的 `NodeConfig` 上。
+</ParamField>
+
+<ParamField path="flow" type="str | None" default="None">
+  该节点运行的子流程的 id，是配置 `flows`
+  的一个键。运行子流程的节点除它之外只能再设置 `return_to` 和
+  `metadata`，其余字段必须保持默认值。参见[子流程](#子流程)。
+</ParamField>
+
+<ParamField path="return_to" type="str | None" default="None">
+  子流程中的 `return` 通向的节点。子流程永不返回时可省略。仅允许设置在带 `flow`
+  的节点上。
+</ParamField>
+
+### FlowConfig.Subflow
+
+对话流的节点可以运行的一组节点。它在 `flows` 下的键就是它的 flow id。
+
+<ParamField path="initial_node" type="str" required>
+  子流程起始节点的名称。必须是 `nodes` 的键。
+</ParamField>
+
+<ParamField path="nodes" type="dict[str, FlowConfig.Node]" required>
+  子流程的节点，以名称为键。至少一个条目。节点不能命名为
+  `return`，节点名也不能包含点号。
+</ParamField>
+
+### FlowConfig.Message
+
+节点 `task_messages` 中的一条消息。
+
+<ParamField path="role" type="str" required>
+  消息角色，例如 `developer` 或 `system`。
+</ParamField>
+
+<ParamField path="content" type="str" required>
+  消息文本。可包含 `{{ key }}` 占位符。
+</ParamField>
+
+### FlowConfig.Function
+
+在某个节点或全局提供的工具。
+
+<ParamField path="name" type="str" required>
+  工具的名称，即 LLM 看到的名字。对普通条目而言，它也是 `handlers`
+  中直接函数的名称。
+</ParamField>
+
+<ParamField path="transition_only" type="bool" default="False">
+  该工具是否定义在配置里而不是代码中。这类工具不接受参数、不执行代码，LLM
+  调用它时会把对话移动到 `transition_to`。需要 `description` 和一个指向节点的
+  `transition_to`。
+</ParamField>
+
+<ParamField path="description" type="str | None" default="None">
+  告诉 LLM 该工具的用途。只有 `transition_only` 条目才有它；直接函数用 docstring
+  描述自己，在普通条目上设置它是校验错误。
+</ParamField>
+
+<ParamField
+  path="transition_to"
+  type="str | FlowConfig.Branch | None"
+  default="None"
+>
+  工具完成后流转到的节点，或一个分支表。停留在当前节点的工具可省略。
+</ParamField>
+
+<ParamField path="metadata" type="dict[str, JsonValue] | None" default="None">
+  应用附着在工具上的 JSON 数据。Flows 从不使用它，也从不把它发给
+  LLM，但当对该工具的调用把对话流移动到新节点时，RTVI
+  客户端会收到它，所以不要把终端用户不应看到的内容放进去。`Flow`
+  会把它复制到构建出的 `FlowsFunctionSchema` 上。
+</ParamField>
+
+### FlowConfig.Branch
+
+由工具结果的某个字段决定的流转。
+
+<ParamField path="field" type="str" required>
+  工具结果中用于选择分支的键。结果不是映射、或没有该键时，调用会抛出
+  `FlowError`。
+</ParamField>
+
+<ParamField path="cases" type="dict[str, str]" required>
+  结果值到节点名的映射。至少一个条目。键可以写成字符串、布尔值或数字；匹配时按结果值的规范字符串形式比较，因此
+  `true:` 能匹配 Python 的 `True` 结果。
+</ParamField>
+
+<ParamField path="default" type="str | None" default="None">
+  值不匹配任何分支时流转到的节点。省略时，不匹配的值停留在当前节点。
+</ParamField>
+
+### FlowConfig.Action
+
+节点的前置或后置动作。与其他模型不同，它允许额外的键，这些键会经 `action`
+dict 透传给处理函数。
+
+<ParamField path="type" type="str" required>
+  动作类型标识。内置类型为 `tts_say`、`end_conversation` 和 `function`。
+</ParamField>
+
+<ParamField path="handler" type="str | None" default="None">
+  处理函数在构造 `Flow` 时传入的 handlers 中的名称。`function`
+  必填，自定义类型可选，`tts_say` 与 `end_conversation` 不允许设置。
+</ParamField>
+
+没有 `handler` 的自定义类型必须在代码中用 `FlowManager.register_action` 注册。
+
+## 子流程
+
+被多个对话流使用、或在同一对话流中使用多次的一组节点，只需在 `flows`
+下写一次，任何把它命名为自己 `flow` 的节点都可以运行它：
+
+```yaml
+initial_node: verify_caller
+flows:
+  verification: !include verification.yaml
+nodes:
+  verify_caller:
+    flow: verification
+    return_to: book
+  book:
+    task_messages:
+      - role: developer
+        content: Ask which day they would like to come in, then book it.
+```
+
+- 进入运行子流程的节点，即从子流程的 `initial_node` 进入该子流程。
+- 在子流程内部，`transition_to` 指向子流程自己的节点，或者是
+  `return`——它通向运行该子流程的节点的 `return_to`。要返回两个位置，就从两个节点分别运行该子流程。
+- 子流程的节点不能再运行子流程；`global_functions`
+  在它们那里同样可用。
+- `Flow` 会为每个运行子流程的节点各构建一份子流程节点，命名为
+  `<node>.<subflow node>`。`FlowManager.current_node`
+  报告的就是该名称，`on_node_entered`
+  则把运行子流程的节点作为 `parent` 给出。因此，含子流程的配置中节点名不能带点号。
+
+## 占位符
+
+提示词文本可以用 `{{ key }}` 占位符引用管理器的状态：节点的 `role_message`、其
+`task_messages` 的 `content`，以及 `tts_say` 动作的
+`text`。[`FlowManager`](/zh-CN/api-reference/pipecat-flows/flow-manager)
+每次进入节点时都会用 `flow_manager.state`
+填充它们，因此处理函数在对话早些时候存入的值可以出现在之后的提示词里。
+
+- `{{ order.size }}` 可深入已存储的映射取值。
+- 值用 `str()` 渲染。
+- 键不在状态中时，进入节点会抛出 `FlowError`。
+- 要让 LLM 看到字面的 `{{ key }}`，把它转义为 `\{{ key }}`。
+
+## 校验
+
+加载时校验配置的结构。失败会抛出 Pydantic 的 `ValidationError`。
+
+- 顶层必须是一个映射。
+- `initial_node` 必须指向一个已定义的节点。
+- 每个 `transition_to`（包括分支的每个 case 和
+  default）都必须指向已定义的节点。子流程内部的目标还可以是
+  `return`；参见[子流程](#子流程)。
+- 函数名在节点内、`global_functions`
+  内各自唯一，且节点的函数名不与全局函数名冲突。
+- `transition_only` 条目必须有 `description` 和一个纯节点名的
+  `transition_to`。
+- 普通条目不能有 `description`。
+- `function` 动作必须有 `handler`；`tts_say` 与 `end_conversation` 则不能有。
+- 节点要么有 `task_messages`，要么运行一个属于 `flows`
+  键的 `flow`。运行 flow 的节点只能设置 `flow`、`return_to` 和
+  `metadata`，而 `return_to` 也只适用于这类节点。
+- 子流程内部，每个 `transition_to` 都指向子流程自己的节点或为
+  `return`；子流程的节点不运行子流程。
+- `return_to` 必须指向已定义的节点；所运行的子流程中存在流转到
+  `return` 的函数时，`return_to` 必填。
+- 每个子流程都至少被一个节点运行，且子流程的函数名不与全局函数名冲突。
+- 含子流程的配置中，任何节点名都不能带点号。
+
+指向你代码的引用则在构造 [`Flow`](/zh-CN/api-reference/pipecat-flows/flow)
+时单独检查。
+
+## Schema
+
+该格式的 JSON Schema 发布在 Pipecat 仓库的
+[`src/pipecat/flows/flow_config.schema.json`](https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/flows/flow_config.schema.json)，供编辑器等工具内嵌使用。

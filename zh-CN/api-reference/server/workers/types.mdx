@@ -1,0 +1,355 @@
+---
+title: "Types"
+"og:title": "Types - Worker 共享类型"
+description: "Worker 与任务协调的共享类型参考：JobParams、JobGroupParams、JobStatus、JobContext、JobGroupContext 等任务上下文数据类、激活参数与 WorkerRegistry 注册表条目。"
+---
+
+## JobParams
+
+```python
+from pipecat.pipeline.job_context import JobParams
+```
+
+一次任务派发所需的全部信息，集于一个对象。以 `params=` 传给
+[`job()`](/zh-CN/api-reference/server/workers/base-worker#job) 或
+[`request_job()`](/zh-CN/api-reference/server/workers/base-worker#request_job)。
+
+| 字段          | 类型            | 默认值 | 说明                                                                                                                                 |
+| ------------- | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`        | `str \| None`   | `None` | 把请求路由到 Worker 上匹配的 `@job(name=...)` 处理函数                                                                               |
+| `payload`     | `dict \| None`  | `None` | 描述该项工作的结构化数据                                                                                                             |
+| `timeout`     | `float \| None` | `None` | 秒数，同时覆盖等待 Worker 就绪与任务本身                                                                                             |
+| `label`       | `str \| None`   | `None` | 人类可读的描述，如 `"Research: Radiohead"`。[`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker) 用它作为客户端进度卡片的标题 |
+| `cancellable` | `bool`          | `True` | 外部请求方（如客户端 UI）是否可以要求取消该任务                                                                                      |
+
+```python
+from pipecat.pipeline.job_context import JobParams
+
+async with self.job("researcher", params=JobParams(payload={"topic": topic})) as j:
+    pass
+result = j.response
+```
+
+<Note>
+  `cancellable` 管的是来自 Worker 外部的请求。Worker
+  自身发起的取消——停机时、超时或经 `cancel_on_error`——不受它影响，照常进行。
+</Note>
+
+## JobGroupParams
+
+```python
+from pipecat.pipeline.job_context import JobGroupParams
+```
+
+携带 `JobParams` 的全部字段（这些字段作用于任务组整体），外加一个自己的字段。以 `params=` 传给
+[`job_group()`](/zh-CN/api-reference/server/workers/base-worker#job_group)、
+[`request_job_group()`](/zh-CN/api-reference/server/workers/base-worker#request_job_group) 或
+[`create_job_group_and_request_job()`](/zh-CN/api-reference/server/workers/base-worker#create_job_group_and_request_job)。
+
+| 字段              | 类型   | 默认值 | 说明                                         |
+| ----------------- | ------ | ------ | -------------------------------------------- |
+| `cancel_on_error` | `bool` | `True` | 某个 Worker 以错误应答时是否取消组内其余部分 |
+
+```python
+from pipecat.pipeline.job_context import JobGroupParams
+
+async with self.job_group(
+    "wikipedia", "news",
+    params=JobGroupParams(payload={"query": query}, label=f"Research: {query}"),
+) as jg:
+    pass
+results = jg.responses
+```
+
+## JobStatus
+
+```python
+from pipecat.pipeline.job_context import JobStatus
+```
+
+已完成任务的状态。继承自 `str`，因此值可与普通字符串直接比较。
+
+| 取值                  | 说明                       |
+| --------------------- | -------------------------- |
+| `JobStatus.COMPLETED` | 任务成功完成               |
+| `JobStatus.CANCELLED` | 任务被请求方取消           |
+| `JobStatus.FAILED`    | 任务因逻辑或业务错误而失败 |
+| `JobStatus.ERROR`     | 任务遇到意外的运行时错误   |
+
+## WorkerActivationArgs
+
+```python
+from pipecat.workers.base_worker import WorkerActivationArgs
+```
+
+任何智能体的激活参数基类。
+
+| 字段       | 类型           | 默认值 | 说明                       |
+| ---------- | -------------- | ------ | -------------------------- |
+| `metadata` | `dict \| None` | `None` | 激活时传入的可选结构化数据 |
+
+### 方法
+
+```python
+# Create from a dict (ignores unknown keys)
+args = WorkerActivationArgs.from_dict({"metadata": {...}})
+
+# Convert to a dict (excludes None values)
+data = args.to_dict()
+```
+
+## LLMWorkerActivationArgs
+
+```python
+from pipecat.workers.llm import LLMWorkerActivationArgs
+```
+
+[`LLMWorker`](/zh-CN/api-reference/server/workers/llm-worker)
+的激活参数。扩展自
+[`WorkerActivationArgs`](#workeractivationargs)。
+
+| 字段       | 类型           | 默认值 | 说明                                                    |
+| ---------- | -------------- | ------ | ------------------------------------------------------- |
+| `metadata` | `dict \| None` | `None` | 激活时传入的可选结构化数据                              |
+| `messages` | `list \| None` | `None` | 激活时注入的 LLM 上下文消息                             |
+| `run_llm`  | `bool \| None` | `None` | 追加消息后是否运行 LLM。设置 `messages` 时默认为 `True` |
+
+## JobContext
+
+```python
+from pipecat.pipeline.job_context import JobContext
+```
+
+单智能体任务的异步上下文管理器与迭代器。进入时发送任务请求，退出时等待响应。支持
+`async for` 接收中间事件。
+
+正常完成时，结果可经 `response`
+获取。Worker 出错或超时时抛出
+[`JobError`](/zh-CN/api-reference/server/workers/exceptions#joberror)。若
+Worker 在超时内未就绪，进入代码块时抛出的则是
+[`JobGroupError`](/zh-CN/api-reference/server/workers/exceptions#jobgrouperror)。
+
+### 属性
+
+| 属性       | 类型   | 说明              |
+| ---------- | ------ | ----------------- |
+| `job_id`   | `str`  | 任务标识符        |
+| `response` | `dict` | Worker 的响应载荷 |
+
+### Usage
+
+```python
+async with self.job("worker", params=JobParams(payload=data)) as j:
+    async for event in j:
+        print(f"[{event.type}]: {event.data}")
+
+print(j.response)
+```
+
+## JobGroupContext
+
+```python
+from pipecat.pipeline.job_context import JobGroupContext
+```
+
+结构化任务组执行的异步上下文管理器与迭代器。进入时发送各任务请求，退出时等待全部响应。支持
+`async for` 接收中间事件。
+
+正常完成时，结果可经 `responses`
+获取。Worker 出错（`cancel_on_error=True` 时）或超时时抛出
+[`JobGroupError`](/zh-CN/api-reference/server/workers/exceptions#jobgrouperror)。
+
+### 属性
+
+| 属性        | 类型              | 说明                     |
+| ----------- | ----------------- | ------------------------ |
+| `job_id`    | `str`             | 该组的共享任务标识符     |
+| `responses` | `dict[str, dict]` | 按 Worker 名称收集的响应 |
+
+### Usage
+
+```python
+async with self.job_group("w1", "w2", params=JobGroupParams(payload=data)) as jg:
+    async for event in jg:
+        print(f"{event.worker_name} [{event.type}]: {event.data}")
+
+for name, result in jg.responses.items():
+    print(name, result)
+```
+
+## JobEvent
+
+```python
+from pipecat.pipeline.job_context import JobEvent
+```
+
+单智能体任务期间从 Worker 收到的事件。由对
+[`JobContext`](#jobcontext) 的 `async for` 逐个产出。
+
+| 字段   | 类型           | 说明                   |
+| ------ | -------------- | ---------------------- |
+| `type` | `str`          | 事件类型（见下方常量） |
+| `data` | `dict \| None` | 可选的事件载荷         |
+
+### 事件类型常量
+
+| 常量                    | 取值             | 说明                   |
+| ----------------------- | ---------------- | ---------------------- |
+| `JobEvent.UPDATE`       | `"update"`       | 来自 Worker 的进度更新 |
+| `JobEvent.STREAM_START` | `"stream_start"` | Worker 开始流式输出    |
+| `JobEvent.STREAM_DATA`  | `"stream_data"`  | 流式数据块             |
+| `JobEvent.STREAM_END`   | `"stream_end"`   | Worker 流式输出结束    |
+
+## JobGroupResponse
+
+```python
+from pipecat.pipeline.job_context import JobGroupResponse
+```
+
+已完成任务组收集到的结果。传给 `on_job_completed`。
+
+| 字段        | 类型              | 说明                     |
+| ----------- | ----------------- | ------------------------ |
+| `job_id`    | `str`             | 共享任务标识符           |
+| `responses` | `dict[str, dict]` | 按 Worker 名称收集的响应 |
+
+## JobGroup
+
+```python
+from pipecat.pipeline.job_context import JobGroup
+```
+
+跟踪由一个任务请求一并启动的智能体组。经
+[`BaseWorker.job_groups`](/zh-CN/api-reference/server/workers/base-worker#job_groups)
+暴露，由 `create_job_group_and_request_job` 返回。
+
+| 字段              | 类型                   | 默认值  | 说明                                   |
+| ----------------- | ---------------------- | ------- | -------------------------------------- |
+| `job_id`          | `str`                  |         | 组内所有智能体的共享标识符             |
+| `worker_names`    | `list[str]`            |         | 组内智能体的名称，按派发顺序排列       |
+| `responses`       | `dict[str, dict]`      | `{}`    | 按 Worker 名称收集的响应               |
+| `timeout_task`    | `asyncio.Task \| None` | `None`  | 超时时取消该组的可选任务               |
+| `cancel_on_error` | `bool`                 | `True`  | 某个 Worker 出错时是否取消该组         |
+| `label`           | `str \| None`          | `None`  | 工作的人类可读描述，显示在客户端卡片上 |
+| `cancellable`     | `bool`                 | `True`  | 外部请求方是否可以要求取消该组         |
+| `terminated`      | `set[str]`             | `set()` | 已完成的 Worker 名称                   |
+
+### 属性
+
+| 属性      | 类型   | 说明                   |
+| --------- | ------ | ---------------------- |
+| `is_done` | `bool` | 该组是否已完成或已失败 |
+
+### 方法
+
+```python
+# Wait for all agents in the group to respond (raises JobGroupError on failure)
+await group.wait()
+```
+
+## JobGroupEvent
+
+```python
+from pipecat.pipeline.job_context import JobGroupEvent
+```
+
+任务组执行期间从 Worker 收到的事件。由对
+[`JobGroupContext`](#jobgroupcontext) 的 `async for` 逐个产出。
+
+| 字段          | 类型           | 说明                     |
+| ------------- | -------------- | ------------------------ |
+| `type`        | `str`          | 事件类型（见下方常量）   |
+| `worker_name` | `str`          | 发送该事件的 Worker 名称 |
+| `data`        | `dict \| None` | 可选的事件载荷           |
+
+### 事件类型常量
+
+| 常量                         | 取值             | 说明                   |
+| ---------------------------- | ---------------- | ---------------------- |
+| `JobGroupEvent.UPDATE`       | `"update"`       | 来自 Worker 的进度更新 |
+| `JobGroupEvent.STREAM_START` | `"stream_start"` | Worker 开始流式输出    |
+| `JobGroupEvent.STREAM_DATA`  | `"stream_data"`  | 流式数据块             |
+| `JobGroupEvent.STREAM_END`   | `"stream_end"`   | Worker 流式输出结束    |
+
+## WorkerReadyData
+
+```python
+from pipecat.registry.types import WorkerReadyData
+```
+
+已注册智能体的信息。传给 `on_worker_ready` 与 `@worker_ready` 处理函数。
+
+| 字段          | 类型  | 说明                       |
+| ------------- | ----- | -------------------------- |
+| `worker_name` | `str` | 智能体名称                 |
+| `runner`      | `str` | 管理该智能体的 runner 名称 |
+
+## WorkerErrorData
+
+```python
+from pipecat.registry.types import WorkerErrorData
+```
+
+智能体出错的信息。传给 `on_worker_failed`。
+
+| 字段          | 类型  | 说明             |
+| ------------- | ----- | ---------------- |
+| `worker_name` | `str` | 出错的智能体名称 |
+| `error`       | `str` | 错误描述         |
+
+## WorkerRegistryEntry
+
+```python
+from pipecat.registry.types import WorkerRegistryEntry
+```
+
+注册表快照中某个智能体的信息。
+
+| 字段         | 类型            | 默认值  | 说明                            |
+| ------------ | --------------- | ------- | ------------------------------- |
+| `name`       | `str`           |         | 智能体名称                      |
+| `parent`     | `str \| None`   | `None`  | 父智能体名称，根智能体为 `None` |
+| `active`     | `bool`          | `False` | 智能体当前是否激活              |
+| `bridged`    | `bool`          | `False` | 智能体是否桥接                  |
+| `started_at` | `float \| None` | `None`  | 智能体就绪的 Unix 时间戳        |
+
+## WorkerRegistry
+
+```python
+from pipecat.registry import WorkerRegistry
+```
+
+跟踪本地与远程 runner 上的所有已知智能体。由
+[`WorkerRunner`](/zh-CN/api-reference/server/workers/runner)
+拥有，并与其智能体共享。
+
+### 属性
+
+| 属性             | 类型        | 说明                             |
+| ---------------- | ----------- | -------------------------------- |
+| `runner_name`    | `str`       | 拥有该注册表的 runner 名称       |
+| `local_workers`  | `list[str]` | 注册在本 runner 下的智能体名称   |
+| `remote_workers` | `list[str]` | 注册在远程 runner 下的智能体名称 |
+
+### 方法
+
+#### get
+
+```python
+def get(self, worker_name: str) -> WorkerReadyData | None
+```
+
+按名称查找已注册的智能体。
+
+#### watch
+
+```python
+async def watch(self, worker_name: str, handler: WatchHandler) -> None
+```
+
+监视特定智能体的注册。若该智能体已注册，处理函数立即触发。
+
+| 参数          | 类型                                     | 说明                               |
+| ------------- | ---------------------------------------- | ---------------------------------- |
+| `worker_name` | `str`                                    | 要监视的智能体名称                 |
+| `handler`     | `Callable[[WorkerReadyData], Coroutine]` | 以该智能体数据调用的异步可调用对象 |

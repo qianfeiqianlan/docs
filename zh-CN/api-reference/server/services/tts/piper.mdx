@@ -1,0 +1,211 @@
+---
+title: "Piper 语音合成（TTS）"
+sidebarTitle: "Piper"
+description: "PiperTTSService 与 PiperHttpTTSService 从自托管 Piper 服务器合成神经 TTS 语音：完全私有，无外部 API。"
+---
+
+## 概述
+
+`PiperTTSService` 在进程内运行 Piper 神经网络语音合成，`PiperHttpTTSService`
+连接到自托管的 Piper HTTP 服务器。两者都提供完全的隐私与控制，不依赖外部
+API，非常适合本地化部署以及要求数据主权的应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Piper TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.piper.tts.html"
+  >
+    Piper TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples"
+  >
+    浏览使用 Piper TTS 的示例
+  </Card>
+  <Card
+    title="Piper 文档"
+    icon="book"
+    href="https://github.com/OHF-Voice/piper1-gpl"
+  >
+    Piper TTS 官方文档与安装说明
+  </Card>
+  <Card
+    title="HTTP 服务器搭建"
+    icon="server"
+    href="https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/API_HTTP.md"
+  >
+    为 Pipecat 配置 Piper HTTP 服务器
+  </Card>
+</CardGroup>
+
+## 安装
+
+两个服务都从 `pipecat.services.piper.tts` 导入，需要 `piper` extra：
+
+```bash
+uv add "pipecat-ai[piper]"
+```
+
+## 前置条件
+
+### Piper 服务器搭建
+
+使用 `PiperHttpTTSService` 前，需要：
+
+1. **Piper TTS 服务器**：按照 [HTTP 服务器文档](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/API_HTTP.md) 搭建一个运行中的 Piper TTS 服务器
+2. **音色模型**：下载并配置目标语言的音色模型
+3. **服务器配置**：配置服务器端点与音色选择
+
+### 必需的配置
+
+- **服务器 URL**：在服务初始化时配置 Piper 服务器端点
+- **音色模型**：确保所需的音色模型在服务器上可用
+
+<Tip>Piper 完全在本地运行，提供完全的隐私保护，且无需 API 密钥。</Tip>
+
+## 配置
+
+Piper 提供两种服务实现：`PiperTTSService` 用于本地推理，`PiperHttpTTSService`
+用于基于 HTTP 服务器的合成。
+
+### PiperTTSService
+
+在本地运行 Piper，按需自动下载音色模型。
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  Piper 音色模型标识符（如 `en_US-ryan-high`）。_自 v0.0.105 起弃用。_改用
+  `settings=PiperTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="settings" type="PiperTTSService.Settings" default="None">
+  服务设置。参见下文 [PiperTTSService Settings](#piperttsservice-settings)。
+</ParamField>
+
+<ParamField path="download_dir" type="Path" default="None">
+  存放音色模型文件的目录。默认为 Pipecat 的缓存目录
+  （`~/.cache/pipecat/piper`）。
+</ParamField>
+
+<ParamField path="force_redownload" type="bool" default="False">
+  即使音色模型已在本地存在也重新下载。
+</ParamField>
+
+<ParamField path="use_cuda" type="bool" default="False">
+  使用 CUDA 进行 GPU 加速推理。
+</ParamField>
+
+#### PiperTTSService Settings
+
+通过 `PiperTTSService.Settings(...)` 经 `settings`
+构造参数传入的设置。音色模型在服务创建时加载一次，因此用
+`TTSUpdateSettingsFrame` 发送的 `model`、`voice`、`language`
+更新不会生效：服务会记录警告并保留原音色。合成设置（`speaker_id`、
+`length_scale`、`noise_scale`、`noise_w_scale`）的更新从下一句朗读起生效。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型              | 默认值 | 说明                                                                                                                                                                             |
+| --------------- | ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`         | `str`             | `None` | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                                                                                  |
+| `voice`         | `str`             | `None` | Piper 音色模型标识符（如 `en_US-ryan-high`）。*（继承自基础 TTS 设置。）*必填：未设置时抛出 `ValueError`。                                                                       |
+| `language`      | `Language \| str` | `None` | 分句时使用的语言；不会发送给 Piper。_（继承自基础 TTS 设置。）_                                                                                                                  |
+| `speaker_id`    | `int \| None`     | `None` | 说话人索引，取值 0 到音色说话人数减一（见音色的 `.onnx.json` 文件），用于按多个说话人训练的音色（如 `en_US-libritts_r-medium`）。单说话人音色会忽略该项。`None` 使用音色默认值。 |
+| `length_scale`  | `float \| None`   | `None` | 音素长度比例：低于 1 语速更快，高于 1 更慢。`None` 使用音色默认值。                                                                                                              |
+| `noise_scale`   | `float \| None`   | `None` | 生成器噪声量，影响音频变化。`None` 使用音色默认值。                                                                                                                              |
+| `noise_w_scale` | `float \| None`   | `None` | 音素宽度噪声量，影响说话风格变化。`None` 使用音色默认值。                                                                                                                        |
+
+### PiperHttpTTSService
+
+连接到运行中的 Piper HTTP TTS 服务器。
+
+<ParamField path="base_url" type="str" required>
+  Piper HTTP 服务器合成端点的 URL，请求会原样 POST 到该地址（例如
+  `http://localhost:5000/synthesize`）。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  Piper 音色模型标识符（如 `en_US-ryan-high`）。_自 v0.0.105 起弃用。_改用
+  `settings=PiperHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="settings" type="PiperHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [PiperHttpTTSService
+  Settings](#piperhttpttsservice-settings)。
+</ParamField>
+
+#### PiperHttpTTSService Settings
+
+通过 `PiperHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数            | 类型              | 默认值 | 说明                                                                                                                                                                                                     |
+| --------------- | ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`         | `str`             | `None` | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                                                                                                          |
+| `voice`         | `str`             | `None` | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                                                                  |
+| `language`      | `Language \| str` | `None` | 分句时使用的语言；不会发送给 Piper。_（继承自基础 TTS 设置。）_                                                                                                                                          |
+| `speaker_id`    | `int \| None`     | `None` | 说话人索引，取值 0 到音色说话人数减一（见音色的 `.onnx.json` 文件），用于按多个说话人训练的音色（如 `en_US-libritts_r-medium`）。单说话人音色会忽略该项。`None` 会在请求中省略该项，由服务器默认值生效。 |
+| `length_scale`  | `float \| None`   | `None` | 音素长度比例：低于 1 语速更快，高于 1 更慢。`None` 会在请求中省略该项，由服务器默认值生效。                                                                                                              |
+| `noise_scale`   | `float \| None`   | `None` | 生成器噪声量，影响音频变化。`None` 会在请求中省略该项，由服务器默认值生效。                                                                                                                              |
+| `noise_w_scale` | `float \| None`   | `None` | 音素宽度噪声量，影响说话风格变化。`None` 会在请求中省略该项，由服务器默认值生效。                                                                                                                        |
+
+## Usage
+
+### 本地推理
+
+```python
+from pipecat.services.piper.tts import PiperTTSService
+
+tts = PiperTTSService(
+    settings=PiperTTSService.Settings(
+        voice="en_US-ryan-high",
+    ),
+)
+```
+
+### HTTP 服务器
+
+先启动 Piper HTTP 服务器：
+
+```bash
+uv add "piper-tts[http]"
+uv run python -m piper_tts.http_server -m en_US-ryan-high
+```
+
+然后连接到它：
+
+```python
+import aiohttp
+from pipecat.services.piper.tts import PiperHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = PiperHttpTTSService(
+        base_url="http://localhost:5000/synthesize",
+        aiohttp_session=session,
+        settings=PiperHttpTTSService.Settings(
+            voice="en_US-ryan-high",
+        ),
+    )
+```
+
+## 注意事项
+
+- **本地执行**：`PiperTTSService`
+  在本地运行推理。若音色模型不在 `download_dir` 中，会在服务创建时下载。
+- **GPU 加速**：在 `PiperTTSService` 上设 `use_cuda=True`
+  进行 GPU 加速推理（需要支持 CUDA 的硬件）。
+- **音频重采样**：音频输出会自动重采样以匹配管道配置的采样率。
+- **macOS 上的 5000 端口**：Piper HTTP 服务器默认监听 5000
+  端口，而 macOS 的 AirPlay Receiver 也使用该端口，因此发往
+  `localhost:5000` 的请求会到达 AirPlay 并收到 `403
+Forbidden`。在 Mac 上请改用其他端口启动服务器（例如 `--port 5055`）并在
+  `base_url` 中使用该端口，或在系统设置中关闭 AirPlay Receiver。
+- **无需 API 密钥**：Piper 是开源软件且在本地运行，不需要任何 API 凭据。
+- **GPL-3.0 许可证**：两个服务都导入 `piper-tts` 包（`piper`
+  extra），该包采用 GPL-3.0 许可，而 `PiperTTSService`
+  在进程内运行它。分发包含该包的应用可能使应用受 GPL 的源代码披露条款约束。

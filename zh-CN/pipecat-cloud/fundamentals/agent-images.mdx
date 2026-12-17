@@ -1,0 +1,285 @@
+---
+title: "Pipecat Cloud 智能体镜像"
+sidebarTitle: "智能体镜像"
+description: "为 Pipecat Cloud 容器化 Pipecat 智能体：Dockerfile 结构、dailyco/pipecat-base 基础镜像、系统软件包、保留路径与 HTTP 路由、环境变量及 linux/arm64 构建要求。"
+---
+
+Pipecat Cloud 的智能体设计为从容器镜像运行。这样你就可以在受控环境中运行智能体，并带上所需的全部依赖和配置。
+
+你的项目使用 Docker 定义智能体的运行环境，并通过项目根目录下的 Dockerfile 构建。
+
+例如，你的 Dockerfile 可能如下所示：
+
+<Tabs>
+  <Tab title="使用 uv 的 Dockerfile">
+    ```dockerfile
+    FROM dailyco/pipecat-base:latest-py3.14
+
+    # Enable bytecode compilation
+    ENV UV_COMPILE_BYTECODE=1
+
+    # Copy from the cache instead of linking since it's a mounted volume
+    ENV UV_LINK_MODE=copy
+
+    # Uncomment this if you wish to print a summary of the features available in the base image.
+    # ENV PCC_LOG_FEATURES_SUMMARY=true
+
+    # Install the project's dependencies using the lockfile and settings
+    RUN --mount=type=cache,target=/root/.cache/uv \
+        --mount=type=bind,source=uv.lock,target=uv.lock \
+        --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+        uv sync --locked --no-install-project --no-dev
+
+    # Copy the application code
+    COPY ./bot.py bot.py
+    ```
+
+  </Tab>
+  <Tab title="使用 pip 的 Dockerfile">
+    ```dockerfile
+    FROM dailyco/pipecat-base:latest-py3.14
+
+    COPY ./requirements.txt requirements.txt
+
+    # Uncomment this if you wish to print a summary of the features available in the base image.
+    # ENV PCC_LOG_FEATURES_SUMMARY=true
+
+    RUN pip install --no-cache-dir --upgrade -r requirements.txt
+
+    COPY ./bot.py bot.py
+    ```
+
+  </Tab>
+</Tabs>
+
+<Frame>
+  <img src="/images/agent-anatomy.png" />
+</Frame>
+
+## 使用官方基础镜像
+
+Pipecat Cloud 提供了一系列基础镜像，适用于大多数场景，我们建议优先使用。基础镜像提供：
+
+- 更简单的开发与部署体验
+- 针对性能与安全的优化
+
+使用基础镜像可以降低项目的复杂度，但要求你遵循特定的项目结构：
+
+- 项目必须包含一个定义智能体管道的 `bot.py` 文件
+- `bot.py` 必须包含一个 `bot()` 方法，作为智能体管道的入口
+- `bot()` 方法必须是异步的，例如 `async def bot():`
+- 你的镜像必须安装 `pipecat-ai` 0.0.78 或更新版本
+
+你无需在 Dockerfile 中指定 `CMD`——基础镜像已配置为运行你的 `bot.py` 模块。
+
+你可以在 [Pipecat Cloud Docker Hub <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://hub.docker.com/u/dailyco) 浏览可用的基础镜像。
+
+### pipecat-ai 版本
+
+基础镜像本身不安装 `pipecat-ai`；由你的镜像按所选版本安装。从基础镜像 0.2.0 起，该版本必须是 0.0.78 或更新。
+
+智能体启动时，基础镜像会检查两件事。在导入 `bot.py` 之前，它会检查 `pipecat-ai` 是否已安装；紧接着，它会检查能否构造传给 `bot()` 的参数。任何一项检查失败，智能体都会拒绝启动，并打印一行原因，例如：
+
+```
+Refusing to start: pipecat-ai 0.0.76 is too old for this image, which needs pipecat-ai 0.0.78 or newer: upgrade pipecat-ai in the agent image and deploy again.
+```
+
+新部署永远不会变为就绪。该行会出现在 `pipecat cloud deploy` 的进度输出中，也会成为智能体的健康消息。已经在较早部署上运行的智能体会继续服务。要修复它，请在依赖中调高 `pipecat-ai` 版本并重新部署。如果只有 SmallWebRTC 的参数构造失败，智能体仍会启动（只是不带 SmallWebRTC），并记录原因。
+
+<Note>
+  低于 0.0.91 的 `pipecat-ai` 仍可工作，但已弃用。智能体会在启动时
+  记录一条警告，未来的基础镜像版本将要求 0.0.91 或更新。
+</Note>
+
+### 系统软件包
+
+基础镜像只安装其自身运行时所需的系统软件包，并且不保留 apt 包列表。要添加软件包，请在同一条 `RUN` 中先运行 `apt-get update` 再安装：
+
+```dockerfile
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libgl1 && \
+    rm -rf /var/lib/apt/lists/*
+```
+
+如果没有 `apt-get update`，安装会以 `E: Unable to locate package` 失败。请在 Dockerfile 中安装软件包，而不要在 `pre-app.sh` 中安装——后者在每次容器启动时都会执行。
+
+如果某个 Python 包要加载镜像中不存在的系统库，它将无法导入，并抛出指明缺失 `.so` 文件的 `ImportError`。请安装提供该库的 Debian 软件包。例如，低于 1.6.0 的 `pipecat-ai` 在使用 `SmallWebRTCTransport` 时导入 OpenCV 会失败，报 `ImportError: libxcb.so.1: cannot open shared object file`：将 `pipecat-ai` 升级到 1.6.0 或更新版本，或按上文安装 `libgl1`。
+
+### 保留路径
+
+基础镜像将 `/app` 目录用于其内部运作。**请避免在 Dockerfile 中把文件复制到 `/app`**，以免与系统文件冲突。
+
+<Warning>
+  向 `/app` 写入可能覆盖关键系统文件并导致你的部署失败。你的智能体代码应放在
+  `bot.py`（必需）及其他附加模块中，基础镜像会自动处理它们。
+</Warning>
+
+### 保留的 HTTP 路由
+
+基础镜像为与 Pipecat Cloud 平台集成而暴露以下 HTTP 路由：
+
+| 路由         | 方法      | 描述                                           |
+| ------------ | --------- | ---------------------------------------------- |
+| `/bot`       | POST      | Pipecat Cloud 调用的主入口，用于启动智能体会话 |
+| `/ws`        | WebSocket | 用于实时通信的 WebSocket 端点（例如电话集成）  |
+| `/api/offer` | POST      | SmallWebRTC offer 处理，用于点对点连接         |
+| `/api/offer` | PATCH     | SmallWebRTC ICE candidate 处理                 |
+| `/whatsapp`  | POST      | WhatsApp Business webhook 端点                 |
+
+<Note>
+  这些路由会根据可用功能自动配置。例如，只有在配置了 WhatsApp 环境变量时，
+  `/whatsapp` 路由才可用。
+</Note>
+
+### 环境变量
+
+基础镜像会读取以下环境变量。你可以在 Dockerfile 中用 `ENV` 设置它们，或在附加到部署的[密钥集](/zh-CN/pipecat-cloud/fundamentals/secrets)中设置。
+
+| 变量                         | 默认值                    | 描述                                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PIPECAT_LOG_LEVEL`          | `DEBUG`                   | 智能体写入日志的最低[日志级别](/zh-CN/pipecat-cloud/fundamentals/logging)。                                                                                                                                                                                                                            |
+| `PCC_LOG_FEATURES_SUMMARY`   | `false`                   | 设为 `true` 时，智能体启动时会记录哪些基础镜像功能已启用。参见[记录可用功能](#记录可用功能)。                                                                                                                                                                                                          |
+| `PCC_RELEASE_SESSION_MEMORY` | `true`                    | `bot()` 返回后，镜像会执行一次垃圾回收，并把释放的内存归还操作系统，使实例上的下一个会话从较低的内存基线启动。设为 `false` 可关闭此行为。                                                                                                                                                              |
+| `PCC_EVAL_CONVERSATIONS`     | `false`                   | 设为 `true` 时，每个会话的完整对话（包括工具调用参数）会在其管道结束后发布到 Pipecat Cloud，以便在通话结束后进行[评判](/zh-CN/api-reference/server/utilities/observers/eval-conversation-observer)。当内容被 Pipecat Cloud 或 `PCC_WITHHOLD_CONTENT` 隐去时不生效。需要 `pipecat-ai` 1.13 或更新版本。 |
+| `PCC_WITHHOLD_CONTENT`       | 未设置                    | 将转写文本、错误消息、函数调用参数与结果以及 `PCC_EVAL_CONVERSATIONS` 的对话内容，排除在部署发布到 Pipecat Cloud 的内容之外。任何非空且非 `false` 的值都会启用隐去。只能让 Pipecat Cloud 的内容设置变得更严格，不会改变智能体自身的日志。                                                              |
+| `SHUTDOWN_TIMEOUT`           | `7200`                    | 智能体停止时等待运行中的会话结束再退出的秒数。                                                                                                                                                                                                                                                         |
+| `ESP32_ENABLED`              | `false`                   | 设为 `true` 时，SmallWebRTC 会以 ESP32 设备可接受的形式应答 offer。需要设置 `ESP32_HOST`。                                                                                                                                                                                                             |
+| `ESP32_HOST`                 | 未设置                    | 当 `ESP32_ENABLED` 为 `true` 时，SmallWebRTC 写入应答的 IP 地址。                                                                                                                                                                                                                                      |
+| `ICE_CONFIG_URL`             | Pipecat Cloud 的 ICE 服务 | SmallWebRTC 为每次 offer 获取 ICE 服务器的 URL。它必须返回 `{"iceConfig": {"iceServers": [{"urls": ..., "username": ..., "credential": ...}]}}`。如果请求失败，SmallWebRTC 会使用 Google 的公共 STUN 服务器。                                                                                          |
+
+例如，要以 `INFO` 级别记录日志并隐去对话内容：
+
+```dockerfile
+ENV PIPECAT_LOG_LEVEL=INFO
+ENV PCC_WITHHOLD_CONTENT=true
+```
+
+Pipecat Cloud 和基础镜像会设置 `PORT`、`IMAGE_VERSION`、`PCC_TAG_DEPRECATION`、`PCC_EXCLUDE_CONTENT`、`PCC_LOG_DIR`、`PCC_SESSION_FILES_DIR`、`PCC_TERMINATION_LOG_PATH` 和 `PIPECAT_EVENT_PUBLISHER_ENDPOINT`。请不要设置这些变量。
+
+WhatsApp 集成需要以下环境变量：
+
+| 变量                       | 描述                                  |
+| -------------------------- | ------------------------------------- |
+| `WHATSAPP_TOKEN`           | WhatsApp API 访问令牌                 |
+| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp Business 电话号码 ID         |
+| `WHATSAPP_APP_SECRET`      | 用于 webhook 验证的 WhatsApp 应用密钥 |
+
+### 记录可用功能
+
+要查看基础镜像在启动时有哪些可用功能，请设置 `PCC_LOG_FEATURES_SUMMARY=true`。它会输出类似下面的摘要：
+
+```
+2025-10-22 22:04:41.411 | INFO     | feature_manager:log_features_summary:287 - ============================================================
+2025-10-22 22:04:41.411 | INFO     | feature_manager:log_features_summary:288 - Features available in this base image:
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:289 - ============================================================
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ Daily Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ Websocket Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC Session Arguments: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC ICE Candidates: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ WhatsApp Integration: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:314 - ============================================================
+```
+
+### 可用基础镜像
+
+| 名称                   | 描述                                      |
+| ---------------------- | ----------------------------------------- |
+| `dailyco/pipecat-base` | 针对多模态 Pipecat 优化，适用于大多数用例 |
+
+基础镜像支持 Python 3.11、3.12、3.13 和 3.14。每个 tag 用 `-py3.X` 后缀标明其 Python 版本。
+
+<Note>
+  Python 3.10 镜像在基础镜像 0.2.0 中已移除。
+  `dailyco/pipecat-base:0.1.32-py3.10` 是最后一个，`latest-py3.10`
+  也停在该版本上。要使用新版本，请将镜像迁移到 Python 3.11 至 3.14。
+</Note>
+
+**最新 tag：**
+
+- `dailyco/pipecat-base:latest-py3.11` (Python 3.11)
+- `dailyco/pipecat-base:latest-py3.12` (Python 3.12)
+- `dailyco/pipecat-base:latest-py3.13` (Python 3.13)
+- `dailyco/pipecat-base:latest-py3.14` (Python 3.14)
+
+**版本化 tag：**
+
+- `dailyco/pipecat-base:0.4.0-py3.11` (Python 3.11)
+- `dailyco/pipecat-base:0.4.0-py3.12` (Python 3.12)
+- `dailyco/pipecat-base:0.4.0-py3.13` (Python 3.13)
+- `dailyco/pipecat-base:0.4.0-py3.14` (Python 3.14)
+
+<Warning>
+  `dailyco/pipecat-base:latest` 以及不带 `-py3.X` 的版本 tag（例如
+  `0.4.0`）已弃用。它们运行 Python 3.12。从 2027-04-05 起，`latest` 不再
+  有新版本，新版本也不再发布不带 `-py3.X` 的 tag。已发布的 tag 仍然可用。 基于
+  `latest` 或 0.4.0 起不带 `-py3.X` 的版本 tag 构建的智能体镜像，会在
+  构建时打印弃用警告，并在启动时记录该警告。`pipecat cloud deploy`（执行
+  云端构建时）和 `pipecat cloud docker build-push` 也会在 `FROM` 行使用
+  `dailyco/pipecat-base:latest` 或不带 tag 的 `dailyco/pipecat-base` 时，
+  在构建前发出警告。要继续使用 Python 3.12，请在 tag 后加上 `-py3.12`：
+  `latest-py3.12`，或用 `0.4.0-py3.12` 固定某个发布版本。
+</Warning>
+
+<Tip>
+  在生产环境中，我们建议固定到具体版本。`:latest` tag
+  可能在你的项目没有任何变化的情况下发生改变，因此一次部署可能让你的热实例停留在旧镜像上
+  （[原因](/zh-CN/pipecat-cloud/fundamentals/deploy)）。
+</Tip>
+
+## 使用自定义镜像
+
+对于更复杂的场景，你可以使用自定义镜像。
+
+此时我们建议遵循最佳实践，以确保你的智能体实例在平台上获得最佳运行效果。
+
+我们的[基础镜像](https://github.com/daily-co/pipecat-cloud-images/tree/main/pipecat-base)是开源的，可以作为配置自定义智能体镜像的实用参考。
+
+### 智能体镜像结构
+
+<Warning>
+自定义智能体镜像面向高级用例。对大多数团队，我们建议使用官方基础镜像。
+如有需要，请参考基础镜像代码。
+
+对于不受支持的用例，请通过 help@daily.co 或
+[Discord](https://discord.gg/dailyco) 联系我们。
+
+</Warning>
+
+Pipecat Cloud 智能体镜像必须遵循特定结构才能在平台上运行。官方基础镜像屏蔽了其中大部分复杂度；如果你要构建自定义镜像，必须确保你的智能体满足以下要求：
+
+- 提供 HTTP API，能够处理平台发来的配置与运行智能体实例的请求。
+- 具备必要的系统级依赖（例如 Python）。
+
+要启动自定义智能体的实例，你必须暴露一个 HTTP `POST /bot` 路由，平台会调用它。
+
+我们建议使用 FastAPI 创建该路由。具体做法请参考基础镜像代码中的示例。
+
+## 构建镜像
+
+<Note>
+  如果你使用[云端构建](/zh-CN/pipecat-cloud/guides/cloud-builds)，只需要项目中有
+  Dockerfile——CLI 会自动构建并部署镜像。下文内容适用于自行构建镜像并推送到
+  自己的容器镜像仓库的情况。
+</Note>
+
+智能体镜像必须为其所在区域运行的架构构建。Daily 托管区域在 ARM 上运行 Linux，因此请为 `linux/arm64` 构建：
+
+```bash
+docker build --platform linux/arm64 -t my-agent:latest .
+```
+
+你的智能体镜像应包含：
+
+- 智能体运行所需的全部依赖。
+- 放在容器文件系统中的资源（例如图片或模型）
+- 智能体的入口点（通常是 Python 脚本）
+- 其他系统依赖（如有需要）
+
+### 最佳实践
+
+- 尽量保持镜像体积小。使用多阶段构建来减小最终镜像的体积。
+- 使用 `.dockerignore` 文件从镜像中排除不必要的文件。
+- 智能体崩溃时 Pipecat Cloud 会自动重启它。请确保智能体能优雅地应对这种情况。
+- 使用[密钥](./secrets)在智能体镜像中安全地保存敏感信息。
+- 为了加快启动速度，避免在初始化阶段运行耗时或阻塞的进程。

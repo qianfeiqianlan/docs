@@ -1,0 +1,177 @@
+---
+title: "Pipecat Tone"
+"og:title": "Pipecat Tone - 富表达对话"
+description: "PipecatToneReader、PipecatToneClassifier 与 PipecatToneTagger 参考：从用户话语读出每轮的说话意图，并替 LLM 在回复中写入表达标签。"
+---
+
+## 概述
+
+Pipecat Tone 是两个面向[富表达对话](/zh-CN/api-reference/server/expressive/overview)、在 CPU 上运行的小模型：
+
+- [`PipecatToneReader`](#pipecattonereader) 从用户话语的文字读出每轮的说话意图，是一个告诉 LLM 用户怎么说的感知生产者。[`PipecatToneSource`](#pipecattonesource) 以来源的形式，为与其他分类器配合的读取器提供同样的读取结果。[`PipecatToneClassifier`](#pipecattoneclassifier) 把同一个模型套在[分类器](/zh-CN/api-reference/server/classifiers/overview)接口之后。
+- [`PipecatToneTagger`](#pipecattonetagger) 替 LLM 的平实回复写入表达标签，逐句进行。
+
+完整流程参见[富表达对话](/zh-CN/pipecat/features/expressive-conversation)。
+
+<CardGroup cols={2}>
+  <Card
+    title="模型"
+    icon="cube"
+    href="https://huggingface.co/pipecat-ai/tone-models"
+  >
+    Hugging Face 上的 Pipecat Tone 模型
+  </Card>
+  <Card
+    title="示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/expressive-conversation"
+  >
+    使用读取器与使用标注器的机器人示例
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[expressivity]"
+```
+
+`expressivity` 附加依赖安装 Pipecat Tone 与 [Pipecat Voice Reader](/zh-CN/api-reference/server/expressive/pipecat-voice) 下载并运行模型所需的内容。Pipecat 1.16.0 之前名为 `tone`，已弃用，但在 2.0.0 之前安装同样的包。
+
+## PipecatToneReader
+
+读取每条最终用户转写（连同其之前的机器人回复），并把读取结果附加到转写的 `perception`。放在 STT 服务与用户聚合器之间。一次读取只需几毫秒，转写会等待它，至多 `timeout` 秒。它是一个 [`PerceptionReader`](/zh-CN/api-reference/server/expressive/overview#perceptionreader)，唯一的来源是 [`PipecatToneSource`](#pipecattonesource)。启用指标时，会推送分类器的处理指标。
+
+```python
+from pipecat.expressive.processors.tone_reader import PipecatToneReader
+```
+
+### 配置
+
+<ParamField path="revision" type="str" default='"reader-rc2"'>
+  模型在 Hugging Face 上的发布版本。要更早的版本传 `"reader-rc1"`。
+</ParamField>
+
+<ParamField path="model_dir" type="str | Path | None" default="None">
+  从本地文件夹加载模型而非下载，目录结构须与某个发布的 `reader` 文件夹一致。此时
+  `revision` 不再使用。
+</ParamField>
+
+<ParamField path="precision" type='Literal["fp16", "fp32"]' default='"fp16"'>
+  加载的权重精度。
+</ParamField>
+
+<ParamField path="threads" type="int" default="4">
+  一次读取使用的 CPU 线程数。
+</ParamField>
+
+<ParamField path="timeout" type="float | None" default="None">
+  转写等待读取结果的秒数，默认 `0.5`。超时后转写不经读取直接通过。
+</ParamField>
+
+### 信号
+
+| 信号      | 读取形式 | 读取内容                                                               |
+| --------- | -------- | ---------------------------------------------------------------------- |
+| `emotion` | 标签     | 这些话最可能表达的两个情绪及其置信度。`neutral` 表示话语没有强烈情绪。 |
+| `sarcasm` | 数值     | 该轮为反讽的概率，0 到 1。反讽的话也可能被读成开心情绪。               |
+
+LLM 会在用户消息开头读到 `([emotion angry=0.81, neutral=0.12],[sarcasm value=0.04])` 这样的形式，并被教会每个信号的含义。情绪标签以模型为准：见其模型卡。
+
+## PipecatToneSource
+
+Pipecat Tone 作为 `PerceptionReader` 的一个来源，报告同样的 `emotion` 与 `sarcasm` 信号。把它与其他分类器的来源一起交给读取器，例如能听用户音频的分类器。其他来源的信号不能用这两个名字。
+
+```python
+from pipecat.expressive.processors.tone_reader import PipecatToneSource
+
+reader = PerceptionReader(sources=[PipecatToneSource(), hume])
+```
+
+接受与 [`PipecatToneReader`](#配置) 相同的 `revision`、`model_dir`、`precision`、`threads` 与 `timeout`。
+
+## PipecatToneClassifier
+
+以读取器模型为后端的[分类器](/zh-CN/api-reference/server/classifiers/overview)。只回答模型内置的问题（列在 `questions` 中），其他问题抛出 `ClassifierError`。`setup()` 负责加载模型；在此之前访问 `questions` 会抛出 `ClassifierError`。
+
+```python
+from pipecat.classifiers.tone.classifier import PipecatToneClassifier
+```
+
+### 配置
+
+接受与 [`PipecatToneReader`](#配置) 相同的 `revision`、`model_dir`、`precision` 与 `threads`。
+
+### 问题
+
+| 问题          | 类型             | 询问内容                                       |
+| ------------- | ---------------- | ---------------------------------------------- |
+| `emotion`     | `ChoiceQuestion` | 该轮话语表达哪种感受，从模型的情绪中选。       |
+| `move`        | `ChoiceQuestion` | 该轮在对话中起什么作用，从模型的对话动作中选。 |
+| `sarcasm`     | `YesNoQuestion`  | 该轮是否为反讽。                               |
+| `backchannel` | `YesNoQuestion`  | 该轮是否只是附和声（如 "mhm"），并不接管轮次。 |
+
+state 为该轮的文字，或 `{"user": ..., "assistant": ...}`（连同之前的机器人回复一起读取）。其他 state 抛出 `ClassifierError`。
+
+```python
+classifier = PipecatToneClassifier()
+await classifier.setup(task_manager)
+
+results = await classifier.ask(
+    {"assistant": "Your next visit is in forty minutes.", "user": "Oh great."},
+    classifier.questions,
+)
+sarcastic = results["sarcasm"].probability
+```
+
+## PipecatToneTagger
+
+结合通话至今的内容、用户的语气与管道的表达策略，为 LLM 回复的每句话打标，再附上 TTS 服务能演绎的标签发送下去。放在 LLM 与 TTS 服务之间。`17m` 模型处理一句约 15 毫秒，句子会等待它。
+
+启动时，标注器会广播一个 `ExpressionMetadataFrame`，因此不教 LLM 任何标签，它只写平实文字，上下文保留的回复也是平实的。
+
+```python
+from pipecat.expressive.processors.tone_tagger import PipecatToneTagger
+```
+
+### 配置
+
+<ParamField path="size" type='Literal["17m", "32m"]' default='"17m"'>
+  模型规模。`32m` 与其训练源模型的一致率略高，但每句耗时接近三倍。
+</ParamField>
+
+<ParamField path="revision" type="str" default='"tagger-rc1"'>
+  模型在 Hugging Face 上的发布版本。
+</ParamField>
+
+<ParamField path="model_dir" type="str | Path | None" default="None">
+  从本地文件夹加载模型而非下载，目录结构须与某个发布的 `tagger/17m`
+  文件夹一致。此时 `size` 与 `revision` 不再使用。
+</ParamField>
+
+<ParamField path="threads" type="int" default="1">
+  处理一句使用的 CPU 线程数。
+</ParamField>
+
+<ParamField path="vocabulary" type="dict[ExpressionDelivery | ExpressionSound, list[str]] | None" default="None">
+  用来替代标签通用名称的写入名称，按优先级排列，如
+  `{ExpressionDelivery.WARM: ["cheerful"]}`。名称只在 TTS 服务能演绎且策略提供时写入。`ExpressionSound.BREATH`
+  的名称会在每次呼吸处写入。键是标注器不写的标签时抛出 `ValueError`。
+</ParamField>
+
+### 它写入什么
+
+| 标签     | 名称                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------- |
+| 表达方式 | [核心表达方式](/zh-CN/api-reference/server/expressive/overview)，以及用于细节的慢速段    |
+| 声音     | 核心声音，在句子之前或之后                                                               |
+| 呼吸     | `light breath`、`deep breath` 或 `exhale`，在句子之前，仅限 `ExpressionGuidance.BREATHE` |
+| 重读     | 重读的词                                                                                 |
+
+只写入 TTS 服务能演绎的标签。策略的 `delivery` 与 `sounds` 会收窄它写入的名称，`ExpressionGuidance` 预设引导它的行为。策略里你自己的行则交给 LLM。
+
+## 注意事项
+
+- **模型下载**：每个模型在管道建立时加载，每个进程一次，由所有读取器或标注器共享。首次加载会从 Hugging Face 下载，拖慢管道启动，因此请提前下载（例如构建镜像时），或传入 `model_dir`。
+- **模型无法加载**：作为错误上报，处理器随之不可用。读取器会让转写不经读取直接通过；使用标注器时，LLM 自己写标签。管道是否继续由 worker 的 [`processor_unusable_policy`](/zh-CN/api-reference/server/pipeline/pipeline-worker) 决定。
+- **富表达对话未开启**：两个处理器都需要 `PipelineParams(enable_expressive_conversation=True)`，LLM 才能读取感知结果、标签才能被演绎。

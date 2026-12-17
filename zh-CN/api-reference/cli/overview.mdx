@@ -1,0 +1,112 @@
+---
+title: "CLI 概览"
+description: "Pipecat CLI 在终端中为新项目搭建脚手架、运行行为评估，并把智能体部署到 Pipecat Cloud。"
+---
+
+<CardGroup cols={3}>
+  <Card
+    title="开始一个项目"
+    icon="wand-magic-sparkles"
+    href="/zh-CN/api-reference/cli/init"
+  >
+    初始化项目，然后用编码智能体构建或搭建机器人
+  </Card>
+  <Card
+    title="运行行为评估"
+    icon="vial-circle-check"
+    href="/zh-CN/api-reference/cli/eval"
+  >
+    用脚本化场景和 LLM 评审测试你的智能体
+  </Card>
+  <Card
+    title="为你的智能体提供上下文"
+    icon="database"
+    href="/zh-CN/api-reference/cli/context-hub"
+  >
+    为你的编码智能体索引最新的 Pipecat 文档与 API 源码
+  </Card>
+  <Card
+    title="部署到云端"
+    icon="rocket"
+    href="/zh-CN/api-reference/cli/cloud/auth"
+  >
+    一条命令把机器人推上生产环境
+  </Card>
+</CardGroup>
+
+## 环境要求
+
+- Python 3.11 到 3.14
+
+## 安装
+
+CLI 作为可选的 `cli` extra 随 `pipecat-ai` 一起提供。用 [uv](https://docs.astral.sh/uv/) 全局安装：
+
+```bash
+uv tool install "pipecat-ai[cli]"
+```
+
+验证安装：
+
+```bash
+pipecat --version
+```
+
+<Tip>所有命令都可以用 `pipecat`，也可以用更短的别名 `pc`。</Tip>
+
+这会提供 `pipecat init`、`pipecat eval` 和 `pipecat context-hub`。Context Hub 捆绑了一个本地检索栈，占了该 extra 安装体积的大头。部署命令来自一个独立的包，用 `--with` 一并安装：
+
+```bash
+uv tool install "pipecat-ai[cli]" --with pipecatcloud
+```
+
+<Warning>
+  `--with` 会替换而不是追加工具环境，因此每次运行都必须写全你需要的 每个插件。
+</Warning>
+
+`pipecat cloud --version` 输出已安装的 `pipecatcloud` 版本。
+
+没有该包时，`pipecat cloud` 仍会出现在 `pipecat --help` 中，运行时会打印启用方法。
+
+## 升级
+
+对已安装的 CLI 再次运行 `uv tool install` 不会改变其版本。升级请用：
+
+```bash
+uv tool upgrade pipecat-ai
+```
+
+升级会保留原安装中的 `cli` extra 以及 `--with` 的所有包（如 `pipecatcloud`）。运行 `pipecat --version` 确认新版本。
+
+## 命令
+
+- **[`pipecat init`](/zh-CN/api-reference/cli/init)** - 初始化并为新的 Pipecat 项目搭建脚手架，新项目的唯一入口（内置）
+- **[`pipecat eval`](/zh-CN/api-reference/cli/eval)** - 对你的智能体运行行为评估
+- **[`pipecat context-hub`](/zh-CN/api-reference/cli/context-hub)** - 查询 Pipecat Context Hub 并将其注册到你的编码智能体（内置）
+- **[`pipecat cloud`](/zh-CN/api-reference/cli/cloud/auth)** - 在 Pipecat Cloud 上部署和管理机器人（需要 `pipecatcloud`）
+
+## 输出模式与退出码
+
+每条 `pipecat cloud` 命令都接受全局 `--output rich|plain|json` 选项，失败时以非零值退出，这在 CI 中最为重要。完整约定见[输出模式与退出码](/zh-CN/api-reference/cli/cloud/output)。
+
+## 获取帮助
+
+查看任意命令的帮助：
+
+```bash
+pipecat --help
+pipecat init --help
+pipecat eval --help
+pipecat context-hub --help
+pipecat cloud --help
+```
+
+## 下一步
+
+<Card
+  title="构建你的第一个机器人"
+  icon="rocket"
+  href="/zh-CN/pipecat/get-started/build-your-next-bot"
+>
+  初始化你的项目，开始用 pipecat init 构建
+</Card>

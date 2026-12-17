@@ -1,0 +1,208 @@
+---
+title: "上下文摘要"
+sidebarTitle: "上下文摘要"
+description: "长时间运行的 Pipecat 对话如何自动压缩较早的对话历史，控制 LLM token 用量与成本：enable_auto_context_summarization 启用、触发阈值配置、自定义摘要提示词、专用摘要 LLM 与按需摘要。"
+---
+
+## 概述
+
+在长时间运行的语音 AI 对话中，上下文会随每一轮交互不断增长。这会增加 token 用量、抬高成本，并可能最终触及上下文窗口上限。Pipecat 内置了上下文摘要（context summarization）功能，自动压缩较早的对话历史，同时保留最近的消息和重要上下文。
+
+## 工作原理
+
+满足**任意一个**条件时，上下文摘要就会自动触发：
+
+- **达到 token 上限**：上下文大小超过 `max_context_tokens`（按每 token 约 4 个字符估算，图像和音频另有单独估算）
+- **达到消息数上限**：新消息数量超过 `max_unsummarized_messages`
+
+你可以把任一阈值设为 `None` 来禁用它，但至少要保留一个。摘要始终会生成一份摘要，不能退化为纯截断。
+
+触发后，系统会：
+
+1. 向 LLM 服务发送 `LLMContextSummaryRequestFrame`
+2. LLM 为较早的消息生成一份简明摘要
+3. 上下文按如下方式重建：`[system_message (if present)] + [summary] + [recent_messages]`
+4. 不完整的函数调用序列和最近的消息会被保留
+
+<Note>
+  上下文摘要是异步的，在后台进行，不会阻塞管道。系统使用请求 ID
+  来匹配摘要请求与结果，并妥善处理打断。
+</Note>
+
+## 启用上下文摘要
+
+在 `LLMAssistantAggregatorParams` 中设置 `enable_auto_context_summarization=True` 即可启用摘要：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMAssistantAggregatorParams,
+    LLMContextAggregatorPair,
+)
+
+# Create aggregators with summarization enabled
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    assistant_params=LLMAssistantAggregatorParams(
+        enable_auto_context_summarization=True,
+    ),
+)
+```
+
+自动摘要**默认关闭**（`enable_auto_context_summarization=False`）。以默认配置启用后，估算 token 达到 8000 或新消息达到 20 条时触发摘要，以先到者为准。
+
+## 自定义行为
+
+使用 `LLMAutoContextSummarizationConfig` 和 `LLMContextSummaryConfig` 调整摘要的触发条件与输出：
+
+```python
+from pipecat.utils.context.llm_context_summarization import (
+    LLMAutoContextSummarizationConfig,
+    LLMContextSummaryConfig,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    assistant_params=LLMAssistantAggregatorParams(
+        enable_auto_context_summarization=True,
+        auto_context_summarization_config=LLMAutoContextSummarizationConfig(
+            max_context_tokens=4000,           # Trigger at 4000 tokens
+            max_unsummarized_messages=10,      # Or trigger after 10 new messages
+            summary_config=LLMContextSummaryConfig(
+                target_context_tokens=3000,    # Target summary size
+                min_messages_after_summary=2,  # Keep last 2 messages uncompressed
+            ),
+        ),
+    ),
+)
+```
+
+全部可用配置参数见[参考页面](/zh-CN/api-reference/server/utilities/context-summarization)。
+
+## 哪些内容会被保留
+
+上下文摘要会智能地保留：
+
+- **系统消息**：如果第一条消息（`messages[0]`）是系统消息，它会作为初始系统提示词被保留。对话中途插入的系统消息（例如空闲通知或上下文注入）会被当作普通消息处理，纳入摘要范围。如果改用 LLM Settings 中的 [`system_instruction`](/zh-CN/pipecat/learn/context-management)，系统提示词不属于上下文消息，服务会在每次请求时自动前置它，因此上下文中无需保留任何内容。
+- **最近的消息**：最后 N 条消息保持不压缩（由 `min_messages_after_summary` 配置）
+- **函数调用序列**：不完整的函数调用/结果对在摘要过程中不会被拆散
+- **developer 消息不会被保留**：developer 消息（`"role": "developer"`）与其他消息一样纳入摘要范围，可能被压缩或丢弃。如果某些指示需要在摘要后幸存，请改用 [`system_instruction`](/zh-CN/pipecat/learn/context-management)。
+
+## 自定义摘要提示词
+
+你可以覆盖默认的摘要提示词，控制 LLM 如何生成摘要：
+
+```python
+custom_prompt = """Summarize this conversation concisely.
+Focus on: key decisions, user preferences, and action items.
+Keep the summary under {target_tokens} tokens."""
+
+config = LLMAutoContextSummarizationConfig(
+    summary_config=LLMContextSummaryConfig(
+        summarization_prompt=custom_prompt,
+    ),
+)
+```
+
+未提供自定义提示词时，Pipecat 会使用内置提示词，指示 LLM 生成一份简明摘要，保留关键信息、用户偏好和对话脉络。
+
+## 专用摘要 LLM
+
+默认情况下，摘要使用与对话相同的 LLM 服务。你可以通过设置 `llm` 字段，把摘要路由到一个独立的、更便宜的模型：
+
+```python
+from pipecat.services.google.llm import GoogleLLMService
+
+# Use a fast/cheap model for summarization
+summarization_llm = GoogleLLMService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleLLMService.Settings(model="gemini-2.5-flash"),
+)
+
+config = LLMAutoContextSummarizationConfig(
+    summary_config=LLMContextSummaryConfig(
+        llm=summarization_llm,
+    ),
+)
+```
+
+配置了专用 LLM 后，摘要请求会完全绕过管道，直接调用专用服务，因此主对话 LLM 永远不会被打断。
+
+## 按需摘要
+
+除了自动摘要，你还可以向管道推送 `LLMSummarizeContextFrame` 来按需触发上下文摘要。当你想让用户显式控制摘要发生的时机——例如通过一个函数调用工具——这会很有用。
+
+```python
+from pipecat.frames.frames import LLMSummarizeContextFrame
+from pipecat.services.llm_service import FunctionCallParams
+
+async def summarize_conversation(params: FunctionCallParams):
+    """Summarize and compress the conversation history. Call this when the user asks you to summarize the conversation or when you want to free up context space."""
+    await params.result_callback({"status": "summarization_requested"})
+    await params.llm.queue_frame(LLMSummarizeContextFrame())
+```
+
+上例中的 `summarize_conversation` 是一个[直接函数](/zh-CN/pipecat/learn/function-calling)。把它列入上下文的 `tools`，LLM 就能在用户要求摘要时调用它：
+
+```python
+context = LLMContext(messages, tools=[summarize_conversation])
+```
+
+即使 `enable_auto_context_summarization` 为 `False`，按需摘要也能工作——内部始终会创建摘要器来处理手动推送的帧。你还可以传入每次请求独立的 `LLMContextSummaryConfig` 来覆盖默认设置：
+
+```python
+from pipecat.utils.context.llm_context_summarization import LLMContextSummaryConfig
+
+await llm.queue_frame(
+    LLMSummarizeContextFrame(
+        config=LLMContextSummaryConfig(
+            target_context_tokens=2000,
+        )
+    )
+)
+```
+
+每次请求的 `min_messages_after_summary` 应保持在 `auto_context_summarization_config` 中的值（默认为 4）或以上：低于该值时，摘要通常会被丢弃而不是被应用。
+
+完整可运行的实现见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/context-summarization/context-summarization-manual-openai.py)。
+
+## 可观测性
+
+摘要器在每次成功摘要后会发出 `on_summary_applied` 事件，提供消息计数指标：
+
+```python
+from pipecat.processors.aggregators.llm_context_summarizer import SummaryAppliedEvent
+
+summarizer = assistant_aggregator._summarizer
+if summarizer:
+
+    @summarizer.event_handler("on_summary_applied")
+    async def on_summary_applied(summarizer, event: SummaryAppliedEvent):
+        logger.info(
+            f"Context summarized: {event.original_message_count} messages -> "
+            f"{event.new_message_count} messages "
+            f"({event.summarized_message_count} summarized, "
+            f"{event.preserved_message_count} preserved)"
+        )
+```
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card
+    title="上下文摘要参考"
+    icon="file-lines"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/context-summarization"
+  >
+    配置参数、事件与类的完整参考。
+  </Card>
+
+  <Card
+    title="上下文管理"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/pipecat/learn/context-management"
+  >
+    了解 Pipecat 如何在管道中管理对话上下文。
+  </Card>
+</CardGroup>

@@ -1,0 +1,805 @@
+---
+title: "会话生命周期"
+description: "Pipecat 客户端会话从建立到结束的完整生命周期：传输（Transport）状态流转、startBotAndConnect 等三种启动方式、等待就绪、断开连接与错误处理。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="React Native" icon="mobile">
+  <Callout icon="mobile" color="#FFC107">
+    你当前查看的是本页面的 React Native 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="iOS" icon="apple">
+  <Callout icon="apple" color="#FFC107">
+    你当前查看的是本页面的 iOS 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="Android" icon="android">
+  <Callout icon="android" color="#FFC107">
+    你当前查看的是本页面的 Android 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+会话（Session）是从客户端连接到机器人开始、直到断开为止的一段时间。理解生命周期有助于你构建正确的连接流程、优雅地处理错误，并可靠地完成清理。
+
+## 传输状态
+
+客户端暴露一个 `state` 字符串，用来跟踪你当前处于生命周期的哪个阶段。状态按顺序推进：
+
+```
+idle → authenticating → authenticated → connecting → connected → ready → disconnecting → disconnected
+```
+
+| 状态             | 含义                                          |
+| ---------------- | --------------------------------------------- |
+| `idle`           | 尚未开始任何连接尝试                          |
+| `authenticating` | 已调用 `startBot()`；等待你的服务器启动机器人 |
+| `authenticated`  | 服务器已响应；机器人正在启动                  |
+| `connecting`     | 传输正在建立 WebRTC/WebSocket 连接            |
+| `connected`      | 传输已连接；机器人管道正在初始化              |
+| `ready`          | 机器人管道已在运行，可以接收音频/消息         |
+| `disconnecting`  | 正在断开                                      |
+| `disconnected`   | 会话已结束                                    |
+
+`ready` 是最关键的状态——在到达它之前，不应发送消息，也不要期待音频。`connected` 只表示传输已经就绪，机器人管道可能仍在预热。
+
+## 启动会话
+
+根据你的架构，有三种启动会话的方式。
+
+### 方式一：`startBotAndConnect()`（推荐）
+
+最常见的模式。先调用你的服务器端点来启动机器人，再用服务器返回的凭据连接传输。
+
+<View title="React" icon="react">
+
+```tsx
+await client.startBotAndConnect({
+  endpoint: "/api/start",
+  requestData: {
+    // Optional data forwarded to your server
+    initialPrompt: "You are a helpful assistant.",
+  },
+});
+// Resolves when the bot reaches 'ready' state
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+await client.startBotAndConnect({
+  endpoint: "/api/start",
+  requestData: {
+    // Optional data forwarded to your server
+    initialPrompt: "You are a helpful assistant.",
+  },
+});
+// Resolves when the bot reaches 'ready' state
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+await client.startBotAndConnect({
+  endpoint: "/api/start",
+  requestData: {
+    // Optional data forwarded to your server
+    initialPrompt: "You are a helpful assistant.",
+  },
+});
+// Resolves when the bot reaches 'ready' state
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+let startParams = APIRequest.init(
+  endpoint: URL(string: "/api/start")!
+)
+await client?.startBotAndConnect(startBotParams: startParams)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+client.startBotAndConnect(
+    APIRequest(
+        endpoint = "https://your-server.com/api/start",
+        requestData = Value.Object(mapOf(
+            // Optional data forwarded to your server
+            "initialPrompt" to Value.Str("You are a helpful assistant.")
+        ))
+    )
+).withCallback { result ->
+    result.errorOrNull?.let { error ->
+        Log.e("Bot", "Connection failed: ${error.description}")
+    }
+}
+// Completes when the bot reaches 'ready' state
+```
+
+</View>
+
+当你自己控制服务端、需要在连接之前创建会话时，使用这种方式。
+
+### 方式二：直接传参调用 `connect()`
+
+直接传入连接参数——适合参数已经通过其他渠道拿到的情况，也适合 SmallWebRTC 这类传输 URL 在构建期就已知的场景：
+
+<View title="React" icon="react">
+
+```tsx
+await client.connect({ webrtcUrl: "/api/offer" });
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+await client.connect({ webrtcUrl: "/api/offer" });
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+await client.connect({ webrtcUrl: "/api/offer" });
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+let webrtcRequestParams = APIRequest.init(
+  endpoint: URL(string: "/api/offer")!
+)
+let transportParams = SmallWebRTCTransportConnectionParams.init(
+  webrtcRequestParams: webrtcRequestParams
+)
+await client.connect(transportParams: transportParams)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+使用 SmallWebRTC 时，通过 `SmallWebRTCTransportConnectParams` 传入端点 URL：
+
+```kotlin
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientSmallWebRTC(SmallWebRTCTransport(context), options)
+
+client.connect(SmallWebRTCTransportConnectParams(
+    webrtcRequestParams = APIRequest(
+        endpoint = "https://your-server.com/api/offer",
+        requestData = Value.Object()
+    )
+))
+```
+
+</View>
+
+### 方式三：`startBot()` 与 `connect()` 分开调用
+
+让你对每个阶段都有显式的控制——适合需要在连接之前检查服务器响应的情况：
+
+<View title="React" icon="react">
+
+```tsx
+const connectionParams = await client.startBot({ endpoint: "/api/start" });
+// inspect or modify connectionParams here
+await client.connect(connectionParams);
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+const connectionParams = await client.startBot({ endpoint: "/api/start" });
+// inspect or modify connectionParams here
+await client.connect(connectionParams);
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+const connectionParams = await client.startBot({ endpoint: "/api/start" });
+// inspect or modify connectionParams here
+await client.connect(connectionParams);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+let startParams = APIRequest.init(
+  endpoint: URL(string: "/api/start")!
+)
+let connectionParams = await client.startBot(startBotParams: startParams)
+// inspect or modify connectionParams here
+await client.connect(connectionParams)
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+```kotlin
+client.startBot(
+    APIRequest(endpoint = "https://your-server.com/api/start", requestData = Value.Object())
+).withCallback { result ->
+    val connectionParams = result.valueOrNull ?: return@withCallback
+    // inspect connectionParams here
+    client.connect(connectionParams)
+}
+```
+
+</View>
+
+三种方式都会在机器人发出 `ready` 信号时完成（resolve）。请用 `try/catch` 包裹它们，以便处理启动错误。
+
+## 等待就绪
+
+`await client.connect(...)`（以及 `startBotAndConnect`）只有在机器人发出 `BotReady` 信号、管道完全初始化之后才会完成。你不需要轮询或监听单独的事件——Promise 会在正确的时机完成。
+
+如果你偏好事件驱动的写法，或者调用 `connect()` 时不使用 `await`：
+
+<View title="React" icon="react">
+
+使用 `useRTVIClientEvent`，让处理器由 React 生命周期正确管理：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+function MyComponent() {
+  useRTVIClientEvent(
+    RTVIEvent.BotReady,
+    useCallback((data) => {
+      console.log("Bot ready, RTVI version:", data.version);
+    }, []),
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+在客户端上监听 `BotReady` 事件：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+
+client.on(RTVIEvent.BotReady, (data) => {
+  console.log("Bot ready, RTVI version:", data.version);
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+使用 `useEffect` 配合清理函数监听 `BotReady` 事件：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useEffect } from "react";
+
+function MyComponent() {
+  useEffect(() => {
+    const handler = (data) => {
+      console.log("Bot ready, RTVI version:", data.version);
+    };
+    client.on(RTVIEvent.BotReady, handler);
+    return () => client.off(RTVIEvent.BotReady, handler);
+  }, []);
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+在 `PipecatClientDelegate` 中实现 `onBotReady`。委托回调在后台线程到达——UI 更新务必派发到主 actor：
+
+```swift
+extension MyModel: PipecatClientDelegate {
+  func onBotReady(botReadyData: BotReadyData) {
+    Task { @MainActor in
+      print("Bot ready")
+    }
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+在你的 `PipecatEventCallbacks` 中重写 `onBotReady`：
+
+```kotlin
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBotReady(data: BotReadyData) {
+        Log.d("Bot", "Bot ready, RTVI version: ${data.version}")
+    }
+
+    override fun onBackendError(message: String) {
+        Log.e("Bot", "Backend error: $message")
+    }
+}
+```
+
+</View>
+
+## 结束会话
+
+### 客户端发起的断开
+
+调用 `disconnect()` 从客户端一侧结束会话。客户端断开后，机器人通常会自行关闭：
+
+```tsx
+await client.disconnect();
+// Transport state: disconnecting → disconnected
+```
+
+<View title="React" icon="react">
+
+### 机器人发起的断开
+
+机器人也可能自行结束会话——可能因为管道错误、会话超时或主动关闭。默认情况下，机器人断开时客户端会自动跟着断开。
+
+如果想让客户端在机器人断开后仍保持连接，请在构造函数中设置 `disconnectOnBotDisconnect: false`：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  disconnectOnBotDisconnect: false,
+});
+```
+
+监听 `BotDisconnected`，以便在这种情况发生时更新 UI：
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+### 机器人发起的断开
+
+机器人也可能自行结束会话——可能因为管道错误、会话超时或主动关闭。默认情况下，机器人断开时客户端会自动跟着断开。
+
+如果想让客户端在机器人断开后仍保持连接，请在构造函数中设置 `disconnectOnBotDisconnect: false`：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  disconnectOnBotDisconnect: false,
+});
+```
+
+监听 `BotDisconnected`，以便在这种情况发生时更新 UI：
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+### 机器人发起的断开
+
+机器人也可能自行结束会话——可能因为管道错误、会话超时或主动关闭。默认情况下，机器人断开时客户端会自动跟着断开。
+
+如果想让客户端在机器人断开后仍保持连接，请在构造函数中设置 `disconnectOnBotDisconnect: false`：
+
+```tsx
+const client = new PipecatClient({
+  transport: new DailyTransport(),
+  disconnectOnBotDisconnect: false,
+});
+```
+
+监听 `BotDisconnected`，以便在这种情况发生时更新 UI：
+
+</View>
+
+<View title="React" icon="react">
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+function MyComponent() {
+  useRTVIClientEvent(
+    RTVIEvent.BotDisconnected,
+    useCallback(() => {
+      // Update UI to show the session has ended
+    }, []),
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+client.on(RTVIEvent.BotDisconnected, () => {
+  // Update UI to show the session has ended
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+useEffect(() => {
+  const handler = () => {
+    // Update UI to show the session has ended
+  };
+  client.on(RTVIEvent.BotDisconnected, handler);
+  return () => client.off(RTVIEvent.BotDisconnected, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+func onBotDisconnected(participant: Participant) {
+  Task { @MainActor in
+    // Update UI to show the session has ended
+  }
+}
+```
+
+机器人断开后，先在客户端上调用 `release()`，再为下一次会话创建新的客户端。
+
+</View>
+
+<View title="Android" icon="android">
+
+在你的 `PipecatEventCallbacks` 中重写 `onBotDisconnected`。在 `onDisconnected` 中调用 `release()` 释放资源：
+
+```kotlin
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBotDisconnected(participant: Participant) {
+        // Update UI to show the session has ended
+    }
+
+    override fun onDisconnected() {
+        client?.release()
+        client = null
+    }
+
+    override fun onBackendError(message: String) {
+        Log.e("Bot", "Backend error: $message")
+    }
+}
+```
+
+</View>
+
+机器人断开后，可以再次调用 `connect()` 来开始新会话。
+
+## 错误处理
+
+有两类彼此不同的错误信号：
+
+**启动错误**——当服务器无法访问、凭据无效或传输无法建立连接时，由 `connect()` / `startBotAndConnect()` 抛出：
+
+```tsx
+try {
+  await client.startBotAndConnect({ endpoint: "/api/start" });
+} catch (error) {
+  // Connection failed — update UI accordingly
+  console.error("Failed to start session:", error);
+}
+```
+
+**运行时错误**——由机器人在会话进行中发送。错误带有一个 `fatal` 布尔值：为 `true` 时，机器人已经断开，客户端会自动完成清理：
+
+<View title="React" icon="react">
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+function MyComponent() {
+  useRTVIClientEvent(
+    RTVIEvent.Error,
+    useCallback((message) => {
+      const { error: text, fatal } = message.data;
+      console.error("Bot error:", text);
+      if (fatal) {
+        // Session is over — show reconnect UI
+      }
+    }, []),
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```tsx
+client.on(RTVIEvent.Error, (message) => {
+  const { error: text, fatal } = message.data;
+  console.error("Bot error:", text);
+  if (fatal) {
+    // Session is over — show reconnect UI
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```tsx
+useEffect(() => {
+  const handler = (message: RTVIMessage) => {
+    const { error: text, fatal } = message.data;
+    console.error("Bot error:", text);
+    if (fatal) {
+      // Session is over — show reconnect UI
+    }
+  };
+  client.on(RTVIEvent.Error, handler);
+  return () => client.off(RTVIEvent.Error, handler);
+}, []);
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+```swift
+func onError(message: RTVIMessageInbound) {
+  Task { @MainActor in
+    print("Bot error: \(message.data ?? "Unknown")")
+    // Session may be over — show reconnect UI
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+在你的 `PipecatEventCallbacks` 中重写 `onBackendError`。启动错误则通过处理 `Future` 结果获得：
+
+```kotlin
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBackendError(message: String) {
+        Log.e("Bot", "Backend error: $message")
+        // Update UI to show the error
+    }
+}
+
+// Startup errors surface via the Future callback:
+client.startBotAndConnect(APIRequest(endpoint = "https://your-server.com/api/start", requestData = Value.Object()))
+    .withCallback { result ->
+        result.errorOrNull?.let { error ->
+            Log.e("Bot", "Connection failed: ${error.description}")
+        }
+    }
+```
+
+</View>
+
+## 重新连接
+
+客户端不会自动重连。断开之后（无论是客户端发起、机器人发起，还是致命错误所致），你需要再次调用 `startBotAndConnect()` 或 `connect()` 来开始新会话。同一个 `PipecatClient` 实例可以复用。
+
+```tsx
+async function reconnect() {
+  await client.startBotAndConnect({ endpoint: "/api/start" });
+}
+```
+
+## 跟踪状态
+
+<View title="React" icon="react">
+
+`usePipecatClientTransportState` Hook 以响应式值的形式提供当前状态：
+
+```tsx
+import { usePipecatClientTransportState } from "@pipecat-ai/client-react";
+
+function StatusBar() {
+  const transportState = usePipecatClientTransportState();
+
+  const isReady = transportState === "ready";
+  const isConnecting = ["authenticating", "connecting", "connected"].includes(
+    transportState,
+  );
+
+  return (
+    <span>
+      {isReady ? "Connected" : isConnecting ? "Connecting…" : "Disconnected"}
+    </span>
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+监听 `TransportStateChanged` 以响应状态变化：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+
+client.on(RTVIEvent.TransportStateChanged, (state) => {
+  console.log("State:", state);
+  if (state === "ready") {
+    // Session is active
+  }
+});
+```
+
+也可以随时同步读取当前状态：
+
+```tsx
+const state = client.state;
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+用 `useState` 与 `useEffect` 跟踪状态：
+
+```tsx
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { useState, useEffect } from "react";
+import { Text } from "react-native";
+
+function StatusBar() {
+  const [transportState, setTransportState] = useState(client.state);
+
+  useEffect(() => {
+    const handler = (state) => setTransportState(state);
+    client.on(RTVIEvent.TransportStateChanged, handler);
+    return () => client.off(RTVIEvent.TransportStateChanged, handler);
+  }, []);
+
+  const isReady = transportState === "ready";
+  const isConnecting = ["authenticating", "connecting", "connected"].includes(
+    transportState,
+  );
+
+  return (
+    <Text>
+      {isReady ? "Connected" : isConnecting ? "Connecting…" : "Disconnected"}
+    </Text>
+  );
+}
+```
+
+也可以随时同步读取当前状态：
+
+```tsx
+const state = client.state;
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+用 `onTransportStateChanged` 驱动你的 SwiftUI 状态：
+
+```swift
+class MyModel: ObservableObject {
+  @Published var transportState: TransportState = .disconnected
+
+  // ...
+}
+
+extension MyModel: PipecatClientDelegate {
+  func onTransportStateChanged(state: TransportState) {
+    Task { @MainActor in
+      self.transportState = state
+    }
+  }
+}
+```
+
+然后在视图中：
+
+```swift
+var isReady: Bool { model.transportState == .ready }
+var isConnecting: Bool { [.authenticating, .connecting, .connected].contains(model.transportState) }
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+把状态存放在 Compose 可观察的 `mutableStateOf` 中：
+
+```kotlin
+import androidx.compose.runtime.mutableStateOf
+import ai.pipecat.client.types.TransportState
+
+class VoiceClientManager {
+    val transportState = mutableStateOf<TransportState?>(null)
+
+    private val callbacks = object : PipecatEventCallbacks() {
+        override fun onTransportStateChanged(state: TransportState) {
+            this@VoiceClientManager.transportState.value = state
+        }
+
+        override fun onBackendError(message: String) {
+            Log.e("Bot", "Backend error: $message")
+        }
+    }
+}
+```
+
+在 Composable 中读取它：
+
+```kotlin
+@Composable
+fun StatusBar(manager: VoiceClientManager) {
+    val state = manager.transportState.value
+    val stateStr = state?.toString()?.lowercase() ?: "disconnected"
+    val isReady = stateStr == "ready"
+    val isConnecting = state != null && !isReady
+
+    Text(if (isReady) "Connected" else if (isConnecting) "Connecting…" else "Disconnected")
+}
+```
+
+</View>
+
+## 生命周期一览
+
+```
+client.startBotAndConnect()
+  │
+  ├─ authenticating  ← hitting your /api/start endpoint
+  ├─ authenticated   ← server responded, bot is starting
+  ├─ connecting      ← transport handshake
+  ├─ connected       ← transport up, pipeline initializing
+  └─ ready           ← bot pipeline running ✓
+       │
+       │  (session active — audio flows, messages work)
+       │
+  client.disconnect() or bot disconnect
+       │
+  ├─ disconnecting
+  └─ disconnected
+```

@@ -1,0 +1,62 @@
+---
+title: "Pipecat Cloud 健康检查"
+sidebarTitle: "健康检查"
+description: "向 Pipecat Cloud 报告智能体的就绪与存活状态：基础镜像内置的 /readyz 与 /livez 健康检查端点，以及通过 readyz() 控制实例接收新会话的时机。"
+---
+
+Pipecat Cloud 通过基础镜像为你暴露的两个 HTTP 端点，持续检查每个智能体实例的健康状况：**就绪（readiness）**检查和**存活（liveness）**检查。你无需自己添加这些端点——它们是内置的——但你可以自定义就绪检查，来控制实例何时应接收新会话。
+
+<Note>
+  下文描述的 `readyz()` 覆写在 Pipecat Cloud 基础镜像 `0.1.14`
+  及更高版本中可用。
+</Note>
+
+## 内置端点
+
+| 端点      | 用途                               | 默认行为          | 可自定义                 |
+| --------- | ---------------------------------- | ----------------- | ------------------------ |
+| `/readyz` | 就绪——该实例是否准备好接收新会话？ | 返回 `200 OK`     | ✅ 可以，通过 `readyz()` |
+| `/livez`  | 存活——该实例是否仍然存活？         | 始终返回 `200 OK` | ❌ 不可以                |
+
+<Warning>
+  `/readyz` 和 `/livez` 是保留路径。不要在你的智能体中把自定义端点定义在这
+  两个路径上。参见[保留路径](../guides/session-api)。
+</Warning>
+
+## 就绪状态如何影响路由
+
+就绪状态是 Pipecat Cloud 用来决定是否向实例派发新工作的信号：
+
+- 当实例报告**就绪**时，它可以被分配来自实例池的新会话。
+- 当实例报告**未就绪**时，Pipecat Cloud 会**停止向它路由新会话**。已经在该实例上运行的会话**不受影响**，并继续运行到结束。
+
+这让就绪检查成为一种干净的方式，可以把实例移出轮换而不打断活动通话——例如在它完成优雅关闭期间。
+
+## 自定义就绪检查
+
+在你的 `bot.py` 中定义一个 `readyz()` 函数即可覆盖默认的就绪行为。它可以同步或异步，并可返回 `bool` 或包含 `ready` 键的 `dict`：
+
+```python
+# Simple boolean
+def readyz() -> bool:
+    return is_healthy()
+
+# With additional detail (returned in the response body)
+def readyz() -> dict:
+    if not database_connected():
+        return {"ready": False, "reason": "database unavailable"}
+    return {"ready": True}
+```
+
+返回值与 HTTP 状态码的对应关系：
+
+| 返回值                       | 状态码 | 含义                           |
+| ---------------------------- | ------ | ------------------------------ |
+| `True` / `{"ready": True}`   | `200`  | 已就绪，可以接收新会话         |
+| `False` / `{"ready": False}` | `503`  | 未就绪——不会有新会话路由到这里 |
+
+<Tip>
+  用 `readyz()`
+  对智能体处理会话所依赖的依赖项进行把关——例如数据库、模型下载或上游
+  API。如果某个依赖不可用，就报告未就绪，这样实例在恢复之前不会被派发新会话。
+</Tip>

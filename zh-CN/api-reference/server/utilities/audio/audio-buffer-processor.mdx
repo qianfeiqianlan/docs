@@ -1,0 +1,335 @@
+---
+title: "音频缓冲处理器"
+description: "AudioBufferProcessor 捕获并缓冲对话中的用户与机器人音频帧：单声道/立体声输出、逐轮次音频事件、录制控制与 WAV 封装导出。"
+---
+
+## 概述
+
+`AudioBufferProcessor` 在对话过程中捕获并缓冲来自输入（用户）和输出（机器人）两个来源的音频帧。它提供可配置采样率的同步音频流，支持单声道与立体声输出，并为多种音频处理工作流提供灵活的事件处理器。
+
+## 构造函数
+
+```python
+from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
+
+AudioBufferProcessor(
+    sample_rate=None,
+    num_channels=1,
+    buffer_size=0,
+    enable_turn_audio=False,
+    auto_start_recording=False,
+    **kwargs
+)
+```
+
+### 参数
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  期望的输出采样率（Hz）。为 `None` 时使用管道配置指定的传输采样率。
+</ParamField>
+
+<ParamField path="num_channels" type="int" default="1">
+
+输出音频的通道数：
+
+- `1`：单声道输出（用户与机器人音频混合在一起）
+- `2`：立体声输出（用户音频在左声道，机器人音频在右声道）
+
+</ParamField>
+
+<ParamField path="buffer_size" type="int" default="0">
+
+触发音频数据事件的缓冲区大小（字节）：
+
+- `0`：仅在录制停止时触发事件
+- `>0`：缓冲区达到该大小时即触发事件（适合分块处理）
+
+</ParamField>
+
+<ParamField path="enable_turn_audio" type="bool" default="False">
+  是否启用逐轮次音频事件处理器（`on_user_turn_audio`、
+  `on_user_turn_audio_data`、`on_bot_turn_audio`、`on_bot_turn_audio_data`）。
+</ParamField>
+
+<ParamField path="auto_start_recording" type="bool" default="False">
+  是否在管道启动时自动开始录制，而无需 `AudioBufferStartRecordingFrame`。
+</ParamField>
+
+## 属性
+
+### sample_rate
+
+```python
+@property
+def sample_rate(self) -> int
+```
+
+音频处理器当前的采样率（Hz）。
+
+### num_channels
+
+```python
+@property
+def num_channels(self) -> int
+```
+
+音频输出的通道数（单声道为 1，立体声为 2）。
+
+## 方法
+
+### has_audio()
+
+```python
+def has_audio() -> bool
+```
+
+检查用户或机器人的音频缓冲区中是否含有数据。
+
+**返回：** 任一缓冲区含有音频数据时为 `True`。
+
+## TurnAudioData
+
+`TurnAudioData` 数据类持有单个说话人一整轮对话的音频：
+
+```python
+@dataclass
+class TurnAudioData:
+    turn_number: int      # The turn this audio belongs to
+    audio: bytes          # Complete turn audio as raw PCM (pauses removed)
+    sample_rate: int      # Sample rate in Hz
+    num_channels: int     # Number of channels
+```
+
+该数据类会传给 `on_user_turn_audio` 和 `on_bot_turn_audio` 事件处理器。与已
+弃用的逐段（per-run）事件不同，这些处理器每轮只触发一次并携带完整音频，且
+包含用于跟踪的轮次编号。
+
+## Event Handlers
+
+该处理器为不同的音频处理工作流提供多种事件处理器。使用
+`@processor.event_handler()` 装饰器注册处理器。
+
+### on_audio_data
+
+当达到 `buffer_size` 或录制停止时触发，提供合并后的音频。
+
+```python
+@audiobuffer.event_handler("on_audio_data")
+async def on_audio_data(buffer, audio: bytes, sample_rate: int, num_channels: int):
+    # Handle merged audio data
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `audio`：合并后的音频数据（格式取决于 `num_channels` 设置）
+- `sample_rate`：采样率（Hz）
+- `num_channels`：通道数（1 或 2）
+
+### on_track_audio_data
+
+与 `on_audio_data` 一同触发，提供分开的用户与机器人音轨。
+
+```python
+@audiobuffer.event_handler("on_track_audio_data")
+async def on_track_audio_data(buffer, user_audio: bytes, bot_audio: bytes,
+                             sample_rate: int, num_channels: int):
+    # Handle separate audio tracks
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `user_audio`：原始用户音频字节（始终单声道）
+- `bot_audio`：原始机器人音频字节（始终单声道）
+- `sample_rate`：采样率（Hz）
+- `num_channels`：处理器的 `num_channels` 设置，即使每条音轨都是单声道。将音轨写入文件时请使用 `1`。
+
+### on_user_turn_audio
+
+在一轮结束时触发，提供用户在该轮说过的全部内容。需要在 PipelineWorker 上
+设置 `enable_turn_audio=True` 和 `enable_turn_tracking=True`。
+
+```python
+@audiobuffer.event_handler("on_user_turn_audio")
+async def on_user_turn_audio(buffer, turn_data: TurnAudioData):
+    # Handle complete user turn audio
+    print(f"Turn {turn_data.turn_number}: {len(turn_data.audio)} bytes")
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `turn_data`：一个 `TurnAudioData` 对象，包含轮次编号、完整音频（已去除停顿）、采样率与通道数
+
+### on_bot_turn_audio
+
+在一轮结束时触发，提供机器人在该轮说过的全部内容。需要在 PipelineWorker 上
+设置 `enable_turn_audio=True` 和 `enable_turn_tracking=True`。
+
+```python
+@audiobuffer.event_handler("on_bot_turn_audio")
+async def on_bot_turn_audio(buffer, turn_data: TurnAudioData):
+    # Handle complete bot turn audio
+    print(f"Turn {turn_data.turn_number}: {len(turn_data.audio)} bytes")
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `turn_data`：一个 `TurnAudioData` 对象，包含轮次编号、完整音频（已去除停顿）、采样率与通道数
+
+### on_user_turn_audio_data
+
+<Warning>
+  **自 1.8.0 起弃用**。改用 `on_user_turn_audio`。将于 2.0.0 移除。
+</Warning>
+
+在用户停止说话时触发，提供这一段语音。需要 `enable_turn_audio=True`。
+
+```python
+@audiobuffer.event_handler("on_user_turn_audio_data")
+async def on_user_turn_audio_data(buffer, audio: bytes, sample_rate: int, num_channels: int):
+    # Handle user turn audio
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `audio`：用户说话段的音频数据
+- `sample_rate`：采样率（Hz）
+- `num_channels`：始终为 1（单声道）
+
+### on_bot_turn_audio_data
+
+<Warning>
+  **自 1.8.0 起弃用**。改用 `on_bot_turn_audio`。将于 2.0.0 移除。
+</Warning>
+
+在机器人停止说话时触发，提供这一段语音。需要 `enable_turn_audio=True`。
+
+```python
+@audiobuffer.event_handler("on_bot_turn_audio_data")
+async def on_bot_turn_audio_data(buffer, audio: bytes, sample_rate: int, num_channels: int):
+    # Handle bot turn audio
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+- `audio`：机器人说话段的音频数据
+- `sample_rate`：采样率（Hz）
+- `num_channels`：始终为 1（单声道）
+
+### on_recording_started
+
+录制开始时触发（状态切换为 active）。
+
+```python
+@audiobuffer.event_handler("on_recording_started")
+async def on_recording_started(buffer):
+    # Handle recording start
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+
+### on_recording_stopped
+
+录制停止且最后一段缓冲音频发出后触发。
+
+```python
+@audiobuffer.event_handler("on_recording_stopped")
+async def on_recording_stopped(buffer):
+    # Handle recording stop
+    pass
+```
+
+**参数：**
+
+- `buffer`：AudioBufferProcessor 实例
+
+## 音频处理特性
+
+- **自动重采样**：将输入音频转换为指定的采样率
+- **缓冲区同步**：在时间上对齐用户与机器人音频流
+- **静音插入**：填充不连续音频流中的间隙以维持时序
+- **轮次跟踪**：`enable_turn_audio=True` 时监控说话轮次
+
+## 录制控制
+
+可以通过两种方式控制录制：
+
+1. **管道启动时自动开始**：在构造函数中设置 `auto_start_recording=True`
+2. **通过控制帧**：将 [`AudioBufferStartRecordingFrame`](/zh-CN/api-reference/server/frames/control-frames#audiobufferstartrecordingframe) 和 [`AudioBufferStopRecordingFrame`](/zh-CN/api-reference/server/frames/control-frames#audiobufferstoprecordingframe) 推入管道。开始会重置缓冲区并触发 `on_recording_started`；停止会把余下的缓冲音频交给音频事件处理器，然后触发 `on_recording_stopped`。当录制已处于目标状态时，二者不做任何事。
+
+```python
+from pipecat.frames.frames import AudioBufferStartRecordingFrame, AudioBufferStopRecordingFrame
+
+# Start recording via frame
+await worker.queue_frames([AudioBufferStartRecordingFrame()])
+
+# Stop recording via frame
+await worker.queue_frames([AudioBufferStopRecordingFrame()])
+```
+
+## 处理捕获的音频
+
+事件处理器以 `bytes` 形式接收原始 PCM 音频。要保存或上传这些音频，请使用
+`pipecat.audio.utils` 中的 `pcm_to_wav()` 将其封装为 WAV 容器：
+
+```python
+from pipecat.audio.utils import pcm_to_wav
+
+@audiobuffer.event_handler("on_audio_data")
+async def on_audio_data(buffer, audio: bytes, sample_rate: int, num_channels: int):
+    # Convert PCM to WAV format
+    wav_data = pcm_to_wav(audio, sample_rate, num_channels)
+
+    # Save to file
+    with open("recording.wav", "wb") as f:
+        f.write(wav_data)
+
+    # Or upload to a service
+    # await upload_to_storage(wav_data)
+```
+
+`pcm_to_wav()` 函数接受 `bytes`、`bytearray` 或 `memoryview`，与 Pipecat
+管道中使用的类型一致。
+
+## 集成注意事项
+
+### STT 音频直通
+
+如果管道中使用了 STT 服务，请启用音频直通，让 AudioBufferProcessor 能拿到
+音频：
+
+```python
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    audio_passthrough=True,
+)
+```
+
+<Note>`audio_passthrough` 默认已启用。</Note>
+
+### 管道位置
+
+将 AudioBufferProcessor 放在 `transport.output()` 之后，以同时捕获用户与
+机器人的音频：
+
+```python
+pipeline = Pipeline([
+    transport.input(),
+    # ... other processors ...
+    transport.output(),
+    audiobuffer,  # Place after audio output
+    # ... remaining processors ...
+])
+```

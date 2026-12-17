@@ -1,0 +1,407 @@
+---
+title: "Control Frames（控制帧）"
+description: "ControlFrame 类型参考：管道生命周期、处理器暂停与恢复、用户轮次提案、LLM 响应边界与摘要、服务设置等运行时配置。"
+---
+
+ControlFrames 在管道中传递边界信号、状态变化和配置更新。它们与 DataFrame 一起排队、按序处理。除非自身的 `interruptible` 字段为 False，ControlFrames 会在 `InterruptionFrame` 上被取消。基类细节与完整帧层级参见[帧总览](/zh-CN/api-reference/server/frames/overview)。
+
+## 管道生命周期
+
+### EndFrame
+
+发出管道优雅关停的信号。`EndFrame` 与其他非 SystemFrame 一起排队，使 FrameProcessor 能按顺序关停——排在 `EndFrame` 前面的排队帧会先被处理完。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`），因此不能被 `InterruptionFrame` 取消。
+
+<ParamField path="reason" type="Any | None" default="None">
+  关停的可选原因，随帧传递以便记录日志或检查。
+</ParamField>
+
+### StopFrame
+
+停止管道，但让处理器保持运行状态。与 `EndFrame` 一样，`StopFrame` 与其他非 SystemFrame 一起排队，排在它前面的帧会先被处理完。需要在保留整个处理器图的前提下暂停帧流时使用。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`）。
+
+### OutputTransportReadyFrame
+
+表示输出传输已就绪，可以接收帧。等待传输可用的处理器可以把它当作开始发送的信号。
+
+### HeartbeatFrame
+
+用于管道健康监控。处理器可以观察这些帧来检测停滞或测量延迟。
+
+<ParamField path="timestamp" type="int">
+  心跳的时间戳值。
+</ParamField>
+
+## 处理器暂停与恢复
+
+处理器被暂停期间，传入帧会在其内部队列中累积，而不是被丢弃。处理器恢复后会排空队列，按到达顺序处理所有缓冲帧。
+
+例如，以 `pause_frame_processing=True` 创建的 TTS 服务会在音频上下文打开期间暂停自身。播放期间到来的新文本帧会排队，而不是产生重叠音频。所有音频上下文结束后 TTS 恢复工作，缓冲帧按顺序处理。
+
+在内部，每个处理器有两个队列：供 SystemFrame 使用的高优先级输入队列，以及处理其余一切的处理队列。暂停会阻塞处理队列，但 SystemFrame 会继续流过输入队列。这就是为什么典型模式是处理器暂停自身、随后响应某个 `SystemFrame` 再恢复。
+
+### FrameProcessorPauseFrame
+
+暂停指定的处理器。按顺序排队，因此该处理器会先处理完排在它前面的所有帧，再进入暂停。
+
+<ParamField path="processor" type="FrameProcessor">
+  要暂停的处理器。
+</ParamField>
+
+<Note>
+  恢复由
+  [`FrameProcessorResumeFrame`](/zh-CN/api-reference/server/frames/system-frames#frameprocessorresumeframe)
+  处理，它是一个
+  `SystemFrame`，走高优先级输入队列，因此无论处理队列里积压了多少帧，它都能到达被暂停的处理器。
+</Note>
+
+## 用户轮次提案
+
+### ProposedUserStoppedSpeakingFrame
+
+提出"用户轮次已结束"。由自带轮次检测的组件发出，通常是 STT 或实时 LLM 服务（其服务商报告了语音边界），并由
+[`ExternalUserTurnStopStrategy`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstopstrategy)
+裁决为 `UserStoppedSpeakingFrame`。
+
+它是 `ControlFrame`，因此与最终的 `TranscriptionFrame` 保持有序。服务先推送那段转写、再提出停止提案，而轮次策略需要拿到那段文本才能关闭轮次。与之对应的开始提案
+[`ProposedUserStartedSpeakingFrame`](/zh-CN/api-reference/server/frames/system-frames#proposeduserstartedspeakingframe)
+是 `SystemFrame`，因为裁决它会广播打断。
+
+## LLM 响应边界
+
+这些帧给 LLM 输出加上括号，让下游处理器（聚合器、TTS 服务、传输）知道一次响应从哪里开始、到哪里结束。
+
+### LLMFullResponseStartFrame
+
+标记一次 LLM 响应的开始。后面跟一个或多个 `TextFrame`，并以 `LLMFullResponseEndFrame` 结束。
+
+`skip_tts` 属性（`bool | None`，初始为 `None`）告诉 TTS 服务跳过这次响应。它不是构造函数参数，要在构造之后设置到帧上。
+
+### LLMFullResponseEndFrame
+
+标记一次 LLM 响应的结束。
+
+`skip_tts` 属性（`bool | None`，初始为 `None`）告诉 TTS 服务跳过这次响应。它不是构造函数参数，要在构造之后设置到帧上。
+
+### VisionFullResponseStartFrame
+
+视觉模型响应的开始。继承自 `LLMFullResponseStartFrame`。
+
+### VisionFullResponseEndFrame
+
+视觉模型响应的结束。继承自 `LLMFullResponseEndFrame`。
+
+### LLMAssistantPushAggregationFrame
+
+强制助手聚合器立即把缓冲文本提交到上下文，而不是等待正常的响应结束边界。
+
+## LLM 上下文摘要
+
+协调上下文摘要的帧：压缩对话历史，使其保持在 token 限制之内。
+
+### LLMSummarizeContextFrame
+
+触发手动上下文摘要。推送这一帧即可请求 LLM 摘要当前的对话上下文。
+
+<ParamField path="config" type="LLMContextSummaryConfig | None" default="None">
+  控制摘要行为的可选配置。
+</ParamField>
+
+### LLMContextSummaryRequestFrame
+
+聚合器发给 LLM 服务的内部请求，请它产出一份摘要。通常不需要自己推送——聚合器在响应 `LLMSummarizeContextFrame` 或自动摘要触发条件时创建它。
+
+<ParamField path="request_id" type="str">
+  本次摘要请求的唯一标识符。
+</ParamField>
+
+<ParamField path="context" type="LLMContext">
+  要摘要的对话上下文。
+</ParamField>
+
+<ParamField path="min_messages_to_keep" type="int">
+  摘要后要保留的近期消息的最少数量。
+</ParamField>
+
+<ParamField path="target_context_tokens" type="int">
+  生成的摘要的最大 token 数，以 `max_tokens` 传给 LLM。
+</ParamField>
+
+<ParamField path="summarization_prompt" type="str">
+  指导 LLM 如何摘要的提示词。
+</ParamField>
+
+<ParamField path="summarization_timeout" type="float | None">
+  摘要请求的超时时间（秒）。`None` 应用 120 秒的默认超时。
+</ParamField>
+
+### LLMContextSummaryResultFrame
+
+LLM 的摘要结果，回传给聚合器。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`），以确保结果永远不会被丢弃。
+
+<ParamField path="request_id" type="str">
+  与发起的请求对应。
+</ParamField>
+
+<ParamField path="summary" type="str">
+  生成的摘要文本。
+</ParamField>
+
+<ParamField path="last_summarized_index" type="int">
+  摘要包含的最后一条消息的索引。
+</ParamField>
+
+<ParamField path="error" type="str | None">
+  摘要失败时的错误消息，否则为 `None`。
+</ParamField>
+
+## LLM 思考帧
+
+为支持扩展思考的 LLM 的扩展思考输出加上括号（例如启用了扩展思考的 Claude）。
+
+### LLMThoughtStartFrame
+
+标记 LLM 扩展思考内容的开始。
+
+<ParamField path="append_to_context" type="bool" default="False">
+  是否把思考内容追加到对话上下文。设为 `True` 而未指定 `llm` 时抛出
+  `ValueError`。
+</ParamField>
+
+<ParamField path="llm" type="str | None" default="None">
+  产出思考内容的 LLM 的标识符。`append_to_context` 为 `True` 时必填。
+</ParamField>
+
+### LLMThoughtEndFrame
+
+标记 LLM 扩展思考内容的结束。
+
+<ParamField path="signature" type="Any" default="None">
+  思考签名（如 LLM 提供）。Anthropic
+  模型带有签名，把思考回写到上下文时必须保留。
+</ParamField>
+
+## 函数调用
+
+### FunctionCallInProgressFrame
+
+表示一个函数调用正在执行。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`），确保它在打断期间也能到达下游处理器。
+
+<ParamField path="function_name" type="str">
+  被调用的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str">
+  本次工具调用的唯一标识符。
+</ParamField>
+
+<ParamField path="arguments" type="Any">
+  传给函数的参数。
+</ParamField>
+
+<ParamField path="cancel_on_interruption" type="bool" default="False">
+  用户打断时是否取消该函数调用。为 `False`
+  时，调用按异步处理：对话不会在它运行期间保持挂起，对话已经向前推进（新的用户消息、开发者消息或该调用的中间更新）之后到达的结果会通过一条开发者消息注入。助手消息不会推迟结果。在那之前到达的结果则像同步调用一样就地落位。
+</ParamField>
+
+<ParamField path="group_id" type="str | None" default="None">
+  同一次 LLM
+  响应批次中所有函数调用共享的标识符。用于判断一组中的最后一个调用何时完成，以便
+  LLM 恰好被触发一次。
+</ParamField>
+
+## TTS 状态
+
+### TTSStartedFrame
+
+发出一段 TTS 音频响应开始的信号。
+
+<ParamField path="context_id" type="str | None">
+  把这段 TTS 输出与其来源上下文关联的标识符。
+</ParamField>
+
+<ParamField path="append_to_context" type="bool" default="True">
+  这次响应的口播文本是否会追加到 LLM 上下文。为 `True`
+  时，助手聚合器会把这段输出当作一次助手轮次跟踪，触发
+  `on_assistant_turn_started` 与 `on_assistant_turn_stopped` 事件。
+</ParamField>
+
+### TTSStoppedFrame
+
+发出一段 TTS 音频响应结束的信号。
+
+<ParamField path="context_id" type="str | None">
+  把这段 TTS 输出与其来源上下文关联的标识符。
+</ParamField>
+
+## 服务设置
+
+LLM、TTS、STT 等服务的运行时设置更新。它们让你在对话进行中修改服务配置，而无需重建管道。推送 `LLMUpdateSettingsFrame`、`TTSUpdateSettingsFrame` 或 `STTUpdateSettingsFrame` 来更新对应的服务。示例参见[运行时修改服务设置](/zh-CN/api-reference/server/frames/overview)模式。
+
+### ServiceUpdateSettingsFrame
+
+运行时服务设置更新的基础帧。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`）。
+
+<ParamField path="settings" type="Mapping[str, Any]" default="{}" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用带类型化设置对象的 `delta`。
+</ParamField>
+
+<ParamField path="delta" type="ServiceSettings | None" default="None">
+  类型化的设置增量。两者都提供时优先于 `settings` 字典。
+</ParamField>
+
+<ParamField path="service" type="FrameProcessor | None" default="None">
+  指定某个具体的服务实例。为 `None` 时，该帧作用于管道中第一个匹配的服务。
+</ParamField>
+
+<ParamField path="reach_inactive_services" type="bool" default="False">
+  这些设置是否应送达 `ServiceSwitcher`
+  管理的每一个服务，而不仅是激活的那个。必须在服务切换后仍然生效的服务商中立设置要设这一项。
+</ParamField>
+
+### LLMUpdateSettingsFrame
+
+运行时更新 LLM 服务设置。继承自 `ServiceUpdateSettingsFrame`。
+
+### TTSUpdateSettingsFrame
+
+运行时更新 TTS 服务设置。继承自 `ServiceUpdateSettingsFrame`。
+
+### STTUpdateSettingsFrame
+
+运行时更新 STT 服务设置。继承自 `ServiceUpdateSettingsFrame`。
+
+<Note>
+  要读取服务当前的设置，使用服务实例上的只读 `settings` 属性：
+  `service.settings.model`。设置通过 `ServiceUpdateSettingsFrame`
+  修改，它会在应用变更的同时保持服务的指标同步。
+</Note>
+
+## 音频处理
+
+### AudioBufferStartRecordingFrame
+
+指示 `AudioBufferProcessor` 开始录制音频。可以把这一帧推过管道按需开始录制；或者在构造函数里启用 `auto_start_recording`。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`）。
+
+### AudioBufferStopRecordingFrame
+
+指示 `AudioBufferProcessor` 停止录制并冲刷所有缓冲音频。冲刷之后触发 `on_recording_stopped` 事件。
+
+这一帧不可打断（`interruptible: bool = field(default=False, init=False)`）。
+
+### VADParamsUpdateFrame
+
+运行时更新语音活动检测（VAD）参数。
+
+<ParamField path="params" type="VADParams">
+  要应用的新 VAD 参数。
+</ParamField>
+
+### FilterControlFrame
+
+音频过滤器控制的基础帧。自定义过滤命令可以继承它。默认不可打断，因此打断不会丢掉一个过滤器设置。
+
+### FilterUpdateSettingsFrame
+
+更新音频过滤器设置。继承自 `FilterControlFrame`。
+
+<ParamField path="settings" type="Mapping[str, Any]">
+  要更新的过滤器设置。
+</ParamField>
+
+### FilterEnableFrame
+
+启用或禁用一个音频过滤器。继承自 `FilterControlFrame`。
+
+<ParamField path="enable" type="bool">
+  `True` 启用过滤器，`False` 禁用。
+</ParamField>
+
+### MixerControlFrame
+
+音频混音器控制的基础帧。默认不可打断，因此打断不会丢掉一个混音器设置。输出传输会在它之前排队的音频之后应用它（与 `VolumeFrame` 相同），然后继续传递。
+
+### MixerUpdateSettingsFrame
+
+更新音频混音器设置。继承自 `MixerControlFrame`。
+
+<ParamField path="settings" type="Mapping[str, Any]">
+  要更新的混音器设置。
+</ParamField>
+
+### MixerEnableFrame
+
+启用或禁用一个音频混音器。继承自 `MixerControlFrame`。
+
+<ParamField path="enable" type="bool">
+  `True` 启用混音器，`False` 禁用。
+</ParamField>
+
+### VolumeFrame
+
+设置输出传输音频的音量。音量会保持到下一个 `VolumeFrame`，初始为传输的 `audio_out_volume`。音频以该音量乘以 `VolumeGainFrame` 设置的增益播放。这一帧与它之前的音频按顺序生效，打断不会丢掉它。
+
+<ParamField path="volume" type="float">
+  音频采样的乘数。`1.0` 不改变音频，`0.5` 音量减半。
+</ParamField>
+
+### VolumeGainFrame
+
+为某段音频在输出传输的音量上设置一个增益，不改变 `VolumeFrame` 设置的音量。例如在 `TTSSpeakFrame` 之前推 `VolumeGainFrame(0.5)`、之后推 `VolumeGainFrame(1.0)`，即可让这段话以一半音量播放。这一帧与它之前的音频按顺序生效，打断不会丢掉它。
+
+<ParamField path="gain" type="float">
+  音量的乘数。`1.0` 不改变音量，`0.5` 减半。
+</ParamField>
+
+## 服务切换
+
+### ServiceSwitcherFrame
+
+服务切换操作的基础帧。
+
+### ManuallySwitchServiceFrame
+
+请求手动切换到另一个服务实例。继承自 `ServiceSwitcherFrame`。
+
+<ParamField path="service" type="FrameProcessor">
+  要切换到的服务。
+</ParamField>
+
+### ServiceSwitcherRequestMetadataFrame
+
+请求一个服务重新发出它的元数据。切换服务后可用它确保下游处理器拿到当前配置。
+
+<ParamField path="service" type="FrameProcessor">
+  要请求元数据的服务。
+</ParamField>
+
+## 管道 Worker 帧
+
+管道 Worker 帧由管道 Worker 处理，它会把它们转换成对应的下游帧。把 `WorkerFrame` 向下游推送（默认方式），让排在它们前面的帧先被处理；向上游推送也可以。这层间接性让处理器无需直接访问管道 Worker 就能请求管道级动作。
+
+### WorkerFrame
+
+Worker 控制的基础帧。
+
+### EndWorkerFrame
+
+请求优雅关停管道。管道 Worker 把它转换成一个 `EndFrame` 并向下游推送。继承自 `WorkerFrame`，且不可打断（`interruptible: bool = field(default=False, init=False)`）。
+
+<ParamField path="reason" type="Any | None">
+  关停请求的可选原因。
+</ParamField>
+
+### StopWorkerFrame
+
+请求停止管道，同时保留处理器。下游转换为 `StopFrame`。继承自 `WorkerFrame`，且不可打断（`interruptible: bool = field(default=False, init=False)`）。

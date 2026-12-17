@@ -1,0 +1,127 @@
+---
+title: "Simplismart 语音识别（STT）"
+sidebarTitle: "Simplismart"
+description: "SimplismartSTTService 把 WAV 音频段 POST 到 Simplismart 的 HTTP /predict 端点，进行分段 STT 转写。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="simpli-smart"
+  maintainerUrl="https://github.com/simpli-smart"
+  repo="https://github.com/simpli-smart/pipecat-simplismart"
+/>
+
+## 概述
+
+`SimplismartSTTService` 是一个分段语音识别（STT）服务，把 WAV
+音频段 POST 到 [Simplismart](https://simplismart.ai) 的 HTTP `/predict`
+端点并发出 `TranscriptionFrame`。它需要上游 VAD（`VADProcessor`
+或传输/用户聚合器的 VAD），以便在转写前划分语音段边界。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/simpli-smart/pipecat-simplismart"
+  >
+    Simplismart 集成的源代码、示例与 issue
+  </Card>
+  <Card title="Simplismart" icon="book" href="https://simplismart.ai">
+    了解 Simplismart 的 AI 平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包。
+
+```bash
+uv add pipecat-simplismart
+```
+
+## 前置条件
+
+### Simplismart 账号设置
+
+使用 Simplismart STT 服务前，需要一个 Simplismart 账号与 API
+密钥。入门请参见 [Simplismart](https://simplismart.ai)。
+
+### 必需的环境变量
+
+- `SIMPLISMART_API_KEY`：用于认证请求的 Bearer
+  令牌。也可以改为通过 `api_key` 构造参数直接传入。
+- `SIMPLISMART_STT_URL` _（可选）_：STT 端点的完整 URL。默认
+  `https://api.simplismart.live/predict`。
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Bearer 令牌。未提供时回退到 `SIMPLISMART_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  predict 端点的完整 URL。未提供时回退到 `SIMPLISMART_STT_URL`
+  环境变量，再回退到 `https://api.simplismart.live/predict`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的共享 aiohttp 会话。未提供时服务会创建并持有自己的会话。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输入音频采样率。通常由管道配置提供。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SimplismartSTTService.Settings"
+  default="None"
+>
+  运行时可配置的 STT 设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `SimplismartSTTService.Settings(...)`
+传入的运行时可配置设置。该设置 dataclass 扩展自 Pipecat 通用 `STTSettings`（其中包含
+`model` 与 `language`）。
+
+| 参数                             | 类型    | 默认值 | 说明                                        |
+| -------------------------------- | ------- | ------ | ------------------------------------------- |
+| `vad_filter`                     | `bool`  | `True` | 在受支持时启用服务端 VAD 过滤。             |
+| `vad_onset`                      | `float` | `0.5`  | VAD 起始阈值。                              |
+| `beam_size`                      | `int`   | `4`    | 解码的束搜索宽度。                          |
+| `temperature`                    | `float` | `0.0`  | 解码温度参数。                              |
+| `strict_hallucination_reduction` | `bool`  | `True` | 请求服务器应用额外的防幻觉逻辑（Whisper）。 |
+
+默认模型为 `openai/whisper-large-v3-turbo`，默认语言为 `Language.EN`。
+
+<Note>
+  设置与默认值的权威最新列表见[源代码仓库](https://github.com/simpli-smart/pipecat-simplismart)。
+</Note>
+
+## Usage
+
+在 `SimplismartSTTService` **之前**放置 `VADProcessor`，让 VAD
+事件到达分段 STT 层。
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat_simplismart import SimplismartSTTService
+
+vad_processor = VADProcessor(vad_analyzer=SileroVADAnalyzer())
+stt = SimplismartSTTService(
+    api_key="YOUR_KEY",
+    base_url="https://api.simplismart.live/predict",
+)
+
+# pipeline: ... transport.input(), vad_processor, stt, ...
+```
+
+服务输出 `TranscriptionFrame`。
+
+## 兼容性
+
+已在 Pipecat v1.1.0（`pipecat-ai>=0.0.86`）上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/simpli-smart/pipecat-simplismart)。

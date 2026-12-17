@@ -1,0 +1,128 @@
+---
+title: "会话管理"
+"og:title": "会话管理 - Pipecat Cloud SDK"
+description: "用 pipecatcloud Python SDK 的 Session 与 SessionParams 编程启动和管理 Pipecat Cloud 智能体会话，以及 SmallWebRTCSessionManager 的连接等待协调。"
+---
+
+会话管理类让你能够启动智能体会话并与之交互。
+
+## Session
+
+`Session` 类是启动智能体会话并与之交互的主要方式。
+
+```python
+from pipecatcloud.session import Session, SessionParams
+
+session = Session(
+    agent_name="my-agent",
+    api_key="pk_...",
+    params=SessionParams(use_daily=True)
+)
+```
+
+### 构造函数参数
+
+<ParamField path="agent_name" type="string" required>
+  要交互的已部署智能体的名称。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="api_key" type="string" required>
+  用于身份验证的公开 API 密钥。
+</ParamField>
+
+<ParamField path="params" type="SessionParams">
+  配置会话的可选参数。
+</ParamField>
+
+### 方法
+
+<ResponseField name="start()" type="async">
+用指定的智能体启动新会话。
+
+**返回**
+
+包含会话信息的字典。`use_daily` 为 True 时，包含 `dailyRoom` URL 与
+`dailyToken`。
+
+**抛出**
+
+`AgentStartError`：会话启动失败时抛出，原因可能是缺少 API 密钥、智能体不存在、智能体未就绪或达到容量上限。
+
+</ResponseField>
+
+## SessionParams
+
+`SessionParams` 类用于配置会话。
+
+```python
+from pipecatcloud.session import SessionParams
+
+params = SessionParams(
+    data={"custom_field": "value"},
+    use_daily=True,
+    daily_room_properties={"enable_recording": "cloud"}
+)
+```
+
+### 参数
+
+<ParamField path="data" type="Dict[str, Any]" default="None">
+  传给智能体的可选数据字典。必须可 JSON 序列化。
+</ParamField>
+
+<ParamField path="use_daily" type="boolean" default="False">
+  为 True 时为该会话创建 Daily WebRTC 房间，启用语音交互。
+</ParamField>
+
+<ParamField path="daily_room_properties" type="Dict[str, Any]" default="None">
+配置 Daily 房间的可选属性字典。仅在 `use_daily=True` 时使用。
+
+可用属性参见 [Daily API
+文档](https://docs.daily.co/reference/rest-api/rooms/config)。
+
+</ParamField>
+
+## SmallWebRTCSessionManager
+
+协调 Pipecat Cloud 会话启动与 `SmallWebRTCTransport` 连接到达之间的等待。不带房间的 SmallWebRTC 机器人会在 WebRTC 连接建立之前先经 HTTP 激活，因此入口函数必须等待连接，而不是立即往下执行。
+
+```python
+from pipecatcloud import SmallWebRTCSessionManager
+
+manager = SmallWebRTCSessionManager(timeout_seconds=120)
+
+# In the bot entry point: block until the connection arrives
+await manager.wait_for_webrtc()
+
+# From wherever the connection is handled: release the wait
+manager.complete_session()
+```
+
+### 构造函数参数
+
+<ParamField path="timeout_seconds" type="int" default="120">
+  `wait_for_webrtc()` 放弃前等待的时长。
+</ParamField>
+
+### 方法
+
+<ResponseField name="wait_for_webrtc()" type="async">
+等待 WebRTC 连接。
+
+**抛出**
+
+`timeout_seconds` 内没有连接到达时抛出 `TimeoutError`。已有等待在进行时抛出
+`RuntimeError`——一个管理器同一时间只处理一个等待。
+
+</ResponseField>
+
+<ResponseField name="complete_session()" type="bool">
+释放挂起的等待，并取消其超时。存在待完成的等待时返回 `True`，否则返回
+`False`。
+
+</ResponseField>
+
+<ResponseField name="cancel_timeout()" type="bool">
+只取消超时而不结束等待。存在待取消的超时时返回 `True`，否则返回 `False`。
+
+</ResponseField>

@@ -1,0 +1,302 @@
+---
+title: "Pipecat 分类器"
+sidebarTitle: "分类器"
+description: "用分类器回答是与非、选项、评分这类小型决策问题：JevClassifier、ClefClassifier 与 LLMClassifier 一次调用即返回带概率的类型化答案，不占用对话 LLM 轮次。"
+---
+
+除了主持对话，语音智能体还要做大量的小决策。电话接到了真人还是语音信箱？"蓝色的那个"指的是哪个按钮？这次点击值不值得说上一句？客户是不是打算取消？
+
+你可以每次都去问对话 LLM，但这会消耗一个完整的 LLM 轮次、向上下文追加文本，还得自己去解析自由格式的回答。**分类器**（classifier）正是为这类问题而生：你针对某个状态提出类型化的问题，一次调用就得到带概率的类型化答案，完全不触碰对话本身。
+
+## 管道集成
+
+分类器不是管道组件，而是一个普通对象：谁需要答案，谁就创建一个、持有它并调用它。管道不会因此增加任何组件，也没有帧会流入其中。
+
+多数时候你不必亲自调用它。需要做小决策的 Pipecat 组件会接受一个 `classifier` 参数，替你向分类器提问：
+
+```python
+import os
+
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.extensions.voicemail.voicemail_detector import VoicemailDetector
+
+classifier = JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY"))
+
+voicemail = VoicemailDetector(classifier=classifier)
+```
+
+本页余下部分演示如何直接向分类器提问——这也是上述组件内部的使用方式。
+
+## 提出问题
+
+创建一个分类器，针对某个**状态**（state，即问题所关于的对象）提问：
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import YesNoQuestion
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+classifier = JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY"))
+
+results = await classifier.yes_no(
+    "Hi, you've reached Dana. Leave a message.",
+    {"voicemail": YesNoQuestion(instructions="is this a voicemail greeting?")},
+)
+
+results["voicemail"].is_yes  # True
+results["voicemail"].probability  # 0.97
+```
+
+问题按名称传入，结果也以相同的名称返回。正因如此，你才能像下文那样一次提出多个问题。
+
+## 三种问题类型
+
+每个问题都属于三种类型之一，每种类型各有自己的结果类型。
+
+<Tabs>
+  <Tab title="是非题">
+    `YesNoQuestion` 询问状态是否满足某个条件。当仅凭问题本身边界不清晰时，可以补充 `yes` 和 `no` 说明。
+
+    ```python
+    YesNoQuestion(
+        instructions="Does the customer want money back?",
+        yes="asks for a refund, a credit, or a charge to be reversed",
+        no="anything else",
+    )
+    ```
+
+    `YesNoResult` 包含答案为"是"的 `probability`，以及 `is_yes`——当"是"是更可能的答案时为真。
+
+  </Tab>
+  <Tab title="选择题">
+    `ChoiceQuestion` 询问几个选项中哪一个符合。每个选项映射到一段描述其适用情形的文字；如果选项名本身已经足够清楚，也可以是 `None`。
+
+    ```python
+    ChoiceQuestion(
+        instructions="Which team should take this call?",
+        options={
+            "billing": "invoices, payments, refunds",
+            "technical": "bugs, outages, errors",
+            "sales": "pricing, new contracts",
+            "other": None,
+        },
+    )
+    ```
+
+    `ChoiceResult` 包含 `choice`、一个每个选项各占一条的 `probabilities` 字典，以及该选择的 `confidence`。
+
+  </Tab>
+  <Tab title="评分题">
+    `ScoreQuestion` 询问状态落在一条有序量表上的哪个位置。至少列出两个 `levels`，由低到高排列。
+
+    ```python
+    ScoreQuestion(
+        instructions="How upset is the customer?",
+        levels=["calm", "frustrated", "angry"],
+    )
+    ```
+
+    `ScoreResult` 包含一个 `score`，取值从 0（第一档）到档数减一。它是按概率加权后的位置，因此 1.4 分落在"frustrated"与"angry"之间。它还通过 `levels` 给出每个档位的概率，并可用 `probability(level)` 查询单个档位的概率。
+
+  </Tab>
+</Tabs>
+
+## 一次提出多个问题
+
+针对同一状态的多个问题应当合并为一次调用，而不是每题一调。`ask()` 接受任意类型组合，并为每个问题返回类型正确的结果：
+
+```python
+from pipecat.classifiers.base_classifier import (
+    ChoiceQuestion,
+    ScoreQuestion,
+    YesNoQuestion,
+)
+
+transcript = [
+    {"role": "assistant", "content": "Thanks for calling Acme. How can I help you today?"},
+    {"role": "user", "content": "I was charged twice for March. This is the third time I'm calling."},
+    {"role": "assistant", "content": "I'm sorry about that. Let me look at the account."},
+    {"role": "user", "content": "Honestly, if this isn't fixed today I'm cancelling."},
+]
+
+results = await classifier.ask(
+    transcript,
+    {
+        "refund": YesNoQuestion(instructions="Does the customer want money back?"),
+        "department": ChoiceQuestion(
+            instructions="Which team should take this call?",
+            options={"billing": None, "technical": None, "sales": None, "other": None},
+        ),
+        "mood": ScoreQuestion(
+            instructions="How upset is the customer?",
+            levels=["calm", "frustrated", "angry"],
+        ),
+    },
+)
+```
+
+使用 `ask()` 时，每个结果的类型取决于对应的问题。当所有问题都是同一类型时，`yes_no()`、`choice()` 和 `score()` 返回的已经是定好类型的结果。
+
+注意这里的状态。它可以是纯文本，也可以是结构化数据，例如带说话人角色的转写文本、字段字典，或裁剪过的屏幕快照。结构化数据能向分类器提供更多信息：有了角色，它就知道哪些话是客户说的。
+
+## 针对图像提问
+
+有些分类器除了状态之外还能查看图像。从图像帧（例如来自用户摄像头的帧）构建一个 `ClassifierImage`，并通过 `inputs=` 传入：
+
+```python
+from pipecat.classifiers.base_classifier import ClassifierImage, YesNoQuestion
+
+image = await ClassifierImage.from_frame(frame)
+results = await classifier.yes_no(
+    "A frame from the user's camera.",
+    {"person": YesNoQuestion(instructions="Is there a person in the frame?")},
+    inputs=[image],
+)
+```
+
+`ClefClassifier`、`GoogleDecisionsClassifier`、`JevClassifier`、`OpenAIDecisionsClassifier`、`ZoomDecisionsClassifier` 与 `LLMClassifier` 支持图像（`LLMClassifier` 背后的 LLM 必须能够看图）。分类器的 `supports_images` 属性表明它是否支持；不支持的分类器在收到图像时会抛出 `ClassifierError`。
+
+## 针对音频提问
+
+能"听"的分类器在 `inputs=` 中接受一段音频，即 16 位单声道 PCM 的 `ClassifierAudio`。分类器的 `supports_audio` 属性表明它是否支持；不支持的分类器在收到音频片段时会抛出 `ClassifierError`。每个能听的分类器都声明了自己可接受的片段时长，片段会被重采样到它需要的采样率。`HumeAudioClassifier` 能听音频，接受 1 秒到 5 分钟的片段，5 秒及以上效果最佳。`GoogleDecisionsClassifier` 也能听音频，要求 16 kHz 的片段。
+
+```python
+from pipecat.classifiers.base_classifier import ClassifierAudio
+
+clip = ClassifierAudio(audio=pcm_bytes, sample_rate=16000)
+results = await classifier.yes_no(
+    "A caller on the phone.",
+    {"angry": YesNoQuestion(instructions="Does the caller sound angry?")},
+    inputs=[clip],
+)
+```
+
+## 选择分类器
+
+Pipecat 内置的每个分类器都回答相同的问题、返回相同的结果，因此可以彼此替换。
+
+|              | `JevClassifier`                                           | `ClefClassifier`                                                 | `LLMClassifier`                                |
+| ------------ | --------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| **背后模型** | Jev，TypeSafe 托管的分类模型                              | Clef，Cloudflare 在 Workers AI 上的决策模型                      | 任何具备 `run_inference()` 的 Pipecat LLM 服务 |
+| **速度**     | 约十分之一秒                                              | 几百毫秒                                                         | 一次完整的 LLM 请求                            |
+| **概率**     | 经过校准                                                  | 模型自身给出                                                     | LLM 写什么就是什么                             |
+| **准备工作** | `uv add "pipecat-ai[typesafe]"` 与一个 `TYPESAFE_API_KEY` | `uv add "pipecat-ai[cloudflare]"` 与 Cloudflare 账户 ID 和 token | 除已有的 LLM 外无需额外准备                    |
+| **指标**     | 耗时与 token                                              | 耗时与 token                                                     | 仅耗时                                         |
+
+`LLMClassifier` 包装你已有的一个 LLM 服务。它在管道之外直接调用该服务，因此该服务无需位于管道之中：
+
+```python
+from pipecat.classifiers.llm.classifier import LLMClassifier
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(model="gpt-6-luna"),
+)
+classifier = LLMClassifier(llm=llm)
+```
+
+如果不想引入额外依赖，可以从 `LLMClassifier` 起步；当决策位于用户听到回复的必经路径上时（例如语音信箱检测，多出来的每一丝延迟都会被察觉），再切换到 `JevClassifier`。
+
+## 根据答案采取行动
+
+当"是"是更可能的答案（概率达到 0.5 或以上）时，`is_yes` 为真。如果依据错误答案采取行动的代价很高，请把概率与你自己的阈值比较：
+
+```python
+result = (await classifier.yes_no(state, {"cancel": question}))["cancel"]
+if result.probability > 0.8:
+    await offer_retention_discount()
+```
+
+只有概率经过校准，阈值才有意义——这正是 Jev 提供的能力。`JevClient` 默认锁定 Jev 模型版本，因此你调好的阈值会持续有效，直到你主动选择升级。
+
+## 在自己的代码中使用分类器
+
+当你从自己的处理器或智能体中向分类器提问时，请记住三点：
+
+- **生命周期。** 第一次提问之前，用你的 task manager 调用 `setup()`；用完之后调用 `cleanup()`。`JevClassifier` 在 `setup()` 中建立连接，因此第一次提问无需承担建连开销。
+- **错误。** 无法回答或未按时回答的分类器会抛出 `ClassifierError`。每个分类器都有超时，调用永远不会挂起。请事先决定拿不到答案时你的代码该做什么。
+- **指标。** 每次调用之后，分类器都会触发 `on_metrics`，附带耗时以及（在已知时）消耗的 token。分类器无法推送帧，因此持有它的处理器要把这些数据作为 `MetricsFrame` 推送出去。
+
+```python
+from pipecat.classifiers.base_classifier import ClassifierError, YesNoQuestion
+from pipecat.frames.frames import MetricsFrame
+from pipecat.processors.frame_processor import FrameProcessor
+
+
+class ChurnDetector(FrameProcessor):
+    def __init__(self, classifier):
+        super().__init__()
+        self._classifier = classifier
+        self._classifier.add_event_handler("on_metrics", self._on_metrics)
+
+    async def setup(self, setup):
+        await super().setup(setup)
+        await self._classifier.setup(self.task_manager)
+
+    async def cleanup(self):
+        await super().cleanup()
+        await self._classifier.cleanup()
+
+    async def _on_metrics(self, classifier, data):
+        await self.push_frame(MetricsFrame(data=data))
+
+    async def _is_churning(self, transcript) -> bool:
+        question = YesNoQuestion(instructions="Might the customer leave?")
+        try:
+            results = await self._classifier.yes_no(transcript, {"churn": question})
+        except ClassifierError:
+            return False
+        return results["churn"].probability > 0.8
+```
+
+## Pipecat 在哪些地方使用分类器
+
+需要做小决策的 Pipecat 组件都会接受一个 `classifier` 参数，由你决定由谁来回答。举几个例子：
+
+- **[语音信箱检测](/zh-CN/pipecat/fundamentals/voicemail)。** `VoicemailDetector` 在每次转写完成后，针对目前为止的转写内容提出一道选择题——对面是真人还是语音信箱。当来电者安静下来后，它会依据最新的答案采取行动。
+- **[轮次完成](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#classifieruserturnstrategies)。** `ClassifierUserTurnStrategies` 在用户每次停顿且有新词出现时提出一道选择题：用户的轮次是已经说完、话说一半被截断，还是在等待时间思考。轮次会保持开启，直到分类器判断其完成或超时，因此 LLM 只回答已说完的轮次。
+- **[控制界面](/zh-CN/pipecat/learn/ui-worker)。** `UIWorker` 会询问用户指的是屏幕上的哪个元素（在具名元素中选择）、屏幕是否具备某个特征（是非题），以及哪些元素符合某个描述（每个元素一道是非题，一次调用全部完成）。正因如此，它无需 LLM 轮次就能查找、核对并操作页面。
+- **[评估](/zh-CN/pipecat/evals/scenario-configuration)。** 评估裁判会向分类器询问智能体的每条回复是否满足场景判据：是、否，或尚未回答。默认是跑在本地模型上的 `LLMClassifier`；场景的 `judge:` 块可以换成 `JevClassifier`，后者几百毫秒内即可完成每项检查。
+- **你自己的代码。** 任何持有分类器的代码都可以向它提出自己的问题。例如，自定义的 `UIWorker` 任务可以询问用户提到的每个条目对应哪个复选框——每个条目一道选择题，一次调用全部完成。
+
+## 核心要点
+
+- **分类器是一个普通对象**，针对某个状态回答类型化的问题，不在管道中占一席之地。
+- **三种问题类型**：是非题、选项题和量表评分题，每种都附带概率。
+- **一次问多个问题**：问题按名称传入，针对同一状态的所有问题共享一次调用。
+- **所有分类器共用一个接口**：要快速且经过校准的答案用 `JevClassifier`，跑在 Cloudflare Workers AI 上的 `ClefClassifier`，以及套在任何已有 LLM 服务之上的 `LLMClassifier`。
+
+## 下一步
+
+单智能体基础与分类器都已讲完，接下来看看 Pipecat 如何协调多个智能体——先从给智能体配备自己的 LLM 和工具开始。
+
+<Card
+  title="多 LLM 智能体"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/multiple-llm-agents"
+>
+  给智能体配备自己的 LLM，并用 @tool 装饰器注册工具
+</Card>
+
+<CardGroup cols={2}>
+  <Card
+    title="试一试分类器示例"
+    icon="code"
+    iconType="duotone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers.py"
+  >
+    针对一段通话转写提出一道是非题、一道选择题和一道评分题，可选用 Jev、Clef
+    或 OpenAI 模型。
+  </Card>
+
+  <Card
+    title="分类器 API 参考"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/classifiers/overview"
+  >
+    问题与结果类型，以及 Pipecat 内置的分类器。
+  </Card>
+</CardGroup>

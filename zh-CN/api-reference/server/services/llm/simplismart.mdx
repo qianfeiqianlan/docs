@@ -1,0 +1,102 @@
+---
+title: "Simplismart 大语言模型（LLM）"
+sidebarTitle: "Simplismart"
+description: "SimplismartLLMService 使用 Simplismart 的 OpenAI 兼容 Chat Completions API 生成聊天补全（LLM），继承 BaseOpenAILLMService。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="simpli-smart"
+  maintainerUrl="https://github.com/simpli-smart"
+  repo="https://github.com/simpli-smart/pipecat-simplismart"
+/>
+
+## 概述
+
+`SimplismartLLMService` 使用
+[Simplismart](https://simplismart.ai) 的 OpenAI 兼容 Chat Completions API 生成
+聊天补全。它继承 Pipecat 的 `OpenAILLMService`，因此支持熟悉的流式、设置与指标
+模式。
+
+<CardGroup cols={2}>
+  <Card
+    title="源码仓库"
+    icon="github"
+    href="https://github.com/simpli-smart/pipecat-simplismart"
+  >
+    Simplismart 集成的源码、示例与 issue
+  </Card>
+  <Card title="Simplismart" icon="book" href="https://simplismart.ai">
+    了解更多 Simplismart 推理平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发。
+
+```bash
+uv add pipecat-simplismart
+```
+
+## 前置条件
+
+### Simplismart 账号设置
+
+使用 Simplismart LLM 服务前，需要一个 Simplismart 账号和 API 密钥（JWT bearer
+token）。入门参见 [Simplismart](https://simplismart.ai)。
+
+### 必需的环境变量
+
+- `SIMPLISMART_API_KEY`：用于 LLM 请求身份验证的 bearer JWT。
+- `SIMPLISMART_LLM_URL`：OpenAI 兼容 base URL（默认
+  `https://api.simplismart.live`）。
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  Simplismart API 密钥（JWT bearer token）。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.simplismart.live">
+  API base URL（不带尾部路径；客户端会追加 `/v1/...`）。
+</ParamField>
+
+<ParamField path="model" type="str" default="None">
+  已弃用的模型便捷覆盖方式。建议通过 `settings` 设置模型。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SimplismartLLMService.Settings"
+  default="None"
+>
+  运行时可更新的 LLM 设置，合并进服务默认值。默认模型为
+  `"google/gemma-4-31B-it"`。
+</ParamField>
+
+<Note>
+  `SimplismartLLMService` 继承 Pipecat 的 `OpenAILLMService`，其 `Settings` 继承
+  自
+  `BaseOpenAILLMService.Settings`。权威且最新的设置列表参见[源码仓库](https://github.com/simpli-smart/pipecat-simplismart)。
+</Note>
+
+## Usage
+
+```python
+from pipecat_simplismart import SimplismartLLMService
+
+llm = SimplismartLLMService(
+    api_key="YOUR_KEY",
+    base_url="https://api.simplismart.live",
+    settings=SimplismartLLMService.Settings(model="google/gemma-4-31B-it"),
+)
+
+# ... add llm to your pipeline
+```
+
+## 兼容性
+
+已在 Pipecat v1.1.0（`pipecat-ai>=0.0.86`）下测试。最新测试版本与变更日志参见
+[源码仓库](https://github.com/simpli-smart/pipecat-simplismart)。

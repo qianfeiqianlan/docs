@@ -1,0 +1,121 @@
+---
+title: "AwaazAI 帧序列化器"
+sidebarTitle: "AwaazAI"
+description: "AwaazAIFrameSerializer 在 Pipecat 帧与 Awaaz AI 的电话 WebSocket 流式协议之间互转，经印度电话号码接入语音智能体。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="awaazde"
+  maintainerUrl="https://github.com/awaazde"
+  repo="https://github.com/awaazde/pipecat-awaazai"
+/>
+
+## 概述
+
+`AwaazAIFrameSerializer` 在 Pipecat 帧与 [Awaaz AI](https://www.awaaz.ai/)
+电话媒体流之间互转，通过 WebSocket 实现实时语音智能体。它设计为接入 `FastAPIWebsocketTransport`，让你把 Pipecat
+智能体托管在 Awaaz AI 的电话栈上，并通过印度电话号码接入。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/awaazde/pipecat-awaazai"
+  >
+    Awaaz AI 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-awaazai/"
+  >
+    PyPI 上的 `pipecat-awaazai` 包
+  </Card>
+  <Card title="Awaaz AI" icon="phone" href="https://www.awaaz.ai/">
+    了解 Awaaz AI 的电话栈并申请演示号码
+  </Card>
+  <Card title="文档" icon="book" href="https://docs.awaaz.de/">
+    Awaaz AI 语音托管文档与消息格式
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-awaazai
+```
+
+## 前置条件
+
+要把智能体托管在 Awaaz AI 电话栈上，需要：
+
+1. **Awaaz AI 电话号码**：从
+   [Awaaz AI](https://www.awaaz.ai/) 购买电话号码。通过
+   [预约演示表单](https://www.awaaz.ai/#Book-Demo)申请演示号码。
+2. **一个公网可访问的 WebSocket 端点**：把机器人的 WebSocket 暴露出去，让 Awaaz AI 能连接（例如开发期间用 `ngrok` 隧道）。
+
+序列化器本身不需要任何 API 密钥。服务商的消息格式记录在 [Awaaz AI 文档](https://docs.awaaz.de/)中。
+
+## 配置
+
+`AwaazAIFrameSerializer` 的构造函数参数：
+
+<ParamField path="stream_sid" type="str" required>
+  该通话的 Awaaz AI 流标识。它包含在发回 Awaaz AI 的 `media` 与 `clear`
+  事件中。通常从初始 WebSocket `start` 消息解析。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="AwaazAIFrameSerializer.InputParams"
+  default="InputParams()"
+>
+  可选的序列化器输入参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+通过 `AwaazAIFrameSerializer.InputParams(...)` 经 `params` 构造参数传入。
+
+| 参数                   | 类型  | 默认值 | 说明                               |
+| ---------------------- | ----- | ------ | ---------------------------------- |
+| `awaaz_ai_sample_rate` | `int` | `8000` | Awaaz AI 媒体流的采样率。          |
+| `sample_rate`          | `int` | `8000` | 反序列化后的入站音频使用的采样率。 |
+
+<Note>
+  参数与消息格式的权威、最新列表参见[源代码仓库](https://github.com/awaazde/pipecat-awaazai)。
+</Note>
+
+## Usage
+
+把序列化器接入 `FastAPIWebsocketTransport`。`stream_sid` 从 Awaaz AI 在通话接入时发送的初始 WebSocket `start` 消息读取。
+
+```python
+from pipecat_awaazai import AwaazAIFrameSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketTransport,
+    FastAPIWebsocketParams,
+)
+
+serializer = AwaazAIFrameSerializer(stream_sid=stream_id)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket_client,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    ),
+)
+```
+
+完整的 `bot.py` 示例（包括从初始 WebSocket 消息解析 `stream_sid`、让机器人运行在 `ngrok` 隧道之后）参见[源代码仓库](https://github.com/awaazde/pipecat-awaazai)。
+
+## 兼容性
+
+已在 Pipecat v0.0.101 与 Python 3.10+ 上测试。最新测试版本与变更日志见[源代码仓库](https://github.com/awaazde/pipecat-awaazai)。

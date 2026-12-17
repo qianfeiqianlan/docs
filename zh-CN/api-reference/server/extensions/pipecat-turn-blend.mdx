@@ -1,0 +1,137 @@
+---
+title: "Turn Blend"
+"og:title": "Turn Blend - 本地轮次分析扩展"
+description: "TurnBlendAnalyzer 轮次分析器参考：在单一 CPU 专用 ONNX 模型中融合 Silero VAD、蒸馏 Whisper Base 学生模型与 turn-1-mini 分数做本地轮次结束检测，无需 API 密钥。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="adhiraj4802"
+  maintainerUrl="https://github.com/adhiraj4802"
+  repo="https://github.com/adhiraj4802/pipecat-turn-blend"
+/>
+
+## 概述
+
+`TurnBlendAnalyzer` 是一个由 `turn-blend.onnx` 驱动的轮次分析器——单个 105 MB
+的模型文件，其中包含 Silero VAD v6.2、一个学生模型（经训练以复现 p99lab 的
+[turn-1](https://huggingface.co/p99lab/turn-1) 轮次结束分数的 Whisper Base
+编码器）、p99lab 的
+[turn-1-mini](https://huggingface.co/p99lab/turn-1-mini)，以及两个轮次结束分数与已流逝静音的
+logistic 融合。它在 CPU 上本地运行，无需 API 密钥或 GPU，仅凭音频做出判断。
+
+在 LiveKit 的 [eot-bench](https://github.com/livekit/eot-bench) v1.1（英语，2,288
+个轮次）上，0.2.0 版本在 300 ms 延迟预算下的误切断率为
+23.5%，而以 Smart Turn v3.2 取代学生模型的 0.1.0 版本为
+32.5%。它落后于最好的托管模型，在短轮次上表现最弱。融合的权重是在留出音频上拟合的，不是在基准集上；完整的表格、延迟测量与局限见[基准页面](https://github.com/adhiraj4802/pipecat-turn-blend/blob/main/benchmark/README.md)。
+
+<Note>
+  仅支持英语，因为 turn-1-mini 仅支持英语。其他语言请使用 Pipecat 内置的 Smart
+  Turn。
+</Note>
+
+<CardGroup cols={2}>
+  <Card
+    title="Source Repository"
+    icon="github"
+    href="https://github.com/adhiraj4802/pipecat-turn-blend"
+  >
+    Turn Blend 集成的源代码、示例机器人与 issue
+  </Card>
+  <Card
+    title="Benchmarks"
+    icon="chart-line"
+    href="https://github.com/adhiraj4802/pipecat-turn-blend/blob/main/benchmark/README.md"
+  >
+    eot-bench 结果与 CPU 延迟测量
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv pip install git+https://github.com/adhiraj4802/pipecat-turn-blend.git
+```
+
+## 前置条件
+
+- **Pipecat 1.0 或更高版本**（用 `pipecat-ai` 1.16.0 测试）
+- **16 kHz 输入音频**：设置 `PipelineParams(audio_in_sample_rate=16000)`
+- **2 个或更多 CPU 线程**；在无法实时跟上的机器上，分析器的评分频率会降低
+
+无需账号、API 密钥或环境变量。模型在首次使用时从仓库的 releases
+下载，经 SHA-256 校验后缓存在 `~/.cache/turn-blend`。
+
+插件代码、学生模型与融合部分采用 Apache-2.0。模型文件还包含 Silero
+VAD（MIT）与 turn-1-mini（Apache-2.0）的未修改权重，学生模型以 OpenAI 的 Whisper
+Base（MIT）初始化，并在 turn-1（Apache-2.0）的分数上训练；这些许可全部适用于它。
+
+## Usage
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat_turn_blend import TurnBlendAnalyzer
+
+turn = TurnBlendAnalyzer(
+    blend_threshold=0.75,                 # any model setting can be passed as a keyword
+    on_end_of_turn=lambda r: print(r),    # {"reason": "commit", "silence_ms": 384, "detect_ms": 416, ...}
+)
+
+aggregators = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
+    vad_analyzer=SileroVADAnalyzer(),
+    user_turn_strategies=UserTurnStrategies(stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=turn)]),
+))
+
+worker = PipelineWorker(pipeline, params=PipelineParams(audio_in_sample_rate=16000))
+```
+
+Pipecat 的 VAD 仍然负责开启用户轮次和处理打断。分析器在融合提交时、或在静音超时耗尽时结束轮次。
+
+## 配置
+
+<ParamField path="model_path" type="str" default="None">
+  `turn-blend.onnx` 的路径。省略时模型在首次使用时下载。
+</ParamField>
+
+<ParamField path="threads" type="int" default="4">
+  模型使用的 CPU 线程数。
+</ParamField>
+
+<ParamField path="on_end_of_turn" type="Callable" default="None">
+  每次轮次结束时携带结果调用的回调：原因（`commit` 或
+  `timeout`）、等待的静音时长、检测延迟和三个分数。同一字典也保存在
+  `last_result` 中。
+</ParamField>
+
+<ParamField path="blend_threshold" type="float" default="0.75">
+  融合概率高于该值时轮次结束。
+</ParamField>
+
+<ParamField path="blend_min_silence_ms" type="float" default="160">
+  融合被允许结束轮次前所需的静音时长。
+</ParamField>
+
+<ParamField path="blend_confirm_scores" type="float" default="2">
+  需要多少个连续分数高于阈值。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float" default="3.0">
+  即使融合始终不提交、也会结束轮次的静音时长。
+</ParamField>
+
+模型共有 16 项设置，包括它的 VAD 阈值与融合权重。每一项都可以作为关键字参数传入，之后用
+`turn.detector.configure(...)`
+修改，或通过 `load_settings()` 从 JSON 文件和 `TURN_BLEND_<SETTING>`
+环境变量读取。完整列表见
+[README](https://github.com/adhiraj4802/pipecat-turn-blend#settings)。
+
+## 兼容性
+
+最后用 Pipecat v1.16.0 测试。

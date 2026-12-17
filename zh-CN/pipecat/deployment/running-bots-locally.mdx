@@ -1,0 +1,113 @@
+---
+title: "在本地运行机器人"
+description: "使用内置开发 Runner（pipecat.runner.run）在本地运行 Pipecat 机器人：bot 入口点、传输选择、Runner 代办的服务端工作，以及为什么它不适合生产环境。"
+---
+
+Pipecat 自带一个内置开发 Runner（`pipecat.runner.run`），负责开发期间大多数机器人需要的服务端粘合工作：创建 Daily 房间、接受 WebRTC offer、终结电话（Telephony）WebSocket，并提供一个预构建的 UI 来与你的机器人对话。你只写机器人本身；Runner 把它周围的一切都包办了。
+
+本页介绍标准形态：一个包含单一异步入口点的机器人文件，通过 `pipecat.runner.run.main()` 运行。
+
+<Note>
+  开发 Runner 是一个**本地开发工具**——它不是为生产环境构建的，也不提供生产支持。
+  参见下文的 [Runner
+  是开发工具，不是生产服务器](#runner-是开发工具-不是生产服务器)，
+  以及[在生产环境运行机器人](./running-bots-in-production)，了解应该改用什么。
+</Note>
+
+## 机器人入口点
+
+每个机器人都是一个 Python 文件，其中包含一个接受 `RunnerArguments` 的异步 `bot()` 函数。Runner 每个会话调用该函数一次，把机器人连接所需的一切（房间 URL、令牌、WebRTC 连接、WebSocket 等）作为参数对象的字段传入。
+
+```python bot.py
+from pipecat.runner.types import RunnerArguments
+
+async def bot(runner_args: RunnerArguments):
+    """Entry point. The runner calls this once per session."""
+    # ... configure the transport from runner_args, build a pipeline, run it.
+    ...
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+机器人是被封装起来的：它不知道启动会话的请求如何到达、由谁认证，也不知道自己跑在本地还是生产环境。完成工作所需的一切都在 `runner_args` 上。正是这一特性，让同一个机器人文件可以在开发 Runner、Pipecat Cloud 与大多数生产自托管方案之间自由迁移。
+
+## 选择传输方式
+
+`RunnerArguments` 有按传输方式划分的子类；Runner 会根据会话的发起方式实例化正确的那一个。典型的多传输机器人会做模式匹配：
+
+```python
+from pipecat.runner.types import (
+    DailyRunnerArguments,
+    RunnerArguments,
+    SmallWebRTCRunnerArguments,
+    WebSocketRunnerArguments,
+)
+
+async def bot(runner_args: RunnerArguments):
+    match runner_args:
+        case DailyRunnerArguments():
+            transport = DailyTransport(runner_args.room_url, runner_args.token, "Bot", ...)
+        case SmallWebRTCRunnerArguments():
+            transport = SmallWebRTCTransport(webrtc_connection=runner_args.webrtc_connection, ...)
+        case WebSocketRunnerArguments():
+            transport = FastAPIWebsocketTransport(websocket=runner_args.websocket, ...)
+
+    await run_pipeline(transport)
+```
+
+一个机器人可以只支持单一传输方式，也可以支持多种。在本地开发 Runner 和 Pipecat Cloud 中，客户端都是通过在 `/start` 请求里发送一个 `transport` 值来选择会话发起方式（`webrtc`、`daily`、`twilio`、`telnyx`、`plivo`、`exotel` 或 `websocket`）；`-t/--transport` 只是把本地 Runner 限制到单一传输方式，并设置该默认值。
+
+每种传输方式的可用示例文件参见 [`examples/runner-examples/`](https://github.com/pipecat-ai/pipecat-examples/tree/main/runner-examples)——`01-` 到 `04-` 的文件从单传输机器人一步步演进到由工厂驱动的多传输配置。
+
+## 安装与运行
+
+```bash
+uv add "pipecat-ai[runner]"
+```
+
+直接运行机器人文件：
+
+```bash
+uv run bot.py
+```
+
+默认情况下，开发 Runner 会在 `localhost:7860` 启动一个本地服务器，在 `/client` 提供预构建的客户端 UI，并允许客户端通过 `POST /start` 启动会话。客户端可以在启动请求中请求传输方式；当你想把本地 Runner 限制到单一传输方式时，可用 `-t/--transport`。
+
+关于 `/start` 请求的完整结构、各传输方式的特定行为和 CLI 标志，参见[开发 Runner 指南](/zh-CN/api-reference/server/utilities/runner/guide)。
+
+## Runner 为你做了什么
+
+在 `uv run bot.py` 的背后，Runner 会根据客户端请求的传输方式做相当多的工作：
+
+- **WebRTC（`smallwebrtc`）**：在 `/client` 挂载预构建 UI，接受 `POST /api/offer`（ICE 候选经 `PATCH /api/offer` 提交），并把生成的 `SmallWebRTCConnection` 桥接到你的 `bot()` 函数。同时暴露一个返回 `sessionId` 的 `POST /start` 端点，模仿 Pipecat Cloud 的启动 API。
+- **Daily**：调用 Daily 的 REST API 创建房间并签发令牌，然后要么把浏览器重定向到房间（经 `GET /daily`），要么通过 `POST /start` 返回房间 URL 和令牌。
+- **电话（Telephony）**：在 `POST /` 返回运营商专用的 XML 存根（Twilio 的 TwiML，Telnyx/Plivo/Exotel 的等价物），然后在 `/ws` 接受双向媒体 WebSocket，并包在 `WebSocketRunnerArguments` 里交给你的机器人。
+- **纯 WebSocket**：面向非电话客户端（例如使用 protobuf 帧格式的浏览器应用）。带 `"transport": "websocket"` 的 `POST /start` 会为 `/ws-client` 端点返回一个 `wsUrl`；机器人收到一个 `transport_type="websocket"` 的 `WebSocketRunnerArguments`。
+- **Daily PSTN 拨入**：在 `POST /daily-dialin-webhook` 处理 Daily 的免 PIN 拨入 webhook，创建启用 SIP 的房间，并带着完整的拨入上下文派发机器人。默认开启；`--no-dialin` 可将其关闭。
+
+`GET /` 重定向到 `/client/` 的预构建客户端 UI，`GET /status` 报告当前实例接受哪些传输方式。Runner 暴露的 `POST /start` 与 `/sessions/{id}/...` 端点刻意与 [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 的会话 API 保持同样的形状。这意味着针对开发 Runner 构建的客户端无需改动即可对接 PCC；如果你希望客户端保持可迁移，自定义的生产调度器也可以提供同样的契约。
+
+## 添加自定义路由
+
+Runner 把它的 FastAPI 应用导出为模块级属性，因此你可以在调用 `main()` 之前添加自定义路由：
+
+```python
+from pipecat.runner.run import app, main
+
+@app.get("/healthz")
+async def healthz():
+    return {"status": "ok"}
+
+if __name__ == "__main__":
+    main()
+```
+
+这是扩展 Runner 最简单的方式——可用于健康检查、内部状态端点，或在会话启动请求之外接收元数据等场景——而无需分叉调度器本身。
+
+## Runner 是开发工具，不是生产服务器
+
+开发 Runner 正如其名——是一个本地开发工具。它刻意保持简单：它的 `POST /start` 端点接受来自任何人的会话启动请求，部分传输 webhook（比如 Daily 的拨入 webhook）同样未经认证，而且任何地方都没有速率限制或背压。它还是单进程，没有生命周期管理。这些取舍在你自己的机器上是正确的，放到公网地址上就是错误的——在公网上，单个请求就能在你的账号下拉起一个机器人并创建付费房间。
+
+要做任何正经用途，都应当在机器人前面放一个像样的调度器或托管运行时，而不是直接暴露 Runner。下一页[在生产环境运行机器人](./running-bots-in-production)会逐一介绍这些选项——包括如何把机器人打包成容器镜像——并且，如果你的原型或 alpha 测试只需要一个能访问的地址，那一页也会讲到 Runner 前面最少应该加什么，以及这种做法从哪里开始不够用。

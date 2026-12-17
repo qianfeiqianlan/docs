@@ -1,0 +1,288 @@
+---
+title: "传输实用工具"
+description: "Daily、LiveKit、电话与 WebRTC 传输的配置与辅助工具：pipecat.runner.daily 的 configure、pipecat.runner.livekit 的令牌生成，以及 parse_telephony_websocket 等辅助函数。"
+---
+
+## 概述
+
+Pipecat 提供多个实用工具模块，用于配置传输和处理传输特定的操作。虽然[开发 Runner](/zh-CN/api-reference/server/utilities/runner/guide) 会自动处理其中大部分工作，这些实用工具在自定义搭建、高级配置或构建自己的部署基础设施时仍然有用。
+
+## Daily 配置
+
+Daily 实用工具负责 Daily 集成的房间创建、令牌生成与身份验证设置。它们既支持标准音视频房间，也支持用于电话集成的启用 SIP 的房间。
+
+### 基本配置
+
+简单的房间与令牌设置用 `configure()`：
+
+```python
+import aiohttp
+from pipecat.runner.daily import configure
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+async with aiohttp.ClientSession() as session:
+    # Returns a DailyRoomConfig object
+    room_config = await configure(session)
+
+    room_url = room_config.room_url
+    token = room_config.token
+
+    # Use with DailyTransport
+    transport = DailyTransport(room_url, token, "Bot Name", params=DailyParams())
+```
+
+`configure()` 函数返回一个 `DailyRoomConfig` 对象，包含：
+
+- `room_url`：用于加入的 Daily 房间 URL
+- `token`：机器人的身份验证令牌
+- `sip_endpoint`：SIP 端点 URI（标准房间为 None）
+
+该函数会：
+
+- 设置了 `DAILY_ROOM_URL` 环境变量时使用它，否则创建新房间
+- 默认创建 2 小时过期、到期自动移出参与者的房间
+- 用 `DAILY_API_KEY` 生成 2 小时过期的身份验证令牌
+
+### 环境变量
+
+**必填**：
+
+- `DAILY_API_KEY`：用于创建房间与令牌的 Daily API 密钥
+
+**可选**：
+
+- `DAILY_ROOM_URL`：使用已有房间而不是新建
+- `DAILY_API_URL`：覆盖 Daily API 端点（默认 https://api.daily.co/v1）
+
+### 房间与令牌管理
+
+未提供 `DAILY_ROOM_URL` 时，房间会自动创建，并带有：
+
+- 自创建起 2 小时的过期时间
+- 房间过期时自动移出参与者
+- 用 UUID 前缀生成的唯一名称（如 `pipecat-uuid`）
+
+<Note>过期房间由 Daily 自动清理，无需手动管理。</Note>
+
+令牌生成时带有 2 小时过期时间，并包含机器人参与所需的权限。Daily REST API 的全部交互都由这些实用工具自动完成。
+
+### SIP 配置
+
+Daily 实用工具支持用于电话集成的启用 SIP 的房间。提供 SIP 参数时，函数会创建带电话能力的房间：
+
+```python
+import aiohttp
+from pipecat.runner.daily import configure
+
+async with aiohttp.ClientSession() as session:
+    # Create SIP-enabled room
+    sip_config = await configure(
+        session,
+        sip_caller_phone="+15551234567",
+        sip_enable_video=False,  # Voice-only by default
+        sip_num_endpoints=1,
+        sip_codecs={"audio": ["OPUS"], "video": ["H264"]}
+    )
+
+    print(f"Room URL: {sip_config.room_url}")
+    print(f"SIP Endpoint: {sip_config.sip_endpoint}")
+    print(f"Token: {sip_config.token}")
+```
+
+**SIP 参数**：
+
+- `sip_caller_phone`：用作 SIP 显示名的电话号码或标识（启用 SIP 模式）
+- `sip_enable_video`：SIP 通话是否启用视频（默认 False）
+- `sip_num_endpoints`：允许的 SIP 端点数（默认 1）
+- `sip_codecs`：要支持的音频/视频编解码（可选，未指定时用 Daily 默认值）
+
+<Note>
+  启用 SIP 的房间不能使用 `DAILY_ROOM_URL` 提供的已有房间 URL。 它们总是用 SIP
+  配置新建临时房间。
+</Note>
+
+### 向后兼容
+
+`configure()` 函数支持元组解包：
+
+```python
+# Tuple unpacking (legacy style)
+room_url, token = await configure(session)
+
+# Object access (recommended)
+config = await configure(session)
+room_url = config.room_url
+token = config.token
+```
+
+## LiveKit 配置
+
+LiveKit 实用工具管理 LiveKit 服务器集成的身份验证令牌、房间设置与智能体权限。
+
+### 基本配置
+
+标准设置用 `configure()`：
+
+```python
+from pipecat.runner.livekit import configure
+
+url, token, room_name = await configure()
+
+# Use with LiveKitTransport
+transport = LiveKitTransport(url=url, token=token, room_name=room_name, params=LiveKitParams())
+```
+
+### 带参数的配置
+
+用于命令行集成：
+
+```python
+import argparse
+from pipecat.runner.livekit import configure_with_args
+
+parser = argparse.ArgumentParser()
+url, token, room_name, args = await configure_with_args(parser)
+```
+
+支持这些命令行选项：
+
+- `-r, --room`：指定 LiveKit 房间名称
+- `-u, --url`：指定 LiveKit 服务器 URL
+
+### 令牌生成
+
+LiveKit 提供两个令牌生成函数：
+
+**`generate_token(room_name, participant_name, api_key, api_secret)`**
+为用户或测试创建标准参与者令牌。
+
+**`generate_token_with_agent(room_name, participant_name, api_key, api_secret)`**
+创建带特殊权限的智能体令牌。你的机器人应使用这个。
+
+```python
+from pipecat.runner.livekit import generate_token_with_agent
+
+# Generate agent token for your bot
+agent_token = generate_token_with_agent("my-room", "Pipecat Bot", api_key, api_secret)
+
+# Generate user token for testing
+user_token = generate_token("my-room", "Test User", api_key, api_secret)
+```
+
+### 环境变量
+
+**必填**：
+
+- `LIVEKIT_API_KEY`：LiveKit API 密钥
+- `LIVEKIT_API_SECRET`：LiveKit API secret
+- `LIVEKIT_URL`：LiveKit 服务器 URL
+- `LIVEKIT_ROOM_NAME`：默认房间名称
+
+LiveKit 要正常工作，以上环境变量全部必填。
+
+## WebSocket 与传输实用工具
+
+传输实用工具提供 WebSocket 解析、SDP 操作与传输管理的辅助函数。
+
+### 电话 WebSocket 解析
+
+用 `parse_telephony_websocket()` 自动检测电话服务商并提取通话数据：
+
+```python
+from pipecat.runner.utils import parse_telephony_websocket
+
+transport_type, call_data = await parse_telephony_websocket(websocket)
+
+if transport_type == "twilio":
+    stream_id = call_data["stream_id"]
+    call_id = call_data["call_id"]
+elif transport_type == "telnyx":
+    stream_id = call_data["stream_id"]
+    call_control_id = call_data["call_id"]  # Telnyx call_control_id
+    outbound_encoding = call_data["outbound_encoding"]
+elif transport_type == "plivo":
+    stream_id = call_data["stream_id"]
+    call_id = call_data["call_id"]
+elif transport_type == "exotel":
+    stream_sid = call_data["stream_id"]
+    call_sid = call_data["call_id"]
+```
+
+该函数会自动：
+
+- 读取并解析初始 WebSocket 消息
+- 根据消息结构检测服务商
+- 提取服务商特定的通话信息
+- 返回用于传输配置的结构化数据
+
+### 传输辅助函数
+
+**客户端 ID 检测**（自 1.13.0 起弃用，2.0.0 移除）：
+
+```python
+from pipecat.runner.utils import get_transport_client_id
+
+client_id = get_transport_client_id(transport, client)
+```
+
+改用 `transport.get_client_id(client)`。
+
+**视频采集**（自 1.13.0 起弃用，2.0.0 移除）：
+
+```python
+from pipecat.runner.utils import maybe_capture_participant_camera, maybe_capture_participant_screen
+
+# Capture participant's camera
+await maybe_capture_participant_camera(transport, client, framerate=30)
+
+# Capture participant's screen
+await maybe_capture_participant_screen(transport, client, framerate=15)
+```
+
+把来源列在 `TransportParams.video_in_sources` 中，即可在每个用户接入时采集；或调用 `transport.capture_participant_video()` 按需采集一路。
+
+## 何时使用这些实用工具
+
+### 自动使用（最常见）
+
+开发 Runner 与 `create_transport` 实用工具会自动处理这些工作。大多数用户无需直接调用这些函数。
+
+### 手动使用（进阶）
+
+以下情况可直接使用这些实用工具：
+
+**自定义部署基础设施**：构建自己的 bot Runner 或部署系统
+
+**高级传输配置**：需要特定的房间设置、令牌权限或自定义身份验证
+
+**非 runner 场景**：把 Pipecat 传输集成到已有应用中
+
+**测试与调试**：需要独立创建房间/令牌用于测试
+
+### 集成示例
+
+在自定义部署中可以这样使用这些实用工具：
+
+```python
+import aiohttp
+from pipecat.runner.daily import configure
+from pipecat.runner.utils import parse_telephony_websocket
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+async def create_custom_bot_session(transport_type: str):
+    if transport_type == "daily":
+        async with aiohttp.ClientSession() as session:
+            room_config = await configure(session)
+
+            room_url = room_config.room_url
+            token = room_config.token
+
+            return DailyTransport(room_url, token, "Custom Bot", DailyParams())
+
+    elif transport_type == "telephony":
+        # Handle custom telephony setup
+        transport_type, call_data = await parse_telephony_websocket(websocket)
+        # Configure based on detected provider...
+```
+
+这些实用工具为任何传输配置场景提供构建块，同时保持与开发 Runner 相同的可靠性与功能。

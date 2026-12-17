@@ -1,0 +1,132 @@
+---
+title: "Pipecat Cloud 账号与组织"
+sidebarTitle: "账号与组织"
+description: "管理 Pipecat Cloud 账号与组织：CLI 身份验证、邀请成员协作部署智能体，以及私有与公开 API 密钥的创建和轮换。"
+---
+
+Pipecat Cloud 会为每个账号发放一个个人工作区，你可以在其中独立部署智能体。
+用户工作区彼此唯一、相互隔离，因此不适合协作。
+
+## 身份验证
+
+在通过 CLI 执行任何命令之前，你必须先用 Pipecat Cloud 账号完成身份验证。
+
+```bash
+pipecat cloud auth login
+```
+
+该命令会打开一个浏览器窗口，提示你完成 Pipecat Cloud 账号的身份验证。
+
+你可以运行 `whoami` 命令来确认登录是否成功：
+
+```bash
+pipecat cloud auth whoami
+```
+
+运行下面的命令即可退出登录：
+
+```bash
+pipecat cloud auth logout
+```
+
+**凭据**
+
+访问令牌（access token）保存在你设备的 `~/.config/pipecatcloud/pipecatcloud.toml` 中。你可以设置 `PIPECAT_CONFIG_PATH` 环境变量来覆盖默认位置。
+如果需要撤销对你账号的访问，请在 Pipecat Cloud 控制台中退出登录，使访问令牌失效。
+
+## 组织
+
+以团队方式工作需要创建组织。组织是多租户工作区，支持在部署上开展协作。
+
+- 账单和集成在组织层面管理。
+- 智能体和密钥在组织内共享，并配有不同的角色与权限。
+- 组织拥有专用的访问令牌，用于初始化智能体实例。
+
+<Info>
+  部署无法在组织或用户账号之间共享或迁移。
+  如果你打算与他人协作，我们建议创建一个新的组织。
+</Info>
+
+### 创建组织
+
+组织只能通过 [Pipecat Cloud 控制台<Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co/)创建。
+
+### 邀请账号加入组织
+
+你可以在 [Pipecat Cloud 控制台<Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co/)中，按邮箱地址邀请用户加入你的组织。
+
+### 使用组织
+
+运行以下命令，可以列出你的账号所属的可用组织：
+
+```bash
+pipecat cloud organizations list
+```
+
+运行以下命令可以切换到另一个组织：
+
+```bash
+pipecat cloud organizations select
+```
+
+切换组织后，所有 CLI 命令都会指向所选组织。例如，`pipecat cloud deploy` 会把部署请求发给你选定的组织。
+
+你也可以用 `--organization` 参数（`-o`）为单条命令指定组织，例如：
+
+```bash
+pipecat cloud deploy my-agent image-name --credentials my-pull-secret --organization my-organization
+```
+
+## API 密钥
+
+某些 CLI 命令以及通过 REST API 交互时，Pipecat Cloud 要求使用 API 密钥。
+
+API 密钥在个人工作区和组织两个层级发放。
+
+你可以为不同的智能体或用途创建最多 5 个私有 API 密钥和 5 个公开 API 密钥。
+
+### 私有 API 密钥
+
+用于向私有 REST API 端点进行身份验证。私有 API 密钥通常用于管理类任务，不应共享给最终用户应用使用。
+
+适合使用私有 API 密钥的场景包括：
+
+- 通过 REST API 管理组织和用户
+- 服务器到服务器的部署脚本
+- GitHub Actions
+
+请不要把私有 API 密钥透露给任何人。
+
+### 公开 API 密钥
+
+公开 API 密钥适合在 CLI 中使用，适用于那些可能由最终用户在平台上的操作触发的命令。
+
+适合使用公开 API 密钥的场景包括：
+
+- [启动智能体实例](./active-sessions)（通过 CLI 或 REST API）
+- 服务器到服务器的最终用户应用
+- 开发与迭代期间的客户端
+
+公开 API 密钥能够启动新的智能体进程，因此虽然通常可以共享，但仍需谨慎，避免被恶意使用（例如耗尽你账号的速率限制）。我们建议把公开 API 密钥保存在服务端，不要提交到公开仓库。
+
+### 管理 API 密钥
+
+你可以通过 [Pipecat Cloud 控制台 <Icon icon="arrow-up-right-from-square" iconType="solid" />](https://pipecat.daily.co) 和 CLI 创建、轮换、撤销或删除 API 密钥。
+
+```bash
+# Create a new API key
+pipecat cloud organizations keys create
+
+# List available keys
+pipecat cloud organizations keys list
+```
+
+使用 CLI 时，你可以指定一个默认 API 密钥，供所有需要密钥的命令使用：
+
+```bash
+pipecat cloud organizations keys use
+```
+
+选定密钥后，CLI 会修改你的本地配置文件，并在后续所有命令中使用该密钥。
+
+请注意，如果该密钥被轮换或撤销，你需要重新运行 `keys use` 命令，用新密钥更新本地配置文件。

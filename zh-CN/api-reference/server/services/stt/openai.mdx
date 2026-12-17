@@ -1,0 +1,305 @@
+---
+title: "OpenAI 语音识别（STT）"
+sidebarTitle: "OpenAI"
+description: "OpenAIRealtimeSTTService 实时流式与 OpenAISTTService 分段转写的语音识别（STT），运行 OpenAI 语音模型。"
+---
+
+## 概述
+
+OpenAI 提供两种 STT 服务实现：
+
+- **`OpenAISTTService`**（HTTP）—— 使用 OpenAI 转写 API 的 VAD 分段语音识别，支持 GPT 转写与 Whisper 模型。
+- **`OpenAIRealtimeSTTService`**（WebSocket）—— 使用 OpenAI Realtime API 转写会话的实时流式语音转文本，支持本地 VAD 与服务端 VAD 两种模式。
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenAI STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.openai.stt.html"
+  >
+    OpenAI STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-openai.py"
+  >
+    与 OpenAI 生态集成的完整示例
+  </Card>
+  <Card
+    title="OpenAI 文档"
+    icon="book"
+    href="https://platform.openai.com/docs/api-reference/audio/createTranscription"
+  >
+    OpenAI 转写官方文档与功能说明
+  </Card>
+  <Card
+    title="OpenAI 平台"
+    icon="microphone"
+    href="https://platform.openai.com/api-keys"
+  >
+    获取 API 密钥与转写模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 OpenAI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+### OpenAI 账号设置
+
+使用 OpenAI STT 服务之前，需要：
+
+1. **OpenAI 账号**：在 [OpenAI 平台](https://platform.openai.com/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型访问**：确保可以使用 GPT 转写与 Whisper 模型
+
+### 必需的环境变量
+
+- `OPENAI_API_KEY`：用于认证的 OpenAI API 密钥
+
+## OpenAISTTService
+
+基于 VAD 的音频分段加 HTTP 转写请求。记录本地 VAD 检测到的语音段，发送到 OpenAI 的转写 API。
+
+<ParamField path="model" type="str" default="gpt-transcribe" deprecated>
+  使用的转写模型。默认 `"gpt-transcribe"`。_自 v0.0.105 起弃用。_改用
+  `settings=OpenAISTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  OpenAI API 密钥。回落到 `OPENAI_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  API base URL。自定义或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="http_client" type="AsyncHTTPClient" default="None">
+  用于 API 请求的自定义异步 HTTP 客户端，例如请求超时更长的客户端。建议使用
+  `openai.DefaultAsyncHttpxClient`，它保留 SDK
+  的连接数上限与重定向处理；裸客户端则会使用自身的默认配置。SDK 的 HTTP
+  客户端家族跟随所安装的 `openai` 版本，因此传给它的任何 `Timeout`
+  都要用同一家族构建。默认为 `None`，由 SDK 自行构建客户端。
+</ParamField>
+
+<ParamField path="language" type="Language" default="Language.EN" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAISTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="prompt" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAISTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="temperature" type="float" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAISTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="OpenAISTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="OPENAI_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+<ParamField path="include_prob_metrics" type="bool" default="False">
+  每次转写同时请求对数概率，放在 `TranscriptionFrame` 的 `result` 中返回：GPT
+  转写模型按 token 给出，Whisper
+  模型按分段给出。说话人分离模型两者都不支持，因此服务会记录警告且不请求。
+</ParamField>
+
+<ParamField path="push_empty_transcripts" type="bool" default="False">
+  为 true 时，允许空的 `TranscriptionFrame` 帧向下游推送，而不是被丢弃。适用于
+  VAD
+  触发但用户并未说话的情形：此时知道「没有转写出内容」很有用，智能体可以恢复说话，而不是继续等待转写。
+</ParamField>
+
+### Settings
+
+通过 `OpenAISTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数             | 类型              | 默认值             | 说明                                                                                                                                                                                 |
+| ---------------- | ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`          | `str`             | `"gpt-transcribe"` | 使用的转写模型。_（继承自基础 STT 设置。）_                                                                                                                                          |
+| `language`       | `Language \| str` | `Language.EN`      | 音频输入的语言。_（继承自基础 STT 设置。）_                                                                                                                                          |
+| `prompt`         | `str`             | `None`             | 可选文本，用于引导模型风格或承接上一段内容。                                                                                                                                         |
+| `temperature`    | `float`           | `None`             | 0 到 1 之间的采样温度参数。                                                                                                                                                          |
+| `keywords`       | `list[str]`       | `None`             | 引导输入音频转写的词语或短语，如产品名或缩写。`"gpt-transcribe"` 支持。                                                                                                              |
+| `speaker_format` | `str \| None`     | `None`             | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。 |
+
+### Usage
+
+```python
+import os
+
+from pipecat.services.openai.stt import OpenAISTTService
+
+stt = OpenAISTTService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAISTTService.Settings(
+        model="gpt-transcribe",
+    ),
+)
+```
+
+### 注意事项
+
+- **分段转写**：经由 HTTP 处理完整的音频段（VAD 检测到静音之后）。只产出最终转写，没有中间结果。
+- **说话人分离**：使用 `"gpt-4o-transcribe-diarize"` 之类的分离模型时，片段中每段连续说话人内容会作为独立的帧推送，OpenAI 的说话人标签（如 `"A"`）放在 `speaker.label` 中。
+- 由于每次转写都是独立的 HTTP 请求，没有 WebSocket 连接事件。
+- **多语言支持**：Whisper 与 GPT 转写模型支持多种语言，默认 `Language.EN`（英语）。该服务必须指定语言：settings 中 `language=None` 时，每次转写都会以 `ErrorFrame` 失败。
+
+## OpenAIRealtimeSTTService
+
+使用 OpenAI Realtime API WebSocket 转写会话的实时流式语音转文本。音频通过 WebSocket 连接连续流式传输，相比基于 HTTP 的转写延迟更低。
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 OpenAI API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="gpt-realtime-whisper" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.openai.com/v1/realtime"
+>
+  Realtime API 的 WebSocket base URL。
+</ParamField>
+
+<ParamField path="language" type="Language" default="Language.EN" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="prompt" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="OpenAIRealtimeSTTService.Settings"
+  default="None"
+>
+  Realtime STT 服务的运行时可配置设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+<ParamField path="turn_detection" type="dict | Literal[False]" default="False">
+  服务端 VAD 配置。默认 `False`（禁用），依赖管道中的本地 VAD
+  处理器。传一个 dict 即可启用：最少 `{"type": "server_vad"}`，可带自定义设置（如
+  `{"type": "server_vad", "threshold": 0.5}`）。需要支持轮次检测的模型：`gpt-transcribe`
+  支持，默认的 `gpt-realtime-whisper` 不支持。`None`
+  会完全省略该字段、保留会话自身的默认值；此时服务的行为与服务端 VAD
+  模式相同，且不在本地 VAD 事件上提交音频。
+</ParamField>
+
+<ParamField path="noise_reduction" type="str" default="None" deprecated>
+  _自 0.0.106 起弃用，2.0.0 移除。_改用
+  `settings=OpenAIRealtimeSTTService.Settings(noise_reduction=...)`。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  服务端 VAD
+  检测到语音时是否打断机器人输出。仅在启用轮次检测时生效。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float"
+  default="OPENAI_REALTIME_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+### Settings
+
+通过 `OpenAIRealtimeSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数              | 类型                                                   | 默认值                   | 说明                                                                                                                  |
+| ----------------- | ------------------------------------------------------ | ------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `model`           | `str`                                                  | `"gpt-realtime-whisper"` | 使用的转写模型。_（继承自基础 STT 设置。）_                                                                           |
+| `language`        | `Language \| str`                                      | `Language.EN`            | 音频输入的语言。_（继承自基础 STT 设置。）_                                                                           |
+| `prompt`          | `str`                                                  | `None`                   | 引导转写风格或关键词提示的可选提示词文本。`"gpt-realtime-whisper"` 不支持：使用该模型时服务会丢弃 prompt 并记录警告。 |
+| `noise_reduction` | `Literal["near_field", "far_field"]`                   | `None`                   | 降噪模式：`"near_field"` 用于近距离麦克风，`"far_field"` 用于远距离麦克风，`None` 禁用。                              |
+| `delay`           | `Literal["minimal", "low", "medium", "high", "xhigh"]` | `None`                   | 模型在产出转写文本前等待的时长，用延迟换准确率。仅 `"gpt-realtime-whisper"` 支持。                                    |
+
+### Usage
+
+#### 使用本地 VAD
+
+```python
+import os
+
+from pipecat.services.openai.stt import OpenAIRealtimeSTTService
+
+# Local VAD mode (default) - use with a VAD processor in the pipeline
+stt = OpenAIRealtimeSTTService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIRealtimeSTTService.Settings(
+        model="gpt-realtime-whisper",
+        noise_reduction="near_field",
+    ),
+)
+```
+
+#### 使用服务端 VAD
+
+```python
+from pipecat.services.openai.stt import OpenAIRealtimeSTTService
+
+# Server-side VAD mode - do NOT use a separate VAD processor
+stt = OpenAIRealtimeSTTService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    turn_detection={"type": "server_vad"},
+    settings=OpenAIRealtimeSTTService.Settings(
+        model="gpt-transcribe",
+    ),
+)
+```
+
+### 注意事项
+
+- **本地 VAD 与服务端 VAD**：默认为本地 VAD 模式（`turn_detection=False`），由管道中的本地 VAD
+  处理器控制何时提交音频进行转写。传 `turn_detection={"type": "server_vad"}` 可启用服务端 VAD，但该模式下不要在管道中使用独立的 VAD 处理器。
+- **轮次管理**：启用服务端 VAD 后，服务会提议每个轮次边界并自动请求
+  `ExternalUserTurnStrategies`，无需手动配置轮次策略。这些策略把提案解析成
+  `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame`，并掌控打断。打断控制项参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+- **自动重采样**：无论管道采样率如何，都会自动把音频重采样到 Realtime API 要求的 24 kHz。
+- **中间转写**：通过 delta 事件产出中间转写以获得实时反馈。每个 `InterimTranscriptionFrame`
+  只携带自上一帧以来新增的文本，而不是迄今的完整转写。
+- **模型选择**：默认的 `"gpt-realtime-whisper"` 模型提供低延迟流式转写，但既不支持 `prompt`
+  参数，也不支持服务端轮次检测。需要关键词提示或风格引导就用 `"gpt-transcribe"` 或
+  `"gpt-live-transcribe"`；需要服务端 VAD 则用 `"gpt-transcribe"`。
+- **多语言支持**：GPT 转写模型支持多种语言，默认 `Language.EN`（英语）。在 settings 中设
+  `language=None` 可启用自动语言检测，用户说什么语言就用什么语言转写。
+
+### Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                                |
+| --------------------- | ----------------------------------- |
+| `on_connected`        | 已连接到 OpenAI Realtime WebSocket  |
+| `on_disconnected`     | 已从 OpenAI Realtime WebSocket 断开 |
+| `on_connection_error` | OpenAI Realtime WebSocket 连接错误  |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to OpenAI Realtime STT")
+```

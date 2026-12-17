@@ -1,0 +1,124 @@
+---
+title: "Flow"
+"og:title": "Flow（对话流）- Pipecat Flows"
+description: "Pipecat Flows 的 Flow 参考：把 FlowConfig 与处理函数连接起来、解析工具引用，并向 FlowManager 提供节点。"
+---
+
+## 概述
+
+`Flow` 是把 [`FlowConfig`](/zh-CN/api-reference/pipecat-flows/flow-config)
+与其点名的代码连接起来的产物：配置的节点变成可运行的 `NodeConfig`
+dict，每个工具引用都解析为 Flows 直接函数，每个 `transition_only`
+函数仅凭配置构建，每条流转都接到配置指定的节点。
+
+```python
+import handlers
+
+from pipecat.flows import Flow, FlowConfig, FlowManager
+
+config = FlowConfig.from_file("flow.yaml")
+flow = Flow(config, handlers=handlers)
+
+flow_manager = FlowManager(
+    worker=worker,
+    llm=llm,
+    context_aggregator=context_aggregator,
+    global_functions=flow.global_functions,
+)
+await flow_manager.initialize(flow.initial_node)
+```
+
+## 构造函数
+
+```python
+Flow(config: FlowConfig, *, handlers)
+```
+
+<ParamField path="config" type="FlowConfig" required>
+  对话流配置。
+</ParamField>
+
+<ParamField path="handlers" type="Mapping | module | Sequence" required>
+  配置背后的 Python
+  代码：实现各工具的直接函数，以及实现各动作的可调用对象。可以是名称到可调用对象的映射，也可以是其属性即这些可调用对象的任意对象（通常是模块）。传入这类对象的列表或元组，可让工具与动作处理函数分属不同模块。只有配置引用到的名称才会被查找。
+</ParamField>
+
+同一名称在多个 handlers 中解析到不同可调用对象是错误，而不是默默任选其一。同一个可调用对象经两个 handlers
+都能访问到，则是一个工具，不算冲突。
+
+## 属性
+
+### config
+
+```python
+flow.config -> FlowConfig
+```
+
+构建此对话流所用的配置。
+
+### initial_node
+
+```python
+flow.initial_node -> NodeConfig
+```
+
+对话流起始节点的节点配置，可直接传给 `FlowManager.initialize()`。
+
+### global_functions
+
+```python
+flow.global_functions -> list[FlowsFunctionSchema | FlowsDirectFunction]
+```
+
+在每个节点都可用的工具，用于 `FlowManager(global_functions=...)`。每次访问都是新列表，调用方可以用代码中定义的工具扩展它。
+
+## 方法
+
+### node
+
+```python
+flow.node(name: str) -> NodeConfig
+```
+
+`name` 对应的节点配置。
+
+<ParamField path="name" type="str" required>
+  配置中的节点名；子流程的节点则用 `<node>.<subflow node>`。对运行子流程的节点而言，这是子流程的第一个节点。
+</ParamField>
+
+配置中没有该节点时**抛出**
+[`FlowError`](/zh-CN/api-reference/pipecat-flows/exceptions#flowerror)。
+
+## 校验
+
+构造对话流时会校验配置无法自查的引用：每个工具都存在于 handlers
+中、可调用，且具有有效的直接函数签名；每个 `function`
+动作都指向可调用对象。构建会越过每个问题继续进行，以便找全所有问题，然后一次性抛出携带全部
+[`FlowProblem`](/zh-CN/api-reference/pipecat-flows/exceptions#flowproblem)
+的
+[`FlowReferenceError`](/zh-CN/api-reference/pipecat-flows/exceptions#flowreferenceerror)。
+
+当工具的返回类型注解中出现 `NodeConfig`（包括 `NodeConfig | None` 和
+`ConsolidatedFunctionResult`
+别名）时，`Flow`
+还会记录一条警告。这类注解说明该工具是为 Python 构建的对话流编写的——那种形式下由处理函数挑选下一个节点。
+
+## 调用时契约
+
+工具的返回值在调用时检查，而不是构建对话流时。配置点名的工具必须返回以下二者之一：
+
+| 返回值                         | 含义                                              |
+| ------------------------------ | ------------------------------------------------- |
+| `(result, TRANSITION_IN_YAML)` | 由配置中该条目的 `transition_to` 决定下一个节点。 |
+| `(result, NO_RESPONSE)`        | 停留在当前节点，机器人保持沉默而不响应。          |
+
+返回其他任何值都会抛出
+[`FlowError`](/zh-CN/api-reference/pipecat-flows/exceptions#flowerror)：节点名字符串、`NodeConfig`、`None`，或根本不是二元组的值。由配置构建的对话流中，流转由配置掌控。
+
+当条目的 `transition_to` 是分支表时，目的地由 `result`
+的指定字段选出。结果不是映射、或没有该字段时抛出 `FlowError`。既不匹配任何分支也没有
+`default` 的值停留在当前节点。
+
+提示词中的 `{{ key }}` 占位符由对话流原样保留；
+[`FlowManager`](/zh-CN/api-reference/pipecat-flows/flow-manager)
+进入节点时用自身状态填充它们。

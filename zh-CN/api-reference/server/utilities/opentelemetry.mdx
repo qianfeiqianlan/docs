@@ -1,0 +1,454 @@
+---
+title: "OpenTelemetry 追踪"
+sidebarTitle: "OpenTelemetry"
+description: "使用 OpenTelemetry 追踪监控并分析 Pipecat 对话管道：追踪结构、span 属性与用量、性能指标。"
+---
+
+## 概述
+
+Pipecat 内置对 OpenTelemetry 追踪的支持，让你深入了解语音应用的运行状况。追踪可以帮助你：
+
+- 跟踪整个对话管道的延迟和性能
+- 监控服务健康状况并定位瓶颈
+- 可视化对话轮次与服务依赖关系
+- 收集用量指标和运维分析数据
+
+## 安装
+
+要在 Pipecat 中使用 OpenTelemetry 追踪，请安装追踪依赖以及下例使用的 OTLP 导出器：
+
+```bash
+uv add "pipecat-ai[tracing]" opentelemetry-exporter-otlp
+```
+
+<Tip>
+本地开发和测试时，我们推荐使用 Jaeger 作为追踪收集器。
+可以用 Docker 运行它：
+
+```bash
+docker run -d --name jaeger \
+  -p 16686:16686 \
+  -p 4317:4317 \
+  -p 4318:4318 \
+  jaegertracing/all-in-one:latest
+```
+
+然后在 http://localhost:16686 访问 UI。
+
+</Tip>
+
+## 基本设置
+
+在 Pipecat 应用中启用追踪需要两步：
+
+1. **初始化 OpenTelemetry SDK**，使用你选择的导出器
+2. **在 PipelineWorker 中启用追踪**
+
+```python
+import os
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from pipecat.utils.tracing.setup import setup_tracing
+from pipecat.pipeline.worker import PipelineWorker, PipelineParams
+
+# Step 1: Initialize OpenTelemetry with your chosen exporter
+exporter = OTLPSpanExporter(
+    endpoint="http://localhost:4317",  # Jaeger or other collector endpoint
+    insecure=True,
+)
+
+setup_tracing(
+    service_name="my-voice-app",
+    exporter=exporter,
+    console_export=False,  # Set to True for debug output
+)
+
+# Step 2: Enable tracing in your PipelineWorker
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,                              # Required for some service metrics
+    ),
+    enable_tracing=True,                                  # Enable tracing for this worker
+    enable_turn_tracking=True,                            # Enable turn tracking for this worker
+    conversation_id="customer-123",                       # Optional - will auto-generate if not provided
+    additional_span_attributes={"session.id": "abc-123"} # Optional - additional attributes to attach to the otel span
+)
+```
+
+<Info>
+完整可运行的示例见我们的示例实现：
+
+- [Jaeger 追踪示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry/jaeger) - 使用 gRPC 导出器与 Jaeger
+- [Langfuse 追踪示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry/langfuse) - 使用 HTTP 导出器与 Langfuse，面向 LLM 可观测性
+- [LangSmith 追踪示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry/langsmith) - 使用 HTTP 导出器与 LangSmith，面向 LLM 可观测性
+- [SigNoz 追踪示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry/signoz) - 使用无代码自动埋点与 OpenTelemetry
+- [MLflow 集成指南](/zh-CN/api-reference/server/services/analytics/mlflow) - 使用 HTTP 导出器与 MLflow 进行追踪可视化与评估
+
+</Info>
+
+## 追踪结构
+
+Pipecat 按对话的自然结构分层组织追踪：
+
+```
+Conversation (conversation)
+├── turn
+│   ├── stt
+│   ├── llm
+│   └── tts
+└── turn
+    ├── stt
+    ├── llm
+    └── tts
+    turn...
+```
+
+对于 Gemini Live 和 OpenAI Realtime 这类实时多模态服务，结构会按它们各自的模式调整：
+
+```
+Conversation (conversation)
+├── turn
+│   ├── llm_setup (session configuration)
+│   ├── llm_response (one reply, with usage)
+│   └── llm_tool_call (one per function call)
+└── turn
+    └── llm_response (one reply)
+    turn...
+```
+
+这种分层结构让你能够轻松：
+
+- 跟踪一整个对话的生命周期
+- 度量单个轮次的延迟
+- 找出是哪些服务造成了延迟
+- 比较不同对话之间的性能
+
+## 导出器选项
+
+Pipecat 支持任何兼容 OpenTelemetry 的导出器。常见选项包括：
+
+### OTLP 导出器（用于 Jaeger、Grafana 等）
+
+```python
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+exporter = OTLPSpanExporter(
+    endpoint="http://localhost:4317",  # Your collector endpoint
+    insecure=True,  # Use False for TLS connections
+)
+```
+
+### HTTP OTLP 导出器（用于 Langfuse、LangSmith、MLflow、Agnost AI、SigNoz 等）
+
+```python
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+exporter = OTLPSpanExporter(
+    # Configure with environment variables:
+    # OTEL_EXPORTER_OTLP_ENDPOINT
+    # OTEL_EXPORTER_OTLP_HEADERS
+)
+```
+
+配置该导出器的细节参见我们的 [Langfuse 示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/open-telemetry/langfuse)；向 MLflow 发送追踪参见 [MLflow 集成指南](/zh-CN/api-reference/server/services/analytics/mlflow)；向 Agnost AI 发送追踪参见 [Agnost AI 指南](/zh-CN/pipecat/evals/platforms/agnost)。
+
+### 控制台导出器（用于调试）
+
+设置 `console_export=True` 可以在任何其他导出器之外同时启用控制台导出器：
+
+```python
+setup_tracing(
+    service_name="my-voice-app",
+    exporter=otlp_exporter,
+    console_export=True,  # Prints traces to stdout
+)
+```
+
+### 云服务商导出器
+
+许多云服务商提供兼容 OpenTelemetry 的可观测性服务：
+
+- **AWS X-Ray**
+- **Google Cloud Trace**
+- **Azure Monitor**
+- **Datadog APM**
+
+具体导出器配置请查阅 OpenTelemetry 文档：[OpenTelemetry Vendors](https://opentelemetry.io/ecosystem/vendors/)
+
+### OpenInference
+
+Arize-ai 提供与 OpenTelemetry 兼容的 OpenInference 埋点。
+
+- [openinference-instrumentation-pipecat](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat)
+
+详情参见[可观测性社区集成](https://docs.pipecat.ai/server/services/community-integrations#observability)。
+
+### Future AGI
+
+Future AGI 为 Pipecat 追踪提供与 OpenTelemetry 兼容的属性映射。
+
+- [traceAI-pipecat](https://github.com/future-agi/traceAI/tree/main/python/frameworks/pipecat)
+
+详情参见[可观测性社区集成](https://docs.pipecat.ai/server/services/community-integrations#observability)。
+
+## Span 属性
+
+Pipecat 用关于服务操作的详细属性丰富 span：
+
+### TTS 服务 Span
+
+- `gen_ai.provider.name`: 服务商（如 "cartesia"）
+- `gen_ai.request.model`: 模型 ID/名称
+- `voice_id`: 语音标识符
+- `text`: 正在合成的文本
+- `metrics.character_count`: 文本中的字符数
+- `metrics.ttfb`: 首字节时间（秒）
+- `settings.*`: 服务专属配置参数
+
+### STT 服务 Span
+
+- `gen_ai.provider.name`: 服务商（如 "deepgram"）
+- `gen_ai.request.model`: 模型 ID/名称
+- `transcript`: 转写文本
+- `is_final`: 转写是否为最终结果
+- `language`: 检测到或配置的语言
+- `vad_enabled`: 是否启用语音活动检测
+- `metrics.ttfb`: 首字节时间（秒）
+- `settings.*`: 服务专属配置参数
+
+### LLM 服务 Span
+
+- `gen_ai.provider.name`: 服务商（如 "openai"、"gcp.gemini"）
+- `gen_ai.request.model`: 模型 ID/名称
+- `gen_ai.operation.name`: 操作类型（如 "chat"）
+- `stream`: 是否启用流式传输
+- `input`: JSON 序列化的输入消息
+- `output`: 完整响应文本
+- `tools`: JSON 序列化的工具配置
+- `tool_count`: 可用工具数量
+- `tool_choice`: 已配置的工具选择（如设置）
+- `gen_ai.system_instructions`: 系统指令（已截断）
+- `gen_ai.usage.input_tokens`: 提示词 token 数
+- `gen_ai.usage.output_tokens`: 生成 token 数
+- `gen_ai.usage.cache_read.input_tokens`: 缓存的提示词 token 数（适用时）
+- `gen_ai.usage.audio.input_tokens`: 音频提示词 token 数（实时模型）
+- `gen_ai.usage.audio.output_tokens`: 音频生成 token 数（实时模型）
+- `gen_ai.usage.audio.cache_read.input_tokens`: 缓存的音频 token 数（实时模型）
+- `metrics.ttfb`: 首字节时间（秒）
+- `gen_ai.request.*`: 标准参数（temperature、max_tokens 等）
+
+### 实时服务 Span
+
+Gemini Live、OpenAI Realtime、Azure Realtime 与 Voice Live、AWS Nova Sonic、Grok Realtime、Inworld Realtime、Ultravox Realtime 等实时（语音到语音）服务会发出 `llm_response` 和 `llm_tool_call` span。它们不发出 `stt` span。只有 Gemini Live 和 OpenAI Realtime（包括 Azure Realtime）还会发出 `llm_setup` span。`OpenAILiveLLMService` 不按此方式追踪。
+
+#### Setup Span
+
+- `gen_ai.provider.name`: "gcp.gemini" 或 "openai"
+- `gen_ai.request.model`: 模型标识符
+- `tools.count`: 可用工具数量
+- `tools.definitions`: JSON 序列化的工具 schema
+- `gen_ai.system_instructions`: 系统指令（已截断）。OpenAI Realtime 的 setup span 以 `instructions` 报告此项
+- `session.*`: 会话配置参数
+
+#### Response Span
+
+一个 `llm_response` span 覆盖一次完整回复。它位于 `turn` span 内部，从用户语音结束运行到回复结束；若用户打断，则运行到用户语音开始。
+
+- `input`: 用户的转写文本
+- `output`: 回复文本
+- `input_modality`: "AUDIO"
+- `output_modality`: "TEXT" 或 "AUDIO"
+- `gen_ai.output.type`: "text" 或 "speech"
+- `llm.interrupted`: 用户是否打断了回复
+- `gen_ai.usage.input_tokens`: 使用的提示词 token 数
+- `gen_ai.usage.output_tokens`: 生成的补全 token 数
+- `gen_ai.usage.cache_read.input_tokens`: 缓存的提示词 token 数（适用时）
+- `gen_ai.usage.audio.input_tokens`: 音频提示词 token 数
+- `gen_ai.usage.audio.output_tokens`: 音频生成 token 数
+- `gen_ai.usage.audio.cache_read.input_tokens`: 缓存的音频 token 数
+- `metrics.ttfb` 和 `gen_ai.response.time_to_first_chunk`: 到首个响应的时间（秒）
+
+#### Tool Call Span
+
+每次函数调用创建一个 `llm_tool_call` span，位于 `llm_response` span 旁边。
+
+- `gen_ai.operation.name`: "execute_tool"
+- `gen_ai.tool.name`: 被调用的函数名
+- `gen_ai.tool.call.id`: 调用的唯一标识符
+- `gen_ai.tool.call.arguments`: 函数参数（已截断）
+- `gen_ai.tool.call.result`: 函数执行结果（已截断）
+
+### Turn Span
+
+- `turn.number`: 顺序轮次编号
+- `turn.type`: 轮次类型（如 "conversation"）
+- `turn.duration_seconds`: 轮次时长
+- `turn.was_interrupted`: 轮次是否被打断
+- `conversation.id`: 父对话的 ID
+
+### Conversation Span
+
+- `conversation.id`: 对话的唯一标识符
+- `conversation.type`: 对话类型（如 "voice"）
+
+## 用量指标
+
+Pipecat 的追踪实现会自动捕获 LLM 和 TTS 服务的用量指标：
+
+### LLM Token 用量
+
+Token 用量在 LLM span 中捕获为：
+
+- `gen_ai.usage.input_tokens`
+- `gen_ai.usage.output_tokens`
+
+对于实时模型，还会捕获额外的音频 token 明细：
+
+- `gen_ai.usage.audio.input_tokens`
+- `gen_ai.usage.audio.output_tokens`
+- `gen_ai.usage.audio.cache_read.input_tokens`
+
+### TTS 字符数
+
+字符数在 TTS span 中捕获为：
+
+- `metrics.character_count`
+
+## 性能指标
+
+Pipecat 追踪为每个服务捕获关键性能指标：
+
+### 首字节时间（TTFB）
+
+服务产出第一个响应所需的时间：
+
+- `metrics.ttfb`（秒）
+
+### 处理时长
+
+每个服务中用于处理的总时间记录在 span 时长中。
+
+## 配置选项
+
+### PipelineWorker 参数
+
+<ParamField path="enable_tracing" type="bool" default="False">
+  为管道启用或禁用追踪
+</ParamField>
+
+<ParamField path="enable_turn_tracking" type="bool" default="True">
+  是否启用轮次跟踪。
+</ParamField>
+
+<ParamField path="conversation_id" type="str | None" default="None">
+  对话的自定义 ID。未提供时会生成一个 UUID
+</ParamField>
+
+<ParamField path="additional_span_attributes" type="dict | None" default="None">
+  要添加到顶层 OpenTelemetry 对话 span 的其他属性。
+</ParamField>
+
+### setup_tracing() 参数
+
+<ParamField path="service_name" type="str" default="pipecat">
+  追踪所属的服务名称
+</ParamField>
+
+<ParamField path="exporter" type="SpanExporter | None" default="None">
+  预先配置好的 OpenTelemetry span 导出器实例
+</ParamField>
+
+<ParamField path="console_export" type="bool" default="False">
+  是否同时把追踪导出到控制台（便于调试）
+</ParamField>
+
+## 示例
+
+下面是一个使用 Jaeger 进行 OpenTelemetry 追踪设置的完整示例：
+
+```python
+import os
+from dotenv import load_dotenv
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.utils.tracing.setup import setup_tracing
+
+load_dotenv()
+
+# Initialize tracing if enabled
+if os.getenv("ENABLE_TRACING"):
+    # Create the exporter
+    otlp_exporter = OTLPSpanExporter(
+        endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317"),
+        insecure=True,
+    )
+
+    # Set up tracing with the exporter
+    setup_tracing(
+        service_name="pipecat-demo",
+        exporter=otlp_exporter,
+        console_export=bool(os.getenv("OTEL_CONSOLE_EXPORT")),
+    )
+
+# Create your services
+stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
+llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"))
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(voice="your-voice-id"),
+)
+
+# Build pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+
+# Create pipeline worker with tracing enabled
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,
+        enable_usage_metrics=True,
+    ),
+    enable_tracing=True,
+    enable_turn_tracking=True,
+    conversation_id="customer-123",                       # Optional - will auto-generate if not provided
+    additional_span_attributes={"session.id": "abc-123"} # Optional - additional attributes to attach to the otel span
+)
+
+# Run the pipeline
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+## 故障排查
+
+如果追踪遇到问题：
+
+- **看不到追踪**：确保已安装 OpenTelemetry 相关包，并且收集器端点正确
+- **缺少服务数据**：确认在 PipelineParams 中设置了 `enable_metrics=True`
+- **调试追踪**：用 `console_export=True` 启用控制台导出，在日志中查看追踪
+- **连接错误**：检查到追踪收集器的网络连通性
+- **收集器配置**：确认收集器已正确配置以接收追踪
+
+## 参考链接
+
+- [OpenTelemetry Python 文档](https://opentelemetry-python.readthedocs.io/)
+- [OpenTelemetry 追踪规范](https://opentelemetry.io/docs/reference/specification/trace/api/)
+- [Jaeger 文档](https://www.jaegertracing.io/docs/latest/)
+- [Langfuse OpenTelemetry 文档](https://langfuse.com/docs/opentelemetry/get-started)
+- [LangSmith OpenTelemetry 文档](https://docs.langchain.com/langsmith/trace-with-pipecat)
+- [Future AGI 文档](https://docs.futureagi.com)
+- [SigNoz Pipecat 文档](https://signoz.io/docs/pipecat-monitoring/)

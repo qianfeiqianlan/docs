@@ -1,0 +1,172 @@
+---
+title: "Inception 大语言模型（LLM）"
+sidebarTitle: "Inception"
+description: "InceptionLLMService 经由 OpenAI 兼容接口提供 Inception 的 Mercury-3 扩散推理模型（LLM），支持流式响应与函数调用。"
+---
+
+## 已弃用：InceptionLLMService
+
+<Warning>
+  _自 1.17.0 起弃用，2026 年 12 月 28 日之后的某个更早版本或 2.0.0 移除。_无替代
+  方案。Inception 将在该日期之后停止提供 Mercury API。
+</Warning>
+
+## 概述
+
+`InceptionLLMService` 经由 OpenAI 兼容接口提供 Inception Mercury-3 扩散推理模型
+的访问。它继承自 `OpenAILLMService`，凭借先进的推理能力支持流式响应、函数调用
+与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Inception LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.inception.llm.html"
+  >
+    Inception 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-inception.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="Inception Labs"
+    icon="microphone"
+    href="https://inceptionlabs.ai/"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Inception 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[inception]"
+```
+
+## 前置条件
+
+### Inception 账号设置
+
+使用 Inception LLM 服务之前，需要：
+
+1. **Inception 账号**：在 [Inception Labs](https://inceptionlabs.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：可使用 Mercury-3，Inception 的扩散推理模型
+
+### 必需的环境变量
+
+- `INCEPTION_API_KEY`：用于身份验证的 Inception API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Inception API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://api.inceptionlabs.ai/v1"
+>
+  Inception API 端点的 base URL。
+</ParamField>
+
+<ParamField path="settings" type="InceptionLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `InceptionLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配
+置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务在 `OpenAILLMService.Settings` 的基础上增加了 Inception 专属参数：
+
+<ParamField path="model" type="str" default="mercury-3">
+  要使用的模型标识符。默认为 "mercury-3"，即 Inception 的扩散推理模型。
+</ParamField>
+
+<ParamField
+  path="reasoning_effort"
+  type="Literal['instant', 'low', 'medium', 'high'] | None"
+  default="None"
+>
+  控制模型应用的推理量。取值为 "instant"、"low"、"medium" 或 "high"。未设置时省
+  略该参数，采用 Inception 服务端的默认值。
+</ParamField>
+
+<ParamField path="realtime" type="bool | None" default="True">
+  为 `True` 时降低首个扩散块的输出时间（TTFT），加快首次响应。为 `None` 时省略
+  该参数。
+</ParamField>
+
+其余继承自 OpenAI 的设置参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.inception.llm import InceptionLLMService
+
+llm = InceptionLLMService(
+    api_key=os.getenv("INCEPTION_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.inception.llm import InceptionLLMService
+
+llm = InceptionLLMService(
+    api_key=os.getenv("INCEPTION_API_KEY"),
+    settings=InceptionLLMService.Settings(
+        model="mercury-3",
+        reasoning_effort="instant",
+        realtime=True,
+        temperature=0.7,
+        max_tokens=2048,
+    ),
+)
+```
+
+### 使用函数调用
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.services.inception.llm import InceptionLLMService
+from pipecat.services.llm_service import FunctionCallParams
+
+# A direct function: schema is auto-derived from the signature and docstring
+async def get_weather(params: FunctionCallParams, location: str):
+    """Get the current weather.
+
+    Args:
+        location: The city and state, e.g. "San Francisco, CA".
+    """
+    await params.result_callback({"temperature": "75", "conditions": "sunny"})
+
+llm = InceptionLLMService(
+    api_key=os.getenv("INCEPTION_API_KEY"),
+    settings=InceptionLLMService.Settings(
+        reasoning_effort="low",
+    ),
+)
+
+context = LLMContext(tools=[get_weather])
+```
+
+## 注意事项
+
+- Inception 不支持 `"developer"` 消息角色，因此服务会把 `"developer"` 消息作为
+  `"user"` 消息发送。
+- Mercury-3 模型采用扩散推理方法，可通过 `reasoning_effort` 参数控制。
+- 设置 `realtime=True` 会针对更低的首 token 时间做优化，代价可能是推理深度。

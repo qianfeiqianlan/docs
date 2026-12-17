@@ -1,0 +1,207 @@
+---
+title: "Soniox 语音合成（TTS）"
+sidebarTitle: "Soniox"
+description: "SonioxTTSService 语音合成（TTS）：将文本增量流式发送到 Soniox 的 WebSocket TTS 端点，实现实时语音合成。"
+---
+
+## 概述
+
+Soniox 通过基于 WebSocket 的流式 API 提供实时语音合成。`SonioxTTSService`
+把文本增量流式发送到 Soniox TTS 端点，并以 base64 编码分块的形式接收音频。
+多个并发流（最多 5 个）复用同一条 WebSocket 连接，对交互式语音应用非常高效。
+
+<CardGroup cols={2}>
+  <Card
+    title="Soniox TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.soniox.tts.html"
+  >
+    Soniox TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-soniox.py"
+  >
+    同时使用 Soniox STT 与 TTS 的完整示例
+  </Card>
+  <Card
+    title="Soniox 文档"
+    icon="book"
+    href="https://soniox.com/docs/api-reference/tts/websocket-api"
+  >
+    Soniox 官方 TTS WebSocket API 文档
+  </Card>
+  <Card
+    title="受支持的语言"
+    icon="globe"
+    href="https://soniox.com/docs/tts/concepts/languages"
+  >
+    浏览受支持的语言（60+）
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Soniox TTS 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[soniox]"
+```
+
+## 前置条件
+
+### Soniox 账号设置
+
+使用 Soniox TTS 前，需要：
+
+1. **Soniox 账号**：在 [Soniox 控制台](https://console.soniox.com) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **音色选择**：从可用音色中选择
+
+### 必需的环境变量
+
+- `SONIOX_API_KEY`：用于身份验证的 Soniox API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Soniox API 密钥。在 [Soniox 控制台](https://console.soniox.com)
+  创建 API 密钥。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://tts-rt.soniox.com/tts-websocket"
+>
+  Soniox TTS 的 WebSocket 端点 URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率（Hz）。使用原始 PCM 音频格式时，必须是
+  `{8000, 16000, 24000, 44100, 48000}` 之一。为 `None`
+  时继承管道配置的采样率。
+</ParamField>
+
+<ParamField path="audio_format" type="str" default="pcm_s16le">
+  输出音频格式。默认 `"pcm_s16le"`，与 Pipecat 的下游音频管道匹配。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="settings" type="SonioxTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `SonioxTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                  | 类型              | 默认值        | 说明                                                                                                                                                             |
+| --------------------- | ----------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`               | `str`             | `tts-rt-v2`   | TTS 模型标识符。_（继承自基础设置。）_                                                                                                                           |
+| `voice`               | `str`             | `Bryce`       | 音色名称（如 `"Bryce"`），或 API 密钥所属项目中克隆音色的 UUID。_（继承自基础设置。）_                                                                           |
+| `language`            | `Language \| str` | `Language.EN` | 合成语言。*（继承自基础设置。）*参见[受支持的语言](https://soniox.com/docs/tts/concepts/languages)。                                                             |
+| `speed`               | `float \| None`   | `None`        | 语速倍率，范围 0.7-1.3。`None` 使用 Soniox 服务器默认值（1.0）。更改会清空当前上下文，并以更新后的值开启新流。                                                   |
+| `reduce_silence`      | `bool \| None`    | `None`        | 缩短词与词之间的停顿，让语音更连贯，但不改变词语本身的语速。仅目录条目标记了 `supports_silence_reduction` 的模型接受。`None` 使用 Soniox 服务器默认值（false）。 |
+| `client_reference_id` | `str \| None`     | `None`        | 客户端自定义标识，随每个请求记录在 Soniox 用量日志中，用于把用量归属到某个客户或会话。临时 API 密钥会忽略它。                                                    |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+from pipecat.services.soniox.tts import SonioxTTSService
+
+tts = SonioxTTSService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxTTSService.Settings(
+        voice="Maya",
+    ),
+)
+```
+
+### 自定义音色与模型
+
+```python
+tts = SonioxTTSService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxTTSService.Settings(
+        model="tts-rt-v2",
+        voice="Bryce",
+        language="en",
+    ),
+)
+```
+
+### 语速控制
+
+```python
+tts = SonioxTTSService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxTTSService.Settings(
+        voice="Maya",
+        speed=1.2,  # 20% faster speech (range: 0.7-1.3)
+    ),
+)
+```
+
+### 克隆音色
+
+```python
+# Use a cloned voice by passing its UUID
+tts = SonioxTTSService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxTTSService.Settings(
+        voice="a1b2c3d4-e5f6-7890-abcd-ef1234567890",  # UUID of cloned voice
+    ),
+)
+```
+
+### 自定义采样率
+
+```python
+tts = SonioxTTSService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    sample_rate=16000,
+    settings=SonioxTTSService.Settings(
+        voice="Maya",
+    ),
+)
+```
+
+## 注意事项
+
+- **WebSocket 流式**：Soniox 用持久的 WebSocket 连接传输文本输入与音频输出，实现低延迟实时合成。
+- **并发流**：服务通过 Pipecat 的 audio-context 机制，在单条 WebSocket 连接上复用最多 5 个并发流。
+- **保活**：服务每 20 秒自动发送保活消息，防止触发 Soniox 的空闲超时（20-30s）。
+- **语言支持**：Soniox 支持 60 多种语言，包括冰岛语、巽他语与乌兹别克语。完整列表见[语言文档](https://soniox.com/docs/tts/concepts/languages)。
+- **词对齐文本帧**：服务发出的 `TTSTextFrame` 与 Soniox 的词时间戳对齐，因此打断时刻 LLM 上下文只反映实际已说出的内容。这保证用户在句中打断时对话状态依然准确。
+
+## Event Handlers
+
+Soniox TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                       |
+| --------------------- | -------------------------- |
+| `on_connected`        | 已连接到 Soniox WebSocket  |
+| `on_disconnected`     | 已从 Soniox WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误    |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Soniox TTS")
+```

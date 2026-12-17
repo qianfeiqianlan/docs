@@ -1,0 +1,257 @@
+---
+title: "LLMWorker"
+"og:title": "LLMWorker - LLM 智能体 Worker"
+description: "LLMWorker 是内置 LLM 管道与自动工具注册的 Pipecat 智能体，面向多智能体系统。"
+---
+
+## 概述
+
+`LLMWorker` 在
+[`PipelineWorker`](/zh-CN/api-reference/server/workers/base-worker)
+之上增加了 LLM 管道与自动工具注册。把一个 `LLMService`
+传给构造函数，并用 [`@tool`](#@tool)
+装饰器定义工具。被装饰的方法会作为直接函数注册到 LLM
+上并被跟踪，工具执行期间排队的帧因此可以推迟到所有工具完成之后再投递。
+
+```python
+from pipecat.workers.llm import LLMWorker, tool
+```
+
+```python
+class MyAgent(LLMWorker):
+    @tool
+    async def my_function(self, params, arg: str):
+        ...
+
+agent = MyAgent("my_agent", llm=OpenAILLMService(api_key="..."))
+```
+
+## 配置
+
+<ParamField path="name" type="str" default="None">
+  该智能体在总线上的唯一名称。省略时自动生成；其他 Worker
+  需要按名称寻址它时请显式指定，例如配合
+  [`activate_worker()`](/zh-CN/api-reference/server/workers/base-worker#activate_worker)
+  或 [`job()`](/zh-CN/api-reference/server/workers/base-worker#job) 使用。
+</ParamField>
+
+<ParamField path="llm" type="LLMService" required>
+  LLM 服务。`@tool` 装饰的方法会自动注册到它上面。
+</ParamField>
+
+<ParamField path="pipeline" type="Pipeline | None" default="None">
+  可选的管道覆盖。为 `None` 时默认为
+  `Pipeline([llm])`。子类可传入自定义管道，用额外的处理器包装 LLM。
+</ParamField>
+
+<ParamField path="active" type="bool" default="False">
+  智能体是否以激活状态启动。默认为 `False`，LLM 智能体通常等待被激活。
+</ParamField>
+
+<ParamField path="bridged" type="tuple[str, ...] | None" default="None">
+  转发给 `PipelineWorker` 的桥接配置。传 `()` 用总线边缘处理器包装 LLM
+  管道，使其能与另一个桥接的智能体交换帧。细节参见
+  [`PipelineWorker`](/zh-CN/api-reference/server/workers/base-worker)。
+</ParamField>
+
+<ParamField path="defer_tool_frames" type="bool" default="True">
+  是否推迟投递工具 handler 内部排队的帧，直到所有工具完成。为 `True` 时，在
+  `@tool` 方法内部（或该方法 await 的任何代码中）经 `queue_frame()`
+  排队的帧会先保存在内部队列，最后一个工具结束后自动投递。从其他地方排队的帧不受影响。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  转发给 `PipelineWorker` 的其他参数，如
+  `enable_tracing`、`conversation_id`、`additional_span_attributes` 或
+  `observers`。`params` 默认开启指标与用量统计，`idle_timeout_secs` 默认为
+  `None`；可传入任一参数覆盖。
+</ParamField>
+
+## 属性
+
+继承
+[`PipelineWorker`](/zh-CN/api-reference/server/workers/base-worker)
+的全部属性。
+
+### llm
+
+```python
+agent.llm -> LLMService
+```
+
+该智能体包装的 LLM 服务。
+
+### tool_call_active
+
+```python
+agent.tool_call_active -> bool
+```
+
+有一个或多个 `@tool` 方法正在执行时为 `True`。
+
+## 方法
+
+### build_tools
+
+```python
+def build_tools(self) -> list
+```
+
+返回该智能体 LLM 的工具。默认返回所有被 [`@tool`](#@tool)
+装饰的方法。重写以提供额外或不同的工具。
+
+**返回：** 工具函数列表。
+
+### on_activated
+
+```python
+async def on_activated(self, args: dict | None) -> None
+```
+
+为 LLM 配置工具与激活消息。被装饰的 `@tool` 方法会设置到 LLM 上。`args`
+含 `messages` 时，它们会追加到 LLM 上下文。`args` 含 `run_llm`（设置了
+messages 时默认为 `True`）时，追加后会触发 LLM。
+
+| 参数   | 类型           | 说明                                                                                                          |
+| ------ | -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `args` | `dict \| None` | 激活参数（见 [`LLMWorkerActivationArgs`](/zh-CN/api-reference/server/workers/types#llmworkeractivationargs)） |
+
+### activate_worker
+
+```python
+async def activate_worker(
+    self,
+    worker_name: str,
+    *,
+    args: WorkerActivationArgs | None = None,
+    deactivate_self: bool = False,
+    messages: list | None = None,
+    result_callback: FunctionCallResultCallback | None = None,
+) -> None
+```
+
+激活另一个 worker，排空本 worker 的管道以完成交接。从 `@tool`
+handler 中调用时，先用 `await params.result_callback(result)`
+交付函数调用结果：它触发的输出会在目标激活之前投递。交接本身会等待发起交接的工具调用结束。
+
+| 参数              | 类型                                 | 默认值  | 说明                                                                                                                                                |
+| ----------------- | ------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `worker_name`     | `str`                                |         | 要激活的 worker 名称                                                                                                                                |
+| `args`            | `WorkerActivationArgs \| None`       | `None`  | 转发给 `on_activated` 的参数                                                                                                                        |
+| `deactivate_self` | `bool`                               | `False` | 激活目标前是否先停用本 worker。停用本 worker 时会先排空其管道；保持激活则不会。保持激活但仍想排空的 worker 可以在此之前调用 `flush_pipeline()`。    |
+| `messages`        | `list \| None`                       | `None`  | **已弃用。**要在激活目标前注入并投递的 LLM 消息。改为在 `activate_worker()` 之前调用 `params.result_callback(result)`。将在 2.0.0 移除。            |
+| `result_callback` | `FunctionCallResultCallback \| None` | `None`  | **已弃用。**来自 `FunctionCallParams` 的 `result_callback`。改为在 `activate_worker()` 之前调用 `params.result_callback(result)`。将在 2.0.0 移除。 |
+
+### end
+
+```python
+async def end(
+    self,
+    *,
+    reason: str | None = None,
+    messages: list | None = None,
+    result_callback: FunctionCallResultCallback | None = None,
+) -> None
+```
+
+请求优雅地结束会话。从 `@tool` handler 中调用时，先用
+`await params.result_callback(result)` 交付函数调用结果：它触发的 LLM
+输出会在会话结束之前投递。
+
+| 参数              | 类型                                 | 默认值 | 说明                                                                                                                                    |
+| ----------------- | ------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `reason`          | `str \| None`                        | `None` | 人类可读的结束原因                                                                                                                      |
+| `messages`        | `list \| None`                       | `None` | **已弃用。**要在结束前注入并投递的 LLM 消息。改为在 `end()` 之前调用 `params.result_callback(result)`。将在 2.0.0 移除。                |
+| `result_callback` | `FunctionCallResultCallback \| None` | `None` | **已弃用。**来自 `FunctionCallParams` 的 `result_callback`。改为在 `end()` 之前调用 `params.result_callback(result)`。将在 2.0.0 移除。 |
+
+### queue_frame
+
+```python
+async def queue_frame(
+    self,
+    frame: Frame,
+    direction: FrameDirection = FrameDirection.DOWNSTREAM,
+) -> None
+```
+
+将帧排队；如果排队者来自工具 handler，则先扣住。由本 worker 的 `@tool`
+handler 内部（或该 handler await 的任何代码）排队的帧会被扣住，最后一个工具结束后投递。来自其他任何地方的帧立即排队：worker
+自身的流量与经总线到达的帧（它们运行在任何 handler 上下文之外），以及另一个 worker 上的 handler
+在这里排队的帧（本 worker 永远不会释放它们）。
+
+| 参数        | 类型             | 默认值       | 说明           |
+| ----------- | ---------------- | ------------ | -------------- |
+| `frame`     | `Frame`          |              | 要排队的帧     |
+| `direction` | `FrameDirection` | `DOWNSTREAM` | 帧应行进的方向 |
+
+### process_deferred_tool_frames
+
+```python
+async def process_deferred_tool_frames(
+    self,
+    frames: list[tuple[Frame, FrameDirection]],
+) -> list[tuple[Frame, FrameDirection]]
+```
+
+在推迟的帧被投递之前处理它们。在所有在途工具完成之后、推迟帧进入管道之前调用。重写以检查、修改、重排或过滤这些帧。
+
+| 参数     | 类型                                 | 说明                     |
+| -------- | ------------------------------------ | ------------------------ |
+| `frames` | `list[tuple[Frame, FrameDirection]]` | 工具执行期间收集的推迟帧 |
+
+**返回：** 要排队的帧。默认行为原样返回该列表。
+
+## 装饰器
+
+### @tool
+
+把 `LLMWorker` 方法标记为 LLM 工具。被装饰的方法会自动注册到 LLM 并纳入
+`build_tools()`。
+
+```python
+from pipecat.workers.llm import tool
+```
+
+可带参或不带参使用：
+
+```python
+@tool
+async def my_tool(self, params, arg: str):
+    ...
+
+
+@tool(cancel_on_interruption=False, timeout_secs=60)
+async def my_tool(self, params, arg: str):
+    ...
+```
+
+#### 参数
+
+<ParamField path="cancel_on_interruption" type="bool" default="True">
+  发生打断时是否取消该工具调用。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float | None" default="None">
+  该工具调用的超时（秒）。默认 `None`（使用 LLM 服务默认值）。
+</ParamField>
+
+<ParamField path="timeout" type="float | None" default="None" deprecated>
+  _自 1.4.0 起弃用，2.0.0 移除。_改用 `timeout_secs`。
+</ParamField>
+
+#### 方法签名
+
+工具方法的第一个参数（`self` 之后）是 LLM 函数调用参数对象，其后是工具声明的参数：
+
+```python
+@tool
+async def get_weather(self, params, location: str, unit: str = "celsius"):
+    """Get the current weather for a location."""
+    result = await fetch_weather(location, unit)
+    await params.result_callback(result)
+```
+
+<Note>
+  工具方法必须调用 `params.result_callback()` 把结果返回给
+  LLM。方法签名（参数名、类型与 docstring）会自动用于生成工具 schema。
+</Note>

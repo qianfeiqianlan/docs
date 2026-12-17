@@ -1,0 +1,133 @@
+---
+title: "Lokutor 语音合成（TTS）"
+sidebarTitle: "Lokutor"
+description: "LokutorTTSService 语音合成（TTS）：经持久的 WebSocket 连接调用 Lokutor 语音合成 API 生成语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="lokutor-ai"
+  maintainerUrl="https://github.com/lokutor-ai"
+  repo="https://github.com/lokutor-ai/pipecat-lokutor"
+/>
+
+## 概述
+
+`LokutorTTSService` 经持久的 WebSocket 连接，使用 [Lokutor](https://lokutor.com)
+的语音合成 API 从文本生成语音。Lokutor 支持 13
+种语言（当前列表见 [Lokutor 文档](https://docs.lokutor.com)）。文本可以携带
+`[laugh]`、`[sigh]`、`[breath]` 这类表现力标签，服务会原样透传。服务输出
+`TTSAudioRawFrame`。语音转文字见同一包中的
+[Lokutor STT](/zh-CN/api-reference/server/services/stt/lokutor)。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/lokutor-ai/pipecat-lokutor"
+  >
+    Lokutor 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-lokutor/"
+  >
+    PyPI 上的 `pipecat-lokutor` 包
+  </Card>
+  <Card title="Lokutor 应用" icon="book" href="https://app.lokutor.com">
+    获取 API 密钥并试听可用音色
+  </Card>
+  <Card title="文档" icon="book" href="https://docs.lokutor.com">
+    Lokutor API 与服务文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-lokutor
+```
+
+## 前置条件
+
+### Lokutor 账号设置
+
+使用 Lokutor TTS 服务前，需要：
+
+1. **Lokutor 账号**：在 [app.lokutor.com](https://app.lokutor.com)
+   注册并获取 API 密钥
+2. **API 密钥**：用于 WebSocket 连接的身份验证
+
+### 必需的环境变量
+
+- `LOKUTOR_API_KEY`：你的 Lokutor API 密钥（示例用它填充 `api_key`）
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  Lokutor API 密钥，在 WebSocket 连接的 `X-API-Key` 头中发送。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。`None` 使用管道的采样率；Lokutor 的 44.1 kHz
+  音频会重采样到该采样率。
+</ParamField>
+
+<ParamField path="settings" type="LokutorTTSService.Settings" default="None">
+  运行时设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="wss://api.lokutor.com/ws/tts">
+  TTS 端点的 WebSocket URL。
+</ParamField>
+
+### Settings
+
+每个请求都携带音色与语言。通话中途可用 `TTSUpdateSettingsFrame` 更改。
+
+| 参数          | 类型       | 默认值 | 说明                                                                                                        |
+| ------------- | ---------- | ------ | ----------------------------------------------------------------------------------------------------------- |
+| `voice`       | `str`      | `"F1"` | 音色槽位 `F1` 至 `F5` 或 `M1` 至 `M5`（每种语言在每个槽位都有自己的说话人），或克隆音色 ID（`clone_...`）。 |
+| `language`    | `Language` | `EN`   | 文本语言。拥有专属说话人的西班牙语地区（`ES_MX`、`ES_AR` 等）保留地区；其他区域变体会使用基础语言。         |
+| `temperature` | `float`    | `None` | 演绎的变化幅度，0.1 到 1.0。`None` 使用服务器默认值。                                                       |
+
+<Note>
+  可用参数与默认值由该集成定义。权威且最新的列表见[源代码仓库](https://github.com/lokutor-ai/pipecat-lokutor)。
+</Note>
+
+## Usage
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_lokutor import LokutorTTSService
+
+tts = LokutorTTSService(
+    api_key=os.getenv("LOKUTOR_API_KEY"),
+    settings=LokutorTTSService.Settings(
+        voice="F1",
+        language=Language.EN,
+    ),
+)
+
+# ... add tts to your pipeline:
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    llm,
+    tts,
+    transport.output(),
+])
+```
+
+## 兼容性
+
+已用 Pipecat 1.17.0 与 1.18.0（`pipecat-lokutor` 0.4.0，需要
+`pipecat-ai>=1.17.0`）测试。最新测试版本与变更日志请查看[源代码仓库](https://github.com/lokutor-ai/pipecat-lokutor)。

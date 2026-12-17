@@ -1,0 +1,189 @@
+---
+title: "Kokoro 语音合成（TTS）"
+sidebarTitle: "Kokoro"
+description: "KokoroTTSService 与 kokoro-onnx 引擎的本地离线语音合成（TTS）：在设备上合成，不调用外部 API。"
+---
+
+## 概述
+
+`KokoroTTSService` 使用 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)
+引擎提供本地离线语音合成。它完全在宿主机上运行，不需要外部 API 调用或身份验证。模型文件会在首次使用时自动下载到
+`~/.cache/pipecat/kokoro-onnx/`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Kokoro TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.kokoro.tts.html"
+  >
+    Kokoro TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-kokoro.py"
+  >
+    带打断处理的完整示例
+  </Card>
+  <Card
+    title="kokoro-onnx 仓库"
+    icon="book"
+    href="https://github.com/thewh1teagle/kokoro-onnx"
+  >
+    kokoro-onnx 官方项目与文档
+  </Card>
+  <Card
+    title="设置更新示例"
+    icon="gear"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/update-settings/tts/tts-kokoro.py"
+  >
+    展示运行时设置更新的示例
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Kokoro TTS 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[kokoro]"
+```
+
+这会安装 `kokoro-onnx>=0.5.0` 及其依赖。
+
+## 前置条件
+
+### 本地设置
+
+Kokoro 在本地运行，不需要 API 密钥或外部服务。服务首次构造时会把两个模型文件下载到
+`~/.cache/pipecat/kokoro-onnx/`，因此构造函数会阻塞到下载完成：
+
+- `kokoro-v1.0.onnx` -- ONNX 语音合成模型
+- `voices-v1.0.bin` -- 音色数据文件
+
+也可以通过 `model_path` 与 `voices_path` 构造参数为预下载的模型文件提供自定义路径。
+
+<Note>
+  初次下载模型可能需要几分钟，取决于你的网络速度。后续运行使用缓存文件。
+</Note>
+
+## 配置
+
+### KokoroTTSService
+
+<ParamField path="model_path" type="str" default="None">
+  自定义 ONNX 模型文件的路径。为 `None` 时模型自动下载到
+  `~/.cache/pipecat/kokoro-onnx/kokoro-v1.0.onnx`。
+</ParamField>
+
+<ParamField path="voices_path" type="str" default="None">
+  自定义音色二进制文件的路径。为 `None` 时文件自动下载到
+  `~/.cache/pipecat/kokoro-onnx/voices-v1.0.bin`。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=KokoroTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=KokoroTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="KokoroTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `KokoroTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值        | 说明                                                                                       |
+| ---------- | ----------------- | ------------- | ------------------------------------------------------------------------------------------ |
+| `model`    | `str`             | `None`        | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础设置。）_                 |
+| `voice`    | `str`             | `None`        | 音色标识符（如 `"af_heart"`）。必需：未设置或不在音色文件中时，构造函数抛出 `ValueError`。 |
+| `language` | `Language \| str` | `Language.EN` | 合成语言。参见支持的语言。                                                                 |
+| `speed`    | `float`           | `1.0`         | 语速倍率（0.5-2.0）。                                                                      |
+
+### 支持的语言
+
+Kokoro 支持以下语言。语言代码会在内部映射为 espeak-ng 音色名；普通话使用 `cmn`，法语变体使用区域代码（`fr-fr`、`fr-be` 等）而不是 ISO
+代码。
+
+| 语言             | 代码             |
+| ---------------- | ---------------- |
+| 英语（美国）     | `Language.EN_US` |
+| 英语（英国）     | `Language.EN_GB` |
+| 英语（通用）     | `Language.EN`    |
+| 西班牙语         | `Language.ES`    |
+| 法语（法国）     | `Language.FR`    |
+| 法语（比利时）   | `Language.FR_BE` |
+| 法语（加拿大）   | `Language.FR_CA` |
+| 法语（瑞士）     | `Language.FR_CH` |
+| 印地语           | `Language.HI`    |
+| 意大利语         | `Language.IT`    |
+| 日语             | `Language.JA`    |
+| 葡萄牙语         | `Language.PT`    |
+| 葡萄牙语（巴西） | `Language.PT_BR` |
+| 中文（普通话）   | `Language.ZH`    |
+| 中文（简体）     | `Language.ZH_CN` |
+| 中文（香港）     | `Language.ZH_HK` |
+| 中文（台湾）     | `Language.ZH_TW` |
+| 普通话           | `Language.CMN`   |
+| 粤语             | `Language.YUE`   |
+
+## Usage
+
+### 基本设置
+
+```python
+from pipecat.services.kokoro.tts import KokoroTTSService
+
+tts = KokoroTTSService(
+    settings=KokoroTTSService.Settings(
+        voice="af_heart",
+    ),
+)
+```
+
+### 配置语言
+
+```python
+from pipecat.services.kokoro.tts import KokoroTTSService
+from pipecat.transcriptions.language import Language
+
+tts = KokoroTTSService(
+    settings=KokoroTTSService.Settings(
+        voice="af_heart",
+        language=Language.ES,
+    ),
+)
+```
+
+### 使用自定义模型路径
+
+```python
+from pipecat.services.kokoro.tts import KokoroTTSService
+
+tts = KokoroTTSService(
+    model_path="/path/to/kokoro-v1.0.onnx",
+    voices_path="/path/to/voices-v1.0.bin",
+    settings=KokoroTTSService.Settings(
+        voice="af_heart",
+    ),
+)
+```
+
+## 注意事项
+
+- **完全本地**：Kokoro 使用 ONNX Runtime 完全在宿主机上运行。初次下载模型之后，不需要 API
+  密钥、网络访问或外部服务。
+- **模型自动缓存**：模型文件只下载一次到 `~/.cache/pipecat/kokoro-onnx/`，后续运行复用。也可以预下载模型并指定自定义路径。
+- **音频重采样**：Kokoro 的原生输出会自动重采样以匹配管道配置的采样率。
+- **流式输出**：服务使用 kokoro-onnx 的异步流式 API，边生成边递增地输出音频帧。
+- **指标支持**：服务支持 TTFB（首字节时间）与用量指标，可用于性能监控。
+- **语言映射**：Kokoro 经 espeak-ng 做音素化，因此语言使用 espeak-ng 音色名（如普通话用
+  `cmn`，法语用 `fr-fr`）而不是 ISO 代码。不支持的语言名会在合成时报错。

@@ -1,0 +1,381 @@
+---
+title: "Inworld Realtime 语音到语音（LLM）"
+description: "InworldRealtimeLLMService 基于 Inworld Realtime API 提供面向语音智能体的实时多模态对话，级联 STT/LLM/TTS 管道与语义 VAD。"
+---
+
+## 概述
+
+`InworldRealtimeLLMService` 使用 Inworld 的 Realtime API 提供实时多模态对话能力。它内部以级联 STT/LLM/TTS 管道方式运行，内置语义语音活动检测（VAD）管理轮次，提供集成 LLM 处理与函数调用的低延迟语音到语音交互。
+
+语音合成默认使用 **Realtime TTS-2**（`inworld-tts-2`）。Realtime TTS-1.5-Max（`inworld-tts-1.5-max`）与 Realtime TTS-1.5-Mini（`inworld-tts-1.5-mini`）仍可通过 `tts_model` 参数使用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Inworld Realtime API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.inworld.realtime.llm.html"
+  >
+    Inworld Realtime 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-inworld.py"
+  >
+    完整的 Inworld Realtime 对话示例
+  </Card>
+  <Card
+    title="Inworld Realtime 官方文档"
+    icon="book"
+    href="https://docs.inworld.ai/api-reference/realtimeAPI/realtime/realtime-websocket"
+  >
+    Inworld Realtime API 官方文档
+  </Card>
+  <Card
+    title="Inworld 控制台"
+    icon="external-link"
+    href="https://studio.inworld.ai/"
+  >
+    访问 Inworld 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Inworld Realtime 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[inworld]"
+```
+
+## 前置条件
+
+### Inworld 账号设置
+
+使用 Inworld Realtime 服务之前，需要：
+
+1. **Inworld 账号**：在 [Inworld Studio](https://studio.inworld.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 Inworld API 密钥
+3. **模型访问权限**：确保可以使用 Inworld Realtime 模型
+4. **用量限制**：配置合适的用量限制与计费
+
+### 必需的环境变量
+
+- `INWORLD_API_KEY`：用于身份验证的 Inworld API 密钥
+
+### 主要特性
+
+- **实时语音到语音**：直接处理音频，低延迟
+- **级联管道**：集成的 STT → LLM → TTS 处理
+- **语义 VAD**：高级语义语音活动检测，实现自然的轮次切换
+- **多语言支持**：通过选择 STT 模型支持多种语言
+- **函数调用**：无缝支持外部函数与工具集成
+- **多种语音可选**：提供多种语音风格
+- **WebSocket 支持**：实时双向音频流
+- **流式转写**：实时转写用户语音
+
+## 配置
+
+### InworldRealtimeLLMService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Inworld API 密钥。
+</ParamField>
+
+<ParamField path="llm_model" type="str" default="openai/gpt-4.1-mini">
+  使用的 LLM 模型（如 "openai/gpt-4.1-mini"）。可以是任何受支持的模型或 [Inworld
+  Router](https://docs.inworld.ai/router/introduction)。是
+  `session_properties.model` 的简写。
+</ParamField>
+
+<ParamField path="voice" type="str" default="Clive">
+  TTS 输出的语音 ID（如 "Sarah"、"Clive"）。是
+  `session_properties.audio.output.voice` 的简写。
+</ParamField>
+
+<ParamField path="tts_model" type="str" default="inworld-tts-2">
+  使用的 TTS 模型。默认 Realtime TTS-2（`inworld-tts-2`）。其他选项：Realtime
+  TTS-1.5-Max（`inworld-tts-1.5-max`）、Realtime TTS-1.5-Mini
+  （`inworld-tts-1.5-mini`）。是 `session_properties.audio.output.model`
+  的简写。
+</ParamField>
+
+<ParamField path="stt_model" type="str" default="inworld/inworld-stt-1">
+  输入转写使用的 STT 模型（如 "inworld/inworld-stt-1"）。默认
+  `"inworld/inworld-stt-1"`；传入 `stt_model=` 可覆盖。是
+  `session_properties.audio.input.transcription.model` 的简写。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.inworld.ai/api/v1/realtime/session"
+>
+  Inworld Realtime API 的 WebSocket base URL。自定义部署时可覆盖。
+</ParamField>
+
+<ParamField path="auth_type" type="Literal['basic', 'bearer']" default="basic">
+  身份验证类型。`"basic"` 为服务端 API 密钥认证，`"bearer"` 为客户端 JWT 认证。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="InworldRealtimeLLMService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="start_audio_paused" type="bool" default="False">
+  是否以暂停音频输入的状态启动。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `InworldRealtimeLLMService.Settings(...)` 传入的运行时可配置设置。`model`、`system_instruction` 与 `session_properties` 可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值                   | 说明                                                                                                                                                                 |
+| -------------------- | ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`              | `str`               | `"openai/gpt-4.1-mini"`  | 模型标识符。_（继承自基础设置。）_                                                                                                                                   |
+| `system_instruction` | `str`               | `None`                   | 系统指令/提示词。_（继承自基础设置。）_                                                                                                                              |
+| `temperature`        | `float`             | `None`                   | 响应生成的温度参数。_（继承自基础设置。）_                                                                                                                           |
+| `session_properties` | `SessionProperties` | `SessionProperties(...)` | 会话级配置（语音、音频配置、工具等）。Pipecat 默认使用语义 VAD 轮次检测、`inworld/inworld-stt-1` 转写、`inworld-tts-2` 配语音 `Clive`，以及按管道采样率的 PCM 音频。 |
+
+<Note>
+  `NOT_GIVEN` 和 `None`
+  值会被省略，让服务使用自己的默认值。只有显式设置的参数才会包含在内。
+</Note>
+
+### SessionProperties
+
+| 参数                     | 类型                                                                                 | 默认值 | 说明                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------------------- |
+| `model`                  | `str`                                                                                | `None` | 使用的 LLM 模型（如 "openai/gpt-4.1-mini"）。                                           |
+| `instructions`           | `str`                                                                                | `None` | 助手的系统指令。                                                                        |
+| `temperature`            | `float`                                                                              | `None` | 响应生成的温度参数。                                                                    |
+| `output_modalities`      | `list[Literal["text", "audio"]]`                                                     | `None` | 助手的输出模态。`None` 同时请求文本与音频。                                             |
+| `audio`                  | `AudioConfiguration`                                                                 | `None` | 输入与输出音频格式的配置。                                                              |
+| `tools`                  | `ToolsSchema \| list[FunctionSchema \| DirectFunction] \| list[InworldTool] \| None` | `None` | 可用的自定义函数工具。                                                                  |
+| `max_output_tokens`      | `int \| Literal["inf"]`                                                              | `None` | 响应可含 Token 数的上限，取值 1 到 4096，或 `"inf"` 表示用模型自身的限制。              |
+| `tool_choice`            | `Literal["none", "auto", "required"] \| dict`                                        | `None` | 模型如何选择工具：`"none"`、`"auto"`、`"required"`，或指定具体函数或 MCP 服务器的对象。 |
+| `truncation`             | `Literal["auto", "disabled"] \| dict`                                                | `None` | 对话如何裁剪以适配上下文窗口：`"auto"`、`"disabled"`，或固定保留比例的对象。            |
+| `text_generation_config` | `TextGenerationConfig`                                                               | `None` | LLM 生成参数，含推理控制。参见 [TextGenerationConfig](#textgenerationconfig)。          |
+
+### TextGenerationConfig
+
+`SessionProperties` 中的 `text_generation_config` 字段接受 `TextGenerationConfig`：
+
+| 参数                 | 类型              | 默认值 | 说明                              |
+| -------------------- | ----------------- | ------ | --------------------------------- |
+| `reasoning`          | `ReasoningConfig` | `None` | 推理控制。                        |
+| `temperature`        | `float`           | `None` | 采样温度。                        |
+| `top_p`              | `float`           | `None` | 核采样概率。                      |
+| `max_new_tokens`     | `int`             | `None` | 模型每次响应生成的最大 Token 数。 |
+| `frequency_penalty`  | `float`           | `None` | 频率惩罚。                        |
+| `presence_penalty`   | `float`           | `None` | 存在惩罚。                        |
+| `repetition_penalty` | `float`           | `None` | 重复惩罚。                        |
+| `stop_sequences`     | `list[str]`       | `None` | 模型产出即结束生成的字符串。      |
+| `seed`               | `int`             | `None` | 采样种子，用于需要复现的运行。    |
+
+**ReasoningConfig**（`text_generation_config.reasoning`）：
+
+| 参数         | 类型                                                           | 默认值 | 说明                                                                      |
+| ------------ | -------------------------------------------------------------- | ------ | ------------------------------------------------------------------------- |
+| `effort`     | `Literal["NONE", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]` | `None` | 模型的推理力度。推理对象存在但未指定 effort 时，Inworld 应用 `"MEDIUM"`。 |
+| `max_tokens` | `int`                                                          | `None` | 推理 Token 数的上限。                                                     |
+| `exclude`    | `bool`                                                         | `None` | 推理 Token 是否生成但不进入响应文本。                                     |
+
+### AudioConfiguration
+
+`SessionProperties` 中的 `audio` 字段接受 `AudioConfiguration`，含 `input` 与 `output` 子配置：
+
+**AudioInput**（`audio.input`）：
+
+| 参数              | 类型                 | 默认值 | 说明                                                                                                                                                                                  |
+| ----------------- | -------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`          | `AudioFormat`        | `None` | 输入音频格式。支持 `PCMAudioFormat`（采样率可配）、`PCMUAudioFormat`（8kHz）或 `PCMAAudioFormat`（8kHz）。                                                                            |
+| `transcription`   | `InputTranscription` | `None` | 输入音频转写的配置。`InputTranscription` 接受 `model`（STT 模型）、`language`（BCP-47 代码如 `"en"`；省略时自动检测）与 `prompts`（预期词语或短语的 `list[str]`，如姓名或领域词汇）。 |
+| `turn_detection`  | `TurnDetection`      | `None` | 轮次检测配置。使用 `"semantic_vad"`；`"server_vad"` 已废弃。`None` 使服务进入手动轮次模式，轮次由管道驱动。                                                                           |
+| `noise_reduction` | `NoiseReduction`     | `None` | 输入音频的降噪，省略时禁用。`NoiseReduction(type=...)` 接受 `"near_field"`（耳机与手持设备）或 `"far_field"`（免提扬声器与房间）。                                                    |
+
+**AudioOutput**（`audio.output`）：
+
+| 参数     | 类型          | 默认值 | 说明                                    |
+| -------- | ------------- | ------ | --------------------------------------- |
+| `format` | `AudioFormat` | `None` | 输出音频格式。与输入相同的格式选项。    |
+| `model`  | `str`         | `None` | 使用的 TTS 模型（如 "inworld-tts-2"）。 |
+| `voice`  | `str`         | `None` | 语音 ID（如 "Sarah"、"Clive"）。        |
+| `speed`  | `float`       | `None` | 语速，0.25 到 1.5。                     |
+
+Inworld PCM 音频支持的采样率：8000、16000、24000、32000、44100 和 48000 Hz。
+
+### TurnDetection
+
+Inworld 已废弃 `"server_vad"`：它仍接受该类型，但实际以 `"medium"` 急切度运行 `"semantic_vad"`，并忽略原本属于它的四个调优字段。
+
+| 参数                  | 类型                                            | 默认值           | 说明                                                    |
+| --------------------- | ----------------------------------------------- | ---------------- | ------------------------------------------------------- |
+| `type`                | `Literal["server_vad", "semantic_vad"] \| None` | `"semantic_vad"` | 检测类型。使用 `"semantic_vad"`。                       |
+| `eagerness`           | `str`                                           | `None`           | 检测轮次结束的急切程度。选项："low"、"medium"、"high"。 |
+| `create_response`     | `bool`                                          | `None`           | 轮次结束时是否自动创建响应。                            |
+| `interrupt_response`  | `bool`                                          | `None`           | 用户说话是否打断当前响应。                              |
+| `threshold`           | `float`                                         | `None`           | 语音检测阈值（0.0-1.0）。已忽略。                       |
+| `prefix_padding_ms`   | `int`                                           | `None`           | 语音前保留的音频（毫秒）。已忽略。                      |
+| `silence_duration_ms` | `int`                                           | `None`           | 敲定轮次所需的尾部静音时长（毫秒）。已忽略。            |
+| `idle_timeout_ms`     | `int`                                           | `None`           | 已忽略。                                                |
+
+## Usage
+
+### 基础配置
+
+```python
+import os
+from pipecat.services.inworld.realtime.llm import InworldRealtimeLLMService
+
+llm = InworldRealtimeLLMService(
+    api_key=os.getenv("INWORLD_API_KEY"),
+    llm_model="xai/grok-4-1-fast-non-reasoning",
+    voice="Sarah",
+    settings=InworldRealtimeLLMService.Settings(
+        system_instruction=(
+            "You are a helpful and friendly AI assistant powered by Inworld. "
+            "Keep your responses concise and conversational since this is a "
+            "voice interaction."
+        ),
+    ),
+)
+```
+
+### 配置模型与语音
+
+```python
+from pipecat.services.inworld.realtime.llm import InworldRealtimeLLMService
+
+llm = InworldRealtimeLLMService(
+    api_key=os.getenv("INWORLD_API_KEY"),
+    llm_model="openai/gpt-4.1-mini",
+    voice="Sarah",
+    tts_model="inworld-tts-2",
+    stt_model="inworld/inworld-stt-1",
+)
+```
+
+### 使用完整会话配置
+
+```python
+from pipecat.services.inworld.realtime.llm import InworldRealtimeLLMService
+from pipecat.services.inworld.realtime.events import (
+    SessionProperties,
+    TurnDetection,
+    AudioConfiguration,
+    AudioInput,
+    AudioOutput,
+    PCMAudioFormat,
+    InputTranscription,
+)
+
+session_properties = SessionProperties(
+    model="openai/gpt-4.1-mini",
+    instructions="You are a helpful assistant.",
+    temperature=0.7,
+    audio=AudioConfiguration(
+        input=AudioInput(
+            format=PCMAudioFormat(rate=24000),
+            transcription=InputTranscription(
+                model="inworld/inworld-stt-1"
+            ),
+            turn_detection=TurnDetection(
+                type="semantic_vad",
+                eagerness="low",
+                create_response=True,
+                interrupt_response=True,
+            ),
+        ),
+        output=AudioOutput(
+            format=PCMAudioFormat(rate=24000),
+            model="inworld-tts-2",
+            voice="Sarah",
+        ),
+    ),
+)
+
+llm = InworldRealtimeLLMService(
+    api_key=os.getenv("INWORLD_API_KEY"),
+    settings=InworldRealtimeLLMService.Settings(
+        session_properties=session_properties,
+    ),
+)
+```
+
+### 运行时更新 Settings
+
+部分更新时优先使用顶层字段（`model`、`system_instruction`）。它们会自动同步进 `session_properties`，因此无需重发完整的 `SessionProperties` 配置：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.inworld.realtime.llm import InworldRealtimeLLMSettings
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=InworldRealtimeLLMSettings(
+            system_instruction="Now speak in Spanish.",
+        )
+    )
+)
+```
+
+要修改 `voice` 之类的嵌套字段，发送完整的 `SessionProperties`（它会整体替换已存储的配置）。请复制当前配置并只修改所需字段：
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+from pipecat.services.inworld.realtime.llm import InworldRealtimeLLMSettings
+
+session_properties = llm.settings.session_properties.model_copy(deep=True)
+session_properties.audio.output.voice = "Clive"
+
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=InworldRealtimeLLMSettings(
+            session_properties=session_properties,
+        )
+    )
+)
+```
+
+## Methods
+
+### set_audio_input_paused()
+
+```python
+def set_audio_input_paused(paused: bool)
+```
+
+停止（`True`）或恢复（`False`）向模型发送输入音频。
+
+## 注意事项
+
+- **音频格式自动配置**：服务把 PCM 输入与输出采样率设为管道的采样率（覆盖任何已配置的采样率），未设置格式的地方使用 PCM。
+- **默认语义 VAD**：服务默认使用语义 VAD（`"semantic_vad"`）以获得更自然的轮次检测。VAD 启用时，服务器自动处理语音检测与轮次管理。
+- **级联架构**：服务在服务器侧作为集成的 STT → LLM → TTS 管道运行，简化客户端实现。
+- **建立前的音频**：在服务收到第一个上下文（例如客户端连接时排队的 `LLMRunFrame`）并完成会话建立之前，用户音频会被丢弃。
+- **G.711 格式**：PCMU 与 PCMA 固定为 8000 Hz。服务不转换音频直接透传，而管道音频帧是 16 位 PCM，因此请使用 `PCMAudioFormat`；电话场景由传输的序列化器完成与 G.711 的相互转换。
+- **系统指令优先级**：服务设置中的 `system_instruction` 优先于 LLM 上下文中的初始系统消息。两者都设置时会记录警告。
+- **设置整体替换**：在 `settings` 中提供 `session_properties` 时，它会**整体替换**全部默认值，因此此时请提供完整的 `SessionProperties` 配置。此时 `voice`、`tts_model` 与 `stt_model` 不生效。简单配置请用构造函数简写（`llm_model`、`voice`、`tts_model`、`stt_model`）。
+- **函数调用限制**：Inworld Realtime 不能可靠支持以 `cancel_on_interruption=False` 注册的函数。检测到异步工具消息时，服务会记录错误并推送 `ErrorFrame`。工具需要异步语义时，请使用 `cancel_on_interruption=True`（默认）或考虑其他 LLM 服务。流式中间工具结果（`FunctionCallResultProperties(is_final=False)`）同样不支持。
+
+## Event Handlers
+
+| 事件                           | 说明                                                          |
+| ------------------------------ | ------------------------------------------------------------- |
+| `on_conversation_item_created` | 会话中创建新对话条目时调用                                    |
+| `on_conversation_item_updated` | 对话条目被更新或完成时调用。用户转写完成时 `item` 为 `None`。 |
+
+```python
+@llm.event_handler("on_conversation_item_created")
+async def on_item_created(service, item_id, item):
+    print(f"New conversation item: {item_id}")
+
+@llm.event_handler("on_conversation_item_updated")
+async def on_item_updated(service, item_id, item):
+    print(f"Conversation item updated: {item_id}")
+```

@@ -1,0 +1,277 @@
+---
+title: "Genesys AudioHook 序列化器"
+sidebarTitle: "Genesys"
+description: "GenesysAudioHookSerializer 通过 AudioHook WebSocket 协议把 Pipecat 接入 Genesys Cloud 联系中心。"
+---
+
+## 概述
+
+`GenesysAudioHookSerializer` 通过 AudioHook 协议（v2）支持与 Genesys Cloud 联系中心集成，让你的 Pipecat 应用处理联系中心交互，具备双向音频流、DTMF 事件处理、打断支持与 Architect flow 变量传递。
+
+<CardGroup cols={2}>
+  <Card
+    title="Genesys 序列化器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.serializers.genesys.html"
+  >
+    Pipecat 的 Genesys AudioHook 集成 API 方法
+  </Card>
+  <Card
+    title="Genesys AudioHook 文档"
+    icon="book"
+    href="https://developer.genesys.cloud/devapps/audiohook"
+  >
+    Genesys AudioHook 协议官方参考
+  </Card>
+</CardGroup>
+
+## 安装
+
+`GenesysAudioHookSerializer` 不需要 Pipecat 核心库之外的任何额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Genesys Cloud 设置
+
+使用 GenesysAudioHookSerializer 前，需要：
+
+1. **Genesys Cloud 组织**：一个已启用 AudioHook 的 Genesys Cloud 组织
+2. **AudioHook 集成**：在 Genesys Cloud 管理后台配置一个 AudioHook 集成
+3. **Architect Flow**：创建一个使用 AudioHook 动作把通话接入你 Pipecat 应用的 Architect flow
+4. **WebSocket 端点**：一个公网可访问的 WebSocket 端点，供 Genesys 连接
+
+### 核心特性
+
+- **双向音频**：以 8kHz PCMU 格式在 Genesys 与 Pipecat 之间传输音频
+- **协议握手**：自动处理 open/opened、close/closed 与 ping/pong 消息
+- **DTMF 处理**：处理来电者的按键事件
+- **打断支持**：用户打断机器人音频时通知 Genesys
+- **暂停/恢复**：处理保持场景，并从机器人侧暂停或恢复流
+- **Architect 变量**：在 Architect flow 与机器人之间传递输入/输出变量
+- **立体声支持**：处理外部（客户）音频、内部（坐席）音频，或两个通道都处理
+
+## 配置
+
+<ParamField path="params" type="InputParams" default="None">
+  音频与协议行为的配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                         | 类型                   | 默认值       | 说明                                                                                             |
+| ---------------------------- | ---------------------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| `audio_in_sample_rate`       | `int`                  | `8000`       | Genesys 发来的音频采样率（Hz）。入站音频会转换为管道的输入采样率。                               |
+| `audio_out_sample_rate`      | `int`                  | `8000`       | 发送给 Genesys 的音频采样率（Hz）。                                                              |
+| `genesys_sample_rate`        | `int \| None`          | `None`       | *自 1.16.0 起弃用，2.0.0 移除。*改用 `audio_in_sample_rate` 与 `audio_out_sample_rate`。         |
+| `sample_rate`                | `int \| None`          | `None`       | *自 1.16.0 起弃用，2.0.0 移除。*无效果：入站音频会转换为 `PipelineParams.audio_in_sample_rate`。 |
+| `channel`                    | `AudioHookChannel`     | `"external"` | 处理哪些音频通道：`"external"`（客户）、`"internal"`（坐席）或 `"both"`（立体声）。              |
+| `media_format`               | `AudioHookMediaFormat` | `"PCMU"`     | 音频格式：`"PCMU"`（mu-law）或 `"L16"`（16 位线性 PCM）。                                        |
+| `process_external`           | `bool`                 | `True`       | 是否处理外部（客户）音频。                                                                       |
+| `process_internal`           | `bool`                 | `False`      | 是否处理内部（坐席）音频。                                                                       |
+| `supported_languages`        | `list[str]`            | `None`       | 机器人支持的语言代码列表（如 `["en-US", "es-ES"]`）。                                            |
+| `selected_language`          | `str`                  | `None`       | 默认使用的语言代码。                                                                             |
+| `start_paused`               | `bool`                 | `False`      | Genesys 是否以暂停状态启动音频流。发送 `create_resume_request()` 来启动。                        |
+| `ignore_rtvi_messages`       | `bool`                 | `True`       | 序列化期间是否忽略 RTVI 协议消息。                                                               |
+| `resampler_clear_after_secs` | `float \| None`        | `0.2`        | *自 1.16.0 起弃用，2.0.0 移除。*无效果。无替代项。                                               |
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.serializers.genesys import GenesysAudioHookSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketTransport,
+    FastAPIWebsocketParams,
+)
+
+serializer = GenesysAudioHookSerializer()
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        serializer=serializer,
+        audio_out_10ms_chunks=20,
+    ),
+)
+```
+
+### 多语言支持
+
+```python
+serializer = GenesysAudioHookSerializer(
+    params=GenesysAudioHookSerializer.InputParams(
+        supported_languages=["en-US", "es-ES", "fr-FR"],
+        selected_language="en-US",
+    )
+)
+```
+
+### 访问通话元数据
+
+AudioHook 会话打开后，可以从序列化器访问通话元数据：
+
+```python
+# Participant info (ani, dnis, etc.)
+participant = serializer.participant
+
+# Custom input variables from the Architect flow
+input_vars = serializer.input_variables
+
+# Conversation and session IDs
+conversation_id = serializer.conversation_id
+session_id = serializer.session_id
+```
+
+### 设置输出变量
+
+会话关闭时，输出变量会传回 Genesys Architect flow，让你的机器人影响下游的通话路由与逻辑：
+
+```python
+# Set variables during the conversation
+serializer.set_output_variables({
+    "intent": "billing_inquiry",
+    "customer_verified": True,
+    "summary": "Customer asked about their bill",
+    "transfer_to": "billing_queue",
+})
+```
+
+### 服务端发起断开
+
+从服务器侧断开会话（例如机器人已完成时）：
+
+```python
+from pipecat.frames.frames import OutputTransportMessageUrgentFrame
+
+# Send a disconnect message through the pipeline
+disconnect_msg = serializer.create_disconnect_message(
+    reason="completed",
+    action="transfer",
+    output_variables={"intent": "resolved"},
+)
+await worker.queue_frame(OutputTransportMessageUrgentFrame(message=disconnect_msg))
+```
+
+### Event Handlers
+
+序列化器对从 Genesys 收到的每条 AudioHook 消息都发出一个事件：`on_open`、`on_close`、`on_ping`、`on_paused`、`on_resumed`、`on_update`（参与者或配置变更）、`on_error` 与 `on_dtmf`。每个处理器接收序列化器和作为 dict 的 Genesys 消息：
+
+```python
+@serializer.event_handler("on_open")
+async def on_open(serializer, message):
+    logger.info(f"Session opened: {serializer.conversation_id}")
+
+@serializer.event_handler("on_close")
+async def on_close(serializer, message):
+    logger.info("Session closing")
+
+@serializer.event_handler("on_dtmf")
+async def on_dtmf(serializer, message):
+    digit = message.get("parameters", {}).get("digit")
+    logger.info(f"DTMF digit pressed: {digit}")
+
+@serializer.event_handler("on_paused")
+async def on_paused(serializer, message):
+    logger.info("Audio paused (caller on hold)")
+
+@serializer.event_handler("on_resumed")
+async def on_resumed(serializer, message):
+    logger.info("Audio resumed")
+```
+
+Genesys 暂停流时也会发出 `on_pause`。
+
+<ParamField path="on_pause" type="event" deprecated>
+  _自 1.16.0 起弃用，2.0.0 移除。_改用 `on_paused`。
+</ParamField>
+
+## 帧
+
+**发送给序列化器：**
+
+| 帧                                                                 | 字段      | 效果                                                                                                        |
+| ------------------------------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------------------- |
+| `EndFrame`、`CancelFrame`                                          |           | 发送一条 `disconnect` 消息，reason 为 `"completed"`、action 为 `"transfer"`，并带上输出变量                 |
+| `InterruptionFrame`                                                |           | 发送打断事件，Genesys 会停止播放其已排队的音频                                                              |
+| `OutputTransportMessageFrame`、`OutputTransportMessageUrgentFrame` | `message` | 当 `message` 是带 `"version"` 字段的 `dict`（序列化器的消息正是如此）时，把它作为 JSON 发送。其他消息被丢弃 |
+
+**由序列化器推送：**
+
+| 帧               | 字段     | 含义                 |
+| ---------------- | -------- | -------------------- |
+| `InputDTMFFrame` | `button` | 来电者按下了某个按键 |
+
+## 方法
+
+### create_pause_request()
+
+```python
+def create_pause_request() -> dict[str, Any]
+```
+
+返回一条 `pause` 消息，请求 Genesys 暂停音频流。Genesys 以 `paused` 应答，会话随之暂停。把它放进 `OutputTransportMessageUrgentFrame` 发送：
+
+```python
+await worker.queue_frame(
+    OutputTransportMessageUrgentFrame(message=serializer.create_pause_request())
+)
+```
+
+### create_resume_request()
+
+```python
+def create_resume_request() -> dict[str, Any]
+```
+
+返回一条 `resume` 消息，请求 Genesys 恢复音频流。Genesys 以 `resumed` 应答，会话随之恢复。把它放进 `OutputTransportMessageUrgentFrame` 发送，包括启动以 `start_paused=True` 打开的会话时：
+
+```python
+await worker.queue_frame(
+    OutputTransportMessageUrgentFrame(message=serializer.create_resume_request())
+)
+```
+
+### create_resumed_response()
+
+*自 1.16.0 起弃用，2.0.0 移除。*改用 `create_resume_request()`。
+
+## 协议细节
+
+### AudioHook v2 协议
+
+Genesys AudioHook 协议使用 WebSocket 连接，包含两种帧类型：
+
+- **文本帧**：用于会话生命周期（open、close、ping、pause、resume 等）的 JSON 控制消息
+- **二进制帧**：PCMU 或 L16 格式的原始音频数据
+
+### 消息流程
+
+一次典型会话按如下顺序进行：
+
+1. Genesys 连接到你的 WebSocket 端点
+2. Genesys 发送一条带会话元数据的 `open` 消息
+3. 序列化器自动以 `opened` 应答
+4. 通过二进制帧开始双向音频流
+5. Genesys 周期性发送 `ping` 消息；序列化器以 `pong` 应答
+6. 通话结束时 Genesys 发送 `close`；序列化器以 `closed` 应答（可带输出变量）
+
+### 音频格式
+
+- **默认编码**：8kHz 单声道 PCMU（mu-law）
+- **自动重采样**：序列化器使用 Pipecat 内置的重采样，在 8kHz 的 Genesys 格式与你管道的采样率之间转换
+- **立体声处理**：`channel` 设为 `"both"` 时，Genesys 发送立体声音频，外部（客户）在左声道、内部（坐席）在右声道。序列化器提取外部声道进行处理。
+
+## 注意事项
+
+- **固定包大小**：在传输参数上设置 `audio_out_10ms_chunks=20`。这会以 200 ms 的包发送出站音频，因为 Genesys 对入站消息有速率限制。
+- **无额外依赖**：序列化器使用 Pipecat 内置的 G.711 转换函数（`pipecat.audio.g711` 中的 `pcm_to_ulaw`、`ulaw_to_pcm`）和音频重采样器。
+- **暂停/恢复**：Genesys 暂停流时（例如来电者被保持）会发送 `paused`，序列化器随之丢弃入站与出站音频，直到 Genesys 发送 `resumed`。用 `create_pause_request()` 与 `create_resume_request()` 请求 Genesys 暂停或恢复。
+- **输出变量**：通过 `set_output_variables()` 设置的变量会包含在 Genesys 终止会话时的 `closed` 应答中。这些变量在 Architect flow 中可用于路由决策。
+- **L16 格式**：序列化器接受 `AudioHookMediaFormat.L16` 作为配置选项，但使用它时双向音频都会被丢弃。请使用 PCMU（默认）。

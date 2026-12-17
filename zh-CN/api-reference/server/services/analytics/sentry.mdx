@@ -1,0 +1,132 @@
+---
+title: "Sentry 指标"
+description: "SentryMetrics 扩展 FrameProcessorMetrics，用 Sentry 监控 Pipecat 管道性能：跟踪各帧处理器的 TTFB 与处理时长，并自动捕获错误。"
+---
+
+## 概述
+
+`SentryMetrics` 扩展 `FrameProcessorMetrics`，提供与 Sentry
+的性能监控集成。它跟踪帧处理器的首字节时间（TTFB）与处理时长指标，为你的
+Pipecat 应用提供实时性能监控与错误跟踪。
+
+<CardGroup cols={2}>
+  <Card
+    title="Sentry 指标 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.processors.metrics.sentry.html"
+  >
+    Pipecat 的 Sentry 指标集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/observability/observability-sentry-metrics.py"
+  >
+    浏览使用 Sentry 指标的示例
+  </Card>
+  <Card
+    title="Sentry 文档"
+    icon="book"
+    href="https://docs.sentry.io/platforms/python/"
+  >
+    Sentry Python SDK 官方文档
+  </Card>
+  <Card title="Sentry 平台" icon="chart-line" href="https://sentry.io/">
+    访问性能监控与错误跟踪
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Sentry 分析服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[sentry]"
+```
+
+## 前置条件
+
+### Sentry 账号设置
+
+使用 Sentry 指标服务之前，需要：
+
+1. **Sentry 账号**：在 [Sentry 平台](https://sentry.io/) 注册
+2. **项目设置**：创建项目并获取你的 DSN
+3. **SDK 初始化**：在应用中配置 Sentry SDK
+4. **指标配置**：设置性能监控与错误跟踪
+
+### 必需的配置
+
+- **Sentry DSN**：用于身份验证的项目 Data Source Name
+- **Traces Sample Rate**：配置性能监控的采样率
+- **SDK 初始化**：使用指标前先初始化 Sentry
+
+### 关键特性
+
+- **性能监控**：跟踪 TTFB 与处理时长指标
+- **错误跟踪**：自动捕获并上报错误
+- **帧处理器指标**：监控单个处理器的性能
+- **实时分析**：实时性能数据与告警
+
+## 配置
+
+`SentryMetrics` 不接受构造参数。它会自动检测 Sentry SDK 是否已初始化，未初始化则记录一条警告。
+
+管道未启用指标时，`SentryMetrics`
+不会记录任何东西：在
+[`PipelineParams`](/zh-CN/api-reference/server/pipeline/pipeline-params) 中设置
+`enable_metrics=True`。
+
+<Note>
+  必须先在应用中初始化 Sentry SDK，再创建
+  `SentryMetrics`。指标收集器在构造时检查 `sentry_sdk.is_initialized()`。
+</Note>
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+import sentry_sdk
+from pipecat.processors.metrics.sentry import SentryMetrics
+
+# Initialize Sentry SDK first
+sentry_sdk.init(
+    dsn=os.getenv("SENTRY_DSN"),
+    traces_sample_rate=1.0,
+)
+
+# Create metrics and assign to a service
+sentry = SentryMetrics()
+tts = SomeTTSService(
+    metrics=sentry,
+)
+```
+
+### 配合多个服务
+
+```python
+sentry_tts = SentryMetrics()
+sentry_llm = SentryMetrics()
+
+tts = SomeTTSService(metrics=sentry_tts)
+llm = SomeLLMService(metrics=sentry_llm)
+```
+
+## 注意事项
+
+- **必须初始化 SDK**：未调用 `sentry_sdk.init()` 时，Sentry
+  指标会被静默禁用。这种情况下会记录一条警告。
+- **事务类型**：该服务创建两类 Sentry 事务：用于首字节时间跟踪的
+  `ttfb`，以及用于帧处理时长的 `processing`。
+- **Sentry SDK 版本**：支持 `sentry-sdk` 2.28
+  及更高版本，包括 3.x。3.x 移除了 `start_transaction`，每个事务是一个携带相同
+  `ttfb` 或 `processing` 操作的根 span。
+- **后台处理**：事务在后台任务中完成，避免阻塞管道。
+- **优雅关闭**：清理时，服务以 5 秒超时把所有未完成事务冲刷到 Sentry。
+- **观察器集成**：`SentryMetrics`
+  跟踪的指标会作为 `MetricsFrame` 对象向下游发出，可与
+  `UserBotLatencyObserver`、`MetricsLogObserver`
+  等管道观察器集成。

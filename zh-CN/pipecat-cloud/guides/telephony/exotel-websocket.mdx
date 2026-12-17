@@ -1,0 +1,131 @@
+---
+title: "Pipecat Cloud 上的 Exotel WebSocket 电话接入"
+sidebarTitle: "Exotel WebSocket 接入"
+description: "通过 Voicebot Applet 的 WebSocket 语音流式传输，在 Pipecat Cloud 智能体中接听 Exotel 来电：Applet 搭建、序列化器与配置。"
+---
+
+<Note>
+  本指南介绍 Exotel WebSocket 集成中 Pipecat Cloud 侧的专属配置。包含呼入
+  （dial-in）、呼出（dial-out）与高级功能的完整指南，请参阅 [Exotel WebSocket
+  集成指南](/zh-CN/pipecat/telephony/exotel-websockets)。
+</Note>
+
+Pipecat Cloud 对 Exotel 的 WebSocket 传输（Transport）的原生支持，让你能把 AI 智能体接入 Exotel 的语音基础设施。借助该集成，你的 Pipecat 机器人可以使用 Exotel 的语音流式传输（Voice Streaming）处理真实的电话呼叫。
+
+## 工作原理
+
+Pipecat Cloud 实现了 Exotel 的双向语音流式传输协议。音频流经 WebSocket 传输的同时，呼叫会话由 Exotel 的 App Bazaar 配置与 Voicebot Applet 控制。
+
+当 Pipecat Cloud 收到来自 Exotel 的 WebSocket 连接时，会处理 `Connected` 与 `Start` 消息来初始化一个新的机器人实例。所有 WebSocket 消息都会转发给你的机器人，包括你在 App Bazaar 配置中设置的自定义参数。这让你的机器人可以利用 Exotel 的 API 实现高级呼叫控制——例如录制通话、转接人工坐席，或实现复杂的呼叫流程。
+
+## 前提条件
+
+在搭建该集成之前，请确保你已具备：
+
+- 一个已开通语音流式传输的 Exotel 账户
+- 一个 Pipecat Cloud 账户，以及一个兼容 Exotel WebSocket 的机器人
+
+[pipecat-examples 仓库](https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot)中提供了一个开箱即建的 Exotel WebSocket 机器人示例，附带完整源代码。
+
+## Pipecat Cloud 配置
+
+### 1. 购买并配置电话号码
+
+如果还没有电话号码，请先从 Exotel 购买：
+
+- 进入 ExoPhones 页面并购买号码
+- 如有要求，完成 KYC 认证
+
+### 2. 开通语音流式传输
+
+并非所有账户都默认开通语音流式传输：
+
+- 联系 Exotel 支持：`hello@exotel.com`
+- 发送请求："Enable Voicebot Applet for voice streaming for account [Your Account SID]"（为账户 [你的 Account SID] 开通用于语音流式传输的 Voicebot Applet）
+- 说明你的使用场景："AI voice bot integration"（AI 语音机器人集成）
+
+### 3. 获取你的组织名称
+
+使用 Pipecat CLI 查询你的 Pipecat Cloud 组织名称：
+
+```bash
+$ pipecat cloud organizations list
+```
+
+该命令会输出与你的账户关联的组织列表。例如：
+
+```bash
+Organization Name   Organization ID                  Active
+───────────────────────────────────────────────────────────
+Default Workspace   three-random-words-randomnumber  active
+```
+
+你需要的值位于 **Organization ID** 列——本指南后文所称的“组织名称”就是它。
+
+### 4. 创建 App Bazaar 呼叫流
+
+1. 在 Exotel 控制台中进入 App Bazaar
+2. 点击 "Create" 创建一个新应用
+3. 搭建你的呼叫流：
+
+**添加 Voicebot Applet：**
+
+- 把 "Voicebot" applet 拖入呼叫流（注意不是 "Stream" 或 "Passthru"）
+- 配置 WebSocket URL：
+
+```
+wss://api.pipecat.daily.co/ws/exotel?serviceHost=AGENT_NAME.ORGANIZATION_NAME
+```
+
+替换占位值：
+
+- `AGENT_NAME` 换成你已部署机器人的名称（如 `customer-support`）
+- `ORGANIZATION_NAME` 换成第 3 步得到的组织名称（如 `three-random-words-randomnumber`）
+
+例如：`wss://api.pipecat.daily.co/ws/exotel?serviceHost=customer-support.industrious-purple-cat-12345`
+
+<Note>
+**使用区域端点**
+
+如果你把智能体部署到了特定区域，请使用该区域的 WebSocket 端点：
+
+`wss://{region}.api.pipecat.daily.co/ws/exotel?serviceHost=AGENT_NAME.ORGANIZATION_NAME`
+
+例如欧洲区域：`wss://eu-central.api.pipecat.daily.co/ws/exotel?serviceHost=my-agent.my-org`
+
+进一步了解[区域端点](/zh-CN/pipecat-cloud/guides/regions)。
+
+</Note>
+
+**添加 Hangup Applet：**
+
+- 在呼叫流末尾拖入一个 "Hangup" applet，以便正确结束呼叫
+
+最终的呼叫流应如下所示：
+
+```
+Call Start → [Voicebot Applet] → [Hangup Applet]
+```
+
+### 5. 把电话号码关联到应用
+
+1. 在控制台中进入 "ExoPhones"
+2. 找到你购买的号码，点击编辑/铅笔图标
+3. 在 "App" 下选择你创建的自定义应用
+4. 保存配置
+
+## 测试集成
+
+要测试集成，只需用任意电话拨打你的 Exotel 号码。呼叫会接入你的 Pipecat Cloud 机器人，机器人会按照自身配置进行应答。
+
+## 自定义数据传递的限制
+
+<Warning>
+  目前，通过 Exotel WebSocket URL 中的查询参数传递自定义数据存在限制。平台
+  在理论上支持查询参数，但在呼叫处理过程中参数可能会被剥离。
+</Warning>
+
+## 后续步骤
+
+有关呼出、主叫方个性化与高级呼叫控制等完整实现细节，请参阅
+[Exotel WebSocket 集成指南](/zh-CN/pipecat/telephony/exotel-websockets)。

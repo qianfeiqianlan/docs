@@ -1,0 +1,165 @@
+---
+title: "Arize 评估与可观测平台"
+description: "借助 OpenInference 自动埋点与 OpenTelemetry，将 Pipecat 智能体的 STT、LLM、TTS 与工具调用接入 Arize AX 或 Phoenix，并以 LLM 评审器对生产流量做在线评估。"
+---
+
+## 概述
+
+[Arize AI](https://arize.com/?utm_source=pipecat-docs&utm_medium=partner&utm_campaign=partner-docs&utm_content=evals-arize) 为开发与生产环境中的智能体提供 AI 可观测性与评估。生产团队、AI 原生公司和企业客户使用的全功能平台是 [Arize AX](https://arize.com/products/ax/)，提供托管云或企业自托管两种部署方式；需要面向本地开发、实验或单容器自托管的开源路径时，则选 [Arize Phoenix](https://arize.com/phoenix/)。
+
+Arize 维护着一个 Pipecat 埋点器 [`openinference-instrumentation-pipecat`](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-pipecat)，可自动追踪运行中的管道。它构建在 [OpenInference](https://github.com/Arize-ai/openinference)（一套面向 AI 的 OpenTelemetry 兼容语义约定）之上，因此 span 会落入 Arize AX、Arize Phoenix 或任何 OpenTelemetry 后端，与 Pipecat 内置的 [OpenTelemetry 追踪](/zh-CN/api-reference/server/utilities/opentelemetry)互为补充。完整集成方式参见 [Pipecat 追踪指南](https://arize.com/docs/ax/integrations/python-agent-frameworks/pipecat/pipecat-tracing)。
+
+<Frame>
+  <img
+    className="block dark:hidden rounded-xl"
+    src="/images/arize/trace-light.png"
+    alt="Arize AX 中的 Pipecat 对话链路，含每轮的输入/输出、延迟与有用性评估"
+  />
+  <img
+    className="hidden dark:block rounded-xl"
+    src="/images/arize/trace-dark.png"
+    alt="Arize AX 中的 Pipecat 对话链路，含每轮的输入/输出、延迟与有用性评估"
+  />
+</Frame>
+
+借助 Arize，你可以：
+
+- 启动时用几行代码为 Pipecat 智能体自动埋点，无需手写 span 代码
+- 追踪每一轮对话，STT、LLM、TTS 与工具 span 按对话分组
+- 在单一时间线上对齐转写文本、工具调用与各阶段延迟，定位瓶颈
+- 对线上流量运行 LLM-as-a-judge 评估（幻觉、正确性、相关性、任务完成度）
+- 用控制台与监控器跟踪质量随时间的变化，并在漂移或回退时告警
+
+## 连接你的 Pipecat 智能体
+
+安装埋点器，以及所用后端对应的 OTel SDK（Arize AX 用 `arize-otel`，Phoenix 用 `arize-phoenix-otel`）：
+
+```bash
+# Arize AX
+pip install openinference-instrumentation-pipecat pipecat-ai arize-otel
+
+# Phoenix (open source)
+pip install openinference-instrumentation-pipecat pipecat-ai arize-phoenix-otel
+```
+
+在应用启动时、构建管道之前，注册一个 tracer provider 并对 Pipecat 做一次埋点。给 `PipelineWorker` 传入 `conversation_id`，span 就会按会话分组。
+
+<CodeGroup>
+
+```python Arize AX
+import os
+
+from arize.otel import register
+from openinference.instrumentation.pipecat import PipecatInstrumentor
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineWorker
+
+# Send traces to Arize AX
+tracer_provider = register(
+    space_id=os.environ["ARIZE_SPACE_ID"],
+    api_key=os.environ["ARIZE_API_KEY"],
+    project_name="my-voice-agent",
+)
+PipecatInstrumentor().instrument(tracer_provider=tracer_provider)
+
+# Build your pipeline as usual; spans now export to Arize AX.
+pipeline = Pipeline(...)
+worker = PipelineWorker(pipeline, conversation_id=conversation_id)
+```
+
+```python Phoenix (open source)
+from phoenix.otel import register
+from openinference.instrumentation.pipecat import PipecatInstrumentor
+
+# Send traces to Phoenix (local or self-hosted)
+tracer_provider = register(project_name="my-voice-agent")
+PipecatInstrumentor().instrument(tracer_provider=tracer_provider)
+
+pipeline = Pipeline(...)
+worker = PipelineWorker(pipeline, conversation_id=conversation_id)
+```
+
+</CodeGroup>
+
+到这里就完成了。运行你的智能体，对话就会出现在你的 Arize 项目中。由于该埋点器遵循 OpenTelemetry 标准，你也可以相应地配置 tracer provider，把它指向任何其他兼容 OTel 的采集器。
+
+<Note>
+  该埋点器要求 `pipecat-ai>=1.3` 与 Python 3.11 至 3.14。请在管道构建
+  之前完成埋点，以便从第一轮起就捕获 worker span。
+</Note>
+
+## 追踪哪些内容
+
+该埋点器把 Pipecat 的管道活动转换为 OpenInference span，因此每通对话在 Arize 中都会成为一条结构化的 trace。如 [Pipecat 追踪指南](https://arize.com/docs/ax/integrations/python-agent-frameworks/pipecat/pipecat-tracing)所述，它会捕获：
+
+- **对话会话**：把共享同一 `conversation_id` 的所有轮次归为一组
+- **轮次边界**：每轮用户与助手的交流作为一个父 span
+- **LLM 调用**：包含提示词、回复、token 计数与模型元数据
+- **语音转文字（STT）与文字转语音（TTS）** span：包含各自的输入/输出与延迟
+- **工具与函数调用**：包含输入、输出与耗时
+- **端到端与各阶段延迟**：失败会以 span 错误的形式呈现
+
+## 在线评估
+
+除追踪之外，Arize 还会对收集到的 trace 运行评估，这正是工作流中“评估”环节的由来。你定义一个 LLM-as-judge（一段提示词加一个输出标签），Arize 会随流量进入自动为 span 打分：
+
+- 针对幻觉、正确性、相关性与任务完成度的预置及自定义评审器
+- 对线上流量的持续评估，评分会挂回发起它的 span
+- 跟踪评估分数随时间变化的控制台与监控器，并在质量漂移时告警
+
+<Frame>
+  <img
+    className="block dark:hidden rounded-xl"
+    src="/images/arize/eval-light.png"
+    alt="Arize AX 中对某个 Pipecat 轮次的 LLM-as-judge 有用性评分，含标签、分数与文字说明"
+  />
+  <img
+    className="hidden dark:block rounded-xl"
+    src="/images/arize/eval-dark.png"
+    alt="Arize AX 中对某个 Pipecat 轮次的 LLM-as-judge 有用性评分，含标签、分数与文字说明"
+  />
+</Frame>
+
+这与 Pipecat Evals 互为补充：合并前的快速脚本化行为检查交给 Pipecat Evals，生产规模的可观测性与真实对话的在线打分交给 Arize。
+
+想了解更宏观的生产工作流，可参见 Arize 的[智能体评估指南](https://arize.com/ai-agents/agent-evaluation/)与 [LLM 评估指南](https://arize.com/resources/llm-evaluation/)，其中有把 trace 变成回归检查和持续质量信号的示例。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Pipecat 追踪指南"
+    icon="plug"
+    iconType="duotone"
+    href="https://arize.com/docs/ax/integrations/python-agent-frameworks/pipecat/pipecat-tracing"
+  >
+    Arize 追踪 Pipecat 智能体的官方指南，包括配置步骤与捕获内容。
+  </Card>
+
+<Card
+  title="Arize AX 文档"
+  icon="book"
+  iconType="duotone"
+  href="https://arize.com/products/ax/"
+>
+  为生产部署配置 AX 项目、追踪、在线评估、控制台与监控器。
+</Card>
+
+<Card
+  title="Phoenix（开源）"
+  icon="fire"
+  iconType="duotone"
+  href="https://arize.com/phoenix/"
+>
+  自托管开源版本，在本地追踪并评估你的 Pipecat 智能体。
+</Card>
+
+  <Card
+    title="OpenInference"
+    icon="diagram-project"
+    iconType="duotone"
+    href="https://github.com/Arize-ai/openinference"
+  >
+    Arize 埋点体系背后的 OpenTelemetry 兼容语义约定。
+  </Card>
+</CardGroup>

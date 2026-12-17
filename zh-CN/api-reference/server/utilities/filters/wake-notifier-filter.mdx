@@ -1,0 +1,90 @@
+---
+title: "唤醒通知过滤器"
+description: "WakeNotifierFilter 在指定类型的帧通过自定义过滤条件时触发通知器：通知副作用、帧透传与管道组件间信号协调。"
+---
+
+## 概述
+
+`WakeNotifierFilter` 监视管道中的特定帧类型，当这些帧通过自定义过滤条件时触发通知。它在执行这一通知副作用的同时，原样放行所有帧。
+
+## 构造函数参数
+
+<ParamField path="notifier" type="BaseNotifier" required>
+  满足条件时触发的通知器对象
+</ParamField>
+
+<ParamField path="types" type="Tuple[Type[Frame]]" required>
+  要监视的帧类型元组
+</ParamField>
+
+<ParamField path="filter" type="Callable[[Frame], Awaitable[bool]]" required>
+  检查每个匹配帧的异步函数，返回 True 触发通知
+</ParamField>
+
+## 工作原理
+
+处理器按以下方式运行：
+
+1. 检查传入的帧是否匹配任一指定类型
+2. 类型匹配时，用该帧调用过滤函数
+3. 过滤函数返回 True 时，触发通知器
+4. 无论过滤结果如何，所有帧都原样放行
+
+这样可以在不修改管道数据流的情况下实现通知副作用。
+
+## 输出帧
+
+- 所有帧沿原方向原样放行
+- 没有帧被修改或过滤掉
+
+## 使用示例
+
+```python
+from pipecat.frames.frames import TranscriptionFrame, UserStartedSpeakingFrame
+from pipecat.processors.filters.wake_notifier_filter import WakeNotifierFilter
+from pipecat.utils.sync.event_notifier import EventNotifier
+
+# Create an event notifier
+wake_event = EventNotifier()
+
+# Create filter that notifies when certain wake phrases are detected
+async def wake_phrase_filter(frame):
+    if isinstance(frame, TranscriptionFrame):
+        return "hey assistant" in frame.text.lower()
+    return False
+
+# Add to pipeline
+wake_notifier = WakeNotifierFilter(
+    notifier=wake_event,
+    types=(TranscriptionFrame, UserStartedSpeakingFrame),
+    filter=wake_phrase_filter
+)
+
+# In another component, wait for the notification
+async def handle_wake_event():
+    await wake_event.wait()
+    print("Wake phrase detected!")
+```
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Input Frame] --> B[WakeNotifierFilter]
+    B --> C{Matching Type?}
+    C -->|Yes| D{Filter Function}
+    D -->|Returns True| E[Notify]
+    D -->|Returns False| F[Pass Through]
+    C -->|No| F
+    E --> F
+```
+
+## 注意事项
+
+- 对所有帧充当透明的直通层
+- 可以在不改动管道流的情况下触发外部事件
+- 适合在管道组件之间传递信号
+- 可以同时监视多种帧类型
+- 使用异步过滤函数处理复杂条件
+- 充当不影响数据流的"监听器"
+- 可用于日志记录、分析或协调外部系统

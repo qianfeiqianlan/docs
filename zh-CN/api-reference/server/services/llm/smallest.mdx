@@ -1,0 +1,120 @@
+---
+title: "Smallest AI 大语言模型（LLM）"
+sidebarTitle: "Smallest AI"
+description: "SmallestLLMService 经由 OpenAI 兼容接口访问 Smallest AI 的 Electron 模型（LLM），以流式方式进行聊天补全。"
+---
+
+## 概述
+
+`SmallestLLMService` 通过 Waves API 的 OpenAI 兼容聊天补全端点提供对 Smallest
+AI Electron 模型的访问。它继承自 `OpenAILLMService`，支持流式响应、函数调用与上
+下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="Smallest AI LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.smallest.llm.html"
+  >
+    Smallest AI LLM 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-smallest.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="Smallest AI 文档" icon="book" href="https://docs.smallest.ai/">
+    Smallest AI 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[smallest]"
+```
+
+## 前置条件
+
+1. **Smallest AI 账号**：在 [Smallest AI](https://www.smallest.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+
+### 必需的环境变量
+
+- `SMALLEST_API_KEY`：用于身份验证的 Smallest AI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Smallest AI API 密钥。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://api.smallest.ai/waves/v1"
+>
+  Smallest AI API 端点的 base URL。
+</ParamField>
+
+<ParamField path="settings" type="SmallestLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="default_headers"
+  type="Mapping[str, str] | None"
+  default="None"
+>
+  随请求发送的附加 HTTP 头。
+</ParamField>
+
+### Settings
+
+通过 `SmallestLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配
+置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。`model` 默认为
+`"electron"`。
+
+此外，`SmallestLLMService.Settings` 还接受：
+
+| 参数               | 类型          | 默认值 | 说明                                                                                                     |
+| ------------------ | ------------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `prompt_cache_key` | `str \| None` | `None` | 把同一对话的请求归组在一起的键，使每轮复用缓存的提示词前缀。每个对话使用一个新值；绝不要在对话之间共享。 |
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.smallest.llm import SmallestLLMService
+
+llm = SmallestLLMService(
+    api_key=os.getenv("SMALLEST_API_KEY"),
+    settings=SmallestLLMService.Settings(model="electron"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.smallest.llm import SmallestLLMService
+
+llm = SmallestLLMService(
+    api_key=os.getenv("SMALLEST_API_KEY"),
+    settings=SmallestLLMService.Settings(
+        model="electron",
+        temperature=0.7,
+        max_completion_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- **Developer 消息**：Electron 不支持 `developer` 角色，因此服务会把
+  `developer` 角色的消息作为 `user` 消息发送。

@@ -1,0 +1,76 @@
+---
+title: "RNNoise 音频滤镜"
+sidebarTitle: "RNNoise"
+description: "RNNoiseFilter 用 RNNoise 循环神经网络抑制实时音频中的背景噪声，完全本地处理，无需 API 密钥。"
+---
+
+## 概述
+
+`RNNoiseFilter`
+是一个音频处理器，使用 RNNoise——一个用于音频降噪的循环神经网络——降低实时音频流中的背景噪声。它继承自
+`BaseAudioFilter`，通过 `pyrnnoise` 库处理音频帧。
+
+RNNoise 是一个免费开源的噪声抑制方案，不需要 API 密钥，也不依赖外部服务。
+
+## 安装
+
+RNNoise 滤镜需要额外依赖：
+
+```bash
+uv add "pipecat-ai[rnnoise]"
+```
+
+## 构造函数参数
+
+<ParamField
+  path="resampler_quality"
+  type="str | None"
+  default="None"
+  deprecated
+>
+  _自 1.16.0 起弃用，2.0.0 移除。_无任何效果，也没有替代参数。
+</ParamField>
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  用于开关滤镜的专用控制帧。把该帧排入管道，即可切换用作 `audio_in_filter`
+  的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Disable noise suppression
+await worker.queue_frame(FilterEnableFrame(False))
+
+# Re-enable noise suppression
+await worker.queue_frame(FilterEnableFrame(True))
+```
+
+</ParamField>
+
+## 用法示例
+
+```python
+from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
+from pipecat.transports.daily.transport import DailyTransport, DailyParams
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Respond bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_in_filter=RNNoiseFilter(),  # Enable RNNoise noise suppression
+        audio_out_enabled=True,
+    ),
+)
+```
+
+## 注意事项
+
+- 无需 API 密钥或外部服务（完全本地处理）
+- RNNoise 内部以 48kHz 运行；其他采样率会自动重采样
+- 处理 16 位 PCM 音频格式
+- 可通过 `FilterEnableFrame` 动态启用/禁用
+- 缓冲音频以对齐 RNNoise 要求的帧长度（480 采样）

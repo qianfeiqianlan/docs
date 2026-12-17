@@ -1,0 +1,266 @@
+---
+title: "Pipecat Cloud 会话 API"
+sidebarTitle: "会话 API"
+description: "通过会话 API 代理直接向运行中的 Pipecat Cloud 智能体会话发送 HTTP 请求：更新对话上下文、触发 TTS 说话、读取会话状态等自定义控制。"
+---
+
+会话 API（Session API）让你可以直接向运行中的 Pipecat Cloud 智能体发送 HTTP 请求。这使你能够与活动会话进行实时控制和数据交换，例如更新对话上下文、触发动作或获取会话状态。
+
+## 工作原理
+
+你的机器人运行在由 Pipecat Cloud 基础镜像管理的 [FastAPI](https://fastapi.tiangolo.com/) 服务器中。当你使用来自 `pipecatcloud_system` 的 `app` 对象定义了自定义端点后，它们就可以通过会话 API 访问。
+
+请求经由 Pipecat Cloud 代理，转发到处理你会话的那个具体机器人实例：
+
+<Frame>![Session API 部署架构示意图](/images/session-api.png)</Frame>
+
+使用会话 API 的步骤：
+
+<Steps>
+  <Step title="启动会话">
+    [启动一个会话](/zh-CN/pipecat-cloud/fundamentals/active-sessions)，并从响应中
+    记下 `sessionId`。
+  </Step>
+  <Step title="在机器人中定义端点">
+    在 `bot.py` 中，向来自 `pipecatcloud_system` 的 `app` 对象添加自定义路由。
+  </Step>
+  <Step title="向会话发送请求">
+    向会话端点发起 HTTP 请求。Pipecat Cloud 会把它们路由到该会话对应的机器人
+    实例。
+  </Step>
+</Steps>
+
+## 端点格式
+
+```
+https://api.pipecat.daily.co/v1/public/{service_name}/sessions/{session_id}/{path}
+```
+
+| 参数           | 描述                        |
+| -------------- | --------------------------- |
+| `service_name` | 你部署的智能体名称          |
+| `session_id`   | 启动响应中的 `sessionId` 值 |
+| `path`         | 你在机器人中定义的端点路径  |
+
+### 支持的方法
+
+`GET`、`POST`、`PUT`、`PATCH`、`DELETE`、`HEAD`
+
+`OPTIONS` 请求由 Pipecat Cloud 作为 CORS 预检自行应答，不会到达你的机器人。
+
+## 身份验证
+
+在 `Authorization` 请求头中携带你的 Pipecat Cloud 公钥：
+
+```bash
+Authorization: Bearer pk_...
+```
+
+## 配置你的机器人
+
+使用来自 `pipecatcloud_system` 的 `app` 对象，在 `bot.py` 中定义端点。它与承载你的机器人的是同一个 FastAPI 应用，因此你的自定义路由会与内置路由并存。
+
+```python
+from pipecatcloud_system import app
+
+@app.get("/status")
+async def get_status():
+    return {"status": "active"}
+
+@app.post("/context")
+async def update_context(data: dict):
+    return {"updated": True}
+```
+
+<Note>需要基础镜像 `0.1.2` 或更高版本。</Note>
+
+### 将端点接入管道
+
+大多数会话 API 用例都需要端点与运行中的管道交互。模式是：
+
+1. 把对你的 [`PipelineWorker`](/zh-CN/api-reference/server/pipeline/pipeline-worker) 的引用保存在模块级变量中
+2. 在端点处理函数中访问它，向管道[入队帧](/zh-CN/api-reference/server/pipeline/pipeline-worker#frame-management)
+
+```python
+from fastapi.responses import JSONResponse
+from pipecatcloud_system import app
+from pipecat.pipeline.worker import PipelineWorker
+
+# Module-level reference to the running pipeline worker
+pipeline_worker: PipelineWorker | None = None
+
+async def bot(args):
+    global pipeline_worker
+
+    # ... set up your pipeline ...
+
+    pipeline_worker = worker
+
+    runner = WorkerRunner()
+    await runner.add_workers(worker)
+    await runner.run()
+
+    pipeline_worker = None
+
+@app.post("/context")
+async def update_context(data: dict):
+    if not pipeline_worker:
+        return JSONResponse({"error": "No active pipeline"}, status_code=503)
+    # Use pipeline_worker.queue_frame() to inject frames
+    # ...
+```
+
+<Tip>
+  由于 Pipecat Cloud 每个 pod 只运行一个会话，一个模块级变量就够用。
+  你不需要按会话 ID 来区分。
+</Tip>
+
+## 示例
+
+### 更新对话上下文
+
+使用 [`LLMMessagesAppendFrame`](/zh-CN/api-reference/server/pipeline/pipeline-worker#frame-management) 在 HTTP 请求中向 LLM 的对话上下文添加消息。设置 `run_llm=True` 会让管道立即把更新后的上下文发给 LLM 生成回复。
+
+```python
+from fastapi.responses import JSONResponse
+from pipecatcloud_system import app
+from pydantic import BaseModel
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+from pipecat.frames.frames import LLMMessagesAppendFrame
+
+pipeline_worker: PipelineWorker | None = None
+
+class ContextUpdate(BaseModel):
+    user_name: str
+    preferences: dict
+
+@app.post("/context")
+async def update_context(update: ContextUpdate):
+    if not pipeline_worker:
+        return JSONResponse({"error": "No active pipeline"}, status_code=503)
+
+    # Inject a developer message into the conversation
+    await pipeline_worker.queue_frame(
+        LLMMessagesAppendFrame(
+            messages=[{
+                "role": "developer",
+                "content": (
+                    f"The user's name is {update.user_name}. "
+                    f"Their preferences: {update.preferences}"
+                ),
+            }],
+            run_llm=False,  # Don't trigger a response yet
+        )
+    )
+
+    return {"status": "context updated", "user_name": update.user_name}
+
+async def bot(args):
+    global pipeline_worker
+
+    # ... set up your pipeline ...
+
+    pipeline_worker = worker
+
+    runner = WorkerRunner()
+    await runner.add_workers(worker)
+    await runner.run()
+
+    pipeline_worker = None
+```
+
+调用该端点：
+
+```bash
+curl -X POST \
+  'https://api.pipecat.daily.co/v1/public/my-agent/sessions/{session_id}/context' \
+  -H 'Authorization: Bearer pk_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"user_name": "Alice", "preferences": {"language": "Spanish"}}'
+```
+
+### 触发机器人说话
+
+使用 [`TTSSpeakFrame`](/zh-CN/api-reference/server/pipeline/pipeline-worker#frame-management) 让机器人按需说话：
+
+```python
+from fastapi.responses import JSONResponse
+from pipecatcloud_system import app
+from pydantic import BaseModel
+from pipecat.pipeline.worker import PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+from pipecat.frames.frames import TTSSpeakFrame
+
+pipeline_worker: PipelineWorker | None = None
+
+class SpeakRequest(BaseModel):
+    message: str
+
+@app.post("/speak")
+async def trigger_speech(req: SpeakRequest):
+    if not pipeline_worker:
+        return JSONResponse({"error": "No active pipeline"}, status_code=503)
+
+    await pipeline_worker.queue_frame(TTSSpeakFrame(text=req.message))
+
+    return {"queued": True, "message": req.message}
+
+async def bot(args):
+    global pipeline_worker
+
+    # ... set up your pipeline ...
+
+    pipeline_worker = worker
+
+    runner = WorkerRunner()
+    await runner.add_workers(worker)
+    await runner.run()
+
+    pipeline_worker = None
+```
+
+调用该端点：
+
+```bash
+curl -X POST \
+  'https://api.pipecat.daily.co/v1/public/my-agent/sessions/{session_id}/speak' \
+  -H 'Authorization: Bearer pk_...' \
+  -H 'Content-Type: application/json' \
+  -d '{"message": "Hello Alice, welcome back!"}'
+```
+
+### 获取会话状态
+
+端点不必与管道交互。你也可以用它们暴露机器人跟踪的任何状态：
+
+```python
+from pipecatcloud_system import app
+
+session_data = {"messages": [], "user_name": None}
+
+@app.get("/status")
+async def get_status():
+    return {
+        "message_count": len(session_data["messages"]),
+        "user_name": session_data["user_name"],
+    }
+```
+
+```bash
+curl -X GET \
+  'https://api.pipecat.daily.co/v1/public/my-agent/sessions/{session_id}/status' \
+  -H 'Authorization: Bearer pk_...'
+```
+
+## 重要说明
+
+- **启动延迟**：如果你在机器人完成初始化之前调用会话 API，请求可能会在等待机器人就绪时耗时更久。
+- **会话范围**：每个请求都会路由到由 `session_id` 标识的那个机器人实例。不同会话是独立的 pod，不共享状态。
+- **错误处理**：如果会话已结束或会话 ID 无效，你会收到错误响应。Pipecat Cloud 返回的 `503` 带有 `Retry-After` 头：等待相应秒数后重试。你的机器人自己返回的 `503` 会原样透传，因此应根据 `Retry-After` 而不是仅凭状态码来分支处理。
+- **响应**：调用方会收到你机器人的状态码、响应体和响应头，但改变浏览器状态或安全策略的头（例如 `Set-Cookie`）除外。每个响应都要设置 `Content-Type`，响应体保持在 16 MiB 以内。参见 [Bot Responses](/api-reference/pipecat-cloud/rest-reference/endpoint/session-proxy#bot-responses)。
+- **保留路径**：基础镜像使用了 `/bot`、`/ws`、`/api/offer`、`/whatsapp`、`/readyz` 和 `/livez`。不要在这些路径上定义端点。
+
+## 获取帮助
+
+如果对会话 API 有疑问，请在 [Discord](https://discord.gg/pipecat) 上联系我们。

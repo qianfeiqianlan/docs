@@ -1,0 +1,93 @@
+---
+title: "帧序列化器概述"
+sidebarTitle: "Overview"
+description: "FrameSerializer 帧序列化器如何在 Pipecat 内部帧格式与服务商线路格式之间互转，以及如何编写自定义序列化器。"
+---
+
+## 概述
+
+帧序列化器是在 Pipecat 内部帧格式与外部协议或格式之间互相转换的组件。在集成拥有自有消息格式的第三方服务或 API 时，它们不可或缺。
+
+## 核心职责
+
+序列化器负责：
+
+1. **序列化**：把 Pipecat 帧转换为外部格式或协议
+2. **反序列化**：把外部消息转换为 Pipecat 帧
+3. **协议特有行为**：处理每个集成的独有细节
+
+## 可用序列化器
+
+Pipecat 内置了面向主流语音与通信平台的序列化器：
+
+<CardGroup cols={2}>
+  <Card
+    title="Exotel 序列化器"
+    icon="phone"
+    href="/zh-CN/api-reference/server/services/serializers/exotel"
+  >
+    用于集成 Exotel WebSocket 媒体流
+  </Card>
+  <Card
+    title="Plivo 序列化器"
+    icon="phone"
+    href="/zh-CN/api-reference/server/services/serializers/plivo"
+  >
+    用于集成 Plivo WebSocket 媒体流
+  </Card>
+  <Card
+    title="Telnyx 序列化器"
+    icon="phone"
+    href="/zh-CN/api-reference/server/services/serializers/telnyx"
+  >
+    用于集成 Telnyx WebSocket 媒体流
+  </Card>
+  <Card
+    title="Twilio 序列化器"
+    icon="phone"
+    href="/zh-CN/api-reference/server/services/serializers/twilio"
+  >
+    用于集成 Twilio Media Streams WebSocket 协议
+  </Card>
+  <Card
+    title="Vonage 序列化器"
+    icon="waveform"
+    href="/zh-CN/api-reference/server/services/serializers/vonage"
+  >
+    用于集成 Vonage Video API Audio Connector WebSocket 协议
+  </Card>
+</CardGroup>
+
+## 自定义序列化器
+
+实现 `FrameSerializer` 基类即可创建自定义序列化器：
+
+```python
+from pipecat.serializers.base_serializer import FrameSerializer
+from pipecat.frames.frames import Frame
+from pipecat.processors.frame_processor import FrameProcessorSetup
+
+class MyCustomSerializer(FrameSerializer):
+    async def setup(self, setup: FrameProcessorSetup):
+        # Read pipeline configuration, e.g. setup.audio_out_sample_rate
+        pass
+
+    async def serialize(self, frame: Frame) -> list[str | bytes]:
+        # Convert Pipecat frame to a list of external payloads, in send
+        # order. Return an empty list when there is nothing to send.
+        return []
+
+    async def deserialize(self, data: str | bytes) -> list[Frame]:
+        # Convert an external message to the frames it carries, in push
+        # order. Return an empty list when the message carries none.
+        return []
+```
+
+<Note>
+  `serialize()` 返回一个载荷列表，因此一个帧可以产生多条消息，WebSocket
+  传输会按顺序发送它们。同样，`deserialize()`
+  返回一个帧列表，因此一条消息可以产生多个帧，WebSocket
+  传输会按顺序推送它们。这两个方法返回单个载荷、单个帧或 `None`
+  的写法已弃用，将在 2.0.0 移除。直接调用 `deserialize()` 的代码——包括子类调用
+  `super().deserialize()`——总是收到一个列表。
+</Note>

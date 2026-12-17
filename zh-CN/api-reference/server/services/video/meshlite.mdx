@@ -1,0 +1,180 @@
+---
+title: "MeshLite 数字人视频"
+sidebarTitle: "MeshLite"
+description: "MeshLiteAvatarProcessor 为 Pipecat 语音机器人提供口型同步的 MeshLite 人脸，由访客浏览器根据机器人自己的音频轨道绘制。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="meshlite-avatar"
+  maintainerUrl="https://github.com/meshlite-avatar"
+  repo="https://github.com/meshlite-avatar/pipecat-meshlite"
+/>
+
+## 概述
+
+[MeshLite](https://meshlite.io) 在访客浏览器中绘制口型同步的数字人人脸，依据是页面已从你的机器人收到的音频轨道。机器人保留自己的
+STT、LLM、TTS 与传输：管道不携带视频帧，机器人的音频也不被改动或延迟。
+
+`MeshLiteAvatarProcessor` 是一个直通处理器。它用你的密钥创建的 MeshLite
+会话来应答页面的 `meshlite-session` RTVI
+请求，并读取机器人说的话：当回复明显是另一种语言（英语、法语或普通话）时，它会发送一条
+`meshlite-language` 服务器消息，页面随之切换到该语言的口型模型。口型跟随机器人的语音，而不是访客的语音转文字。在页面里，MeshLite web SDK 通过
+`avatar.attachPipecat(client)` 接收机器人的音频轨道和 Pipecat 的 RTVI 事件；`botInterrupted`
+时人脸立即停下。
+
+把它放在 TTS 服务之后。已在 SmallWebRTC
+传输上测试；该处理器只使用 RTVI 消息，其他浏览器传输也应该可用。
+
+<Warning>
+  人脸由你页面中的 MeshLite web SDK 渲染。没有该 SDK 的客户端（如 Pipecat 预构建
+  UI）能播放机器人的语音，但不会显示人脸。参见[浏览器](#浏览器)。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/meshlite-avatar/pipecat-meshlite"
+  >
+    源代码、单文件示例机器人、评测与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-meshlite/"
+  >
+    PyPI 上的 `pipecat-meshlite` 包
+  </Card>
+  <Card
+    title="MeshLite Pipecat 指南"
+    icon="book"
+    href="https://meshlite.io/docs#pipecat"
+  >
+    页面侧：挂载人脸、事件、回退与延迟
+  </Card>
+  <Card title="MeshLite 控制台" icon="key" href="https://console.meshlite.io">
+    创建密钥、登记你的站点并挑选数字人
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-meshlite
+```
+
+页面从 `https://console.meshlite.io/sdk/1.11.60/meshlite.js` 加载 MeshLite web
+SDK（1.11.60 或更新版本）。
+
+## 前置条件
+
+### MeshLite 账号设置
+
+在 MeshLite 控制台（Projects，然后 **For developers**）中：
+
+1. **Allowed sites**：添加你页面的地址
+2. **Keys**：创建同环境（test 或 live）的 publishable key 与 secret key
+3. **Code**：复制你的 avatar ID
+
+必须启用 RTVI（`PipelineWorker` 的 Pipecat 默认值）。
+
+### 必需的环境变量
+
+- `MESHLITE_PUBLISHABLE_KEY`：你的 publishable key（也会交给页面）
+- `MESHLITE_SECRET_KEY`：你的 secret key（只在服务器上）
+- `MESHLITE_ORIGIN`：你页面的地址，例如 `https://www.example.com`
+- `MESHLITE_AVATAR`（可选）：avatar ID
+
+## 配置
+
+`MeshLiteAvatarProcessor` 的构造函数参数（关键字参数）：
+
+<ParamField path="client" type="MeshLiteClient" default="None">
+  创建会话的对象。默认为根据 `MESHLITE_*` 环境变量配置的 `MeshLiteClient`。
+</ParamField>
+
+<ParamField path="avatar" type="str" default="None">
+  Avatar ID。默认取客户端的 avatar。
+</ParamField>
+
+<ParamField path="language" type="Language | str" default="None">
+  机器人开场说的语言。它决定每个新会话使用的口型模型：英语、法语或普通话；其他语言使用
+  MeshLite 的多语言口型模型（`auto`）。
+</ParamField>
+
+<ParamField path="max_sessions" type="int" default="3">
+  一条连接向 MeshLite 发送的会话请求上限，含被拒的请求（1 到
+  10）。每个会话计一次 MeshLite 对话。
+</ParamField>
+
+<ParamField path="follow_language" type="bool" default="True">
+  机器人所说的语言变化时，向页面发送
+  `meshlite-language`。有意切换语言的机器人也可以调用 `await
+  avatar.set_language("fr")`。
+</ParamField>
+
+## Usage
+
+### 管道
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.transcriptions.language import Language
+from pipecat_meshlite import MeshLiteAvatarProcessor
+
+avatar = MeshLiteAvatarProcessor(language=Language.EN)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    user_aggregator,
+    llm,
+    tts,
+    avatar,  # pass-through: the bot's audio is not changed
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+### 浏览器
+
+用 `audio: "track"` 挂载人脸，让它向机器人请求会话，并在连接前挂上
+`PipecatClient`：
+
+```javascript
+const client = new PipecatClient({
+  transport,
+  enableMic: true,
+  callbacks: {
+    onBotReady: () => botReady(),
+    onServerMessage: (m) => {
+      if (m?.type === "meshlite-language") avatar.setLanguage(m.language);
+    },
+  },
+});
+const avatar = MeshLite.mount({
+  container: "#avatar",
+  avatar: avatarId,
+  publishableKey,
+  audio: "track",
+  sessionToken: async () => {
+    await ready; // resolved by onBotReady
+    const reply = await client.sendClientRequest("meshlite-session", {});
+    return (reply?.d ?? reply).sessionToken;
+  },
+});
+avatar.attachPipecat(client);
+await client.connect(connectParams);
+```
+
+事件、回退与延迟参见[单文件示例](https://github.com/meshlite-avatar/pipecat-meshlite/blob/main/examples/bot.py)（机器人与页面）与
+[MeshLite Pipecat 指南](https://meshlite.io/docs#pipecat)。
+
+## 兼容性
+
+已在 SmallWebRTC 上的 Pipecat v1.16.0（Python 3.12）与 v1.15.0（Python 3.11）、`@pipecat-ai/client-js`
+1.16.0 及 MeshLite web SDK 1.11.60 上测试。最新兼容性说明请查看[源代码仓库](https://github.com/meshlite-avatar/pipecat-meshlite)。

@@ -1,0 +1,75 @@
+---
+title: "文本聚合器与过滤器"
+sidebarTitle: "Overview"
+description: "服务器实用工具中的文本聚合器与过滤器概览：SimpleTextAggregator、SkipTagsAggregator、PatternPairAggregator 与 MarkdownTextFilter 的流式文本处理。"
+---
+
+## 概述
+
+"aggregators"（聚合器）与 "filters"（过滤器）在 Pipecat 中是重载词，随上下文可指不同组件。本文概览各类管道服务（如 TTS）常用的底层文本实用工具。这些工具作用于流式文本，在文本流经系统时对其进行动态处理、转换与聚合。它们本质上是文本进、文本出（不过可能附带一些关于文本的元数据）。
+
+## 聚合器
+
+聚合器是随时间收集并合并文本数据的组件，通常先缓冲输入，直到满足特定条件（如句子边界或特定模式）。在传递之前，它们可以修改、增强或重组文本。例如：
+
+- SimpleTextAggregator：缓冲文本，直到检测到句子边界。这是大多数 TTS 服务使用的默认聚合器。
+- SkipTagsAggregator：缓冲文本直到句子边界，同时跳过指定标签，避免标签之间的字符导致句子被过早切分。这是 Cartesia 与 Rime 使用的默认聚合器，用于跳过自定义拼读标签。
+- [PatternPairAggregator](./pattern-pair-aggregator)：缓冲文本，直到检测到句子边界或找到完整的模式对（如 XML 标签或自定义定界符）。找到的模式可以被移除、保留但触发已注册的回调，或单独聚合。适用于语音切换、结构化内容处理以及从 LLM 输出中提取元数据。
+
+### 使用模式
+
+完成初始设置后，聚合器的用法是反复用传入的文本块调用其 `aggregate()` 方法。聚合器按自身逻辑处理文本，并在合适时机产出聚合后的文本。`aggregate()` 是一个异步生成器：聚合未完成时不产出任何内容，完成时产出一个 `Aggregation` 对象，其中包含聚合后的文本和一个用于表明聚合性质的 `type` 字符串（如 "sentence"、"xml" 等）。
+
+```python
+from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator
+aggregator = SimpleTextAggregator()
+while streaming_text:
+    chunk = get_next_text_chunk()
+    async for aggregation in aggregator.aggregate(chunk):
+        process_aggregated_text(aggregation.text, aggregation.type)
+# Text still buffered at the end of the stream is returned by flush()
+remaining = await aggregator.flush()
+if remaining:
+    process_aggregated_text(remaining.text, remaining.type)
+```
+
+### 自定义聚合器
+
+子类化 `BaseTextAggregator` 类并在 `aggregate()` 方法中实现自己的聚合逻辑，即可创建自定义聚合器，从而按应用需求定制文本处理。
+
+## 过滤器
+
+<Warning>
+  _自 1.14.0 起弃用，2.0.0 移除。_文本过滤器与 `BaseTextFilter`
+  已由[文本转换](#文本转换)取代。
+</Warning>
+
+过滤器是以流式方式处理文本数据的组件，在文本经过时对其进行转换或修改。与聚合器不同，过滤器通常不缓冲文本，而是逐块单独处理。目前唯一的内置过滤器是 [`MarkdownTextFilter`](./markdown-text-filter)，它处理流式文本中的 Markdown 语法，将其转换为适合 TTS 的纯文本。
+
+### 使用模式
+
+过滤器的用法是用传入的文本块调用其 `filter()` 方法。过滤器处理文本并立即返回转换后的文本。
+
+```python
+filter = MyTextFilter()  # a BaseTextFilter subclass
+while streaming_text:
+    chunk = get_next_text_chunk()
+    filtered_text = await filter.filter(chunk)
+    process_filtered_text(filtered_text)
+```
+
+### 自定义过滤器
+
+子类化 `BaseTextFilter` 类并在 `filter()` 方法中实现自己的过滤逻辑，即可创建自定义过滤器，从而按应用需求实现专门的文本转换。
+
+## 文本转换
+
+文本转换（transforms）在文本送往 TTS 服务的途中改写它，让机器人的话听起来符合文本应有的读法，而不是它的写法——货币金额、日期、缩写、电话号码。它们通过 `text_transforms` 挂到 TTS 服务上，不触碰对话上下文，因此 LLM 的原文得以保留。要让下游的一切（包括上下文与客户端）都拿到改写后的文本，请把它们挂到 [`LLMTextProcessor`](/zh-CN/api-reference/server/utilities/frame/llm-text-processor) 上。STT 服务也接受 `text_transforms`，会在其他任何组件看到之前先改写用户说的话；参见[语音转文本（STT）](/zh-CN/pipecat/learn/speech-to-text)。
+
+<Card
+  title="Voice Formatter"
+  icon="wand-magic-sparkles"
+  href="/zh-CN/api-reference/server/utilities/text/voice-formatter"
+>
+  把内置转换打包使用，或逐个注册
+</Card>

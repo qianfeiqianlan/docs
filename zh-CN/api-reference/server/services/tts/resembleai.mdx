@@ -1,0 +1,168 @@
+---
+title: "Resemble AI 语音合成（TTS）"
+sidebarTitle: "Resemble AI"
+description: "ResembleAITTSService 经 Resemble AI 的 WebSocket API 流式输出语音合成（TTS），带词级时间戳与音频上下文管理。"
+---
+
+## 概述
+
+`ResembleAITTSService` 使用 Resemble AI 的流式 WebSocket API
+提供高质量语音合成，带词级时间戳与音频上下文管理，
+可处理多个并发的合成请求并正确支持打断。
+
+<CardGroup cols={2}>
+  <Card
+    title="Resemble AI TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.resembleai.tts.html"
+  >
+    Resemble AI TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-resemble.py"
+  >
+    含打断处理的完整示例
+  </Card>
+  <Card title="Resemble AI 文档" icon="book" href="https://docs.resemble.ai/">
+    Resemble AI API 官方文档
+  </Card>
+  <Card title="注册" icon="user" href="https://app.resemble.ai/">
+    注册 Resemble AI 账号
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Resemble AI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[resembleai]"
+```
+
+## 前置条件
+
+### Resemble AI 账号设置
+
+使用 Resemble AI TTS 服务前，需要：
+
+1. **Resemble AI 账号**：在 [Resemble AI](https://app.resemble.ai) 注册
+2. **API 密钥**：在[账号设置](https://app.resemble.ai/account/api)中生成 API 密钥
+3. **音色选择**：从[音色库](https://app.resemble.ai/hub/voices)中选择或创建音色 UUID
+
+### 必需的环境变量
+
+- `RESEMBLE_API_KEY`：用于身份验证的 Resemble AI API 密钥
+
+## 配置
+
+### ResembleAITTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Resemble AI API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=ResembleAITTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="settings" type="ResembleAITTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://websocket.cluster.resemble.ai/stream"
+>
+  Resemble AI TTS API 的 WebSocket URL。
+</ParamField>
+
+<ParamField path="precision" type="str" default="PCM_16">
+  PCM 位深。可选 `PCM_32`、`PCM_24`、`PCM_16` 或 `MULAW`。服务以 16 位 PCM
+  推送音频，因此只有 `PCM_16` 能正确播放。
+</ParamField>
+
+<ParamField path="output_format" type="str" default="wav">
+  音频输出格式（`wav` 或 `mp3`）。服务以原始 PCM 推送音频，因此只有 `wav`
+  能正确播放。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="22050">
+  音频采样率（Hz）。可选 8000、16000、22050、32000 或 44100。
+</ParamField>
+
+### Settings
+
+通过 `ResembleAITTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                          | 类型              | 默认值  | 说明                                                                                                                                                                                    |
+| ----------------------------- | ----------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                       | `str`             | `None`  | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_                                                                                                         |
+| `voice`                       | `str`             | `None`  | 音色 UUID。没有默认音色，必须设置。_（继承自基础 TTS 设置。）_                                                                                                                          |
+| `language`                    | `Language \| str` | `None`  | 分句时使用的语言；不会发送给 Resemble AI。_（继承自基础 TTS 设置。）_                                                                                                                   |
+| `apply_custom_pronunciations` | `bool`            | `False` | Resemble AI 是否对输入文本中匹配的单词应用你团队的自定义发音。如果达不到想要的效果，可改用 `text_transforms` 参数中的 `replace_text` 规则——Pipecat 会在文本送达服务商之前应用这些规则。 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.resembleai.tts import ResembleAITTSService
+
+tts = ResembleAITTSService(
+    api_key=os.getenv("RESEMBLE_API_KEY"),
+    settings=ResembleAITTSService.Settings(
+        voice="your-voice-uuid",
+    ),
+)
+```
+
+### 自定义设置
+
+```python
+from pipecat.services.resembleai.tts import ResembleAITTSService
+
+tts = ResembleAITTSService(
+    api_key=os.getenv("RESEMBLE_API_KEY"),
+    settings=ResembleAITTSService.Settings(
+        voice="your-voice-uuid",
+    ),
+    sample_rate=16000,
+    precision="PCM_16",
+    output_format="wav",
+)
+```
+
+## 注意事项
+
+- **词级时间戳**：Resemble AI
+  提供词级时间信息，支持同步的文本高亮与精确的打断处理。
+- **抖动缓冲**：服务会先扣住每次响应音频的前 44,100
+  字节再开始推送，在默认 22050 Hz 下语音开始时间因此延后约 1 秒（44100 Hz
+  下约半秒）。
+- **音频上下文管理**：支持多个并发的合成请求，带完善的上下文跟踪与打断处理。
+- **默认采样率**：默认 22050 Hz。支持的采样率为 8000、16000、22050、32000 和
+  44100 Hz。
+
+## Event Handlers
+
+Resemble AI TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                            |
+| --------------------- | ------------------------------- |
+| `on_connected`        | 已连接到 Resemble AI WebSocket  |
+| `on_disconnected`     | 已从 Resemble AI WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误         |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Resemble AI")
+```

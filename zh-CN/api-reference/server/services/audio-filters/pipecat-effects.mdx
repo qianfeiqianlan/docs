@@ -1,0 +1,96 @@
+---
+title: "pipecat-effects"
+"og:title": "pipecat-effects - 音频效果滤镜"
+description: "用 pipecat-effects 为机器人输出语音施加音频效果链：EffectsFilter 与 FilterMixer 提供增益、EQ、压缩、限幅、混响等 8 种效果，不引入延迟。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Softcery"
+  maintainerUrl="https://github.com/softcery"
+  repo="https://github.com/softcery/pipecat-effects"
+/>
+
+## 概述
+
+`EffectsFilter` 是一个 `BaseAudioFilter`，对机器人的输出音频——即 TTS
+生成的语音——施加一条效果链。效果链由 8 种效果构建：`Gain`、`Biquad`、`Saturation`、`Compressor`、`AGC`、`Limiter`、`Reverb`
+与 `DeEsser`。效果链不引入延迟。
+
+Pipecat 1.10.0 没有输出滤镜字段，因此由 `FilterMixer`——一个
+`BaseAudioMixer`——把该滤镜当作输出混合器来运行。它还会对每个块计量响度，每次读取给出 LUFS 响度与 dBTP 真峰值。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/softcery/pipecat-effects"
+  >
+    源代码、示例、音频片段与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-effects/"
+  >
+    PyPI 上的 `pipecat-effects` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-effects
+```
+
+## 前置条件
+
+无。该包不需要账号、API 密钥或环境变量，基于 numpy 与 scipy 运行。
+
+## 配置
+
+<ParamField path="effects" type="Sequence[Effect]" required>
+  效果链，按顺序生效。每种效果在构建时校验自己的取值。效果链要以 `Limiter`
+  收尾，否则转成 int16 时会发生硬削波。
+</ParamField>
+
+<ParamField path="channels" type="int" required>
+  传输的 `audio_out_channels` 值。声道数超过 1 时 `FilterMixer.start`
+  会抛出异常。
+</ParamField>
+
+两个内置帧可在运行时修改效果链。`MixerEnableFrame(enable=False)`
+旁路效果链；`MixerUpdateSettingsFrame(settings={"effects": ...})`
+换入一条新链。每次变更都会在一个块的长度内淡入淡出。
+
+## Usage
+
+```python
+from pipecat.transports.base_transport import TransportParams
+from pipecat_effects import AGC, Biquad, Compressor, EffectsFilter, FilterMixer, Limiter
+
+CHAIN = (
+    AGC(target_lufs=-20.0),
+    Biquad(kind="highpass", hz=90.0),
+    Compressor(threshold_db=-20.0, ratio=3.0, makeup_db=2.0),
+    Limiter(ceiling_db=-1.0),
+)
+
+params = TransportParams(
+    audio_in_enabled=True,
+    audio_out_enabled=True,
+    audio_out_channels=1,
+    audio_out_mixer=FilterMixer(EffectsFilter(CHAIN), channels=1),
+)
+```
+
+仓库中的 `examples/bot.py` 运行一个带 8 级效果链的语音机器人。README
+播放 5 段音频：1 段未处理、4 条效果链，并标注各自的响度。
+
+## 兼容性
+
+已在 Pipecat v1.10.0 上测试。最新测试版本与变更日志见[源代码
+仓库](https://github.com/softcery/pipecat-effects)。

@@ -1,0 +1,91 @@
+---
+title: "Gemini Live WebSocket 传输"
+"og:title": "Gemini Live WebSocket 传输 - iOS SDK"
+sidebarTitle: "Gemini Live"
+description: "Pipecat iOS SDK 的 Gemini Live WebSocket 传输：让 Swift 应用通过 WebSocket 直连 Google 的 Gemini Live 服务。"
+---
+
+Gemini Live WebSocket 传输实现通过直接的 WebSocket 连接，与 Gemini Live 服务进行实时音频通信。
+
+<Note>
+  这类传输主要用于开发与测试。生产应用需要自行构建服务端组件，采用面向服务端的
+  传输（如 [DailyTransport](./daily)）来安全地保管 API 密钥。
+</Note>
+
+## 安装
+
+将 Gemini 传输包添加到你的项目：
+
+```swift
+.package(url: "https://github.com/pipecat-ai/pipecat-client-ios-gemini-live-websocket.git", from: "0.3.1"),
+
+// Add to your target dependencies
+.target(name: "YourApp", dependencies: [
+    .product(name: "PipecatClientIOSGeminiLiveWebSocket", package: "pipecat-client-ios-gemini-live-websocket")
+],
+```
+
+## Usage
+
+创建客户端：
+
+```swift
+let options: RTVIClientOptions = .init(
+    params: .init(config: [
+        .init(
+            service: "llm",
+            options: [
+                .init(name: "api_key", value: .string("<your Gemini api key>")),
+                .init(name: "initial_messages", value: .array([
+                    .object([
+                        "role": .string("user"), // "user" | "system"
+                        "content": .string("I need your help planning my next vacation.")
+                    ])
+                ])),
+                .init(name: "generation_config", value: .object([
+                    "speech_config": .object([
+                        "voice_config": .object([
+                            "prebuilt_voice_config": .object([
+                                "voice_name": .string("Puck") // "Puck" | "Charon" | "Kore" | "Fenrir" | "Aoede"
+                            ])
+                        ])
+                    ])
+                ]))
+            ]
+        )
+    ])
+)
+
+let client = GeminiLiveWebSocketVoiceClient(options: options)
+
+try await client.start()
+```
+
+## API 参考
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-client-ios-gemini-live-websocket-demo"
+  >
+    Simple Chatbot Gemini 演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-ios-gemini-live-websocket"
+  >
+    iOS Gemini Live WebSocket
+  </Card>
+</CardGroup>
+<Card
+  title="Pipecat iOS Client 参考"
+  icon="book-open"
+  href="https://docs-ios.pipecat.ai/PipecatClientIOSGeminiLiveWebSocket/documentation/pipecatclientiosgeminilivewebsocket"
+>
+  Gemini 传输实现的完整 API 文档
+</Card>

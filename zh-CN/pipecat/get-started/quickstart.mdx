@@ -1,0 +1,440 @@
+---
+title: "Pipecat 快速开始"
+sidebarTitle: "快速开始"
+description: "5 分钟内构建并运行你的第一个 Pipecat 语音 AI 机器人：在浏览器中与智能体实时对话，配置 Deepgram STT、OpenAI LLM 与 Cartesia TTS，并用 pipecat cloud deploy 部署到 Pipecat Cloud。"
+---
+
+本快速开始指南将带你构建并部署第一个 Pipecat 语音 AI 机器人。你会创建一个可以实时对话的简单智能体，然后把它部署到 Pipecat Cloud 生产环境。
+
+[Pipecat CLI](/zh-CN/api-reference/cli/overview) 是启动任何 Pipecat 项目的推荐方式，本指南全程使用它：`pipecat init` 生成机器人脚手架，`pipecat cloud deploy` 负责发布上线。
+
+**两个步骤**：本地开发（5 分钟）→ 生产部署（5 分钟）
+
+## 第 1 步：本地开发
+
+### 前置条件
+
+**环境**
+
+- Python 3.11 至 3.14
+- [安装 uv 包管理器](https://docs.astral.sh/uv/getting-started/installation/)
+
+<Tip>
+  想把 Pipecat
+  集成进现有项目而不是生成新项目？参见[安装](/zh-CN/pipecat/get-started/introduction)了解手动配置方式。
+</Tip>
+
+**AI 服务 API 密钥**
+
+本快速开始会让三个 AI 服务在同一条管道中协同工作，你需要准备好每个服务的 API 密钥：
+
+<CardGroup cols={3}>
+  <Card
+    title="Deepgram（STT）"
+    icon="microphone"
+    href="https://console.deepgram.com/signup?jump=keys"
+  >
+    创建账号并生成 API 密钥，用于实时语音识别（STT）。
+  </Card>
+
+<Card
+  title="OpenAI（LLM）"
+  icon="brain"
+  href="https://auth.openai.com/create-account"
+>
+  创建账号并生成 API 密钥，用于生成智能的对话回复。
+</Card>
+
+  <Card
+    title="Cartesia（TTS）"
+    icon="volume-high"
+    href="https://play.cartesia.ai/sign-up"
+  >
+    注册并生成 API 密钥，用于自然的语音合成（TTS）。
+  </Card>
+</CardGroup>
+
+请提前备好这些 API 密钥，下一节会把它们添加到你的环境文件里。
+
+### 环境配置
+
+1. 安装 Pipecat CLI 并生成快速开始项目
+
+```bash
+# Install the Pipecat CLI
+uv tool install "pipecat-ai[cli]"
+
+# Scaffold the quickstart project (also writes AGENTS.md)
+pipecat init quickstart
+
+# Change to the project directory
+cd pipecat-quickstart
+```
+
+<Tip>
+  计划配合编码智能体构建？先设置 [Pipecat Context
+  Hub](/zh-CN/api-reference/context-hub/overview)（运行 `pipecat context-hub
+  install`），让你的智能体查询最新的 Pipecat API，而不是依赖训练数据。它随 CLI
+  一起提供，无需额外安装——但 `pipecat init quickstart`
+  为了让通往可运行机器人的路径尽量短，刻意跳过了这一步，所以请自行运行
+  `install`。构建索引需要几分钟时间和约 900 MB 磁盘空间。
+</Tip>
+
+2. 配置 API 密钥
+
+创建环境文件：
+
+```bash
+cp .env.example .env
+```
+
+在文本编辑器中打开 `.env` 文件，填入你的 API 密钥：
+
+```ini
+DEEPGRAM_API_KEY=your_deepgram_api_key
+OPENAI_API_KEY=your_openai_api_key
+CARTESIA_API_KEY=your_cartesia_api_key
+```
+
+3. 创建虚拟环境并安装依赖
+
+```bash
+uv sync
+```
+
+### 在本地运行机器人
+
+现在可以运行你的机器人了！用以下命令启动：
+
+```bash
+uv run bot.py
+```
+
+你应该会看到类似这样的输出：
+
+```
+🚀 WebRTC server starting at http://localhost:7860/client
+   Open this URL in your browser to connect!
+```
+
+在浏览器中打开 http://localhost:7860/client 并点击 **Connect**，即可开始与你的机器人对话。
+
+<Note>
+  **首次运行提示**：初次启动可能需要约 20 秒，因为 Pipecat
+  要下载所需的模型并完成导入。之后的运行会快得多。
+</Note>
+
+🎉 **成功！** 你的机器人已经在本地跑起来了。接下来把它部署到生产环境，让其他人也能使用。
+
+---
+
+## 第 2 步：部署到生产环境
+
+把本地机器人变成可用于生产环境的服务。Pipecat Cloud 负责扩缩容、监控和全球部署。
+
+### 前置条件
+
+1. 注册 Pipecat Cloud
+
+[创建你的 Pipecat Cloud 账号](https://pipecat.daily.co/sign-up)，用于部署和管理你的机器人。
+
+2. 添加支付方式或试用码
+
+你的组织需要先有支付方式或试用码才能部署。可以在 [Pipecat Cloud 控制台](https://pipecat.daily.co/)的账单设置中添加任意一种。
+
+3. Pipecat CLI
+
+为第 1 步安装的 CLI 添加 Pipecat Cloud 插件：
+
+```bash
+uv tool install "pipecat-ai[cli]" --with pipecatcloud
+```
+
+然后登录 Pipecat Cloud：
+
+```bash
+pipecat cloud auth login
+```
+
+在打开的浏览器页面中选择 `Allow`，完成 CLI 会话的认证。
+
+### 你的部署配置
+
+`pcc-deploy.toml` 文件告诉 Pipecat Cloud 如何构建和部署你的机器人：
+
+```toml
+agent_name = "pipecat-quickstart"
+secret_set = "pipecat-quickstart-secrets"
+
+[scaling]
+  min_agents = 0
+```
+
+**理解各项配置：**
+
+- `agent_name`：你的机器人在 Pipecat Cloud 中的名称
+- `secret_set`：你的 API 密钥的安全存储位置
+- `min_agents`：保持预热状态的智能体数量。设为 `1` 或更高可避免冷启动：预热智能体已经在运行，因此每个会话都能立即开始。预热智能体在空闲时也会计费。设为 `0` 时，机器人空闲期间没有任何实例在运行、也不产生费用，但长时间空闲后的会话需要等待约 10 秒才能启动智能体。
+
+### 配置密钥
+
+把你的 API 密钥上传到 Pipecat Cloud 的安全存储：
+
+```bash
+pipecat cloud secrets set pipecat-quickstart-secrets --file .env
+```
+
+这会创建一个名为 `pipecat-quickstart-secrets` 的密钥集（与你的 TOML 文件对应），并上传 `.env` 中的全部 API 密钥。
+
+### 构建并部署
+
+构建你的机器人并部署到 Pipecat Cloud：
+
+```bash
+pipecat cloud deploy
+```
+
+CLI 会自动使用项目中的 pcc-deploy.toml 文件和 Dockerfile 构建镜像，并部署到 Pipecat Cloud——无需容器镜像仓库。
+
+<Info>
+  想使用自己的容器镜像仓库？参见[容器镜像仓库指南](/zh-CN/pipecat-cloud/guides/container-registries/overview)了解高级
+  部署选项。
+</Info>
+
+### 连接到你的智能体
+
+1. 打开你的 [Pipecat Cloud 控制台](https://pipecat.daily.co/)
+2. 选择你的 `pipecat-quickstart` 智能体 → **Sandbox**
+3. 允许麦克风访问并点击 **Connect**
+
+由于设置了 `min_agents = 0`，部署后的第一个会话需要约 10 秒才能启动——Pipecat Cloud 要先启动一个智能体。之后的会话都会立即开始。想让每次都快速启动，请把 `min_agents` 设为 `1` 或更高并重新部署。
+
+🎉 **你的机器人已经上线生产环境！**
+
+<Card title="准备扩展？" icon="rocket" href="/zh-CN/pipecat-cloud/introduction">
+  了解 Pipecat Cloud 的高级功能：扩缩容、监控、密钥管理和生产环境最佳实践。
+</Card>
+
+---
+
+## 理解快速开始机器人
+
+让我们逐段查看生成的 `bot.py`，了解其中的工作原理。当你对机器人说话时，以下是处理这场对话的实时管道：
+
+1. **音频采集**：浏览器采集麦克风音频，并通过 WebRTC 发送
+2. **语音活动检测（VAD）**：Silero VAD 检测你开始和停止说话的时刻
+3. **语音识别（STT）**：Deepgram 实时将你的语音转换为文本
+4. **语言处理**：OpenAI 的 GPT 模型生成智能回复
+5. **语音合成（TTS）**：Cartesia 将回复文本转换回自然语音
+6. **音频播放**：生成的音频流回你的浏览器
+
+每一步都以极低的延迟进行，整个往返过程通常在一秒之内完成。
+
+### AI 服务
+
+你的机器人使用三个 AI 服务，各自使用 `.env` 文件中的 API 密钥进行配置：
+
+```python
+# Create AI Services
+import os
+
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.openai.responses.llm import OpenAIResponsesLLMService
+
+stt = DeepgramSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(
+        voice=os.getenv("CARTESIA_VOICE_ID", "86e30c1d-714b-4074-a1f2-1cb6b552fb49"),
+    ),
+)
+llm = OpenAIResponsesLLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAIResponsesLLMService.Settings(
+        model=os.getenv("OPENAI_MODEL", "gpt-4.1"),
+        system_instruction="You are a helpful assistant in a voice conversation. Your responses will be spoken aloud, so avoid emojis, bullet points, or other formatting that can't be spoken. Respond to what the user said in a creative, helpful, and brief way.",
+    ),
+)
+```
+
+Pipecat 支持许多不同的 AI 服务。你可以把 Deepgram 换成 Soniox、把 OpenAI 换成 Anthropic、把 Cartesia 换成 ElevenLabs，而无需改动其余代码。
+
+所有可用选项请参见[支持的服务文档](/zh-CN/api-reference/server/services/supported-services)。
+
+### 上下文与消息
+
+你的机器人使用上下文对象维护对话历史，从而支持多轮交互——机器人记得之前说过的话。
+
+上下文由上下文聚合器初始化，并用于存储对话历史：
+
+```python
+context = LLMContext()
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+### RTVI 协议
+
+构建 Web 或移动客户端时，你可以使用 [Pipecat 客户端 SDK](/zh-CN/client/introduction)，它们通过 [RTVI（Real-Time Voice Interaction）协议](/zh-CN/api-reference/standards/rtvi-standard)与你的机器人通信。Pipecat 默认启用 RTVI，Pipecat 服务端与客户端因此可以实时交换消息和事件。
+
+### 管道配置
+
+机器人的核心是一条管道（Pipeline），数据流经其中的一系列处理器（Processor）：
+
+```python
+# Create the pipeline with the processors
+pipeline = Pipeline([
+    transport.input(),     # Receive audio from browser
+    stt,                   # Speech-to-text (Deepgram)
+    user_aggregator,       # Add user message to context
+    llm,                   # Language model (OpenAI)
+    tts,                   # Text-to-speech (Cartesia)
+    transport.output(),    # Send audio back to browser
+    assistant_aggregator,  # Add bot response to context
+])
+```
+
+数据以“帧”（frame）的形式流经管道——帧是包含音频、文本或其他数据类型的对象。顺序至关重要：音频必须先完成转录才能交给 LLM 处理，文本必须先合成才能播放。
+
+管道由一个 PipelineWorker 管理：
+
+```python
+# Create a PipelineWorker to manage the pipeline execution
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,
+        enable_usage_metrics=True,
+    ),
+)
+```
+
+Worker 负责管道的执行、收集指标，并通过[观察器](/zh-CN/api-reference/server/utilities/observers/observer-pattern)管理 RTVI 事件。
+
+### 事件处理函数
+
+事件处理函数管理机器人的生命周期和用户交互：
+
+```python
+# Create a WorkerRunner to run the worker
+runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
+
+# Add the worker and run it
+# This will start the pipeline and begin processing frames
+await runner.add_workers(worker)
+
+# Kick off the conversation when the client signals it's ready
+@worker.rtvi.event_handler("on_client_ready")
+async def on_client_ready(rtvi):
+    context.add_message({"role": "developer", "content": "Start by concisely introducing yourself."})
+    await worker.queue_frames([LLMRunFrame()])
+
+# Event handler for when a client connects
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, client):
+    logger.info("Client connected")
+
+# Event handler for when a client disconnects
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, client):
+    logger.info("Client disconnected")
+    # Cancel the runner when the client disconnects
+    # This stops the pipeline and all processors, cleaning up resources
+    await runner.cancel()
+```
+
+当客户端通过 RTVI 协议发出就绪信号时，机器人会添加一条问候指令，并把一个 `LLMRunFrame` 加入队列以启动对话。当客户端断开连接时，Runner 会被取消，以清理资源。
+
+### 运行管道
+
+最后，管道由一个 WorkerRunner 执行。
+
+```python
+await runner.run()
+```
+
+Runner 管理管道的执行生命周期。注意这里的 `handle_sigint=False`，因为主 Runner 负责处理系统信号。
+
+### 机器人入口
+
+快速开始使用 Pipecat 的 Runner 系统：
+
+```python
+async def bot(runner_args: RunnerArguments):
+    """Main bot entry point."""
+
+    # Configure transport parameters for different environments
+    transport_params = {
+        "daily": lambda: DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+        "webrtc": lambda: TransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        ),
+    }
+
+    transport = await create_transport(runner_args, transport_params)
+    await run_bot(transport, runner_args)
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+    main()
+```
+
+这套 Runner 会自动处理 WebRTC 连接的建立与管理，让你以最少的配置快速上手。同一份代码既适用于本地开发，也适用于生产部署。
+
+<Tip>
+  **生产就绪**：这种机器人模式与 Pipecat Cloud
+  完全兼容，无需修改任何代码即可部署。
+</Tip>
+
+## 故障排除
+
+- **浏览器权限**：浏览器弹出提示时，请务必允许麦克风访问。
+- **连接问题**：如果 WebRTC 连接失败，先尝试换一个浏览器。如果仍然失败，请确认没有 VPN 或防火墙规则拦截流量。WebRTC 使用 UDP 通信。
+- **音频问题**：检查麦克风和扬声器是否正常工作且未被静音。
+
+## 后续步骤
+
+恭喜！你已经构建并部署了第一个 Pipecat 机器人。根据自己的目标，接下来可以：
+
+### 🚀 准备构建自己的应用？
+
+快速开始给了你一个可运行的示例，而 Pipecat CLI 能帮你生成可用于生产的项目脚手架——平台（电话还是 Web/移动端）、传输提供商和 AI 服务都由你选择，一切围绕你的具体用例定制。
+
+<Card
+  title="构建你的下一个机器人"
+  icon="rocket"
+  href="/zh-CN/pipecat/get-started/build-your-next-bot"
+>
+  使用 CLI 生成按你的需求定制的电话或 Web/移动端项目
+</Card>
+
+### 🧠 想了解它的工作原理？
+
+深入了解 Pipecat 的架构，学习如何构建自定义方案。
+
+<CardGroup cols={2}>
+  <Card
+    title="学习核心概念"
+    icon="book-open"
+    href="/zh-CN/pipecat/learn/overview"
+  >
+    掌握管道、处理器、传输与上下文管理
+  </Card>
+
+  <Card
+    title="浏览示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat-examples"
+  >
+    30+ 生产级示例，供你参考借鉴
+  </Card>
+</CardGroup>

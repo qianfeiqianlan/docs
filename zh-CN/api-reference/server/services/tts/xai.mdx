@@ -1,0 +1,313 @@
+---
+title: "xAI 语音合成（TTS）"
+sidebarTitle: "xAI"
+description: "XAITTSService（WebSocket 流式）与 XAIHttpTTSService 基于 xAI 语音合成 API 提供 20 种语言的语音合成（TTS）。"
+---
+
+## 概述
+
+xAI 提供两个语音合成服务：
+
+- **XAIHttpTTSService**：经 HTTP API 批量合成。发送完整文本并接收完整的音频
+  响应。
+- **XAITTSService**：经 WebSocket 流式合成。增量发送文本，在合成过程中接收音频
+  块，降低延迟。支持词级时间戳，可精确对齐合成语音的时间。
+
+两者都支持多语言与多种音频编码格式。
+
+<CardGroup cols={2}>
+  <Card
+    title="xAI TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.xai.tts.html"
+  >
+    全部参数与方法的完整 API 参考
+  </Card>
+  <Card
+    title="WebSocket 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-xai.py"
+  >
+    带打断处理的流式 WebSocket 示例
+  </Card>
+  <Card
+    title="HTTP 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-xai-http.py"
+  >
+    批量 HTTP 示例
+  </Card>
+  <Card
+    title="xAI 文档"
+    icon="book"
+    href="https://docs.x.ai/developers/rest-api-reference/inference/voice"
+  >
+    xAI 语音 API 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[xai]"
+```
+
+## 前置条件
+
+1. **xAI 账号**：在 [xAI](https://x.ai/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥（Grok API 密钥同样可用）
+
+设置以下环境变量：
+
+```bash
+export XAI_API_KEY=your_api_key
+```
+
+## 配置
+
+### XAIHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 xAI API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.x.ai/v1/tts">
+  xAI TTS 端点 URL。自定义或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str | None" default="pcm">
+  输出音频编码格式。支持的格式：`"pcm"`、`"mp3"`、`"wav"`、`"mulaw"`、
+  `"alaw"`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的共享 aiohttp 会话，用于 HTTP 请求。为 `None` 时服务会自行创建并管理
+  会话。
+</ParamField>
+
+<ParamField path="settings" type="XAIHttpTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `XAIHttpTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置
+设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                         | 类型              | 默认值        | 说明                                                                                                                                                                                                                                 |
+| ---------------------------- | ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                      | `str`             | `None`        | 模型标识符。_（继承自基础设置。）_                                                                                                                                                                                                   |
+| `voice`                      | `str`             | `"eve"`       | 音色标识符。_（继承自基础设置。）_                                                                                                                                                                                                   |
+| `language`                   | `Language \| str` | `Language.EN` | 语言代码。_（继承自基础设置。）_                                                                                                                                                                                                     |
+| `speed`                      | `float`           | `None`        | 语速倍率，0.7 到 1.5（1.0 为正常）。                                                                                                                                                                                                 |
+| `optimize_streaming_latency` | `int`             | `None`        | 延迟优化级别（0、1 或 2）。                                                                                                                                                                                                          |
+| `text_normalization`         | `bool`            | `None`        | 是否在合成前规范化文本。                                                                                                                                                                                                             |
+| `replace`                    | `dict[str, str]`  | `None`        | 短语到口语替换的映射，如 `{"Acme Mobile": "Acme Mobull"}`。值为重新拼写的读法或斜杠包围的 IPA 音标。最多 200 条。如果达不到想要的效果，可以改用 `text_transforms` 参数的 `replace_text` 规则——Pipecat 会在文本到达服务商之前应用它。 |
+
+### XAITTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 xAI API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="wss://api.x.ai/v1/tts">
+  xAI TTS WebSocket 端点 URL。自定义或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="codec" type="str" default="pcm">
+  输出音频编解码器。支持的编解码器：`"pcm"`、`"wav"`、`"mulaw"`、`"alaw"`。 默认
+  `"pcm"`，输出的 `TTSAudioRawFrame` 无需下游解码。
+</ParamField>
+
+<ParamField path="settings" type="XAITTSService.Settings" default="None">
+  运行时可配置设置。包含 `XAIHttpTTSService` 的设置，另有词级时间戳的
+  `with_timestamps`。运行时更改音色、语言或可调参数会以新的查询参数重连
+  WebSocket。
+</ParamField>
+
+### WebSocket 设置
+
+`XAITTSService` 通过 `XAITTSService.Settings(...)` 使用的运行时可配置设置。包含
+HTTP 服务的全部设置，另有：
+
+| 参数              | 类型             | 默认值 | 说明                                                                                                                                                                                                                                                                                        |
+| ----------------- | ---------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `with_timestamps` | `bool`           | `True` | 是否请求字符时间信息。启用时服务把它们转换为逐词的 `TTSTextFrame`。应在构造时设置：运行时关闭会停止全部 `TTSTextFrame` 输出，机器人的语音将无法进入上下文。                                                                                                                                 |
+| `replace`         | `dict[str, str]` | `None` | 短语到口语替换的映射，如 `{"Acme Mobile": "Acme Mobull"}`。值为重新拼写的读法或斜杠包围的 IPA 音标。最多 200 条。每条 WebSocket 连接发送一次，对该连接上的每条话语生效。如果达不到想要的效果，可以改用 `text_transforms` 参数的 `replace_text` 规则——Pipecat 会在文本到达服务商之前应用它。 |
+
+## 支持的语言
+
+xAI TTS 支持 20 种语言。使用 `pipecat.transcriptions.language` 中的 `Language`
+枚举：
+
+- 阿拉伯语（埃及、沙特、阿联酋）：`Language.AR`、`Language.AR_EG`、`Language.AR_SA`、`Language.AR_AE`
+- 孟加拉语：`Language.BN`
+- 中文：`Language.ZH`
+- 英语：`Language.EN`
+- 法语：`Language.FR`
+- 德语：`Language.DE`
+- 印地语：`Language.HI`
+- 印度尼西亚语：`Language.ID`
+- 意大利语：`Language.IT`
+- 日语：`Language.JA`
+- 韩语：`Language.KO`
+- 葡萄牙语（巴西、葡萄牙）：`Language.PT`、`Language.PT_BR`、`Language.PT_PT`
+- 俄语：`Language.RU`
+- 西班牙语（西班牙、墨西哥）：`Language.ES`、`Language.ES_ES`、`Language.ES_MX`
+- 土耳其语：`Language.TR`
+- 越南语：`Language.VI`
+
+## Usage
+
+### WebSocket 流式（XAITTSService）
+
+#### 基本设置
+
+```python
+import os
+from pipecat.services.xai.tts import XAITTSService
+
+tts = XAITTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=XAITTSService.Settings(
+        voice="eve",
+    ),
+)
+```
+
+#### 使用自定义语言
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = XAITTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=XAITTSService.Settings(
+        voice="eve",
+        language=Language.ES,
+    ),
+)
+```
+
+#### 使用自定义采样率与编解码器
+
+```python
+tts = XAITTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    sample_rate=24000,
+    codec="wav",
+    settings=XAITTSService.Settings(
+        voice="eve",
+    ),
+)
+```
+
+#### 使用可调参数
+
+```python
+tts = XAITTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=XAITTSService.Settings(
+        voice="eve",
+        speed=1.2,  # Faster speech
+        optimize_streaming_latency=2,  # Maximum latency optimization
+        text_normalization=True,  # Enable text normalization
+        with_timestamps=True,  # Enable word timestamps (default)
+    ),
+)
+```
+
+### HTTP 批量（XAIHttpTTSService）
+
+#### 基本设置
+
+```python
+import os
+from pipecat.services.xai.tts import XAIHttpTTSService
+
+tts = XAIHttpTTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=XAIHttpTTSService.Settings(
+        voice="eve",
+    ),
+)
+```
+
+#### 使用自定义编码
+
+```python
+tts = XAIHttpTTSService(
+    api_key=os.getenv("XAI_API_KEY"),
+    encoding="mp3",
+    settings=XAIHttpTTSService.Settings(
+        voice="eve",
+    ),
+)
+```
+
+#### 使用共享 HTTP 会话
+
+```python
+import aiohttp
+
+async with aiohttp.ClientSession() as session:
+    tts = XAIHttpTTSService(
+        api_key=os.getenv("XAI_API_KEY"),
+        aiohttp_session=session,
+        settings=XAIHttpTTSService.Settings(
+            voice="eve",
+        ),
+    )
+```
+
+### 运行时更新设置
+
+音色设置可以在对话中途用 `TTSUpdateSettingsFrame` 更新。两个服务都支持：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+from pipecat.services.xai.tts import XAITTSSettings
+from pipecat.transcriptions.language import Language
+
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=XAITTSSettings(
+            language=Language.FR,
+        )
+    )
+)
+```
+
+注意：对 `XAITTSService` 而言，更改音色或语言设置会以更新后的查询参数重连
+WebSocket。
+
+## 注意事项
+
+- **服务选择**：
+  - 需要低延迟的流式合成（整句话尚未合成完即可开始播放）时使用
+    `XAITTSService`（WebSocket）。
+  - 需要更简单的批量合成，或 WebSocket 连接不可用时使用 `XAIHttpTTSService`
+    （HTTP）。
+- **默认音频格式**：两个服务都默认输出原始 PCM，无需额外解码即可满足 Pipecat
+  下游的预期。
+- **编码/编解码器选项**：使用非 PCM 格式（`mp3`、`wav`、`mulaw`、`alaw`）时，
+  确保音频管道能处理所选格式。
+- **会话管理**：
+  - `XAIHttpTTSService`：未提供 `aiohttp_session` 时，服务会自动创建并管理自己
+    的会话生命周期。
+  - `XAITTSService`：WebSocket 连接自动管理；影响 URL 参数的设置变更（音色、
+    语言或可调设置）会触发重连。
+- **打断处理**：`XAITTSService` 通过在现有 WebSocket 连接上发送 `text.clear`
+  消息来处理插话（barge-in），避免每次打断都重连的开销。
+- **词级时间戳**：启用 `with_timestamps`（默认）时，xAI 的逐字符时间信息会被
+  转换为带准确 `pts` 值的逐词 `TTSTextFrame`。注意 xAI 交付时间戳的批次与音频流
+  解耦（一个批次可能覆盖数秒的语音），因此词帧会成批发出。消费方应基于 `pts`
+  而不是到达时间来调度。

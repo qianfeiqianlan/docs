@@ -1,0 +1,190 @@
+---
+title: "MiniMax 语音合成（TTS）"
+sidebarTitle: "MiniMax"
+description: "MiniMaxHttpTTSService 基于 MiniMax T2A HTTP API 的语音合成（TTS）：流式音频、情感控制、语言增强与音色选项。"
+---
+
+## 概述
+
+`MiniMaxHttpTTSService` 使用 MiniMax 的 T2A（Text-to-Audio）API
+提供高质量语音合成，具备流式能力、情感音色控制与多语言支持。服务提供多种模型，
+针对不同场景优化，覆盖从低延迟到高清音质的需求。
+
+<CardGroup cols={2}>
+  <Card
+    title="MiniMax TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.minimax.tts.html"
+  >
+    MiniMax TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-minimax.py"
+  >
+    使用 MiniMax TTS 的完整示例
+  </Card>
+  <Card
+    title="MiniMax 文档"
+    icon="book"
+    href="https://platform.minimax.io/docs/api-reference/speech-t2a-http"
+  >
+    MiniMax T2A API 官方文档
+  </Card>
+  <Card
+    title="MiniMax 平台"
+    icon="microphone"
+    href="https://www.minimax.io/platform/"
+  >
+    访问音色模型与 API 凭据
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 MiniMax 服务无需在基础安装之外添加额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### MiniMax 账号设置
+
+使用 MiniMax TTS 服务前，需要：
+
+1. **MiniMax 账号**：在 [MiniMax 平台](https://www.minimax.io/platform/) 注册
+2. **API 凭据**：从平台获取 API 密钥与 Group ID
+3. **音色选择**：从可用音色模型与情感设置中选择
+
+### 必需的环境变量
+
+- `MINIMAX_API_KEY`：用于身份验证的 MiniMax API 密钥
+- `MINIMAX_GROUP_ID`：你的 MiniMax Group ID
+
+## 配置
+
+### MiniMaxHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 MiniMax API 密钥。
+</ParamField>
+
+<ParamField path="group_id" type="str" required>
+  用于标识项目的 MiniMax Group ID。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=MiniMaxHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=MiniMaxHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://api.minimax.io/v1/t2a_v2"
+>
+  API base URL。中国大陆使用 `https://api.minimaxi.chat/v1/t2a_v2`，
+  美国西部使用 `https://api-uw.minimax.io/v1/t2a_v2`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="stream" type="bool" default="True">
+  是否向 MiniMax API 请求流式响应。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=MiniMaxHttpTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="MiniMaxHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `MiniMaxHttpTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                      | 类型              | 默认值               | 说明                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                   | `str`             | `"speech-2.8-turbo"` | 模型标识符。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                                                                                                                      |
+| `voice`                   | `str`             | `"Calm_Woman"`       | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                                                                                                                      |
+| `language`                | `Language \| str` | `None`               | 分句时使用的语言；不会发送给 MiniMax。合成语言请用 `language_boost`。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                                                             |
+| `speed`                   | `float`           | `1.0`                | 语速。                                                                                                                                                                                                                                                                                                                                                       |
+| `volume`                  | `float`           | `1.0`                | 音量级别。                                                                                                                                                                                                                                                                                                                                                   |
+| `pitch`                   | `int`             | `0`                  | 音高调整。                                                                                                                                                                                                                                                                                                                                                   |
+| `emotion`                 | `str`             | `None`               | 合成情感：`"happy"`、`"sad"`、`"angry"`、`"fearful"`、`"disgusted"`、`"surprised"`、`"calm"`、`"fluent"` 或 `"whisper"`。`"fluent"` 与 `"whisper"` 需要 speech-2.6 模型。                                                                                                                                                                                    |
+| `text_normalization`      | `bool`            | `None`               | *自 1.16.0 起弃用，2.0.0 移除。*改用 `text_normalization_mode="basic"`。                                                                                                                                                                                                                                                                                     |
+| `text_normalization_mode` | `str`             | `None`               | 归一化模式：`"basic"`（基于规则）或 `"quality"`。优先级高于 `text_normalization`。`"quality"` 仅适用于 speech-2.6 与 speech-2.8 模型上的非流式请求，其余场景按 `"basic"` 处理。                                                                                                                                                                              |
+| `latex_read`              | `bool`            | `None`               | 是否朗读 LaTeX 公式。                                                                                                                                                                                                                                                                                                                                        |
+| `language_boost`          | `str`             | `None`               | 要增强的 MiniMax 语言名，如 `"Chinese"`。为 `None` 时不携带该参数。                                                                                                                                                                                                                                                                                          |
+| `pronunciation_dict`      | `list[str]`       | `None`               | 发音替换规则，每项为 `"original/replacement"` 形式的字符串。替换内容可以是纯文本（`"omg/oh my god"`）、括号中的 IPA（`"Pipecat/(ˈpaɪpkæt)"`）、括号中带声调数字的拼音（`"处理/(chu3)(li3)"`）或日文假名。如果达不到想要的效果，可改用 `text_transforms` 参数中的 `replace_text` 规则——Pipecat 会在文本送达服务商之前应用这些规则。为 `None` 时不携带该参数。 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.minimax.tts import MiniMaxHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = MiniMaxHttpTTSService(
+        api_key=os.getenv("MINIMAX_API_KEY"),
+        group_id=os.getenv("MINIMAX_GROUP_ID"),
+        aiohttp_session=session,
+    )
+```
+
+### 自定义音色
+
+```python
+import aiohttp
+from pipecat.services.minimax.tts import MiniMaxHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = MiniMaxHttpTTSService(
+        api_key=os.getenv("MINIMAX_API_KEY"),
+        group_id=os.getenv("MINIMAX_GROUP_ID"),
+        aiohttp_session=session,
+        settings=MiniMaxHttpTTSService.Settings(
+            voice="Calm_Woman",
+            model="speech-02-hd",
+            language_boost="Chinese",
+            speed=1.2,
+            emotion="happy",
+        ),
+    )
+```
+
+## 注意事项
+
+- **基于 HTTP 的流式**：MiniMax 使用 HTTP 流式 API 而非
+  WebSocket。音频数据以十六进制编码的 PCM 块返回。
+- **情感音色控制**：`emotion` 参数可以在不更换音色模型的情况下调整语音的情感基调。
+- **模型选择**：`speech-2.6-*` 模型支持更多语言（菲律宾语、泰米尔语、波斯语）。想要更低延迟用
+  `turbo` 变体，想要更高质量用 `hd` 变体。
+- **Python 类名为 `MiniMaxHttpTTSService`**，而不是 `MiniMaxTTSService`。

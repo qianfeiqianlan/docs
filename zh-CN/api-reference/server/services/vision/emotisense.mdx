@@ -1,0 +1,285 @@
+---
+title: "EmotiSense 面部表情分析"
+sidebarTitle: "EmotiSense"
+description: "EmotiSenseLiveService 把用户摄像头画面流式传给 EmotiSense，EmotiSenseFaceExtension 则把用户面部的表现告知 LLM。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="EmotiSense AI"
+  maintainerUrl="https://github.com/EmotiSenseAI"
+  repo="https://github.com/EmotiSenseAI/pipecat-emotisense"
+/>
+
+## 概述
+
+`EmotiSenseLiveService` 把用户的摄像头画面流式传给
+[EmotiSense](https://emotisense.ai) live API，并把每个视频帧的面部表情分析推送到下游。`EmotiSenseFaceExtension`
+在每条用户消息中附加机器人说话期间、其后的停顿期间以及用户说话期间用户面部的表现，让 LLM 能据此回应。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/EmotiSenseAI/pipecat-emotisense"
+  >
+    代码、一个语音智能体示例与变更日志
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="box"
+    href="https://pypi.org/project/pipecat-emotisense/"
+  >
+    PyPI 上的 `pipecat-emotisense` 包
+  </Card>
+  <Card
+    title="EmotiSense 平台"
+    icon="key"
+    href="https://platform.emotisense.ai"
+  >
+    创建账号与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-emotisense
+```
+
+要求 Python 3.11 或更高版本。
+
+## 前置条件
+
+- 一个 EmotiSense 账号和来自
+  [EmotiSense 平台](https://platform.emotisense.ai/dashboard/api-keys)
+  的 API 密钥。Live 会话按分析的视频时长计费，新账号附带免费额度。
+- 一个支持摄像头视频输入的传输。参见[为语音智能体添加面部表情](#为语音智能体添加面部表情)。
+
+该服务会把用户的摄像头视频发送给 EmotiSense API：请告知你的用户，并确认这符合你的隐私条款。
+
+### 必需的环境变量
+
+- `EMOTISENSE_API_KEY`：你的 EmotiSense API 密钥（传入 `api_key` 时可不需要）
+
+## 配置
+
+```python
+from pipecat_emotisense import EmotiSenseFaceExtension, EmotiSenseLiveService
+```
+
+### EmotiSenseLiveService
+
+<ParamField path="api_key" type="str | None" default="None">
+  你的 EmotiSense API 密钥。`None` 使用 `EMOTISENSE_API_KEY`
+  环境变量。没有密钥时，服务会推送一个永久错误和一个 `working=False` 的
+  `EmotiSenseStatusFrame`，管道在没有它的情况下继续运行。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.emotisense.ai">
+  EmotiSense API 的 base URL。
+</ParamField>
+
+<ParamField path="tracking_mode" type="str" default="single_face">
+  人脸跟踪模式。`"single_face"` 是唯一的模式。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="EmotiSenseLiveService.Settings | None"
+  default="None"
+>
+  用于覆盖默认值的运行时设置。参见 [Settings](#settings)。某个设置的值未知时抛出
+  `ValueError`。
+</ParamField>
+
+### Settings
+
+设置以 `EmotiSenseLiveService.Settings(...)` 传入。只有你设置的字段会变化：
+
+| 设置                    | 类型  | 默认值     | 说明                                                                                                                                                                                                          |
+| ----------------------- | ----- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detection_sensitivity` | `str` | `"medium"` | 面部动作检测的灵敏度：`"very_low"`、`"low"`、`"medium"`、`"high"` 或 `"very_high"`。更改会结束当前会话，下一个视频帧以新的 `analysis_id` 开启新会话。运行时传入未知值会推送一个 `ErrorFrame` 并保持当前设置。 |
+
+### EmotiSenseFaceExtension
+
+每个指令参数替换扩展附加到系统指令的指令中的一部分。传 `None`
+表示省略该部分。默认值为 `FaceInstructions` 的属性。
+
+<ParamField path="max_age_s" type="float" default="300.0">
+  一轮对话覆盖的分析结果最早可回溯多久，以轮次结束前的秒数计。
+</ParamField>
+
+<ParamField path="reading" type="str | None" default="FaceInstructions.READING">
+  LLM 如何解读面部解读结果：作为可能性，放在对话上下文中理解。
+</ParamField>
+
+<ParamField
+  path="responding"
+  type="str | None"
+  default="FaceInstructions.RESPONDING"
+>
+  回复在何时引用面部表现。`FaceInstructions.RESPONDING_QUIET`
+  只在用户问起时才提及面部。
+</ParamField>
+
+<ParamField
+  path="disclosure"
+  type="str | None"
+  default="FaceInstructions.DISCLOSURE"
+>
+  LLM 在不被问及时不会说的内容，例如隐私声明。
+</ParamField>
+
+<ParamField
+  path="deployment"
+  type="str | None"
+  default="FaceInstructions.DEPLOYMENT"
+>
+  LLM
+  对你的应用如何处理视频及提供哪些控制的了解。默认值表示它不知道：请替换成你的应用的真实情况。
+</ParamField>
+
+<ParamField path="rcs" type="str | None" default="FaceInstructions.RCS">
+  用户语音的 RCS
+  解读放在哪里，仅在[富表达对话](/zh-CN/api-reference/server/expressive/overview)提供时附加。
+</ParamField>
+
+<ParamField path="guidance" type="Sequence[str]" default="()">
+  你自己的指令行，附加在指令其余部分之后。传入单个字符串会抛出 `TypeError`。
+</ParamField>
+
+## Usage
+
+### 为语音智能体添加面部表情
+
+在传输中开启摄像头输入：
+
+```python
+from pipecat.transports.base_transport import TransportParams, VideoInSourceParams
+
+params = TransportParams(
+    audio_in_enabled=True,
+    audio_out_enabled=True,
+    video_in_enabled=True,
+    video_in_sources={"camera": VideoInSourceParams(framerate=5)},
+)
+```
+
+`SmallWebRTCTransport`、`DailyTransport` 与 `LiveKitTransport` 支持
+`video_in_sources`。其他传输可用 `transport.capture_participant_video()`
+启动摄像头。每个会话每秒接受 5 帧，更高的 `framerate`
+只会增加被服务丢弃的帧。
+
+把 `EmotiSenseLiveService` 放在用户聚合器之前，并把 `EmotiSenseFaceExtension`
+加到你的 LLM 服务：
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.services.openai.llm import OpenAILLMService
+
+from pipecat_emotisense import EmotiSenseFaceExtension, EmotiSenseLiveService
+
+faces = EmotiSenseLiveService(api_key=os.getenv("EMOTISENSE_API_KEY"))
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        system_instruction="You are a friendly assistant in a voice conversation.",
+        extensions=[EmotiSenseFaceExtension()],
+    ),
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    faces,
+    user_aggregator,
+    llm,
+    tts,
+    transport.output(),
+    assistant_aggregator,
+])
+```
+
+之后每条用户消息形如：
+
+```
+<user_face>
+While you spoke (12 s): They furrowed their eyebrows most of the time. They looked confused (0.48) most of the time. Overall their expression was negative.
+During the pause (1 s): They furrowed their eyebrows for a brief moment.
+While the user spoke (2 s): They slightly furrowed their eyebrows.
+</user_face>
+<user_speech>Okay, I think I get it.</user_speech>
+```
+
+用户消息仍是字符串，因此 `Mem0MemoryService`
+这类组件照常工作，也会收到摘要。摘要可能包含哪些内容参见[仓库](https://github.com/EmotiSenseAI/pipecat-emotisense#what-the-llm-sees)。
+
+### 描述你的应用如何处理视频
+
+告诉 LLM 你的应用如何处理视频，让它能准确回答用户的问题：
+
+```python
+EmotiSenseFaceExtension(
+    deployment=(
+        "The user's camera video is sent to the EmotiSense API for facial "
+        "expression analysis. Users can stop sending video by turning off "
+        "their camera."
+    ),
+)
+```
+
+### 通话中更改检测灵敏度
+
+推送一个只包含要更改设置的 `EmotiSenseUpdateSettingsFrame`：
+
+```python
+from pipecat_emotisense import EmotiSenseLiveService, EmotiSenseUpdateSettingsFrame
+
+await worker.queue_frames([
+    EmotiSenseUpdateSettingsFrame(
+        delta=EmotiSenseLiveService.Settings(detection_sensitivity="low"),
+    )
+])
+```
+
+## 帧
+
+### 发送给它的帧
+
+| 帧                              | 字段    | 效果                                                |
+| ------------------------------- | ------- | --------------------------------------------------- |
+| `EmotiSenseUpdateSettingsFrame` | `delta` | 更改 `delta` 中的设置。参见 [Settings](#settings)。 |
+
+### 它推送的帧
+
+| 帧                      | 字段                                       | 效果                                                                                                                                       |
+| ----------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EmotiSenseResultFrame` | `analysis_id`, `seq`, `timestamp`, `faces` | 一个视频帧的分析。`faces` 按人脸 ID 保存每个被跟踪人脸的结果，结构与 EmotiSense 视频结果的 `frames` 一致。它是系统帧，因此不会被打断丢弃。 |
+| `EmotiSenseStatusFrame` | `working`, `detail`, `permanent`           | 在服务停止读取用户面部以及恢复工作时推送。无法恢复时设置 `permanent`，`detail` 说明原因，便于记录日志。                                    |
+
+## 注意事项
+
+- **校准**：每个会话开始约前五秒不会报告任何表情，因为 EmotiSense
+  在对用户面部做校准。
+- **每轮一条消息**：用户在自己的一轮结束后、机器人开始回答前继续说话时，扩展会把下一条消息合并进上一条，整轮只用一个
+  `<user_face>`。
+- **富表达对话**：用户语音的 RCS 解读保持在 `<user_speech>` 开头。
+- **失败**：会话无法打开时，服务按退避策略重试，连续失败三次后推送一个
+  `ErrorFrame`。API 密钥无效或额度用尽会让它在管道剩余时间里停止工作。它不工作期间，扩展会告诉 LLM
+  面部解读不可用。
+- **指标**：设置 `PipelineParams(enable_metrics=True)`
+  后，每个会话把自身建立耗时上报为处理时间，并把从第一个视频帧到第一个结果的耗时上报为 TTFB。
+- **不支持**：语音到语音（实时）LLM
+  服务——它们没有可附加的文本用户消息。投机推理运行得不到摘要。
+
+## 兼容性
+
+已在 Pipecat v1.18.0 上测试。要求 Pipecat 1.17 或更高版本；每个版本的要求见
+[变更日志](https://github.com/EmotiSenseAI/pipecat-emotisense/blob/main/CHANGELOG.md)。

@@ -1,0 +1,202 @@
+---
+title: "Pipecat Cloud 故障排查"
+sidebarTitle: "故障排查"
+description: "诊断 Pipecat Cloud 部署失败：PCC 与 TELEPHONY 系列错误码（PCC-1002、PCC-AGENT-AT-CAPACITY 等）的成因与修复方法，覆盖启动失败、镜像拉取、容量与电话号码绑定问题。"
+---
+
+## 错误码
+
+### PCC-1002
+
+> Attempt to start agent without public api key.
+
+启动智能体时，请确保提供了有效的公开 API 密钥。关于创建和管理 API 密钥，[了解更多](./accounts-and-organizations)。
+
+### PCC-1004
+
+> Billing credentials not set. Please set billing credentials via the Pipecat Cloud dashboard.
+
+要在 Pipecat Cloud 上部署或启动智能体，你必须在你指定的命名空间或组织上设置有效的计费凭据。你可以在 [Pipecat Cloud 控制台](https://pipecat.daily.co/)完成设置。
+
+### PCC-1007
+
+> Account suspended — contact support
+
+组织已被暂停（HTTP 403），因此 Pipecat Cloud 会拒绝部署或更新智能体、购买电话号码等变更操作。[联系支持](mailto:help@daily.co)。
+
+### PCC_IMAGE_NOT_FOUND
+
+> The provided image address or tag could not be found.
+
+检查你提供的镜像、tag 和主机地址，确保它们是正确的。
+
+### PCC_IMAGE_PULL_UNAUTHORIZED
+
+> Unauthorized to pull image at given address.
+
+如果你使用的是私有仓库，请确保已通过[镜像拉取密钥](./secrets)提供访问该仓库的有效凭据。
+
+如果部署状态中包含 `failed to create keychain`、`failed to create k8schain` 或 `unable to decode auth field: illegal base64 data` 之类的错误，说明镜像拉取密钥的 auth 值未经过 base64 编码。请用 CLI 创建镜像拉取密钥，或在控制台或 API 中填入 auth 值之前，先对 `username:token` 做 base64 编码。
+
+### PCC_IMAGE_TOO_LARGE
+
+> Image is too large.
+
+请确保你要拉取的镜像不要过大。目前 Pipecat Cloud 没有镜像大小上限，但过大的镜像可能在部署智能体时引发问题。
+
+### PCC_IMAGE_PULL_RATE_LIMIT
+
+> Remote repository rate limited the pull request.
+
+检查你的镜像仓库是否对拉取请求进行了限速。这可能是因为对仓库的请求过多，或仓库所有者设置了速率限制。
+
+### PCC_INVALID_IMAGE_PLATFORM
+
+> Image platform is not supported.
+
+镜像的架构必须与目标区域支持的架构一致。Daily 托管区域运行 `linux/arm64`，因此为 `amd64` 构建的镜像在那里会被拒绝。
+
+用 `docker image inspect <image> --format '{{.Architecture}}'` 检查你的构建架构，如果不匹配，请用 `--platform linux/arm64` 重新构建。
+
+### PCC_IMAGE_PULL_UNKNOWN_ERROR
+
+> Unknown error occurred when attempting to pull the image.
+
+如果收到此错误，请联系支持以获得进一步帮助。
+
+### PCC_UNKNOWN_ERROR
+
+> Unknown error occurred when attempting to start provided image.
+
+表示你的镜像中存在导致智能体无法启动的错误。通常 `pipecat cloud project logs [AGENT_NAME]` 会提供关于该错误的更多信息。
+
+### PCC-AGENT-AT-CAPACITY
+
+> Service maximum instances reached
+
+此错误表示你的部署已达到最大活动会话数。你可以提高部署的最大活动会话数（`max-agents`），或让最终用户排队等待会话可用。
+
+如果不设置 `max-agents`，一个部署最多可同时运行 10 个活动会话。最高可以调到 50，自托管区域除外（无上限）。如果你已经达到 50，请填写[并发提升申请表](https://docs.google.com/forms/d/e/1FAIpQLSffPYOsJQ_FWun5wh7dHCLbbaSrEjiRCPnfdBe_KefdGWaDqQ/viewform)来提高上限。
+
+### 部署被拒绝——密钥集未就绪（HTTP 409）
+
+> `Secret set 'my-agent-secrets' is not yet ready. Retry once it has been provisioned.`
+
+如果被引用的密钥集或镜像拉取密钥尚未处于 `ready` 状态，绑定它们的部署会被拒绝。
+这是为了防止部署看似成功、随后在智能体尝试启动时才失败。
+
+- **`pending`**：预配仍在进行中。等待几秒后重试。
+- **`failed`**：预配未能完成。重新创建密钥集或
+  [联系支持](mailto:help@daily.co)。
+
+部署前如何查看状态，参见
+[预配与就绪状态](./secrets)。
+
+### 删除被拒绝——密钥集正在使用中（HTTP 409）
+
+> `Secret set 'my-agent-secrets' is used by agent(s) my-agent. Detach it from those agents (deploy with secretSet set to null), point them at another set, or delete them, then retry.`
+
+智能体正在使用密钥集时（无论是作为其密钥集还是其镜像拉取密钥集），该密钥集无法删除——包括处于挂起状态或已缩容到零的智能体所用的集合。释放该集合的多种方式
+参见[移除密钥](./secrets)。
+
+### TELEPHONY-NUMBER-NOT-FOUND
+
+> The organization hasn't purchased this phone number.
+
+CLI 会提示：
+
+> Organization 'my-org' has no phone number +15551234567.
+
+组织尚未购买此电话号码（HTTP 404）。使用 `pipecat cloud telephony numbers list` 核对该号码和组织。
+
+### TELEPHONY-AGENT-NOT-FOUND
+
+> The organization has no agent of this name.
+
+CLI 会提示：
+
+> Agent 'my-agent' does not exist in organization 'my-org'.
+
+组织中没有该名称的智能体（HTTP 404）。使用 `pipecat cloud project list --all` 核对名称。
+
+### TELEPHONY-NO-BINDING
+
+> This phone number has no dial-in configuration.
+
+CLI 会提示：
+
+> +15551234567 has no dial-in configuration, so there is nothing to unbind.
+
+该电话号码没有拨入配置，因此没有可解绑的内容（HTTP 404）。
+
+### TELEPHONY-CUSTOM-WEBHOOK
+
+> `This phone number sends its calls to a custom webhook (https://hooks.example.com). Bind with force to replace it.`
+
+该电话号码把来电发送到一个自定义 webhook URL，错误信息会给出其主机名（HTTP 409）。无法请求确认的 `bind` 或 `unbind`——使用 `--output json` 或没有终端时——会以此错误码拒绝。要用智能体替换该 webhook，请带 `--force` 重新绑定。要移除它，请带 `--force` 解绑。在 REST API 中，把 `force` 设为 `true`。
+
+### TELEPHONY-PIN-DIALIN
+
+> This phone number is set up for PIN dial-in, which binding would replace. Unbind it with force first, then bind it.
+
+该电话号码配置了 PIN 拨入（HTTP 409）。`bind` 会拒绝此类号码，即使带 `--force`。无法请求确认的 `unbind`——使用 `--output json` 或没有终端时——除非传入 `--force`，否则会拒绝。用 `pipecat cloud telephony numbers unbind <number> --force` 移除该配置，或在 REST API 中对绑定执行 `DELETE` 并带 `?force=true`。如果之后需要有智能体接听该号码，请再进行绑定。
+
+### TELEPHONY-RELEASE-TOO-SOON
+
+> This phone number was purchased on 2026-12-01 and can't be released until 14 days after its purchase (2026-12-15 UTC).
+
+电话号码在购买后 14 天内无法释放（HTTP 409）。错误信息会给出可释放的日期。请在该日期当天或之后释放它。
+
+### TELEPHONY-NOT-CONFIGURED
+
+> Listing, binding, unbinding and releasing phone numbers aren't available on this server. Searching for and buying phone numbers still work.
+
+此 Pipecat Cloud API 上未设置电话号码绑定功能（HTTP 503）。[联系支持](mailto:help@daily.co)。
+
+### TELEPHONY-NUMBER-UNAVAILABLE
+
+> This phone number couldn't be bought; it may no longer be available. If you tried to buy this number in the last few minutes, check your organization's numbers before choosing another.
+
+电话号码无法购买，通常是因为它已不再可用（HTTP 409）。请重新搜索并选择另一个号码。
+
+### TELEPHONY-SEARCH-UNAVAILABLE
+
+> Searching for phone numbers is unavailable right now. Try again later.
+
+目前无法搜索电话号码（HTTP 503）。请稍后重试。
+
+### TELEPHONY-BINDING-CHANGED
+
+> This phone number's dial-in configuration changed during the request. Try again.
+
+在请求执行期间，电话号码的拨入配置发生了变化（HTTP 409）。用 `pipecat cloud telephony numbers list` 核对后重试。
+
+### TELEPHONY-PURCHASE-UNCONFIRMED
+
+> Daily didn't confirm the purchase, and it may have gone through. Check the organization's phone numbers before buying another; buying this same number again won't buy it twice.
+
+购买未得到确认，但可能已经成功（HTTP 502，或带 `Retry-After` 头的 429）。在购买其他号码之前，先用 `pipecat cloud telephony numbers list` 核对。再次购买同一个号码是安全的：不会重复购买。
+
+### TELEPHONY-RATE-LIMITED
+
+> Too many phone-number requests for this organization. Wait and try again; space out bulk changes, which share Daily's limit with incoming calls.
+
+该组织发送了过多的电话号码请求（HTTP 429）。等待 `Retry-After` 头中指定的秒数——CLI 的 `--output json` 错误以 `retryAfter` 报告——然后重试。速率限制及批量操作的节奏控制参见[速率限制](/zh-CN/api-reference/cli/cloud/telephony)。
+
+## 启用额外日志
+
+如果你想打印基础镜像中可用功能的摘要，请把环境变量 `PCC_LOG_FEATURES_SUMMARY` 设为 `true`。
+这会打印基础镜像中启用的所有可用功能。例如：
+
+```
+2025-10-22 22:04:41.411 | INFO     | feature_manager:log_features_summary:287 - ============================================================
+2025-10-22 22:04:41.411 | INFO     | feature_manager:log_features_summary:288 - Features available in this base image:
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:289 - ============================================================
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ Daily Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ Websocket Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC Session Arguments: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC Transport: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ SmallWebRTC ICE Candidates: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:299 - ✅ WhatsApp Integration: ENABLED
+2025-10-22 22:04:41.412 | INFO     | feature_manager:log_features_summary:314 - ============================================================
+```

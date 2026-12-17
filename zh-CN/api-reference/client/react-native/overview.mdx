@@ -1,0 +1,123 @@
+---
+title: "React Native SDK 概述"
+sidebarTitle: "Overview"
+description: "Pipecat React Native SDK 把 JavaScript SDK 的 PipecatClient 带入 React Native 语音与多模态应用。"
+---
+
+Pipecat React Native SDK 借助 [Pipecat JavaScript
+SDK](/zh-CN/api-reference/client/js/overview) 及其 `PipecatClient`，为 React Native
+应用提供无缝集成。由于 JavaScript SDK 设计为同时支持 Web 与 React Native
+平台，核心功能保持一致：
+
+- 设备与媒体流管理
+- 连接 Pipecat 机器人
+- 遵循 RTVI 标准与 Pipecat 机器人通信并处理响应
+- 管理会话状态与错误
+
+主要差异在于传输层，它针对 React Native 环境的独特需求做了适配。
+
+例如，在 React Native 中使用该 SDK 时，应安装 `RNDailyTransport`
+而不是 `DailyTransport`。
+
+## 安装
+
+安装 SDK 和一个传输实现。各传输的安装步骤见对应文档：
+
+- [Daily](https://github.com/pipecat-ai/pipecat-client-react-native-transports/tree/main/transports/daily#installation)
+- [SmallWebRTC](https://github.com/pipecat-ai/pipecat-client-react-native-transports/tree/main/transports/smallwebrtc#installation)
+
+<Note>安装 React Native 包会自动包含对应版本的 JavaScript SDK。</Note>
+
+## 系统要求
+
+该包对项目可支持的 OS/SDK 版本有一些约束：
+
+- iOS：deployment target >= 15
+- Android：`minSdkVersion` >= 24
+
+## 快速开始
+
+下面是一个以 Daily 作为传输层的简单示例：
+
+```tsx
+import { RNDailyTransport } from "@pipecat-ai/react-native-daily-transport";
+import { PipecatClient } from "@pipecat-ai/client-js";
+
+// Create and configure the client
+let pipecatClient = new PipecatClient({
+  transport: new RNDailyTransport(),
+  enableMic: true,
+  enableCam: false,
+});
+
+// Connect to your bot
+await pipecatClient.startBotAndConnect({
+  endpoint: `${process.env.PIPECAT_API_URL || "/start"}`,
+});
+```
+
+### 更多示例
+
+<CardGroup>
+  <Card
+    title="基础示例"
+    icon="file-code"
+    href="https://github.com/pipecat-ai/pipecat-client-react-native-transports/tree/main/examples"
+  >
+    演示如何在 React Native 项目中集成 RNDailyTransport 的基础示例。
+  </Card>
+  <Card
+    title="Daily 完整示例"
+    icon="mobile"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/simple-chatbot/client/react-native"
+  >
+    更全面的 Daily 示例，展示功能更丰富的 React Native
+    应用及配套的服务端机器人组件。
+  </Card>
+  <Card
+    title="SmallWebRTC 完整示例"
+    icon="mobile"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/video-transform"
+  >
+    更全面的 SmallWebRTC 示例，展示功能更丰富的 React Native
+    应用及配套的服务端机器人组件。
+  </Card>
+</CardGroup>
+
+## 探索 SDK
+
+Pipecat React Native SDK 借助 Pipecat JavaScript SDK 与 React Native
+应用无缝集成。详细信息参见我们的 JavaScript 文档。
+
+> 请确保使用适用于 React Native 的传输层。
+
+<CardGroup cols={2}>
+  <Card
+    title="React Native API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/react-native/api-reference"
+  >
+    React Native 专属的 API 文档
+  </Card>
+  <Card
+    title="传输包"
+    icon="network-wired"
+    href="/zh-CN/api-reference/client/react-native/transports/daily"
+  >
+    React Native 的 Daily 与 SmallWebRTC 传输
+  </Card>
+  <Card
+    title="JS 客户端构造函数"
+    icon="cube"
+    href="/zh-CN/api-reference/client/js/client-constructor"
+  >
+    用传输和回调配置你的客户端实例
+  </Card>
+  <Card
+    title="JS 客户端方法"
+    icon="code"
+    href="/zh-CN/api-reference/client/js/client-methods"
+  >
+    与机器人交互的核心方法
+  </Card>
+</CardGroup>

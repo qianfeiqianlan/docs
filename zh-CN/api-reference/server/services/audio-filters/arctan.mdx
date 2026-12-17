@@ -1,0 +1,161 @@
+---
+title: "Arctan 音频滤镜"
+sidebarTitle: "Arctan"
+description: "ArctanAudioFilter 用 Arctan Eigen 模型提供实时语音增强与降噪，针对 ASR/STT 准确率调优。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Arctan AI"
+  maintainerUrl="https://www.arctan.ai/eigen"
+  repo="https://www.arctan.ai/eigen/docs"
+/>
+
+## 概述
+
+`ArctanAudioFilter` 是一个 `BaseAudioFilter` 实现，底层是
+[Arctan Eigen](https://www.arctan.ai/eigen)——一个为 ASR/STT
+准确率调优的低延迟语音增强器与降噪器。把它挂到传输的
+`audio_in_filter` 上，它会在音频到达 VAD 和你的 STT
+服务之前清理输入的用户音频——降低背景噪声、旁人说话（side-talk）及其他音频劣化。
+
+<CardGroup cols={2}>
+  <Card
+    title="Arctan Eigen 文档"
+    icon="book"
+    href="https://www.arctan.ai/eigen/docs"
+  >
+    SDK 文档、API 参考与故障排查
+  </Card>
+  <Card title="PyPI 包" icon="cube" href="https://pypi.org/project/arctan-vi/">
+    PyPI 上的 `arctan-vi` 包
+  </Card>
+  <Card
+    title="Pipecat 集成指南"
+    icon="plug"
+    href="https://www.arctan.ai/eigen/docs/python/integration/pipecat"
+  >
+    Arctan 官方的 Pipecat 集成指南
+  </Card>
+  <Card title="申请访问" icon="key" href="https://www.arctan.ai/eigen">
+    向 Arctan 申请 SDK 许可证密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add "arctan-vi[pipecat]"
+```
+
+`pipecat` extra 会随 Pipecat 集成一起安装 Arctan SDK。
+
+需要 Python 3.11 到 3.14。
+
+## 前置条件
+
+- **SDK 许可证密钥**：Arctan 需要许可证密钥。在
+  [arctan.ai/eigen](https://www.arctan.ai/eigen) 申请访问。
+- **网络访问**：智能体进程必须能访问 Arctan 的服务器以校验许可证密钥。
+
+### 必需的环境变量
+
+- `ARCTAN_SDK_KEY`：你的 Arctan SDK 许可证密钥
+
+```bash
+export ARCTAN_SDK_KEY="arc_sk_live_..."
+```
+
+<Warning>不要把 SDK 许可证密钥或 `.env` 文件提交到版本控制。</Warning>
+
+## 配置
+
+<ParamField path="license_key" type="str | None" default="None">
+  Arctan SDK 许可证密钥。未提供时回落到 `ARCTAN_SDK_KEY`
+  环境变量。设置时，该值优先于环境变量。
+</ParamField>
+
+## Usage
+
+创建一个滤镜实例，作为 `audio_in_filter` 传给你的传输：
+
+```python
+from arctan.pipecat import arctan_enhancer
+from pipecat.transports.base_transport import TransportParams
+
+audio_filter = arctan_enhancer.ArctanAudioFilter()
+
+transport_params = TransportParams(
+    audio_in_enabled=True,
+    audio_in_filter=audio_filter,
+)
+```
+
+传输驱动滤镜的生命周期——`start(sample_rate)`、`filter(audio)`、`process_frame(frame)`
+与 `stop()`——因此无需额外接线。
+
+### 显式传入许可证密钥
+
+```python
+audio_filter = arctan_enhancer.ArctanAudioFilter(
+    license_key="arc_sk_live_...",
+)
+```
+
+### 配合特定传输
+
+该滤镜可用于任何支持输入音频滤镜的 Pipecat 传输：
+
+```python
+from arctan.pipecat import arctan_enhancer
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+audio_filter = arctan_enhancer.ArctanAudioFilter()
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        audio_in_filter=audio_filter,
+    ),
+)
+```
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  在运行时开关增强的控制帧。把该帧排入管道即可切换用作
+  `audio_in_filter` 的滤镜：
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+# Bypass enhancement — audio passes through unchanged
+await worker.queue_frame(FilterEnableFrame(enable=False))
+
+# Resume enhancement
+await worker.queue_frame(FilterEnableFrame(enable=True))
+```
+
+</ParamField>
+
+## 音频要求
+
+Arctan 滤镜**不会**重采样音频。把输入传输配置为以单一、稳定的采样率交付 PCM16。
+
+- 输入必须是有符号 16 位 PCM（int16）字节。
+- 采样率必须为正，且在滤镜启动后不得改变。
+- 传给 `filter()`
+  的每个分块必须包含完整的 int16 采样；不完整的采样会抛出错误。
+- 接受任意分块大小——滤镜会在内部缓冲不完整的数据。
+
+## 兼容性
+
+需要 Pipecat 1.3 或更高。最新测试版本与发布说明见 [Arctan
+文档](https://www.arctan.ai/eigen/docs)。

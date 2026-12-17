@@ -1,0 +1,179 @@
+---
+title: "评估套件"
+description: "用 pipecat eval suite 从一份清单并发拉起多个智能体并运行脚本化与模拟场景：spawn 启动命令、条目选项与并发、运行输出目录、results.jsonl 字段与 CI 接入。"
+---
+
+`pipecat eval run` 测试的是你自己启动的智能体上的场景。**套件**（suite）更进一步：你把智能体和场景列进一份清单，`pipecat eval suite` 会在各自的端口上拉起每个智能体、连到它的 `/ws` 路由、运行它的场景、运行一结束就停掉它，并汇总结果——一次并行多个运行。
+
+当你有不止一个智能体、不止一小撮场景，或者想给 CI 一条单一命令时，套件是合适的工具。它也是让一次[模拟](/zh-CN/pipecat/evals/simulated-scenarios)运行多次的方式：每次运行都得到一个全新的智能体。Pipecat 自己的发布评估就是一份含 100 多个示例智能体的清单，加上这条命令。
+
+## 清单
+
+```yaml manifest.yaml
+concurrency: 4 # how many runs execute at once
+runs_dir: eval-runs # logs + recordings go to <runs_dir>/<timestamp>/
+record: false # record conversation audio (audio-mode scenarios)
+scenarios_dir: scenarios # scenario names resolve to <dir>/<name>.yaml
+
+# How to start each agent. {python}, {bot}, and {port} are substituted per run.
+spawn: "{python} {bot} --port {port}"
+
+suite:
+  - bot: bots/support-agent.py
+    scenarios: [greeting, capital_question, multi_turn]
+  - bot: bots/sales-agent.py
+    concurrency: 2 # at most two of this entry's runs at once
+    scenarios: [greeting, weather_function_call]
+  - bot: bots/booking-agent.py
+    scenarios: [greeting, simulated/book_table] # a simulation, listed the same way
+  - bot: bots/vision-agent.py
+    runner_body:
+      path: scenarios/vision-body.yaml # optional --runner-body data, as a file
+    scenarios: [vision_describe]
+  - bot: bots/turn-agent.py
+    name: openai/gpt-4o-mini # the entry's label, since two entries share this bot
+    runner_body:
+      data: { model: gpt-4o-mini } # or written inline
+    scenarios: [turn_completion]
+  - bot: bots/turn-agent.py
+    name: groq/llama-3.3-70b
+    runner_body:
+      data: { model: llama-3.3-70b }
+    scenarios: [turn_completion]
+```
+
+清单中的路径（`bots_dir`、`scenarios_dir`、`runs_dir` 以及各 `bot:` 条目）都相对清单文件解析，因此清单是可移植的：提交进你的仓库，从任何地方运行。场景名可以带子文件夹（`simulated/book_table`），以 `.yaml` 结尾的名字则是相对清单的路径。
+
+`scenarios:` 条目指名一个[场景文件](/zh-CN/pipecat/evals/scenario-configuration)，该文件为它装载的每个场景各贡献一次运行，命名为 `<file>/<scenario>`——取文件的 `name:` 加场景自身名。脚本化场景与模拟以相同方式列出，每个场景自己说明它是哪类：`turns:` 使它脚本化，`persona:` 使它成为模拟。Pipecat 的发布评估把两者分别放在 `scenarios/scripted/` 与 `scenarios/simulated/` 文件夹里，这个约定值得照抄。
+
+场景在智能体之间可复用。一个 `greeting` 场景可以覆盖套件里的每个智能体。
+
+### 条目选项
+
+条目在 `bot:` 与 `scenarios:` 之外，还可以带三个可选键：
+
+- **`runner_body:`** 提供智能体通常会在 `/start` 请求体中收到的会话数据，以 `--runner-body` 传给它。它要么是 `path:`——一个相对清单解析的 YAML 或 JSON 文件；要么是 `data:`——请求体本身作为映射，套件会把它写进运行日志中的一个文件。拿到文件的智能体以该文件所在目录为工作目录运行，因此请求体内部的相对路径（比如视觉智能体的图片）会解析到该文件旁边。含这类路径的请求体出于这个原因应放进文件。
+- **`name:`** 是条目的标签：仪表盘、`-p` 过滤器、`results.jsonl` 与产物文件名都用它。它默认取 `bot:` 路径，因此只有当多个条目共享同一个机器人、而 `runner_body:` 又不同时才需要它，比如扫一轮模型。两个条目不得在同一个标签下运行同一个场景。
+- **`concurrency:`** 限制该条目同时在途的运行数，适合有速率限制的服务商。不写时，只要套件还有空位，该条目想同时跑多少就跑多少。参见[并发](#并发)。
+
+<Note>
+  裸写 `runner_body: <file>` 自 1.11.0 起已弃用，并将在 2.0.0 移除。
+  请改写为 `runner_body: { path: <file> }`。
+</Note>
+
+## 运行一个套件
+
+```bash
+pipecat eval suite manifest.yaml
+```
+
+在终端里，一个实时仪表盘显示每次运行的状态、滚动统计与总耗时。被管道化时（在 CI 里，或由编码助手驱动），它改为每个运行流出一行纯文本结果。命令只在全部运行通过时才以 `0` 退出。
+
+常用标志：
+
+```bash
+pipecat eval suite manifest.yaml -p support       # only entries whose name or bot path contains "support"
+pipecat eval suite manifest.yaml -s greeting      # every scenario in the greeting file
+pipecat eval suite manifest.yaml -s book_table/available  # one scenario of a file
+pipecat eval suite manifest.yaml -k simulation    # only simulations (or: -k script)
+pipecat eval suite manifest.yaml -c 8             # 8 runs at a time
+pipecat eval suite manifest.yaml -n nightly       # output to eval-runs/nightly/
+pipecat eval suite manifest.yaml -a               # record conversation audio
+pipecat eval suite manifest.yaml -d               # save full per-pipeline debug logs
+pipecat eval suite manifest.yaml -r 5             # run each pair 5 times
+```
+
+`-s` 接受一次运行的完整 `<file>/<scenario>` 名，或其中任意一半：文件名选中它装载的每个场景，场景名则选中它在任何文件中出现的那一个。
+
+除 `suite:` 列表外的一切，既可以放在清单里，也可以在命令行传入（命令行优先），所以清单可以精简到只剩一份 `suite:` 列表。
+
+### 并发
+
+`concurrency:` 是同时执行的运行数，套件会维持这个并发数直到没有运行可跑。每当一个运行结束，下一个运行就从清单顺序中第一个还有运行的条目取来，因此一个条目的场景会一起跑完，且只要还有条目有活干就没有空位闲置，无论清单里的条目有多少。运行重复时（`repeat:`，或模拟自身的 `runs:`），所有条目的第一次尝试都会先于任何条目的第二次跑完。
+
+服务商限速的条目设自己的 `concurrency:`，其同时在途的运行数（跨它的各次尝试合计）永远不会超过这个值。这个上限只约束该条目本身，即使其他条目用的是同一个机器人。它占满时，下一个空位让给后续条目的运行。套件的总数（或 `--concurrency`）约束全局。
+
+## 运行输出
+
+每次调用写入 `<runs_dir>/<name>/`（省略 `-n` 时是一个时间戳）：
+
+```
+eval-runs/20260610_142200/
+  results.jsonl                                          # one line per run
+  logs/
+    bots_support-agent.py__greeting__greeting.log        # the agent process output
+    bots_support-agent.py__greeting__greeting.eval.log   # the harness's decision trace
+    bots_support-agent.py__greeting__greeting.debug.log  # per-pipeline harness logs (-d only)
+    bots_support-agent.py__greeting__greeting.conversation.json  # a simulation's conversation
+  recordings/
+    bots_support-agent.py__greeting__greeting.wav        # conversation audio (record: true or -a)
+```
+
+产物的名字依次是：机器人路径，条目的 `name:`（如果设了），然后是场景的 `<file>/<scenario>` 名，其中斜杠写成双下划线。所以 `bots/turn-agent.py` 在标签 `openai/gpt-4o-mini` 下运行 `turn_completion/short_answer` 会写出 `bots_turn-agent.py__openai_gpt-4o-mini__turn_completion__short_answer.log`。
+
+`results.jsonl` 每次运行一行，每行写明它的 `bot`、条目的 `name`、`scenario`、`attempt` 和 `kind`（`script` 或 `simulation`）。脚本化记录携带结果、时长、失败（各带一个 `kind`）、逐轮结果以及各产物的路径。每一轮列出它的 `expectations`，该轮解析过的每条期望各占一项，含是否 `passed` 以及它 `matched` 了什么：`llm_marker` 的标记、一次函数调用的签名、一条回复的文本。通过的运行匹配到了什么，只记录在这里。模拟记录携带结果（`passed`、`succeeded`、`error`，未完成的运行还有其 `failure_kind`）、运行如何结束（`ended_by`）、人设的轮次数、`success:` 的措辞及评审模型对它的 `confidence` 与 `probabilities`、每条指标的 `criterion`、得分、数值、`failure_kind` 与逐轮判定（`yes`、`no`，或评审模型未给出时的 `none`，各带 `confidence` 与 `probabilities`）、评审模型的理由、人设自己的 `end_call` 声明，以及作为 `messages` 的整段对话。行在每次运行结束时追加，因此被中断的扫测会保留已完成的一切。每条记录（无论通过与否）都携带 `bot_metrics`：运行期间智能体发出的每份指标报告，连同其时间（`at`）与 `data`。未通过的运行还携带 `events_seen`。
+
+每个运行在自己的进程中执行，因此加载本地音频模型的 harness 各自独立，一个运行的崩溃不会拖垮其他运行。
+
+<Note>
+  `results.jsonl` 由 `pipecat eval suite` 写出。`pipecat eval run` 不产出它。
+</Note>
+
+运行失败时，先看 `.eval.log` 判定轨迹：它是 harness 所见每个事件的带时间戳记录——匹配到了什么、评审模型说了什么、断言为何失败。智能体自己的日志就放在旁边。
+
+## 用多个场景测试一个智能体
+
+如果你只是想对一台已经在运行的智能体批量执行一组场景，不需要清单。`pipecat eval run` 接受多个场景文件，并共享套件的仪表盘与统计：
+
+```bash
+pipecat eval run scenarios/*.yaml --bot-url ws://localhost:7860/ws
+pipecat eval run scenarios/ --bot-url ws://localhost:7860/ws       # the whole directory
+```
+
+目录按文件名顺序展开为其中的 `.yaml` 与 `.yml` 文件，不递归；文件与目录可以在一次调用中混用。不含任何场景的目录是一个错误，而不是一次空运行。
+
+默认情况下智能体在结束后继续运行，以便服务更多评估；传 `--stop-bot` 可在批次结束后把它关掉。
+
+## 把一个模拟场景运行多次
+
+人设不会说两次同样的话，所以模拟的一次运行证明不了什么。模拟自己的 `runs:` 字段告诉套件运行它多少次，且每次运行都必须通过。套件为每个模拟报告通过率，旁边带 ✓ 或 ✗，任何一次运行失败即以 `1` 退出：
+
+```
+  Pass rate:
+  bots/booking-agent.py  book_table/available      3/3 (100%)  ✓  ~12.4s each
+```
+
+出错的运行（智能体没起来、人设的 LLM 失败、评审模型对目标没有给出判定）会被报告，但不计入比率：它说明不了智能体是否完成了本职。
+
+## 重复运行
+
+带有竞态的行为有时能通过。清单里的 `repeat:`，或命令行的 `--repeat` / `-r`，会让每个（机器人， 场景）组合运行 N 次，并按组合报告通过率，而不是给出单一结论：
+
+```yaml
+# manifest.yaml
+repeat: 5
+suite:
+  - bot: bots/support-agent.py
+    scenarios: [interruption]
+```
+
+重复扫测以尝试为主序：所有条目的第一次尝试先于任何条目的第二次跑完，每个条目的场景作为一个块，因此每个机器人在同一段时间里面对相同的机器条件，一次瞬时的性能抖动会显示为横跨所有条目的一条带，而不是某一个条目的回退。只有当 `repeat` 大于 1 时，产物文件名才加上尝试后缀（`__001`），因此单次运行保留它一直以来的文件名。
+
+<Warning>
+  重复扫测总是以 `0` 退出。通过率不是通过或失败，阈值由你自己定： 读
+  `results.jsonl`，然后做判断。下面的 CI 门禁请保持 `repeat` 不设置。
+</Warning>
+
+在命令行或清单里设了 `repeat`，就会作用于每一次运行——模拟也在内，即使它是 `1`。它覆盖模拟的 `runs:`，把这项要求变成一次测量：只报告比率，退出码保持 `0`。想让每个模拟跑自己的 `runs:` 并以此把关，就不要设 `repeat`。
+
+## CI 中的套件
+
+退出码让套件无需任何额外胶水就能进 CI：
+
+```yaml
+# e.g. GitHub Actions
+- name: Run behavioral evals
+  run: pipecat eval suite manifest.yaml
+```
+
+要得到确定性、免密钥的 CI 运行，优先用文本模式的脚本化场景和你自己掌控的评审端点。模拟默认在本地 Ollama 模型上运行人设，因此不需要额外密钥，但它们每次运行说的内容都不同是设计使然，所以给它们设 `runs: 3`，并接受它们更耗时。想要每次推送都快速把关、把模拟留给定时任务时，用 `-k script` 单独运行脚本化那一半。音频模式的场景在 CI 里也能跑，但需要 harness 的 TTS 与 STT 服务可用（默认是本地模型，也更吃 CPU）。

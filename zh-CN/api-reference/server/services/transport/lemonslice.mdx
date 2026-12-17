@@ -1,0 +1,283 @@
+---
+title: "LemonSlice 传输（Transport）"
+sidebarTitle: "LemonSlice"
+description: "LemonSliceTransport 让 Pipecat 机器人与 LemonSlice 数字人同处一个房间，叠加在 Daily 传输之上，提供交互式数字人视频会话。"
+---
+
+## 概述
+
+`LemonSliceTransport` 让你的 Pipecat 机器人与 LemonSlice 数字人及人类参与者加入同一虚拟房间。该传输与 [LemonSlice](https://lemonslice.com/) 平台集成，为 Daily 房间添加交互式 AI 视频数字人。服务负责双向音频流、数字人动画、语音活动检测（VAD）与对话打断，带来具备逼真视觉形象的对话式 AI 体验。
+
+使用时，Pipecat 机器人会与 LemonSlice 数字人及用户一起连入一个 Daily 房间。机器人接收参与者的音频输入，经你的管道处理后，把 TTS 音频发送给 LemonSlice 数字人做同步视频渲染。
+
+## 传输架构
+
+`LemonSliceTransport` 始终使用 Daily 作为底层 WebRTC 传输，没有独立的 WebRTC 变体。数字人加入一个 Daily 房间——可以是你通过 `daily_room_url` 提供的房间，也可以是 LemonSlice 为你预配的房间。
+
+**嵌入自定义 UI：**无需 Daily Prebuilt。使用 [`@pipecat-ai/client-js`](/zh-CN/api-reference/client/js/overview) 或 [`@pipecat-ai/client-react`](/zh-CN/api-reference/client/react/overview) 连接会话，并在你自己的弹窗或组件中渲染数字人参与者的视频轨道。Pipecat 机器人、LemonSlice 数字人与你的自定义 UI 都连到同一个 Daily 房间。
+
+**与其他 LLM 服务组合（如 Bedrock AgentCore）：**数字人传输与你的 LLM 选择无关。任何能放进 Pipecat 管道的 LLM 服务都可以驱动 `LemonSliceTransport` 机器人。
+
+<CardGroup cols={2}>
+  <Card
+    title="LemonSliceTransport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.lemonslice.html"
+  >
+    Pipecat 的 LemonSlice 视频集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-lemonslice-transport.py"
+  >
+    包含交互式数字人的完整示例
+  </Card>
+  <Card
+    title="LemonSlice 平台"
+    icon="microphone"
+    href="https://lemonslice.com/"
+  >
+    获取交互式数字人与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 LemonSlice 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[lemonslice]"
+```
+
+## 前置条件
+
+### LemonSlice 账号设置
+
+使用 LemonSlice 视频服务之前，需要：
+
+1. **LemonSlice 账号**：在 [LemonSlice 平台](https://lemonslice.com/) 注册
+2. **API 密钥**：在账号控制台中生成 API 密钥
+3. **数字人选择**：从可用的交互式数字人中选择、提供数字人图片 URL，或上传本地图片
+
+### 必需的环境变量
+
+- `LEMONSLICE_API_KEY`：用于身份验证的 LemonSlice API 密钥
+
+## 配置
+
+### LemonSliceTransport
+
+<ParamField path="bot_name" type="str" required>
+  Pipecat 机器人实例的名称。
+</ParamField>
+
+<ParamField path="session" type="aiohttp.ClientSession" required>
+  用于向 LemonSlice API 发起异步 HTTP 请求的 aiohttp 会话。
+</ParamField>
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 LemonSlice API 密钥。
+</ParamField>
+
+<ParamField path="session_request" type="LemonSliceNewSessionRequest" required>
+  会话创建参数。`agent_id`、`agent_image_url`、`agent_image`
+  三者必须且只能提供一个。参见下文
+  [LemonSliceNewSessionRequest](#lemonslicenewsessionrequest)。
+</ParamField>
+
+<ParamField path="params" type="LemonSliceParams | None" default="None">
+  传输配置参数。参见下文 [LemonSliceParams](#lemonsliceparams)。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### LemonSliceNewSessionRequest
+
+创建新 LemonSlice 会话的配置。
+
+<ParamField path="agent_image_url" type="str" default="None">
+  数字人图片的 URL。`agent_image_url`、`agent_id`、`agent_image`
+  三者必须且只能提供一个。
+</ParamField>
+
+<ParamField path="agent_id" type="str" default="None">
+  LemonSlice 数字人的 ID。`agent_image_url`、`agent_id`、`agent_image`
+  三者必须且只能提供一个。
+</ParamField>
+
+<ParamField path="agent_image" type="PIL.Image.Image" default="None">
+  作为数字人图片上传的 PIL 图像。`agent_image_url`、`agent_id`、`agent_image`
+  三者必须且只能提供一个。
+</ParamField>
+
+<ParamField path="agent_prompt" type="str" default="None">
+  一个高层次的系统提示词，会在潜移默化中影响数字人的动作、表情与情绪状态。
+</ParamField>
+
+<ParamField path="idle_timeout" type="int" default="None">
+  会话的空闲超时时间（秒）。
+</ParamField>
+
+<ParamField path="audio_sample_rate" type="int" default="24000">
+  数字人采集与播放音频的采样率（Hz）。取 `16000`、`22050`、`24000`、`44100` 或
+  `48000` 之一。
+</ParamField>
+
+<ParamField path="model" type="str" default="None">
+  运行数字人的 LemonSlice 模型。未设置时使用默认模型。
+</ParamField>
+
+<ParamField path="daily_room_url" type="str" default="None">
+  会话使用的 Daily 房间 URL。未提供时，LemonSlice 会创建新房间。
+</ParamField>
+
+<ParamField path="daily_token" type="str" default="None">
+  传给 LemonSlice 用于房间身份验证的 Daily 令牌。Pipecat
+  机器人不带令牌加入房间，因此无法加入需要令牌的房间。
+</ParamField>
+
+<ParamField path="lemonslice_properties" type="dict" default="None">
+  传给 LemonSlice 会话的附加连接属性。
+</ParamField>
+
+<ParamField path="api_url" type="str" default="None">
+  覆盖 LemonSlice API 的 URL 端点。
+</ParamField>
+
+### LemonSliceParams
+
+继承自 `DailyParams`（后者继承自 `TransportParams`），以下为默认值：
+
+<ParamField path="audio_in_enabled" type="bool" default="True">
+  是否启用来自参与者的音频输入。
+</ParamField>
+
+<ParamField path="audio_out_enabled" type="bool" default="True">
+  是否启用发往参与者的音频输出。
+</ParamField>
+
+<ParamField path="microphone_out_enabled" type="bool" default="False">
+  是否启用麦克风输出轨道。
+</ParamField>
+
+## Usage
+
+LemonSliceTransport 在你的 Pipecat 机器人、LemonSlice 数字人与人类参与者之间建立三方对话。传输会自动管理 LemonSlice API 会话与 Daily 房间连接。
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/video-avatar/video-avatar-lemonslice-transport.py)，其中涵盖：
+
+- 带 API 密钥与会话配置的 LemonSlice 传输配置
+- 数字人选择与配置
+- 与 TTS 的管道集成
+- 用于参与者管理的事件处理
+
+## Event Handlers
+
+LemonSliceTransport 为参与者连接生命周期提供事件处理器。通过传输实例上的 `@event_handler` 装饰器注册处理器。
+
+### 事件总览
+
+| 事件                     | 说明                           |
+| ------------------------ | ------------------------------ |
+| `on_client_connected`    | 参与者（非数字人）已连接到会话 |
+| `on_client_disconnected` | 参与者（非数字人）已从会话断开 |
+| `on_avatar_connected`    | LemonSlice 数字人已连接到会话  |
+| `on_avatar_disconnected` | LemonSlice 数字人已从会话断开  |
+
+<Note>
+  `on_client_connected` 与 `on_client_disconnected` 事件只对人类参与者触发。
+  LemonSlice 数字人触发单独的 `on_avatar_connected` 与 `on_avatar_disconnected`
+  事件。
+</Note>
+
+### 连接生命周期
+
+#### on_client_connected
+
+人类参与者连接到会话时触发。LemonSlice 数字人会被过滤，不触发此事件。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, participant):
+    print(f"Client connected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型                  | 说明       |
+| ------------- | --------------------- | ---------- |
+| `transport`   | `LemonSliceTransport` | 传输实例   |
+| `participant` | `Mapping[str, Any]`   | 参与者数据 |
+
+#### on_client_disconnected
+
+人类参与者从会话断开时触发。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, participant):
+    print(f"Client disconnected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型                  | 说明       |
+| ------------- | --------------------- | ---------- |
+| `transport`   | `LemonSliceTransport` | 传输实例   |
+| `participant` | `Mapping[str, Any]`   | 参与者数据 |
+
+#### on_avatar_connected
+
+LemonSlice 数字人连接到会话时触发。
+
+```python
+@transport.event_handler("on_avatar_connected")
+async def on_avatar_connected(transport, participant):
+    print(f"Avatar connected: {participant}")
+```
+
+**参数：**
+
+| 参数          | 类型                  | 说明       |
+| ------------- | --------------------- | ---------- |
+| `transport`   | `LemonSliceTransport` | 传输实例   |
+| `participant` | `Mapping[str, Any]`   | 参与者数据 |
+
+#### on_avatar_disconnected
+
+LemonSlice 数字人从会话断开时触发。
+
+```python
+@transport.event_handler("on_avatar_disconnected")
+async def on_avatar_disconnected(transport, participant, reason):
+    print(f"Avatar disconnected: {participant}, reason: {reason}")
+```
+
+**参数：**
+
+| 参数          | 类型                  | 说明       |
+| ------------- | --------------------- | ---------- |
+| `transport`   | `LemonSliceTransport` | 传输实例   |
+| `participant` | `Mapping[str, Any]`   | 参与者数据 |
+| `reason`      | `str`                 | 断开的原因 |
+
+## 注意事项
+
+- LemonSlice 使用 Daily 作为底层传输层，因此所有 Daily
+  特性与配置选项都可以通过继承的 `DailyParams` 使用。
+- 传输会自动管理打断，并向 LemonSlice
+  会话发送相应的控制消息（`interrupt`、`response_started`、`response_finished`）。
+- LemonSlice 数字人的麦克风会被自动静音，以防止音频反馈循环。
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件总览
+- [DailyTransport](/zh-CN/api-reference/server/services/transport/daily) - 底层 Daily 传输文档
+- [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params) - 传输基础参数

@@ -1,0 +1,98 @@
+---
+title: "错误类型"
+"og:title": "错误类型 - JavaScript SDK"
+description: "Pipecat JavaScript 客户端抛出的错误类型：RTVIError 及其子类，以及各自的捕获与处理方式。"
+---
+
+## RTVIError 类型
+
+`PipecatClient` 的基础错误类型，继承自 [`Error`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error)，主要引入了 `status` 字段。多数方法在出错时会尽量抛出此类型的错误。它不同于 RTVI 错误事件及其对应的 [`onError` 回调](./callbacks)，后者报告的是机器人发送的错误和部分客户端侧的失败。
+
+<ParamField path="status" type="number | undefined">
+  该错误的唯一标识（如适用则为 HTTP 状态码）。
+</ParamField>
+
+<ParamField path="message" type="string">
+  描述错误的人类可读消息。
+</ParamField>
+
+## 预定义的 RTVIError
+
+### ConnectionTimeoutError
+
+由 `connect()` 抛出：机器人在 [`connectionTimeoutMs`](./client-constructor) 选项规定的时间（默认 30 秒）内未就绪。客户端会在错误抛出前断开。
+
+### ConnectionCancelledError
+
+由挂起中的 `connect()` 抛出：机器人在就绪前会话被主动结束——你的应用调用了 `disconnect()`，或机器人离开了。
+
+### BotAlreadyStartedError
+
+由 `startBot()`、`connect()` 或 `startBotAndConnect()` 抛出：客户端已经启动。请先调用 `disconnect()` 再重新启动。
+
+### MessageTooLargeError
+
+消息超过传输的最大尺寸（默认 64 KiB）时抛出。最常见于通过 `sendClientMessage()` 发送图片或较大上下文时。
+
+### StartBotError
+
+由 `startBot()` 或 `startBotAndConnect()` 产生：端点返回错误，或 `fetch` 本身失败。原因可能是端点不可用，或服务器解析所提供的数据失败。
+
+<ParamField path="error" type="string" required>
+  所有 `StartBotError` 实例的 `error` 字段都会被设为 `invalid-request-error`。
+</ParamField>
+
+<ParamField path="status" type="number" default="500">
+  端点返回的 HTTP 状态码。没有 HTTP 响应时（例如网络故障或超时）为 `500`。
+</ParamField>
+
+<ParamField path="message" type="string">
+  端点返回的详细错误消息（如提供）。要利用这一点，端点应返回一个 JSON
+  错误响应对象，其中的 `info` 或 `detail`
+  字段包含错误消息。两者都没有时，使用响应的状态文本。
+</ParamField>
+
+### TransportStartError
+
+传输无法连接，或在机器人就绪前断开时产生。你可能需要检查所提供或由端点返回的连接参数。
+
+### InvalidTransportParamsError
+
+已导出，但客户端和官方传输都不会抛出它：`connect()` 以普通 `RTVIError` 报告无效的连接参数。
+
+### BotNotReadyError
+
+客户端尝试执行需要机器人处于就绪状态的操作或方法，但机器人尚未就绪时产生。必须先调用 `connect()` 并等待机器人就绪，再执行此类操作。
+
+### DeviceError
+
+获取或使用媒体设备（如摄像头或麦克风）出现问题时产生。原因可能是权限问题、设备不可用或其他相关问题。
+
+<ParamField path="devices" type="array<'cam' | 'mic' | 'speaker'>" required>
+  不可用或无法访问的媒体设备列表，取值为 `'cam'`、`'mic'` 和/或 `'speaker'`。
+</ParamField>
+
+<ParamField path="type" type="string" required>
+
+`type` 字段指示发生的设备错误类型。可选值包括：
+
+- `"in-use"`：设备当前正被其他应用使用，无法访问。_仅限 Windows_
+- `"permissions"`：用户未授予访问媒体设备的权限。
+- `"undefined-mediadevices"`：当前平台或浏览器上没有 `getUserMedia()` API。
+- `"not-found"`：找不到指定的媒体设备。
+- `"constraints"`：无法按指定约束配置媒体设备。
+- `"unknown"`：访问媒体设备时发生了未知错误。
+
+</ParamField>
+
+<ParamField path="details" type="object">
+  设备错误的更多细节（如有）。
+</ParamField>
+
+### UnsupportedFeatureError
+
+请求了当前传输或机器人不支持的功能时抛出。对运行较旧 RTVI 协议的机器人，`sendDTMF()` 和 `sendFile()` 会抛出它。对于 `enableCam()`、`enableScreenShare()` 和 `selectedCam`，客户端不会抛出，而是把它传给 [`onUnsupportedFeature`](./callbacks) 回调。
+
+<ParamField path="feature" type="string" required>
+  该自定义字段包含不受支持的功能名称。
+</ParamField>

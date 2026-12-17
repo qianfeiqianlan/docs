@@ -1,0 +1,144 @@
+---
+title: "p99lab Audrey 语音识别（STT）"
+sidebarTitle: "Audrey (p99lab)"
+description: "AudreySTTService 通过 WebSocket 向 Audrey 流式传输实时语音识别（STT），面向电话、会议与口音语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="P99Lab"
+  maintainerUrl="https://github.com/P99Lab"
+  repo="https://github.com/P99Lab/pipecat-p99lab"
+/>
+
+## 概述
+
+`AudreySTTService` 通过 WebSocket 把用户音频流式传输到
+[Audrey](https://p99lab.com)——p99lab 面向电话、会议与口音语音的语音转文本模型。用户说话期间它推送
+`InterimTranscriptionFrame`，每段已定稿的话语推送一条 `TranscriptionFrame`。当管道带轮次分析器时，用户轮次一结束，服务就请服务器定稿当前未完结的话语，而不是等待服务器自己的静音端点检测。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/P99Lab/pipecat-p99lab"
+  >
+    p99lab 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="示例"
+    icon="play"
+    href="https://github.com/P99Lab/pipecat-p99lab/blob/main/examples/foundational/stt-audrey.py"
+  >
+    使用 Audrey 语音转文本的完整语音机器人
+  </Card>
+  <Card title="p99lab 控制台" icon="key" href="https://console.p99lab.com">
+    注册并创建 API 密钥
+  </Card>
+  <Card title="p99lab 网站" icon="book" href="https://p99lab.com">
+    了解 Audrey
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv pip install git+https://github.com/P99Lab/pipecat-p99lab.git
+```
+
+## 前置条件
+
+### p99lab 账号设置
+
+使用 Audrey STT 服务之前，需要：
+
+1. **p99lab 账号**：在 [console.p99lab.com](https://console.p99lab.com) 注册
+2. **API 密钥**：在控制台创建 API 密钥
+
+### 必需的环境变量
+
+- `P99LAB_API_KEY`：用于认证的 p99lab API 密钥
+- `P99LAB_API_URL`（可选）：API base URL。默认为公开的 Audrey API
+  `https://api.p99lab.com`。
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  p99lab API 密钥。为 `None` 时从 `P99LAB_API_KEY` 环境变量读取。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  API base URL（`https://...`；流 URL `wss://.../v1/stream` 由它派生），或完整的
+  `wss://` 流 URL。为 `None` 时从 `P99LAB_API_URL` 读取，再退回到公开的 Audrey
+  API。
+</ParamField>
+
+<ParamField path="language" type="Language | str" default="en">
+  识别语言：默认英语，支持 30 种语言（`"fr"`、`"de"`、`"ja"` 等；接受
+  `Language.PT_BR` 之类的区域代码）。轮次检测与数字格式化仅支持英语。
+</ParamField>
+
+<ParamField path="prompt" type="str" default="None">
+  上下文文本，最多 500 字符：姓名、产品术语、通话内容等。
+</ParamField>
+
+<ParamField path="endpoint_ms" type="int" default="600">
+  服务器自行定稿一段话语所需的静音时长（毫秒，200 到 3000）。
+</ParamField>
+
+<ParamField path="flush_on" type="str" default="turn">
+  何时请求服务器立即定稿当前话语：`"turn"`（用户轮次结束时，当管道带轮次分析器）、`"vad"`（每次
+  VAD 停止）或 `"never"`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输入采样率。为 `None` 时使用管道采样率。8、16、24、48 kHz
+  以外的采样率会被重采样到 16 kHz。
+</ParamField>
+
+<ParamField path="open_timeout" type="float" default="30.0">
+  等待 WebSocket 握手的秒数。
+</ParamField>
+
+<ParamField path="settings" type="AudreySTTService.Settings" default="None">
+  运行时可更新的设置覆盖，合并到上述显式 kwargs 之上。参见下文
+  [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `AudreySTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。settings
+数据类扩展自 Pipecat 的 `STTSettings`。任何一项变更都会结束当前会话并开启新会话，转写不会丢失。
+
+| 参数          | 类型  | 默认值 | 说明                                                      |
+| ------------- | ----- | ------ | --------------------------------------------------------- |
+| `language`    | `str` | `"en"` | 语音识别语言。                                            |
+| `prompt`      | `str` | `None` | 上下文文本，最多 500 字符。                               |
+| `endpoint_ms` | `int` | `600`  | 服务器定稿一段话语所需的静音时长。                        |
+| `partial_ms`  | `int` | `None` | 中间结果发送频率，按新增语音时长计（毫秒，250 到 5000）。 |
+
+### 错误
+
+断连与瞬时服务器错误会带退避地重试。账号层面的拒绝会作为永久 `ErrorFrame`
+推送，其 `exception` 是带 `status` 与 `code` 的 `AudreyAPIError`：401（密钥未知或已吊销）、402（账号无法付款；`reason` 与
+`console_url` 说明如何处理）以及 429（密钥达到当日限额）。
+
+## Usage
+
+```python
+from pipecat_p99lab import AudreySTTService
+
+stt = AudreySTTService(
+    language="en",
+    prompt="Acme Dental, Dr. Okafor",
+)
+
+# ... add stt to your pipeline, between transport.input() and the user aggregator
+```
+
+## 兼容性
+
+已用 Pipecat v1.12.0 测试。最新测试版本与变更日志参见[源代码仓库](https://github.com/P99Lab/pipecat-p99lab)。

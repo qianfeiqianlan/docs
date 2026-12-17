@@ -1,0 +1,135 @@
+---
+title: "Chariot 语音识别（STT）"
+sidebarTitle: "Chariot"
+description: "ChariotSTTService 通过 Chariot 的 WebSocket API 实时转写印度语言、英语及语码混合语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Chariot-AI"
+  maintainerUrl="https://github.com/Chariot-AI"
+  repo="https://github.com/Chariot-AI/pipecat-chariot"
+/>
+
+## 概述
+
+`ChariotSTTService` 使用 [Chariot](https://chariot.in)
+实时转写语音，支持英语与印度语言，包括两者混说的语音。
+
+服务通过一条 WebSocket 流式传输用户音频，在用户说话时推送中间转写，每段话语结束推送一条最终转写。默认由 Pipecat 的 VAD
+决定话语何时结束，用于回答的转写被标记为最终，因此轮次无需等待超时即可结束。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Chariot-AI/pipecat-chariot"
+  >
+    包源代码、语音智能体示例与 issue 跟踪
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-chariot/"
+  >
+    PyPI 上的 `pipecat-chariot` 包
+  </Card>
+  <Card
+    title="Chariot"
+    icon="book"
+    href="https://docs.chariot.in/api-reference/introduction"
+  >
+    API 参考与支持的语言
+  </Card>
+  <Card title="API 密钥" icon="key" href="https://platform.chariot.in">
+    创建账号并管理你的 Chariot API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add pipecat-chariot
+```
+
+## 前置条件
+
+1. 在 [platform.chariot.in](https://platform.chariot.in) 创建账号。新账号含免费额度。
+2. 从控制台复制 API 密钥并设置 `CHARIOT_API_KEY`。
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  Chariot API 密钥。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输入采样率（Hz），取 8000、16000、22050、24000、32000、44100 或 48000
+  之一。默认使用管道的输入采样率。
+</ParamField>
+
+<ParamField path="commit_strategy" type="str" default="manual">
+  `manual` 在 Pipecat 的 VAD 听到用户停止说话时定稿每段话语。`vad` 由 Chariot
+  的服务端语音检测切分话语。
+</ParamField>
+
+<ParamField path="vad_threshold" type="float" default="None">
+  服务端 VAD 的语音阈值，0.05 到 0.95。仅 `commit_strategy="vad"` 时生效。
+</ParamField>
+
+<ParamField path="silence_duration_ms" type="int" default="None">
+  服务端 VAD 结束一段话语的静音时长，100 到 10000 ms。仅 `commit_strategy="vad"`
+  时生效。
+</ParamField>
+
+<ParamField path="min_speech_duration_ms" type="int" default="None">
+  服务端 VAD 的最小语音长度，0 到 5000 ms。仅 `commit_strategy="vad"` 时生效。
+</ParamField>
+
+<ParamField path="prefix_padding_ms" type="int" default="None">
+  服务端 VAD 在检测到语音之前保留的音频，0 到 2000 ms。仅
+  `commit_strategy="vad"` 时生效。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="None">
+  从语音结束到最终转写的 P99 秒数，用于轮次结束计时。`balanced` 默认
+  0.6，`high_accuracy` 默认 0.8，`vad` 下还要加上静音窗口。
+</ParamField>
+
+<ParamField path="include_timestamps" type="bool" default="False">
+  词语时间戳，放在每个转写帧的 `result["words"]` 中。
+</ParamField>
+
+### Settings
+
+通过 `ChariotSTTService.Settings(...)` 传入。用 `STTUpdateSettingsFrame` 更新会触发重连。
+
+| 参数       | 类型       | 默认值                   | 说明                                                                                                                 |
+| ---------- | ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `language` | `Language` | `detected`               | 英语、印地语、孟加拉语、古吉拉特语、卡纳达语、马拉雅拉姆语、马拉地语、奥里亚语、旁遮普语、梵语、泰米尔语或泰卢固语。 |
+| `mode`     | `str`      | `balanced`               | `high_accuracy` 更准确；中间转写更新频率更低，最终转写约多花 0.15 s。                                                |
+| `style`    | `str`      | `codemix`                | `codemix` 让英语单词保持拉丁字母书写；`native` 使用该语言自己的文字。                                                |
+| `model`    | `str`      | `chariot-1-asr-realtime` | 实时模型。                                                                                                           |
+
+## Usage
+
+```python
+import os
+
+from pipecat.transcriptions.language import Language
+from pipecat_chariot import ChariotSTTService
+
+stt = ChariotSTTService(
+    api_key=os.getenv("CHARIOT_API_KEY"),
+    settings=ChariotSTTService.Settings(language=Language.HI),
+)
+```
+
+<Note>
+  语音转写按发送的音频秒数计费。语音智能体会在整个通话期间流式传输音频（包括静音），因此一次通话按其完整时长计费。
+</Note>
+
+## 兼容性
+
+已用 Pipecat v1.15.0（`pipecat-ai>=1.13,<2`）测试。更新见[变更日志](https://github.com/Chariot-AI/pipecat-chariot/blob/main/CHANGELOG.md)。

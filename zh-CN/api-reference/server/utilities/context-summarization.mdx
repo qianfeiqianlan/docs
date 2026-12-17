@@ -1,0 +1,266 @@
+---
+title: "LLM 上下文摘要"
+sidebarTitle: "Context Summarization"
+description: "LLMContextSummarizer 参考文档：LLMAutoContextSummarizationConfig、LLMContextSummaryConfig、LLMSummarizeContextFrame 与 SummaryAppliedEvent。"
+---
+
+## 概述
+
+当达到 token 或消息数上限时，上下文摘要会自动压缩较早的对话历史。它在
+`LLMAssistantAggregatorParams` 上启用，通过 `LLMAutoContextSummarizationConfig`
+（自动触发阈值）和 `LLMContextSummaryConfig`（摘要生成参数）配置，并由
+`LLMContextSummarizer` 管理。
+
+有关启用与自定义上下文摘要的完整讲解，参见[上下文摘要
+指南](/zh-CN/pipecat/fundamentals/context-summarization)。
+
+## LLMAssistantAggregatorParams
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import LLMAssistantAggregatorParams
+```
+
+`LLMAssistantAggregatorParams` 上与摘要相关的字段。
+
+<ParamField
+  path="enable_auto_context_summarization"
+  type="bool"
+  default="False"
+>
+  启用自动上下文摘要。为 `False`（默认值）时，摘要器仍会在内部创建，因此通过
+  `LLMSummarizeContextFrame` 进行的按需摘要仍然可用，只是会跳过自动触发检查。
+  设为 `True` 后，当达到 `max_context_tokens` 或 `max_unsummarized_messages`
+  任一阈值时即触发自动摘要。
+</ParamField>
+
+<ParamField
+  path="auto_context_summarization_config"
+  type="LLMAutoContextSummarizationConfig | None"
+  default="None"
+>
+  自动摘要的触发阈值与摘要生成配置。为 `None` 时使用默认的
+  `LLMAutoContextSummarizationConfig` 值。
+</ParamField>
+
+## LLMAutoContextSummarizationConfig
+
+```python
+from pipecat.utils.context.llm_context_summarization import LLMAutoContextSummarizationConfig
+```
+
+控制自动上下文摘要何时触发。
+
+<ParamField path="max_context_tokens" type="int | None" default="8000">
+  触发摘要之前的上下文大小上限（按估算的 token 数计）。token 按"每 4 个字符 1 个
+  token"的启发式估算。图像与 WAV 音频（`input_audio` 部分）单独估算，
+  音频按其时长估算。它只度量上下文消息：LLM 服务的 `system_instruction`
+  每次推理都会发送，但不属于上下文，摘要也无法压缩它。请将此限额定为模型
+  窗口大小减去指令之后的大小。设为 `None` 可禁用基于 token 的触发。
+  `max_context_tokens` 与 `max_unsummarized_messages` 必须至少设置一个。
+</ParamField>
+
+<ParamField path="max_unsummarized_messages" type="int | None" default="20">
+  自上一次摘要以来新增的对话消息数上限，达到后触发新一轮摘要，即使尚未达到 token
+  上限。只统计用户与助手消息——开头的系统消息（存在时位于
+  `messages[0]`）与摘要消息本身不计入。每次摘要应用后计数会重置。设为 `None`
+  可禁用基于消息数的触发。`max_context_tokens` 与 `max_unsummarized_messages`
+  必须至少设置一个。
+</ParamField>
+
+<ParamField
+  path="summary_config"
+  type="LLMContextSummaryConfig"
+  default="LLMContextSummaryConfig()"
+>
+  摘要生成方式的配置。见下文。
+</ParamField>
+
+## LLMContextSummaryConfig
+
+```python
+from pipecat.utils.context.llm_context_summarization import LLMContextSummaryConfig
+```
+
+控制摘要如何生成。作为 `LLMAutoContextSummarizationConfig` 中的
+`summary_config` 使用，或为按需摘要直接传给 `LLMSummarizeContextFrame`。
+
+<ParamField path="target_context_tokens" type="int" default="6000">
+  所生成摘要的目标 token 数。作为 `max_tokens` 传给 LLM。若超过
+  `max_context_tokens` 的 80%，会自动调整为该值。
+</ParamField>
+
+<ParamField path="min_messages_after_summary" type="int" default="4">
+  每次摘要之后保留不压缩的最近消息数。
+</ParamField>
+
+<ParamField path="summarization_prompt" type="str | None" default="None">
+  生成摘要时 LLM 使用的自定义系统提示词。为 `None` 时使用内置默认提示词。
+</ParamField>
+
+<ParamField
+  path="summary_message_template"
+  type="str"
+  default='"Conversation summary: {summary}"'
+>
+  摘要注入上下文时的格式化模板。必须包含占位符 `{summary}`。可用自定义分隔符
+  （如 XML 标签）包裹摘要，让系统提示词能区分摘要与实时对话。
+</ParamField>
+
+<ParamField path="llm" type="LLMService | None" default="None">
+  用于生成摘要的专用 LLM 服务。设置后，摘要请求会发送到该服务而非管道的 主
+  LLM。适合把摘要路由到更便宜或更快的模型。为 `None` 时由管道 LLM 处理 摘要。
+</ParamField>
+
+<ParamField path="summarization_timeout" type="float" default="120.0">
+  等待 LLM 生成摘要的最长时间（秒）。超时后摘要中止，后续摘要尝试解除阻塞。
+</ParamField>
+
+## LLMSummarizeContextFrame
+
+```python
+from pipecat.frames.frames import LLMSummarizeContextFrame
+```
+
+将该帧推入管道即可触发按需上下文摘要，无需等待自动阈值。
+
+<ParamField path="config" type="LLMContextSummaryConfig | None" default="None">
+  按请求覆盖摘要生成设置（提示词、token 预算、保留消息数）。为 `None` 时
+  使用摘要器默认的 `LLMContextSummaryConfig`。`min_messages_after_summary`
+  应保持在 `auto_context_summarization_config` 的值（默认 4）或以上：低于该
+  值时，摘要通常会被丢弃而不是应用。
+</ParamField>
+
+即使 `enable_auto_context_summarization` 为 `False`，按需摘要也能工作——
+摘要器始终会在内部创建，以处理手动推入的帧。
+
+```python
+from pipecat.frames.frames import LLMSummarizeContextFrame
+
+# Trigger with default settings
+await llm.queue_frame(LLMSummarizeContextFrame())
+
+# Trigger with per-request overrides
+await llm.queue_frame(
+    LLMSummarizeContextFrame(
+        config=LLMContextSummaryConfig(
+            target_context_tokens=2000,
+        )
+    )
+)
+```
+
+<Note>如果已有摘要正在进行，手动请求会被忽略。</Note>
+
+## LLMContextSummarizer
+
+```python
+from pipecat.processors.aggregators.llm_context_summarizer import LLMContextSummarizer
+```
+
+监控上下文大小并统筹摘要。`enable_auto_context_summarization=True` 时由
+`LLMAssistantAggregator` 自动创建。
+
+### Event Handlers
+
+| 事件                 | 参数                         | 说明                 |
+| -------------------- | ---------------------------- | -------------------- |
+| `on_summary_applied` | `event: SummaryAppliedEvent` | 摘要成功应用后触发。 |
+
+#### on_summary_applied
+
+`on_summary_applied` 事件同时暴露在 `LLMContextSummarizer` 和
+`LLMAssistantAggregator` 上。为访问更简洁，可在聚合器上注册处理器：
+
+```python
+@assistant_aggregator.event_handler("on_summary_applied")
+async def on_summary_applied(aggregator, summarizer, event: SummaryAppliedEvent):
+    logger.info(
+        f"Context summarized: {event.original_message_count} -> "
+        f"{event.new_message_count} messages "
+        f"({event.summarized_message_count} summarized, "
+        f"{event.preserved_message_count} preserved)"
+    )
+```
+
+如果你能拿到摘要器，也可以直接在它上面注册处理器：
+
+```python
+summarizer = assistant_aggregator._summarizer
+@summarizer.event_handler("on_summary_applied")
+async def on_summary_applied(summarizer, event: SummaryAppliedEvent):
+    logger.info(
+        f"Context summarized: {event.original_message_count} -> "
+        f"{event.new_message_count} messages"
+    )
+```
+
+## SummaryAppliedEvent
+
+```python
+from pipecat.processors.aggregators.llm_context_summarizer import SummaryAppliedEvent
+```
+
+上下文摘要成功完成时发出的事件数据。
+
+<ParamField path="original_message_count" type="int">
+  摘要前上下文中的消息数。
+</ParamField>
+
+<ParamField path="new_message_count" type="int">
+  摘要后上下文中的消息数。
+</ParamField>
+
+<ParamField path="summarized_message_count" type="int">
+  被压缩进摘要的消息数。
+</ParamField>
+
+<ParamField path="preserved_message_count" type="int">
+  保留不压缩的消息数（`messages[0]` 处的初始系统消息（若存在），加上最近的
+  消息）。
+</ParamField>
+
+## 已弃用：LLMContextSummarizationConfig
+
+```python
+from pipecat.utils.context.llm_context_summarization import LLMContextSummarizationConfig
+```
+
+<Warning>
+  `LLMContextSummarizationConfig` 自 v0.0.104 起弃用。改用嵌套
+  `LLMContextSummaryConfig` 的 `LLMAutoContextSummarizationConfig`。旧类仍然
+  可用，但会发出 `DeprecationWarning`。
+</Warning>
+
+<Note>
+  现在 `max_context_tokens` 和 `max_unsummarized_messages` 都可以独立设为 `None`
+  来禁用对应阈值。但必须至少保留一个。
+</Note>
+
+旧类把所有参数压平在一个对象里。迁移方法：把触发阈值（`max_context_tokens`、
+`max_unsummarized_messages`）拆进 `LLMAutoContextSummarizationConfig`，把
+摘要生成参数拆进 `LLMContextSummaryConfig`：
+
+```python
+# Before (deprecated)
+config = LLMContextSummarizationConfig(
+    max_context_tokens=4000,
+    target_context_tokens=3000,
+    max_unsummarized_messages=10,
+)
+
+# After
+config = LLMAutoContextSummarizationConfig(
+    max_context_tokens=4000,
+    max_unsummarized_messages=10,
+    summary_config=LLMContextSummaryConfig(
+        target_context_tokens=3000,
+    ),
+)
+```
+
+类似地，`LLMAssistantAggregatorParams` 的字段已改名：
+
+- `enable_context_summarization` → `enable_auto_context_summarization`
+- `context_summarization_config` → `auto_context_summarization_config`
+
+旧字段名仍然可用，但会发出 `DeprecationWarning`。

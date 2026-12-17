@@ -1,0 +1,218 @@
+---
+title: "Pipecat Cloud 上的 Daily PSTN 呼入"
+sidebarTitle: "Daily PSTN 呼入"
+description: "使用 Daily 传输（Transport）与呼入（dial-in）配置，在 Pipecat Cloud 智能体中接收来自 PSTN 号码和 SIP 地址的来电：号码绑定、控制台、CLI、REST API 与自定义 Webhook 服务器。"
+---
+
+当有人拨打你的 Daily 电话号码时，呼叫会被置于保持（hold）状态，并触发一个 Webhook 来初始化你的 Pipecat 机器人。
+
+## 配置方式
+
+### 方式一：自动 Webhook（推荐）
+
+把电话号码绑定到已部署的智能体，Webhook 由 Pipecat Cloud 代为处理：每次拨打该号码的呼叫都会与该智能体开启一个会话。
+
+**通过控制台：**
+
+1. 在侧边栏的 **Configure** 下，打开 **Phone numbers**。如果还没有号码，使用 **Buy number** 购买。
+2. 在号码所在行，点击铅笔图标（**Edit configuration**）。
+3. 在 **Webhook endpoint** 下，选择你已部署的智能体。
+4. 点击 **Update**。
+
+**通过 CLI：**
+
+这些命令需要 `pipecatcloud` 1.8.0 或更高版本。
+
+列出你组织的号码，以及每个号码的呼叫接入的对象：
+
+```shell
+pipecat cloud telephony numbers list
+```
+
+把号码绑定到智能体：
+
+```shell
+pipecat cloud telephony numbers bind +15551234567 my-agent
+```
+
+已绑定到其他智能体的号码会迁移到这一个。替换自定义 Webhook URL 之前命令会先询问确认，`--force` 可跳过询问。设置了 PIN 呼入的号码必须先解绑。
+
+要让呼叫不再接入该智能体，可解绑号码。号码仍保留在你的组织中：
+
+```shell
+pipecat cloud telephony numbers unbind +15551234567
+```
+
+电话号码按月向组织计费。要获取新号码，先按区号搜索，再从结果中购买：
+
+```shell
+pipecat cloud telephony numbers search --area-code 415
+pipecat cloud telephony numbers buy +14155551234
+```
+
+全部选项见 [`pipecat cloud telephony`](/zh-CN/api-reference/cli/cloud/telephony)。
+
+<Note>
+  删除智能体并不会移除其号码的绑定。`pipecat cloud telephony numbers list`
+  会把这类号码显示为仍绑定在该智能体上，并标记 `(agent missing)`。请把它
+  绑定到其他智能体或解绑。
+</Note>
+
+**通过 REST API：**
+
+使用[个人访问令牌（personal access token）](/zh-CN/pipecat-cloud/guides/personal-access-tokens)绑定号码。URL 中号码的 `+` 要写成 `%2B`。`{organization_name}` 是你的组织名称，即 `pipecat cloud organizations list` 输出中 **Organization ID** 列的值：
+
+```bash
+curl --request PUT \
+  --url 'https://api.pipecat.daily.co/v1/organizations/{organization_name}/telephony/phone-numbers/%2B15551234567/binding' \
+  --header "Authorization: Bearer $PIPECAT_TOKEN" \
+  --header 'Content-Type: application/json' \
+  --data '{"agent": "my-agent"}'
+```
+
+请求体还接受 `namePrefix`（作用等同 CLI 的 `--name-prefix`）与 `force`：设为 `true` 可替换自定义 Webhook URL，否则请求会被拒绝并返回 [`TELEPHONY-CUSTOM-WEBHOOK`](/zh-CN/pipecat-cloud/fundamentals/error-codes)。响应中的 `result` 为 `created`、`updated` 或 `unchanged`。解绑时向同一 URL 发送 `DELETE`；要同时移除自定义 Webhook URL 或 PIN 呼入配置，加上 `?force=true`。
+
+要释放号码，向同一 URL（去掉 `/binding`）发送 `DELETE`。释放号码会一并移除其呼入配置，无论属于哪种类型。响应包含号码的 `id` 与 `number`，以及 `dialin`——释放前的呼入配置（原本没有则为 `null`）。极少数情况下配置未能移除，此时 `dialInConfigRemains` 为 `true`，`message` 会说明如何使用你组织的 Daily API 密钥通过 Daily 的 API 删除该配置。
+
+**通过 Daily 的 REST API：**
+
+如果你用 Daily 的 API 管理呼入配置，可以[创建 pinless 呼入配置](https://docs.daily.co/reference/rest-api/dial-in/create-config)，把它的 `room_creation_api` 设为智能体的呼入 Webhook。请使用持有该号码的 Daily API 密钥：`pipecat cloud auth whoami` 可查看你组织的密钥。这种方式只能为尚无呼入配置的号码创建配置；如果号码已有配置，请改用 CLI 的 `bind` 命令，或[更新现有配置](https://docs.daily.co/reference/rest-api/dial-in/update-config)。
+
+```bash
+curl --request POST \
+  --url https://api.daily.co/v1/domain-dialin-config \
+  --header "Authorization: Bearer $DAILY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "type": "pinless_dialin",
+    "phone_number": "+15551234567",
+    "name_prefix": "Support line",
+    "room_creation_api": "https://api.pipecat.daily.co/v1/public/webhooks/{organization_name}/{agent_name}/dialin"
+  }'
+```
+
+`{organization_name}` 与上一示例中的组织名称相同，`{agent_name}` 是你的智能体名称。
+
+### 方式二：自定义 Webhook 服务器
+
+托管你自己的 Webhook 服务器以实现自定义逻辑（如 CRM 集成、高级路由、基于主叫方的个性化定制）。
+
+<CardGroup cols={2}>
+  <Card
+    title="FastAPI Webhook 服务器"
+    icon="server"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/pipecat-cloud-daily-pstn-server/fastapi-webhook-server"
+  >
+    Python Webhook 服务器示例
+  </Card>
+  <Card
+    title="Next.js Webhook 服务器"
+    icon="js"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/pipecat-cloud-daily-pstn-server/nextjs-webhook-server"
+  >
+    JavaScript Webhook 服务器示例
+  </Card>
+</CardGroup>
+
+**Daily 发来的 Webhook 载荷：**
+
+```json
+{
+  "To": "+15559876543",
+  "From": "+15551234567",
+  "callId": "uuid",
+  "callDomain": "uuid"
+}
+```
+
+**转发给 Pipecat Cloud：**
+
+如下所示，通过 `/start` 请求启动智能体。不要把 Daily 的请求转发给智能体的 `/dialin` Webhook：该 Webhook 只服务于绑定到智能体的号码（见方式一）。
+
+```bash
+curl --request POST \
+--url https://api.pipecat.daily.co/v1/public/{service}/start \
+--header "Authorization: Bearer $API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "createDailyRoom": true,
+    "dailyRoomProperties": {
+        "sip": {
+            "display_name": "+15551234567",
+            "sip_mode": "dial-in",
+            "num_endpoints": 1
+        }
+    },
+    "body": {
+        "dialin_settings": {
+            "From": "+15551234567",
+            "To": "+15559876543",
+            "call_id": "uuid",
+            "call_domain": "uuid"
+        },
+        "daily_api_key": "YOUR_DAILY_API_KEY",
+        "daily_api_url": "https://api.daily.co/v1"
+    }
+}'
+```
+
+`To` 与 `From` 区分大小写；请求体缺少 `daily_api_key` 与 `daily_api_url` 时，`DailyDialinRequest` 的校验会失败。如果你的机器人还需要呼出（如暖转接（warm transfer）场景），请在 `dailyRoomProperties` 中加上 `"enable_dialout": true`。
+
+## 机器人配置
+
+配置你的机器人以处理呼入呼叫：
+
+```python
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.runner.types import DailyDialinRequest, RunnerArguments
+from pipecat.transports.daily.transport import DailyTransport, DailyParams, DailyDialinSettings
+
+async def bot(runner_args: RunnerArguments):
+    # Parse dial-in request
+    request = DailyDialinRequest.model_validate(runner_args.body)
+
+    # Configure dial-in settings
+    dialin_settings = DailyDialinSettings(
+        call_id=request.dialin_settings.call_id,
+        call_domain=request.dialin_settings.call_domain
+    )
+
+    # Create transport
+    transport = DailyTransport(
+        runner_args.room_url,
+        runner_args.token,
+        "Voice Bot",
+        DailyParams(
+            api_key=request.daily_api_key,
+            api_url=request.daily_api_url,
+            dialin_settings=dialin_settings,
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+        )
+    )
+
+    # Start speaking when caller joins
+    @transport.event_handler("on_first_participant_joined")
+    async def on_first_participant_joined(transport, participant):
+        await worker.queue_frames([LLMRunFrame()])
+
+    # Your bot pipeline setup...
+```
+
+**用主叫方信息进行个性化：**
+
+```python
+caller_phone = request.dialin_settings.From
+customer = await get_customer_by_phone(caller_phone)
+# Use customer data in your system prompt
+```
+
+## 完整示例
+
+<Card
+  title="Daily PSTN 呼入机器人"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-in"
+>
+  包含 STT、LLM、TTS 与主叫方个性化的完整实现
+</Card>

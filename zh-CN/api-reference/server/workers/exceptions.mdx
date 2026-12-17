@@ -1,0 +1,45 @@
+---
+title: "任务协调异常"
+description: "Pipecat 任务协调的错误类型：JobError，以及基于 JobContext 的单智能体任务抛出的异常。"
+---
+
+## JobError
+
+```python
+from pipecat.pipeline.job_context import JobError
+```
+
+单智能体任务（经
+[`JobContext`](/zh-CN/api-reference/server/workers/types#jobcontext)）因 worker
+错误或超时被取消时抛出。当 worker 在超时时间内未就绪时，`job()`
+改为抛出 [`JobGroupError`](#jobgrouperror)。
+
+```python
+try:
+    async with self.job("worker", params=JobParams(payload=data, timeout=30)) as j:
+        async for event in j:
+            ...
+    print(j.response)
+except (JobError, JobGroupError) as e:
+    print(f"Job failed: {e}")
+```
+
+## JobGroupError
+
+```python
+from pipecat.pipeline.job_context import JobGroupError
+```
+
+任务组（经
+[`JobGroupContext`](/zh-CN/api-reference/server/workers/types#jobgroupcontext)）因
+worker 错误或超时被取消时抛出。智能体未在指定超时时间内就绪时也会抛出。
+
+```python
+try:
+    async with self.job_group("w1", "w2", params=JobGroupParams(payload=data, timeout=30)) as jg:
+        async for event in jg:
+            ...
+    print(jg.responses)
+except JobGroupError as e:
+    print(f"Job group failed: {e}")
+```

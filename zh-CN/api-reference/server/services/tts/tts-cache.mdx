@@ -1,0 +1,190 @@
+---
+title: "Pipecat TTS 缓存"
+description: "TTSCacheMixin 透明封装任意 Pipecat 语音合成（TTS）服务，缓存重复短语以降低 API 成本与响应延迟，支持内存与 Redis 后端。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="omChauhanDev"
+  maintainerUrl="https://github.com/omChauhanDev"
+  repo="https://github.com/omChauhanDev/pipecat-tts-cache"
+/>
+
+## 概述
+
+`TTSCacheMixin` 是一个轻量缓存层，透明封装现有的 Pipecat TTS 服务，消除重复
+短语的 API 开销，并降低缓存音频的响应延迟。它是一个工具 mixin 而非 TTS
+服务商：自身不合成语音，而是缓存另一个 TTS 服务（如 Cartesia、ElevenLabs、
+Deepgram、Google 或 OpenAI）产生的音频，并在后续请求时回放。音频可以在进程内用
+`MemoryCacheBackend`（LRU）缓存，也可以用 `RedisCacheBackend` 跨实例共享。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/omChauhanDev/pipecat-tts-cache"
+  >
+    TTS Cache 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-tts-cache/"
+  >
+    PyPI 上的 `pipecat-tts-cache` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+# Standard installation (Memory backend only)
+pip install pipecat-tts-cache
+
+# Production installation (with Redis support)
+pip install "pipecat-tts-cache[redis]"
+```
+
+## 工作原理
+
+`TTSCacheMixin` 与现有 Pipecat TTS 服务类一同使用，生成带缓存的变体。它在管道
+中拦截帧，透明地缓存并回放音频：
+
+1. **确定性键生成**：请求音频前，基于规范化后的文本、音色 ID、模型、采样率与
+   设置生成缓存键。API 密钥不参与键的生成。
+2. **缓存检查（`run_tts`）**：缓存**命中**时，mixin 立即把缓存的音频帧（以及
+   词级时间戳，如有）推入管道。**未命中**时，调用被封装的父 TTS 服务。
+3. **收集（`push_frame`）**：父服务产出音频时，mixin 拦截并聚合这些帧，然后
+   存入缓存后端供后续使用。
+4. **打断处理**：收到 `InterruptionFrame` 时，mixin 清空待写的缓存任务并重置
+   批处理状态，确保不提交不完整的音频。
+
+把 mixin 与任意 `TTSService` 子类一起继承，即可创建带缓存的服务：
+
+```python
+from pipecat_tts_cache import TTSCacheMixin
+from pipecat.services.google.tts import GoogleHttpTTSService
+
+class CachedGoogleTTS(TTSCacheMixin, GoogleHttpTTSService):
+    pass
+```
+
+## 配置
+
+`TTSCacheMixin` 向被封装 TTS 服务的构造函数添加以下关键字参数。其余位置参数与
+关键字参数原样传给父类。
+
+<ParamField path="cache_backend" type="CacheBackend" default="None">
+  缓存后端实例（`MemoryCacheBackend` 或 `RedisCacheBackend`）。为 `None` 时
+  禁用缓存，调用直接透传给父服务。
+</ParamField>
+
+<ParamField path="cache_ttl" type="int" default="86400">
+  缓存条目的存活时间，单位秒。默认 24 小时。
+</ParamField>
+
+<ParamField path="cache_namespace" type="str" default="None">
+  应用于缓存键的可选命名空间前缀。
+</ParamField>
+
+### MemoryCacheBackend
+
+带 TTL 支持的内存 LRU 缓存，适合本地开发与单进程机器人。
+
+<ParamField path="max_size" type="int" default="1000">
+  触发 LRU 淘汰前可存储的最大缓存条目数。
+</ParamField>
+
+### RedisCacheBackend
+
+跨重启持久化、可在多个机器人实例间共享的分布式 Redis 缓存。需要 `redis`
+extra。
+
+<ParamField path="redis_url" type="str" default="redis://localhost:6379/0">
+  Redis 连接 URL。
+</ParamField>
+
+<ParamField path="key_prefix" type="str" default="pipecat:tts:cache:">
+  应用于所有缓存键的前缀。
+</ParamField>
+
+<ParamField path="max_connections" type="int" default="10">
+  Redis 连接数上限。
+</ParamField>
+
+<ParamField path="socket_timeout" type="float" default="5.0">
+  Socket 超时，单位秒。
+</ParamField>
+
+<ParamField path="redis_kwargs" type="dict">
+  透传给底层 Redis 客户端的附加关键字参数。
+</ParamField>
+
+## Usage
+
+### 基本内存缓存
+
+```python
+from pipecat_tts_cache import TTSCacheMixin, MemoryCacheBackend
+from pipecat.services.google.tts import GoogleHttpTTSService
+
+# 1. Create a cached class using the mixin
+class CachedGoogleTTS(TTSCacheMixin, GoogleHttpTTSService):
+    pass
+
+# 2. Initialize with a memory backend
+tts = CachedGoogleTTS(
+    settings=GoogleHttpTTSService.Settings(voice="en-US-Chirp3-HD-Charon"),
+    cache_backend=MemoryCacheBackend(max_size=1000),
+    cache_ttl=86400,  # Cache for 24 hours
+)
+```
+
+### 分布式 Redis 缓存
+
+```python
+from pipecat_tts_cache import TTSCacheMixin, RedisCacheBackend
+from pipecat.services.google.tts import GoogleHttpTTSService
+
+class CachedGoogleTTS(TTSCacheMixin, GoogleHttpTTSService):
+    pass
+
+tts = CachedGoogleTTS(
+    settings=GoogleHttpTTSService.Settings(voice="en-US-Chirp3-HD-Charon"),
+    cache_backend=RedisCacheBackend(
+        redis_url="redis://localhost:6379/0",
+        key_prefix="pipecat:tts:",
+    ),
+    cache_ttl=604800,  # Cache for 1 week
+)
+```
+
+### 监控与维护
+
+```python
+# Check performance
+stats = await tts.get_cache_stats()
+print(f"Hit Rate: {stats['hit_rate']:.1%}")
+print(f"Total Saved Calls: {stats['hits']}")
+
+# Clear all entries, or a specific namespace
+await tts.clear_cache()
+await tts.clear_cache(namespace="user_123")
+```
+
+## 兼容性
+
+缓存层可用于所有 Pipecat TTS 服务，并按服务架构采用不同的缓存策略：
+
+| 服务类型              | 缓存策略                                                                       | 支持的服务商（示例）            |
+| --------------------- | ------------------------------------------------------------------------------ | ------------------------------- |
+| `AudioContextWordTTS` | 批量缓存——按句子在词边界处切分音频                                             | Cartesia、Rime                  |
+| `WordTTSService`      | 完整缓存并保留词级时间戳。*自 0.0.105 起弃用，2.0.0 移除。*改用 `TTSService`。 | ElevenLabs                      |
+| `TTSService`          | 对完整音频响应做标准缓存（无对齐数据）                                         | Google、OpenAI、Deepgram (HTTP) |
+| `InterruptibleTTS`    | 句子缓存——仅限单句响应                                                         | Sarvam、Deepgram (WebSocket)    |
+
+已在 Pipecat v0.0.91+ 上测试。最新测试过的版本与变更日志见
+[源代码仓库](https://github.com/omChauhanDev/pipecat-tts-cache)。

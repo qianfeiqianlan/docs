@@ -1,0 +1,406 @@
+---
+title: "BaseClassifier"
+sidebarTitle: "Overview"
+"og:title": "BaseClassifier - 分类器基类"
+description: "BaseClassifier 参考文档：YesNoQuestion、ChoiceQuestion 与 ScoreQuestion 问题类型、类型化结果、图像音频文件输入与 ClassifierError。"
+---
+
+## 概述
+
+分类器针对某个状态回答类型化的问题。状态可以是纯文本，也可以是结构化数据，例如带说话人角色的转写文本或屏幕快照。问题可以是 `YesNoQuestion`、在若干选项中选择一个的 `ChoiceQuestion`，或落在一条量表上的 `ScoreQuestion`。问题按名称提出，可以一次针对同一状态提出多个，每个问题都会得到一个带概率的类型化结果。
+
+分类器是一个普通对象，不是帧处理器。谁需要答案，谁就创建一个、持有它并调用它。管道不会因此增加任何组件，也没有帧会流入其中。需要做小决策的 Pipecat 组件会接受一个 `classifier` 参数，例如 [`VoicemailDetector`](/zh-CN/api-reference/server/extensions/voicemail)、[`ClassifierUserTurnStrategies`](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#classifieruserturnstrategies)、[`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)，以及[评估中的评审模型](/zh-CN/pipecat/evals/scenario-configuration)。
+
+完整讲解参见 [Pipecat 分类器](/zh-CN/pipecat/learn/classifiers)。
+
+<CardGroup cols={2}>
+  <Card
+    title="JevClassifier"
+    icon="bolt"
+    href="/zh-CN/api-reference/server/classifiers/jev"
+  >
+    通过 Jev（TypeSafe 托管的分类模型）回答问题，概率经过校准。
+  </Card>
+  <Card
+    title="ClefClassifier"
+    icon="cloud"
+    href="/zh-CN/api-reference/server/classifiers/clef"
+  >
+    通过 Cloudflare 在 Workers AI 上的 Clef 模型回答问题。
+  </Card>
+  <Card
+    title="GoogleDecisionsClassifier"
+    icon="google"
+    href="/zh-CN/api-reference/server/classifiers/google"
+  >
+    通过 Google 的 Decisions API 回答问题，还支持图像、音频与文件。
+  </Card>
+  <Card
+    title="HumeAudioClassifier"
+    icon="waveform-lines"
+    href="/zh-CN/api-reference/server/classifiers/hume-audio"
+  >
+    通过 Hume 的 Audio Decisions API 对一段音频回答问题。
+  </Card>
+  <Card
+    title="OpenAIDecisionsClassifier"
+    icon="sparkles"
+    href="/zh-CN/api-reference/server/classifiers/openai-decisions"
+  >
+    通过 OpenAI 的 Decisions API 回答问题。
+  </Card>
+  <Card
+    title="ZoomDecisionsClassifier"
+    icon="video"
+    href="/zh-CN/api-reference/server/classifiers/zoom-decisions"
+  >
+    通过 Zoom 的 Decisions API 回答问题，还支持图像。
+  </Card>
+  <Card
+    title="LLMClassifier"
+    icon="brain"
+    href="/zh-CN/api-reference/server/classifiers/llm"
+  >
+    通过任何支持 `run_inference()` 的 Pipecat LLM 服务回答问题。
+  </Card>
+  <Card
+    title="PipecatToneClassifier"
+    icon="face-smile"
+    href="/zh-CN/api-reference/server/expressive/pipecat-tone#pipecattoneclassifier"
+  >
+    在 CPU 上回答 Pipecat Tone 自有的情绪、对话动作、讽刺与附和问题。
+  </Card>
+  <Card
+    title="PipecatVoiceClassifier"
+    icon="waveform-lines"
+    href="/zh-CN/api-reference/server/expressive/pipecat-voice#pipecatvoiceclassifier"
+  >
+    在 CPU 上对一段音频回答 Pipecat Voice Reader
+    自有的语气、讽刺、笑声与语速问题。
+  </Card>
+</CardGroup>
+
+```python
+from pipecat.classifiers.base_classifier import (
+    BaseClassifier,
+    ChoiceQuestion,
+    ChoiceResult,
+    ClassifierAudio,
+    ClassifierError,
+    ClassifierFile,
+    ClassifierImage,
+    ScoreQuestion,
+    ScoreResult,
+    YesNoQuestion,
+    YesNoResult,
+)
+```
+
+## 问题
+
+每个描述内容的字段（`instructions`、`yes`、`no`、一个选项、一个档位）都可以接受文本，或结构化数据——例如一个字典，其中一个字段放问题本身，其余字段放它所指的对象。
+
+### YesNoQuestion
+
+状态是否满足某个条件。
+
+<ParamField
+  path="instructions"
+  type="str | dict[str, Any] | list[Any]"
+  required
+>
+  要检查的内容，以一个是非问题表述。
+</ParamField>
+
+<ParamField
+  path="yes"
+  type="str | dict[str, Any] | list[Any] | None"
+  default="None"
+>
+  什么算"是"，用于仅凭问题本身边界不清晰的情形。
+</ParamField>
+
+<ParamField
+  path="no"
+  type="str | dict[str, Any] | list[Any] | None"
+  default="None"
+>
+  什么算"否"。
+</ParamField>
+
+### ChoiceQuestion
+
+几个选项中哪一个符合该状态。
+
+<ParamField
+  path="instructions"
+  type="str | dict[str, Any] | list[Any]"
+  required
+>
+  要决定的内容。
+</ParamField>
+
+<ParamField
+  path="options"
+  type="dict[str, str | dict[str, Any] | list[Any] | None]"
+  required
+>
+  可供选择的选项，每个选项映射到一段描述其适用情形的文字；如果选项名本身已经足够清楚，则为
+  `None`。
+</ParamField>
+
+### ScoreQuestion
+
+状态落在一条有序量表上的哪个位置。
+
+<ParamField
+  path="instructions"
+  type="str | dict[str, Any] | list[Any]"
+  required
+>
+  要评分的内容。
+</ParamField>
+
+<ParamField
+  path="levels"
+  type="list[str | dict[str, Any] | list[Any]]"
+  required
+>
+  量表的档位，按顺序由低到高，每档用几个词或结构化数据描述。至少两个。
+</ParamField>
+
+## 图片
+
+能看图像的分类器会把图像随状态一起接受，放在 `ask()`、`yes_no()`、`choice()` 和 `score()` 的 `inputs` 参数里。分类器是否支持可查看 `supports_images`：`ClefClassifier`、`GoogleDecisionsClassifier`、`JevClassifier`、`OpenAIDecisionsClassifier`、`ZoomDecisionsClassifier` 和 `LLMClassifier` 支持。
+
+### ClassifierImage
+
+一段已编码的图像，问题可以查看它。
+
+<ParamField path="data" type="bytes" required>
+  已编码的图像：PNG、JPEG 或 WebP。
+</ParamField>
+
+<ParamField path="content_type" type="str" default="read from data">
+  图像的 MIME 类型：`image/png`、`image/jpeg` 或 `image/webp`。未给定时从 `data`
+  读取。`data` 不是这些图像类型之一时抛出 `ValueError`。
+</ParamField>
+
+`await ClassifierImage.from_frame(frame)` 会从 `ImageRawFrame`（例如来自用户摄像头的帧）构建图像。原始像素会编码为 JPEG；格式本身已是 MIME 类型的帧则保留其原始字节。
+
+```python
+image = await ClassifierImage.from_frame(frame)
+results = await classifier.yes_no(
+    "A frame from the user's camera.",
+    {"person": YesNoQuestion(instructions="Is there a person in the frame?")},
+    inputs=[image],
+)
+```
+
+## 音频
+
+能"听"的分类器会把音频片段随状态一起接受，放在 `ask()`、`yes_no()`、`choice()` 和 `score()` 的 `inputs` 参数里。分类器是否支持可查看 `supports_audio`。每个分类器都用 `min_audio_secs`、`max_audio_secs` 和 `audio_sample_rate` 声明自己接受的片段，并用 `preferred_audio_secs` 声明效果最好的片段时长。超出可接受时长的片段会抛出 `ClassifierError`；片段在交给分类器之前会被重采样到 `audio_sample_rate`。
+
+### ClassifierAudio
+
+一段音频片段，问题可以"听"它。
+
+<ParamField path="audio" type="bytes" required>
+  片段本身，为 16 位单声道 PCM。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" required>
+  片段的采样率（Hz）。
+</ParamField>
+
+`duration_secs` 返回片段的时长（秒）。
+
+```python
+clip = ClassifierAudio(audio=pcm_bytes, sample_rate=16000)
+results = await classifier.yes_no(
+    "A caller on the phone.",
+    {"angry": YesNoQuestion(instructions="Does the caller sound angry?")},
+    inputs=[clip],
+)
+```
+
+## 文件
+
+接受文件（如 PDF 或视频）的分类器会在 `inputs` 中随状态一起接受它们。它的 `file_types` 属性列出了接受的 MIME 类型，其他类型的文件会抛出 `ClassifierError`。`GoogleDecisionsClassifier` 接受 PDF、视频、图像和音频；Pipecat 内置的其他分类器都不接受文件。
+
+### ClassifierFile
+
+一个已编码的文件，问题可以查看它。`data` 与 `url` 二者必填其一。
+
+<ParamField path="content_type" type="str" required>
+  文件的 MIME 类型，如 `application/pdf` 或 `video/mp4`。
+</ParamField>
+
+<ParamField path="data" type="bytes | None" default="None">
+  文件的字节内容。
+</ParamField>
+
+<ParamField path="url" type="str | None" default="None">
+  文件的获取地址，适用于服务商自行抓取文件的分类器。
+</ParamField>
+
+`data` 与 `url` 同时给出或都未给出时抛出 `ValueError`。`ClassifierFile.from_frame(frame)` 会从 `FileRawFrame`（例如用户发送的文件）按其 base64 数据或 URL 构建文件。
+
+## 结果
+
+### YesNoResult
+
+对 `YesNoQuestion` 的回答。
+
+| 字段          | 类型    | 说明                                                                                                        |
+| ------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `probability` | `float` | 答案为"是"的可能性，取值 0 到 1。                                                                           |
+| `is_yes`      | `bool`  | "是"是否为更可能的答案（`probability >= 0.5`）。需要更确定的判断时，请将 `probability` 与你自己的阈值比较。 |
+
+### ChoiceResult
+
+对 `ChoiceQuestion` 的回答。
+
+| 字段            | 类型               | 说明                                        |
+| --------------- | ------------------ | ------------------------------------------- |
+| `choice`        | `str`              | 最符合的选项。                              |
+| `probabilities` | `dict[str, float]` | 每个选项的可能性，以选项名为键。            |
+| `confidence`    | `float`            | 分类器对 `choice` 的把握程度，取值 0 到 1。 |
+
+### ScoreResult
+
+对 `ScoreQuestion` 的回答。
+
+| 字段         | 类型               | 说明                                                                                                |
+| ------------ | ------------------ | --------------------------------------------------------------------------------------------------- |
+| `score`      | `float`            | 状态落在量表上的位置，从 0（第一档）到档数减一。它是按概率加权后的位置，因此可能落在两档之间。      |
+| `levels`     | `list[ScoreLevel]` | 每个档位的可能性，按问题中的顺序排列。每个 `ScoreLevel` 包含问题给出的 `level` 及其 `probability`。 |
+| `confidence` | `float`            | 分类器对 `score` 的把握程度，取值 0 到 1。                                                          |
+
+`ScoreResult.probability(level)` 返回单个档位的概率，传入问题给出的档位原文；量表中没有该档位时抛出 `KeyError`：
+
+```python
+result = (await classifier.score(transcript, {"mood": question}))["mood"]
+result.probability("angry")  # 0.12
+```
+
+### ClassifierError
+
+分类器无法回答时抛出：后端失败或未及时响应、返回内容无法转换为结果、收到了它不接受类型的输入（它看不了的图像、听不了的音频，或 `file_types` 之外的文件），或时长不被接受的音频片段。每个分类器都会在各自的时间上限内给出答案或抛出异常，因此等待它的调用方永远不会被无限期挂起。
+
+## BaseClassifier
+
+所有分类器都继承的基类。它是一个 `BaseObject`，因此接受可选的 `name` 并支持事件处理器。
+
+### 方法
+
+#### ask
+
+```python
+async def ask(
+    state: str | dict[str, Any] | list[Any],
+    questions: Mapping[str, ClassifierQuestion],
+    *,
+    inputs: Sequence[ClassifierImage | ClassifierAudio | ClassifierFile] | None = None,
+    images: Sequence[ClassifierImage] | None = None,
+) -> dict[str, ClassifierResult]
+```
+
+一次调用回答关于同一状态的多个问题。`questions` 可以混合不同类型。按相同名称为每个问题返回一个结果，且类型与问题所需一致。`inputs` 是随状态一起提供的图像、音频片段和文件，类型必须是该分类器接受的：[图片](#图片)、[音频](#音频)和[文件](#文件)。传入分类器不接受类型的输入，或时长不被接受的片段时，会抛出 `ClassifierError`。
+
+<ParamField path="images" type="Sequence[ClassifierImage] | None" default="None">
+  问题可以查看的图像。
+
+*自 1.16.0 起弃用，2.0.0 移除。*改用 `inputs` 传入图像。
+
+</ParamField>
+
+#### yes_no, choice, score
+
+```python
+async def yes_no(state, questions: Mapping[str, YesNoQuestion], *, inputs=None, images=None) -> dict[str, YesNoResult]
+async def choice(state, questions: Mapping[str, ChoiceQuestion], *, inputs=None, images=None) -> dict[str, ChoiceResult]
+async def score(state, questions: Mapping[str, ScoreQuestion], *, inputs=None, images=None) -> dict[str, ScoreResult]
+```
+
+针对单一类型问题的 `ask()` 类型化版本，接受相同的 `inputs` 和 `images`。它们返回的已经是定好类型的结果，无需再做 `isinstance` 检查。
+
+四个方法在无法产出答案时都会抛出 `ClassifierError`。
+
+#### setup
+
+```python
+async def setup(task_manager: BaseTaskManager)
+```
+
+运行在智能体内部的所有者会在第一个问题之前用它自己的任务管理器调用此方法。`JevClassifier`、`ClefClassifier`、`GoogleDecisionsClassifier`、`HumeAudioClassifier`、`OpenAIDecisionsClassifier` 和 `ZoomDecisionsClassifier` 也会在这里建立连接，因此第一个问题不必承担连接开销。
+
+#### cleanup
+
+```python
+async def cleanup()
+```
+
+释放分类器的资源。问完之后请调用它。
+
+### 属性
+
+| 属性                   | 类型             | 说明                                                          |
+| ---------------------- | ---------------- | ------------------------------------------------------------- |
+| `model`                | `str \| None`    | 回答问题的模型，即指标中使用的名称。                          |
+| `supports_images`      | `bool`           | 问题是否可以附带图像。除分类器另有声明外为 `False`。          |
+| `supports_audio`       | `bool`           | 问题是否可以附带音频片段。除分类器另有声明外为 `False`。      |
+| `min_audio_secs`       | `float`          | 分类器接受的最短片段时长（秒）。默认 `0.0`。                  |
+| `max_audio_secs`       | `float \| None`  | 分类器接受的最长片段时长（秒），`None` 表示不设上限。         |
+| `preferred_audio_secs` | `float`          | 分类器回答效果最好的片段时长（秒）。默认为 `min_audio_secs`。 |
+| `audio_sample_rate`    | `int \| None`    | 片段重采样目标的采样率，`None` 表示保留原采样率。             |
+| `file_types`           | `frozenset[str]` | 问题可以附带的文件的 MIME 类型。默认为空。                    |
+
+### Event Handlers
+
+#### on_metrics
+
+每次调用后都会携带指标触发：一个包含调用耗时的 `ProcessingMetricsData`，以及（在分类器知情时）一个包含所用 token 数的 `LLMUsageMetricsData`。
+
+```python
+@classifier.event_handler("on_metrics")
+async def on_metrics(classifier, data: list[MetricsData]):
+    ...
+```
+
+分类器不能推送帧。当它的所有者是帧处理器时，所有者会把数据放进 `MetricsFrame`，让它像其他指标一样到达管道的观察器：
+
+```python
+class MyProcessor(FrameProcessor):
+    def __init__(self, classifier: BaseClassifier):
+        super().__init__()
+        self._classifier = classifier
+        self._classifier.add_event_handler("on_metrics", self._on_classifier_metrics)
+
+    async def setup(self, setup: FrameProcessorSetup):
+        await super().setup(setup)
+        await self._classifier.setup(self.task_manager)
+
+    async def cleanup(self):
+        await super().cleanup()
+        await self._classifier.cleanup()
+
+    async def _on_classifier_metrics(self, classifier, data):
+        await self.push_frame(MetricsFrame(data=data))
+```
+
+## 编写分类器
+
+要用其他模型或服务支撑分类器，请继承 `BaseClassifier` 并实现 `_ask()`。它会收到状态、问题和 `inputs`（其中只包含该分类器接受的类型），并按名称返回结果，外加本次调用消耗的 token 数（如果可知，否则为 `None`）。分类器通过重写 `supports_images`、`supports_audio` 或 `file_types` 来支持相应类型。能"听"的分类器还要声明自己接受的片段，且 `inputs` 中的片段保证时长在可接受范围内、采样率已是 `audio_sample_rate`。后端失败时抛出 `ClassifierError`。公开方法、类型化和指标都由基类处理。
+
+```python
+from pipecat.classifiers.base_classifier import BaseClassifier, ClassifierError
+
+
+class MyClassifier(BaseClassifier):
+    async def _ask(self, state, questions, inputs=()):
+        results = {}
+        for name, question in questions.items():
+            results[name] = ...  # a YesNoResult, ChoiceResult or ScoreResult
+        return results, None
+```

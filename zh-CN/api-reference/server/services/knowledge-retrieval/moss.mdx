@@ -1,0 +1,143 @@
+---
+title: "Moss 知识检索"
+sidebarTitle: "Moss"
+description: "MossRetrievalService 对 Moss 向量索引执行低延迟语义检索，把相关段落注入 Pipecat 智能体的 LLM 上下文。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="usemoss"
+  maintainerUrl="https://github.com/usemoss"
+  repo="https://github.com/usemoss/pipecat-moss"
+/>
+
+## 概述
+
+`MossRetrievalService` 针对 [Moss](https://www.usemoss.dev/)
+向量索引执行低延迟语义检索，并把相关段落注入你的 Pipecat
+智能体的 LLM 上下文。它的 `query()` 方法返回一个 `MossIndexProcessor`，把它放进管道，即可用上下文感知的搜索结果增强每个用户轮次。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/usemoss/pipecat-moss"
+  >
+    Moss 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-moss/"
+  >
+    PyPI 上的 `pipecat-moss` 包
+  </Card>
+  <Card title="Moss" icon="book" href="https://www.usemoss.dev/">
+    了解更多 Moss 语义检索
+  </Card>
+  <Card title="Moss Portal" icon="key" href="https://portal.usemoss.dev">
+    创建项目并获取你的项目 ID 与密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-moss
+```
+
+## 前置条件
+
+### Moss 项目设置
+
+使用 Moss 检索服务之前，需要：
+
+1. **Moss 项目**：在 [Moss Portal](https://portal.usemoss.dev)
+   创建一个项目
+2. **项目凭据**：从门户获取你的项目 ID 与项目密钥
+3. **一个 Moss 索引**：在运行管道之前创建并填充索引（索引创建示例见[源代码仓库](https://github.com/usemoss/pipecat-moss)）
+
+### 必需的环境变量
+
+- `MOSS_PROJECT_ID`：你的 Moss 项目 ID
+- `MOSS_PROJECT_KEY`：你的 Moss 项目密钥
+
+## 配置
+
+### MossRetrievalService
+
+<ParamField path="project_id" type="str" default="None">
+  Moss 项目 ID。可通过 `MOSS_PROJECT_ID` 环境变量提供。
+</ParamField>
+
+<ParamField path="project_key" type="str" default="None">
+  Moss 项目密钥。可通过 `MOSS_PROJECT_KEY` 环境变量提供。
+</ParamField>
+
+<ParamField
+  path="system_prompt"
+  type="str"
+  default="Here is additional context retrieved from database:\n\n"
+>
+  检索到的文档加入 LLM 上下文之前，添加在它们前面的前缀。
+</ParamField>
+
+在管道运行之前，先 `await` 调用 `load_index(index_name)` 方法加载索引，再用 `query(index_name, *, top_k=5, alpha=0.8)` 创建管道处理器。
+
+### query() 参数
+
+<ParamField path="index_name" type="str" required>
+  要从中检索的 Moss 索引名称。
+</ParamField>
+
+<ParamField path="top_k" type="int" default="5">
+  每次查询检索的文档数量。
+</ParamField>
+
+<ParamField path="alpha" type="float" default="0.8">
+  语义得分与关键词得分的混合比例。`0.0` 为仅关键词，`1.0` 为仅语义。
+</ParamField>
+
+## Usage
+
+```python
+import os
+import asyncio
+from pipecat_moss import MossRetrievalService
+from pipecat.pipeline.pipeline import Pipeline
+
+moss_service = MossRetrievalService(
+    project_id=os.getenv("MOSS_PROJECT_ID"),
+    project_key=os.getenv("MOSS_PROJECT_KEY"),
+    system_prompt="Relevant passages from the Moss knowledge base:\n\n",
+)
+
+async def setup_indexes():
+    await moss_service.load_index(os.getenv("MOSS_INDEX_NAME"))
+
+asyncio.run(setup_indexes())
+
+pipeline = Pipeline([
+    transport.input(),               # audio/user input
+    stt,                             # speech to text
+    context_aggregator.user(),       # add user text to context
+    moss_service.query(os.getenv("MOSS_INDEX_NAME"), top_k=5, alpha=0.8),  # retrieve docs
+    llm,                             # LLM generates response
+    tts,                             # TTS synthesis
+    transport.output(),              # stream audio back to user
+    context_aggregator.assistant(),  # store assistant response
+])
+```
+
+<Note>
+  必须在管道启动之前 `await setup_indexes()`，服务才能加载 Moss
+  索引。完整可运行示例见[源代码仓库](https://github.com/usemoss/pipecat-moss)。
+</Note>
+
+## 兼容性
+
+已在 Pipecat v0.0.99 上测试。最新测试版本与变更日志见[源代码
+仓库](https://github.com/usemoss/pipecat-moss)。

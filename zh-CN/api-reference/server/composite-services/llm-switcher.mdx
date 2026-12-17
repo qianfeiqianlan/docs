@@ -1,0 +1,201 @@
+---
+title: "LLMSwitcher"
+"og:title": "LLMSwitcher - LLM 服务切换器"
+description: "LLMSwitcher 在多个 LLM 服务之间动态切换，支持管道外的临时推理，并可向全部 LLM 统一注册函数。"
+---
+
+## 概述
+
+`LLMSwitcher` 是 `ServiceSwitcher` 的特化版本，专门用于管理多个 LLM 服务。除了基本的服务切换，它还提供便捷方法，用于运行临时推理和向所有 LLM 同时注册函数处理器。
+
+当你需要根据任务复杂度、成本优化或特定模型能力在不同 LLM 服务商之间切换，同时保持一致的函数调用接口时，它尤其有用。
+
+## 构造函数
+
+```python
+from pipecat.pipeline.llm_switcher import LLMSwitcher
+
+# Uses ServiceSwitcherStrategyManual by default
+switcher = LLMSwitcher(llms=[openai_service, gemini_service])
+```
+
+<ParamField path="llms" type="List[LLMService]" required>
+  要在其间切换的 LLM 服务实例列表。
+</ParamField>
+
+<ParamField
+  path="strategy_type"
+  type="Type[ServiceSwitcherStrategy]"
+  default="ServiceSwitcherStrategyManual"
+>
+  用于切换逻辑的策略类。传入类本身，而不是实例。默认为
+  ``ServiceSwitcherStrategyManual``。
+</ParamField>
+
+<ParamField path="retry_on_failover" type="bool" default="False">
+  当出错的 LLM 尚未为请求产出文本、音频或工具调用时，切换器故障转移到的 LLM
+  是否要重新发送该请求。与 `ServiceSwitcherStrategyFailover`
+  配合使用，让用户当前轮次仍能得到回复，而不是等用户再次开口。已经开始产出响应的请求不会被重发，因为用户可能已经听到一部分，或工具可能已经执行。重试会一直等到出错的
+  LLM 处理完该请求，没有时间上限；如果那个 LLM
+  卡住了，用户再次开口会丢弃重试，下一轮次交给新的
+  LLM。投机推理（急切轮次结束）不会重试，因此期间的失败会让该轮次得不到回答。
+</ParamField>
+
+## 属性
+
+<ParamField path="llms" type="List[LLMService]">
+  该切换器管理的 LLM 服务列表。
+</ParamField>
+
+<ParamField path="active_llm" type="LLMService | None">
+  当前激活的 LLM 服务；未配置任何 LLM 时为 None。
+</ParamField>
+
+## 方法
+
+### run_inference()
+
+用当前激活的 LLM 在正常管道流程之外运行一次性推理。
+
+```python
+result = await llm_switcher.run_inference(
+    context=llm_context,
+    max_tokens=1000,
+    system_instruction="You are a helpful assistant."
+)
+```
+
+<ParamField path="context" type="LLMContext" required>
+  包含对话历史和消息的 LLM 上下文。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  转发给激活 LLM 的 `run_inference` 方法的其他参数。常见选项包括
+  `max_tokens`（最多生成的 token
+  数）、`system_instruction`（为本次推理覆盖系统提示词）和
+  `response_schema`（回复必须遵循的 JSON schema，可选）。
+</ParamField>
+
+**返回**：`str | None` - LLM 的回复字符串；没有激活的 LLM 时为 None。
+
+### register_function()
+
+<Note>
+  当工具的处理器已随其 `FunctionSchema` 一并提供时，不需要
+  `register_function`：在 `LLMContext(tools=[...])` 中列出它，或通过
+  `LLMSetToolsFrame` 添加它即可。
+</Note>
+
+向切换器中的所有 LLM 注册函数处理器，无论当前激活的是哪一个。
+
+```python
+llm_switcher.register_function(
+    function_name="get_weather",
+    handler=handle_weather,
+    cancel_on_interruption=True
+)
+```
+
+<ParamField path="function_name" type="str | None" required>
+  要处理的函数名。传 None 表示一个处理全部函数调用的兜底处理器。
+</ParamField>
+
+<ParamField path="handler" type="Callable" required>
+  异步函数处理器。应接受单个 `FunctionCallParams` 参数。
+</ParamField>
+
+<ParamField path="cancel_on_interruption" type="bool | None" default="None">
+  用户打断发生时是否取消该函数调用。设为 `False` 时，调用按异步处理：LLM
+  立即继续对话、不等待结果，结果稍后通过 developer 消息注入。默认为
+  `None`，先回落到处理器的 `@tool_options` 值，再回落到 `True`。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float | None" default="None">
+  可选的按工具超时（秒）。针对该函数覆盖全局 `function_call_timeout_secs`。
+</ParamField>
+
+<ParamField path="cancellable_by_llm" type="bool | None" default="None">
+  LLM 是否可以在调用运行期间通过随之公布的 `cancel_<name>`
+  工具取消它。请与 `cancel_on_interruption=False`
+  搭配使用。默认为 `None`，先回落到处理器的 `@tool_options`
+  值，再回落到 `False`。
+</ParamField>
+
+### register_direct_function()
+
+<Warning>
+  **自 1.4.0 起弃用。**现在在 `LLMContext(tools=[...])`
+  中列出直接函数时，它们会自动注册到每个成员
+  LLM（无论是否激活），显式注册已不再必要——工具在服务切换后继续有效。会话中途要更换工具时，推送
+  `LLMSetToolsFrame`。该方法将在未来版本移除。
+</Warning>
+
+向切换器中的所有 LLM 注册直接函数处理器，无论当前激活的是哪一个。
+
+```python
+llm_switcher.register_direct_function(
+    handler=my_direct_function,
+    cancel_on_interruption=True,
+    timeout_secs=30.0
+)
+```
+
+<ParamField path="handler" type="DirectFunction" required>
+  要注册的直接函数。必须遵循 DirectFunction 协议。
+</ParamField>
+
+<ParamField path="cancel_on_interruption" type="bool | None" default="None">
+  用户打断发生时是否取消该函数调用。设为 `False` 时，调用按异步处理：LLM
+  立即继续对话、不等待结果，结果稍后通过 developer 消息注入。默认为
+  `None`，先回落到处理器的 `@tool_options` 值，再回落到 `True`。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float | None" default="None">
+  可选的按工具超时（秒）。针对该函数覆盖全局 `function_call_timeout_secs`。
+</ParamField>
+
+## 用法示例
+
+### 故障转移时重试失败的请求
+
+```python
+from pipecat.pipeline.llm_switcher import LLMSwitcher
+from pipecat.pipeline.service_switcher import ServiceSwitcherStrategyFailover
+
+# Fail over to the backup, and have it answer the request that failed.
+llm_switcher = LLMSwitcher(
+    llms=[primary_llm, backup_llm],
+    strategy_type=ServiceSwitcherStrategyFailover,
+    retry_on_failover=True,
+)
+```
+
+### 基本 LLM 切换
+
+```python
+from pipecat.pipeline.llm_switcher import LLMSwitcher
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.google.llm import GoogleLLMService
+from pipecat.frames.frames import ManuallySwitchServiceFrame
+
+# Create LLM services
+openai = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"))
+gemini = GoogleLLMService(api_key=os.getenv("GOOGLE_API_KEY"))
+
+# Create switcher (uses ServiceSwitcherStrategyManual by default)
+llm_switcher = LLMSwitcher(llms=[openai, gemini])
+
+# Use in pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm_switcher,
+    tts,
+    transport.output(),
+    context_aggregator.assistant()
+])
+
+# Switch to cheaper model for simple tasks
+await worker.queue_frame(ManuallySwitchServiceFrame(service=gemini))
+```

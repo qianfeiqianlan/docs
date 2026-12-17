@@ -1,0 +1,140 @@
+---
+title: "RTVI 实时语音交互"
+sidebarTitle: "Overview"
+description: "RTVI 协议在客户端与服务器之间提供标准化通信层：RTVIProcessor 处理客户端消息，RTVIObserver 将管道事件转换为客户端消息，覆盖说话状态、转写、LLM 处理与 TTS 播报。"
+---
+
+Pipecat 的 RTVI（Real-Time Voice Interaction，实时语音交互）协议在客户端与服务器之间提供了一个标准化通信层，用于构建实时语音与多模态应用。它负责同步用户与机器人的交互、转写、LLM 处理以及文本转语音（TTS）的播报。
+
+本页从服务器的视角概述 RTVI，并介绍如何在你的机器人应用中使用它。
+
+<Card
+  title="RTVI 协议"
+  icon="left-right"
+  href="/zh-CN/api-reference/standards/rtvi-standard"
+>
+  客户端-服务器通信 RTVI 协议的完整规范。
+</Card>
+
+## 架构
+
+RTVI 由两个核心组件协作运行：
+
+1. [**RTVIProcessor**](./rtvi-processor) - 位于管道中的帧处理器，作为与客户端收发消息的入口。
+
+2. [**RTVIObserver**](./rtvi-observer) - 一个观察器，监听管道事件并把它们转换为客户端可用的消息，处理：
+   - 说话状态变化
+   - 转写更新
+   - LLM 响应
+   - TTS 事件
+   - 性能指标
+
+<Note>
+  RTVI 默认启用。创建 `PipelineWorker` 时，会自动把 `RTVIProcessor`
+  加入管道开头，并注册一个 `RTVIObserver`。默认的 `on_client_ready`
+  处理器会自动调用 `set_bot_ready()`。
+</Note>
+
+## 基础示例
+
+有了自动 RTVI 配置，你的管道代码可以专注于核心功能：
+
+```python
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.workers.runner import WorkerRunner
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        context_aggregator.user(),
+        llm,
+        tts,
+        transport.output(),
+        context_aggregator.assistant(),
+    ]
+)
+
+# Add the RTVIObserver to your pipeline worker
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,
+        enable_usage_metrics=True,
+    ),
+)
+
+# Access the RTVI processor via worker.rtvi
+@worker.rtvi.event_handler("on_client_ready")
+async def on_client_ready(rtvi):
+    # set_bot_ready() is called automatically, add custom logic here
+    await worker.queue_frames([LLMRunFrame()])
+
+# Handle participant disconnection
+@transport.event_handler("on_participant_left")
+async def on_participant_left(transport, participant, reason):
+    await worker.cancel()
+
+# Run the pipeline
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+## 自定义 RTVI
+
+你可以通过 `PipelineWorker` 参数自定义 RTVI 行为：
+
+```python
+from pipecat.processors.frameworks.rtvi import RTVIProcessor, RTVIObserverParams
+
+worker = PipelineWorker(
+    pipeline,
+    rtvi_processor=RTVIProcessor(),  # Provide your own processor
+    rtvi_observer_params=RTVIObserverParams(...),  # Customize observer
+)
+```
+
+要完全禁用 RTVI：
+
+```python
+worker = PipelineWorker(pipeline, enable_rtvi=False)
+```
+
+## 协议流程
+
+1. 客户端连接并发送一条 `client-ready` 消息
+2. 服务器以 `bot-ready` 应答，其中包含机器人的 `capabilities`（`audio_in`、`audio_out`、`video_in`、`screen_in`、`video_out`、`metrics`），客户端据此只显示适用的 UI，例如纯语音机器人隐藏视频面板。机器人无法确定的字段会被省略，客户端保留自己的默认值。
+3. 客户端与服务器交换实时事件：
+   - 说话状态变化（`user/bot-started/stopped-speaking`）
+   - 转写（`user-transcription/bot-output`）
+   - LLM 处理（`bot-llm-started/stopped`、`bot-llm-text`、`llm-function-call`）
+   - TTS 事件（`bot-tts-started/stopped`、`bot-tts-text`、`bot-tts-audio`）
+
+## 关键组件
+
+<CardGroup cols={2}>
+  <Card
+    title="RTVIProcessor"
+    icon="gear"
+    href="/zh-CN/api-reference/server/rtvi/rtvi-processor">
+    处理客户端消息与 client-ready 握手
+  </Card>
+
+  <Card
+    title="RTVIObserver"
+    icon="magnifying-glass"
+    href="/zh-CN/api-reference/server/rtvi/rtvi-observer">
+    把内部管道事件转换为标准化的客户端消息
+  </Card>
+</CardGroup>
+
+## 客户端集成
+
+Pipecat 客户端 SDK 实现了 RTVI，为与协议交互提供了高级 API。访问 Pipecat 客户端 SDK 文档：
+
+<Card title="客户端 SDK" icon="mobile-screen" href="/zh-CN/client/introduction">
+  了解如何用我们的 JavaScript、React 与移动端 SDK 在客户端实现 RTVI
+</Card>

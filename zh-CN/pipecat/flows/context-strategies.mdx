@@ -1,0 +1,69 @@
+---
+title: "上下文策略"
+description: "用 APPEND 与 RESET 两种上下文策略管理 Pipecat Flows 在节点流转时的对话上下文：通过 ContextStrategyConfig 在 FlowManager 上全局设置，或在单个节点上覆盖。"
+---
+
+上下文策略（context strategy）规定对话流转入一个节点时，对话历史会如何处理。
+
+## 策略类型
+
+- **APPEND**（默认）：新节点的消息追加到现有上下文。完整历史得以保留，上下文随对话推进不断增长。
+- **RESET**：清空上下文，替换为新节点的消息。当较早的历史已不再相关、或会干扰当前任务时，可使用该策略。
+
+<Note>
+  第三种策略 `RESET_WITH_SUMMARY` 已废弃，将在 2.0
+  版本中移除，且在对话流配置中不可用。请改用 Pipecat
+  原生的[上下文摘要](/zh-CN/pipecat/fundamentals/context-summarization)；若要在节点流转时触发摘要，可以在
+  pre-action 中推送一个 `LLMSummarizeContextFrame`。
+</Note>
+
+## 全局配置
+
+每个节点的默认策略都在 `FlowManager` 构造函数上设置，两种对话流写法均如此：
+
+```python
+from pipecat.flows import ContextStrategy, ContextStrategyConfig, FlowManager
+
+flow_manager = FlowManager(
+    worker=worker,
+    llm=llm,
+    context_aggregator=context_aggregator,
+    context_strategy=ContextStrategyConfig(
+        strategy=ContextStrategy.APPEND,
+    )
+)
+```
+
+## 单节点配置
+
+单个节点可以覆盖全局策略：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+nodes:
+  new_topic:
+    context_strategy: reset
+    task_messages:
+      - role: developer
+        content: Ask the customer what else you can help with.
+```
+
+节点的 `context_strategy` 取值为 `append` 或 `reset`。省略该字段时使用 `FlowManager` 的策略。
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+node_config = NodeConfig(
+    task_messages=[...],
+    functions=[...],
+    context_strategy=ContextStrategyConfig(
+        strategy=ContextStrategy.RESET,
+    ),
+)
+```
+
+  </Tab>
+</Tabs>

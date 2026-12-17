@@ -1,0 +1,125 @@
+---
+title: "输出模式与退出码"
+sidebarTitle: "Output & exit codes"
+description: "以 rich、plain 或 json 模式渲染 pipecat cloud 输出，读懂它的退出码，并在 CI 中非交互地运行命令。"
+---
+
+每条 `pipecat cloud` 命令都共享同一份输出约定和同一组退出码。两者在 CI
+中最为关键：那里没有终端可读，退出状态是管道能拿到的唯一信号。
+
+## 输出模式
+
+`--output` 是全局选项，要放在子命令之前：
+
+```bash
+pipecat cloud --output json agent list
+```
+
+| 模式    | 说明                                                                                                           |
+| ------- | -------------------------------------------------------------------------------------------------------------- |
+| `rich`  | 面板、旋转指示器与表格。终端下的默认值。                                                                       |
+| `plain` | 面向行：没有边框、没有旋转指示器、不截断。输出被管道或重定向时的默认值。列表用制表符分隔，长值从不换行或缩短。 |
+| `json`  | 在 stdout 输出一个机器可解析的 JSON 对象。                                                                     |
+
+在 `json` 模式下，stdout 只承载 JSON 载荷——每条面向人的消息，包括错误与进度，都移到
+stderr。这意味着你可以把 stdout 直接接进解析器，无需过滤：
+
+```bash
+pipecat cloud --output json agent list | jq -r '.agents[].name'
+```
+
+<Tip>
+  管道本身就会得到
+  `plain`，因此只需要稳定、不截断文本的脚本什么都不用传。要读取特定字段时再选
+  `json`。
+</Tip>
+
+### 一次设置，处处生效
+
+模式的解析按以下顺序进行，先匹配者胜：
+
+1. `--output` flag
+2. `PIPECAT_OUTPUT` 环境变量，或 CLI 配置文件中的 `output` 键
+3. 自动检测：终端下为 `rich`，否则为 `plain`
+
+因此 CI 任务可以为每一步一次性设好：
+
+```yaml
+env:
+  PIPECAT_OUTPUT: json
+```
+
+无法识别的模式属于用法错误——CLI 会列出有效模式并以退出码 2 结束。
+
+## 退出码
+
+| 退出码 | 含义                                                                                                                                                    |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`    | 命令已完成。                                                                                                                                            |
+| `1`    | 命令已运行但失败：API 错误（包括无法连到 Pipecat Cloud 的请求）、校验失败、智能体不存在，或你拒绝了一次确认。                                           |
+| `2`    | 命令调用方式有误，或它需要提示却无法提示。未知 flag、无效的选项值、无法识别的 `--output` 模式都落在这里；stdin 不是终端时遇到的任何提示同样是退出码 2。 |
+
+拒绝一次确认会以退出码 1 而不是 0 结束：被中止的部署是一个失败的步骤，而不是成功的空操作。例外是
+`organizations keys revoke`：当你选中的密钥是本地默认密钥时，它会先请求确认，然后无论你如何回答都会清除默认密钥并吊销该密钥。
+
+## 非交互运行
+
+与其让提示挂起或误读已关闭的 stdin，会提示的命令会先检查是否存在交互式终端，并以退出码 2
+结束，同时指出可以跳过提示的 flag：
+
+```
+Confirmation required but input is not a terminal.
+Pass --yes to run non-interactively.
+```
+
+这适用于每一条提示，因此写脚本的经验法则是：如果手动运行某条命令时它会向你提问，CI
+中运行这条命令就需要对应的 flag。
+
+| 命令                                           | 对应 flag                               |
+| ---------------------------------------------- | --------------------------------------- |
+| `deploy`                                       | `--yes`（或 `--force`，其隐含 `--yes`） |
+| `project start` / `stop` / `delete` / `unlink` | `--force`                               |
+| `secrets set` / `unset` / `delete`             | `--skip`                                |
+| `secrets image-pull-secret`                    | `--skip`，另需 `credentials` 参数       |
+| `docker build-push`                            | `--yes`                                 |
+| `spend-limit set` / `clear`                    | `--yes`                                 |
+| `telephony numbers buy` / `release`            | `--force`                               |
+| `telephony numbers bind` / `unbind`            | `--force`                               |
+| `organizations select`                         | `--organization`                        |
+| `organizations keys create`                    | `--name`                                |
+| `organizations registry-keys mint`             | `--name`                                |
+| `organizations registry-keys revoke`           | `--force`                               |
+| `github disconnect`                            | `--yes`                                 |
+| `regions delete`                               | `--yes`                                 |
+
+`telephony numbers bind` 和 `unbind`
+只在替换或移除自定义 webhook URL 或 PIN 拨入配置之前才会询问。没有终端时，它们以该拒绝情形自己的错误码退出 1，而不是退出 2。
+
+`organizations keys use` 和 `organizations keys revoke`
+总会呈现一个选择器，没有可以绕过它的 flag。请改用单条命令上的
+`--organization` 来指定组织，而不是先选择一个，并设置 `PIPECAT_TOKEN`
+而不是交互式登录。
+
+<Note>
+  这些 flag 跳过的是*提示*，不是*检查*。`agent delete --force`
+  仍然拒绝删除不存在的智能体，`deploy --yes` 在配置无效时仍然会失败。
+</Note>
+
+## 更多信息
+
+<CardGroup cols={2}>
+  <Card
+    title="个人访问令牌"
+    icon="key"
+    href="/zh-CN/pipecat-cloud/guides/personal-access-tokens"
+  >
+    用 PIPECAT_TOKEN 为 CI 任务完成身份验证
+  </Card>
+  <Card
+    title="GitHub Actions CI"
+    icon="github"
+    href="/zh-CN/pipecat-cloud/guides/ci-with-github-actions"
+  >
+    一条完整的部署管道
+  </Card>
+</CardGroup>

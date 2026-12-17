@@ -1,0 +1,153 @@
+---
+title: "XTTS-vLLM 语音合成（TTS）"
+sidebarTitle: "XTTS-vLLM"
+description: "XTTSVLLMTTSService 从自托管的 XTTSv2 + vLLM 流式服务器流式合成语音（TTS），实现低延迟的开模型语音合成。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="wuxuedaifu"
+  maintainerUrl="https://github.com/wuxuedaifu"
+  repo="https://github.com/wuxuedaifu/pipecat-xtts-vllm"
+/>
+
+## 概述
+
+`XTTSVLLMTTSService` 从自托管的
+[XTTSv2-vLLM streaming server](https://github.com/wuxuedaifu/xttsv2-vllm-streaming-server)
+流式获取音频——用 vLLM 服务 Coqui XTTSv2，实现实时、低延迟合成（在维护者的测试
+硬件上首字节时间约 0.45 秒）。它是一个轻量 HTTP 客户端：重量级的模型服务器单独
+运行（以 Docker 镜像部署，通常在 GPU 主机上），服务通过 OpenAI 兼容的流式端点
+与之通信，向你的 Pipecat 管道输出 `TTSAudioRawFrame` 音频。
+
+音色克隆的条件向量从一段短参考样本计算一次，并在服务生命周期内缓存，因此每条
+话语的请求依然很快。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/wuxuedaifu/pipecat-xtts-vllm"
+  >
+    XTTS-vLLM 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-xtts-vllm/"
+  >
+    PyPI 上的 `pipecat-xtts-vllm` 包
+  </Card>
+  <Card
+    title="模型服务器"
+    icon="server"
+    href="https://github.com/wuxuedaifu/xttsv2-vllm-streaming-server"
+  >
+    本客户端连接的 XTTSv2-vLLM 流式服务器
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-xtts-vllm
+```
+
+## 前置条件
+
+该服务是自托管模型服务器的客户端；不需要第三方账号或 API 密钥。
+
+1. **运行模型服务器。** 部署
+   [XTTSv2-vLLM streaming server](https://github.com/wuxuedaifu/xttsv2-vllm-streaming-server)
+   （Docker 镜像，建议 GPU），记下其 URL 供 `base_url` 使用。部署说明见该服务
+   仓库。
+2. **提供参考音色。** 一段约 6 秒的参考音频片段（bytes 形式）用于音色克隆。
+   也可以直接提供预计算的 `conditioning`。
+
+<Note>
+  集成代码采用 MIT 许可，但底层的 XTTSv2 **模型权重**以 Coqui Public Model
+  License（仅限非商业用途）分发。投入生产前请查阅服务器仓库的许可细节。
+</Note>
+
+## 配置
+
+<ParamField path="base_url" type="str" required>
+  运行中的 XTTSv2-vLLM 流式服务器的 base URL，如 `http://localhost:8000`。
+</ParamField>
+
+<ParamField path="reference_audio" type="bytes" default="None">
+  用于计算音色克隆条件向量的参考音色样本（约 6 秒）。未提供 `conditioning` 时
+  必需。
+</ParamField>
+
+<ParamField path="conditioning" type="XTTSVLLMConditioning" default="None">
+  可选的预计算条件向量（`gpt_cond_latent_b64` +
+  `speaker_embeddings_b64`）。设置后优先于 `reference_audio`，并跳过条件向量
+  请求。
+</ParamField>
+
+<ParamField path="language" type="str" default="en">
+  合成语言代码。XTTSv2 支持 17 种语言：`en`（英语）、`es`（西班牙语）、
+  `fr`（法语）、`de`（德语）、`it`（意大利语）、`pt`（葡萄牙语）、`pl`（波兰语）、
+  `tr`（土耳其语）、`ru`（俄语）、`nl`（荷兰语）、`cs`（捷克语）、`ar`（阿拉伯语）、
+  `zh-cn`（中文，简体）、`hu`（匈牙利语）、`ko`（韩语）、`ja`（日语）与
+  `hi`（印地语）。传入 `auto` 让服务器自动检测语言。
+</ParamField>
+
+<ParamField path="chunk_size" type="int" default="20">
+  发送给服务器的 token 增量流式块大小。
+</ParamField>
+
+<ParamField path="speed" type="float" default="1.0">
+  语速倍率。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="24000">
+  输出音频采样率（Hz）（XTTSv2 原生为 24&nbsp;kHz、16 位单声道 PCM）。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" default="None">
+  可选的共享 aiohttp 会话，用于请求。未提供时服务会自行创建并管理会话。
+</ParamField>
+
+## Usage
+
+```python
+from pathlib import Path
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_xtts_vllm import XTTSVLLMTTSService
+
+tts = XTTSVLLMTTSService(
+    base_url="http://localhost:8000",
+    reference_audio=Path("reference.wav").read_bytes(),
+    language="en",
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),               # audio/user input
+        stt,                             # speech to text
+        context_aggregator.user(),       # add user text to context
+        llm,                             # LLM generates response
+        tts,                             # XTTS-vLLM synthesis
+        transport.output(),              # stream audio back to user
+        context_aggregator.assistant(),  # store assistant response
+    ]
+)
+```
+
+要复用预计算的条件向量而不是参考音频片段，请在导入服务的同时导入
+`XTTSVLLMConditioning`（`from pipecat_xtts_vllm import XTTSVLLMConditioning, XTTSVLLMTTSService`），
+并通过 `conditioning=` 参数传入。
+
+完整可运行脚本见源代码仓库中的
+[foundational example](https://github.com/wuxuedaifu/pipecat-xtts-vllm/tree/main/examples/foundational)。
+
+## 兼容性
+
+已在 `pipecat-ai` v1.4.0 上测试。最新测试过的版本与变更日志见
+[源代码仓库](https://github.com/wuxuedaifu/pipecat-xtts-vllm)。

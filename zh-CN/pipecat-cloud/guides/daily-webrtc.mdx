@@ -1,0 +1,228 @@
+---
+title: "在 Pipecat Cloud 中使用 Daily WebRTC"
+sidebarTitle: "Daily WebRTC"
+description: "将 Daily 作为 Pipecat Cloud 智能体的 WebRTC 传输（Transport）：使用集成的 Daily API 密钥、创建 Daily 房间，并让客户端连接智能体会话。"
+---
+
+[Daily](https://www.daily.co) 是一个 WebRTC 平台，提供实时语音与视频能力，用于连接用户与语音智能体。
+
+Pipecat Cloud 与 Daily 提供一等公民级的集成，让你无需自行管理复杂的基础设施，就能轻松部署支持 WebRTC 的智能体。
+
+## 使用集成的 Daily API 密钥
+
+创建 Pipecat Cloud 账号时，系统会自动为你预配一个与平台完全集成的 Daily API 密钥。
+
+这个集成的 Daily API 密钥提供：
+
+- **零配置**：无需单独注册 Daily 或管理 API 密钥
+- **免费语音分钟数**：使用 Pipecat Cloud 预配的 Daily 密钥时，一名人类参与者与一个智能体的语音分钟数免费
+- **简化部署**：一条命令即可创建 Daily 房间并启动智能体
+- **内置兼容性**：所有 Pipecat 基础镜像开箱即支持 Daily
+
+<Info>
+  免费语音分钟数仅适用于运行在 Pipecat Cloud 上的 1:1 语音会话。视频会话、
+  Pipecat Cloud 之外的 WebRTC 会话，以及额外的 Daily 功能（录音、转写、
+  PSTN/SIP）按 [Daily
+  标准定价](https://www.daily.co/pricing/webrtc-infrastructure/)计费。
+</Info>
+
+## 在 Pipecat Cloud 智能体中使用 Daily
+
+### 以 Daily 传输启动智能体
+
+启动 Pipecat Cloud 智能体时，可以通过 CLI 的 `--use-daily` 标志指定 Daily 作为传输，或在 SDK 与 REST API 调用中设置相应参数。
+
+<Tabs>
+  <Tab title="CLI">
+
+```bash
+# Start an agent instance with a Daily room
+pipecat cloud project start my-agent-name --use-daily
+
+# Start with custom Daily room properties
+pipecat cloud project start my-agent-name --use-daily --daily-properties '{"enable_recording": "cloud"}'
+```
+
+该命令会创建一个 Daily 房间，并返回一个可在浏览器中打开的 URL，你可以通过语音与智能体交互。
+
+  </Tab>
+
+  <Tab title="Python SDK">
+
+```python
+from pipecatcloud import Session, SessionParams
+
+# Create and start a session
+session = Session(
+    agent_name="my-agent",
+    api_key="pk_...",
+    params=SessionParams(
+        use_daily=True,
+        # Optionally customize the Daily room
+        daily_room_properties={
+            "enable_recording": "cloud"
+        }
+    )
+)
+response = await session.start()
+
+# Access the Daily room URL and token
+daily_url = f"{response['dailyRoom']}?t={response['dailyToken']}"
+print(f"Join the call at: {daily_url}")
+```
+
+  </Tab>
+
+  <Tab title="REST API">
+
+```bash
+curl --location --request POST 'https://api.pipecat.daily.co/v1/public/my-agent-name/start' \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data-raw '{
+    "createDailyRoom": true,
+    "dailyRoomProperties": {
+      "enable_recording": "cloud"
+    }
+  }'
+```
+
+响应中包含 `dailyRoom`（URL）和 `dailyToken` 字段，可用于加入通话。
+
+  </Tab>
+</Tabs>
+
+### 加入已有的 Daily 房间
+
+`createDailyRoom: true` 会让 Pipecat Cloud 为你创建房间，并自动把房间 URL 和令牌交给机器人。如果你已经自己创建了房间（例如使用自己的 Daily API 密钥通过 [Daily REST API](https://docs.daily.co/reference/rest-api/rooms) 创建），则改为**在启动请求的 `body` 中传入房间 URL 和令牌**来加入。
+
+`/start` 端点没有针对已有房间的顶层参数。`createDailyRoom`、`dailyRoomProperties` 和 `dailyMeetingTokenProperties` 只在平台创建房间时生效。因此对于已有房间，请不要传 `createDailyRoom`（默认为 `false`），并把房间信息放入 `body`：
+
+<Tabs>
+  <Tab title="REST API">
+
+```bash
+curl --location --request POST 'https://api.pipecat.daily.co/v1/public/my-agent-name/start' \
+  --header 'Authorization: Bearer YOUR_API_KEY' \
+  --header 'Content-Type: application/json' \
+  --data-raw '{
+    "body": {
+      "room_url": "https://your-domain.daily.co/your-room",
+      "token": "your-meeting-token"
+    }
+  }'
+```
+
+  </Tab>
+
+  <Tab title="Python SDK">
+
+```python
+from pipecatcloud import Session, SessionParams
+
+session = Session(
+    agent_name="my-agent",
+    api_key="pk_...",
+    params=SessionParams(
+        # Don't set use_daily — you're supplying the room yourself
+        data={
+            "room_url": "https://your-domain.daily.co/your-room",
+            "token": "your-meeting-token",
+        },
+    ),
+)
+response = await session.start()
+```
+
+  </Tab>
+</Tabs>
+
+在 `bot.py` 中，从 `args.body` 读取房间信息，并自行构建传输：
+
+```python
+from pipecat.runner.types import RunnerArguments
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+
+async def bot(args: RunnerArguments):
+    room_url = args.body["room_url"]
+    token = args.body["token"]
+
+    transport = DailyTransport(
+        room_url,
+        token,
+        "Voice Bot",
+        DailyParams(audio_in_enabled=True, audio_out_enabled=True),
+    )
+    # ... build and run your pipeline
+```
+
+<Warning>
+  只有在 Pipecat Cloud 通过 `createDailyRoom: true` 创建房间时，`args.room_url`
+  与 `args.token`（位于 `DailyRunnerArguments` 上）才会被填充。
+  当你使用自己的房间时，这些字段为空——请改为从 `args.body` 读取，如上所示。
+</Warning>
+
+### 使用你自己的 Daily API 密钥
+
+Pipecat Cloud 提供的 Daily API 密钥自带 1:1 语音分钟数，但如果你有特殊需求，也可以选择使用自己的 Daily API 密钥。使用自己的密钥时，所有用量将按你的 Daily 账号定价方案计费，而不包含在 Pipecat Cloud 订阅内。
+
+## 语音 AI 中的 WebRTC 与 WebSocket
+
+构建语音 AI 应用时，选择合适的传输技术至关重要：
+
+- **WebRTC** 专为浏览器与设备之间的实时音视频通信而生：
+  - 针对不可靠网络上的实时媒体流做过优化
+  - 使用 UDP 协议，优先保证速度而非数据包必达
+  - 内置回声消除与噪声抑制
+  - 根据网络状况变化智能调整码率
+  - 处理 NAT 穿透，实现跨网络连接
+  - 包含摄像头与麦克风的设备管理
+
+- **WebSocket** 适用于服务器到服务器（server-to-server）通信，因为：
+  - 它们运行在网络受控、连接稳定的环境中
+  - 当服务器间延迟很低时，丢包重传不会带来明显延迟
+  - 服务器环境不需要设备访问或媒体质量增强
+  - 对于纯数据传输而言实现更简单
+  - 许多服务器平台都内置 WebSocket 支持
+
+<Info>
+  对于浏览器或移动端语音应用，WebRTC 能在各种网络条件下提供更优的性能。
+  更多细节请参阅 [How to Talk to an LLM with Your
+  Voice](https://www.daily.co/blog/how-to-talk-to-an-llm-with-your-voice/#webrtc)。
+</Info>
+
+在连接 Twilio 等电话系统，或在网络受控且可靠的服务器间通信场景中，WebSocket 仍是合适的选择。但对于任何面向用户的语音或视频应用，WebRTC 在质量与可靠性上都有显著优势。
+
+## 工作原理
+
+通过 Daily 集成启动智能体时：
+
+1. Pipecat Cloud 使用你的 API 密钥（预配的密钥或你自己的密钥）创建一个 Daily 房间
+2. 生成 URL 和访问令牌，作为访问该 Daily 房间的凭据
+3. 智能体启动并被配置为加入该 Daily 房间
+4. 你的代码（`bot.py`）接收房间 URL 和令牌作为参数
+5. Pipecat 框架自动使用这些参数连接到 Daily 房间
+
+基本流程已由平台代劳，让你可以专注于构建智能体的对话逻辑，而无需操心 WebRTC 基础设施。
+
+## 后续步骤
+
+<CardGroup cols={3}>
+  <Card title="Daily WebRTC 文档" icon="globe" href="https://docs.daily.co">
+    浏览 Daily 的完整文档，了解更多功能
+  </Card>
+  <Card
+    title="Pipecat 的 DailyTransport 文档"
+    icon="puzzle-piece"
+    href="/zh-CN/api-reference/server/services/transport/daily"
+  >
+    查看 Pipecat 的 DailyTransport 文档
+  </Card>
+  <Card
+    title="Pipecat 示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat-examples"
+  >
+    查看使用 Daily WebRTC 的 Pipecat 示例项目
+  </Card>
+</CardGroup>

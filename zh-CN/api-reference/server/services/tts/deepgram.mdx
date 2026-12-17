@@ -1,0 +1,581 @@
+---
+title: "Deepgram 语音合成（TTS）"
+sidebarTitle: "Deepgram"
+description: "DeepgramTTSService、DeepgramHttpTTSService、DeepgramFluxTTSService、DeepgramFluxHttpTTSService 与 SageMaker 变体的语音合成（TTS）：Aura 与 Flux 模型。"
+---
+
+## 概述
+
+Deepgram 提供六种 TTS 服务实现：
+
+- `DeepgramFluxTTSService`：使用 Deepgram 的 Flux WebSocket API 进行实时合成，面向语音智能体的流式优先服务，具备 token 级流式传输与跨轮次韵律状态
+- `DeepgramFluxHttpTTSService`：使用 Deepgram 的 Flux HTTP API 进行批量合成，涵盖印地语这类只有 Flux 音色的语言
+- `DeepgramFluxSageMakerTTSService`：通过 HTTP/2 双向流，使用部署在 AWS SageMaker 端点上的 Deepgram Flux TTS 模型进行实时 Flux 合成
+- `DeepgramTTSService`：使用 Deepgram 的 Aura WebSocket API 进行实时流式合成，支持打断与超低延迟
+- `DeepgramHttpTTSService`：使用 Deepgram 的 Aura HTTP API 进行批量合成
+- `DeepgramSageMakerTTSService`：通过 HTTP/2 双向流，使用部署在 AWS SageMaker 端点上的 Deepgram Aura TTS 模型进行实时 Aura 合成
+
+<CardGroup cols={2}>
+  <Card
+    title="Deepgram TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.deepgram.tts.html"
+  >
+    Deepgram TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram.py"
+  >
+    配合 Silero VAD 的完整示例
+  </Card>
+  <Card
+    title="Flux 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-flux.py"
+  >
+    同时使用 Flux STT 与 TTS 的完整示例
+  </Card>
+  <Card
+    title="Flux SageMaker 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-flux-sagemaker.py"
+  >
+    在 SageMaker 上运行 Deepgram Flux 的完整示例
+  </Card>
+  <Card
+    title="SageMaker 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-deepgram-sagemaker.py"
+  >
+    在 SageMaker 上运行 Deepgram Aura 的完整示例
+  </Card>
+  <Card
+    title="Deepgram 文档"
+    icon="book"
+    href="https://developers.deepgram.com/reference/text-to-speech/speak-streaming"
+  >
+    Deepgram Aura TTS 官方 API 文档
+  </Card>
+  <Card
+    title="音色模型"
+    icon="microphone"
+    href="https://developers.deepgram.com/docs/tts-models"
+  >
+    浏览可用的 Aura 音色模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Deepgram TTS 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[deepgram]"
+```
+
+SageMaker 变体需要安装 SageMaker 依赖：
+
+```bash
+uv add "pipecat-ai[sagemaker]"
+```
+
+Flux SageMaker 变体需要同时安装 Deepgram 与 SageMaker 依赖：
+
+```bash
+uv add "pipecat-ai[deepgram,sagemaker]"
+```
+
+## 前置条件
+
+### Deepgram 账号设置
+
+使用 `DeepgramTTSService` 或 `DeepgramHttpTTSService` 之前，需要：
+
+1. **Deepgram 账号**：在 [Deepgram 控制台](https://console.deepgram.com/signup?jump=keys) 注册
+2. **API 密钥**：在项目面板生成 API 密钥
+3. **音色选择**：从可用的 Aura 音色模型中选择
+
+### 必需的环境变量
+
+- `DEEPGRAM_API_KEY`：用于身份验证的 Deepgram API 密钥
+
+### AWS SageMaker 设置
+
+使用 `DeepgramSageMakerTTSService` 或 `DeepgramFluxSageMakerTTSService` 之前，需要：
+
+1. **AWS 账号**：已配置凭证（通过环境变量、AWS CLI 或实例元数据）
+2. **SageMaker 端点**：一个已部署的 SageMaker 端点，上面部署了 [Deepgram TTS 模型](https://developers.deepgram.com/docs/deploy-amazon-sagemaker)
+3. **音色选择**：从可用的 Aura 音色模型（用于 `DeepgramSageMakerTTSService`）或 Flux 音色模型（用于 `DeepgramFluxSageMakerTTSService`）中选择
+
+### Flux 设置
+
+使用 `DeepgramFluxTTSService` 或 `DeepgramFluxHttpTTSService` 之前，需要：
+
+1. **Deepgram 账号**：在 [Deepgram 控制台](https://console.deepgram.com/signup?jump=keys) 注册
+2. **API 密钥**：生成一个有 Flux TTS 访问权限的 API 密钥
+3. **音色选择**：从可用的 Flux 音色模型（`flux-{voice}-{language}`）中选择
+
+## 配置
+
+### DeepgramFluxTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.deepgram.com/v2/speak">
+  Flux TTS API 的 WebSocket URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须是 8000、16000、
+  24000、32000、44100、48000 之一。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool | None" default="None">
+  退出 Deepgram 模型改进计划（MIP）。设为 `True` 前，请先查阅 [MIP
+  指南](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)
+  了解对定价的影响。
+</ParamField>
+
+<ParamField path="tag" type="list[str] | None" default="None">
+  用于在用量报告中标识请求的标签。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="TextAggregationMode.TOKEN"
+>
+  送入合成前的文本聚合方式。默认为 `TOKEN`，把 LLM token 直接流式送入
+  Flux，延迟最低。传 `TextAggregationMode.SENTENCE` 可先按句子聚合文本再合成。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramFluxTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [DeepgramFluxTTSService
+  Settings](#deepgramfluxttsservice-settings)。
+</ParamField>
+
+#### DeepgramFluxTTSService Settings
+
+通过 `DeepgramFluxTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型                               | 默认值              | 说明                                                                                                                                                     |
+| ------------------ | ---------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `voice`            | `str`                              | `flux-heather-en`   | Flux 音色标识符（如 `flux-heather-en`、`flux-alexis-en`、`flux-cole-en`）。                                                                              |
+| `speed`            | `float \| None`                    | `None`              | 语速倍率，范围 0.5 到 1.5，步长 0.05。`None` 保持 Flux 的默认语速。通过 Flux 的 `Configure` 消息在已打开的连接上应用，因此更改语速会保留跨轮次声学状态。 |
+| `expressivity`     | `Literal[-2, -1, 0, 1, 2] \| None` | `None`              | 从平静到活泼的表现力范围。`None` 保持 Flux 的默认范围。Flux 在连接建立时固定表现力，因此更改会触发重连。                                                 |
+| `normalize_volume` | `bool \| None`                     | `None`              | Flux 是否在不同音色与轮次间拉平生成语音的响度。`None` 保持 Flux 的默认值（拉平）。连接建立时固定，因此更改会触发重连。                                   |
+| `model`            | `str`                              | _(synced to voice)_ | 模型标识符。自动设置为与 `voice` 一致。_（继承。）_                                                                                                      |
+| `language`         | `Language \| str`                  | `None`              | 用于把文本切分成句子的语言；不会发送给 Deepgram。更改会触发重连。_（继承。）_                                                                            |
+
+<Note>
+  `model` 字段会自动与 `voice` 保持同步，用于指标统计。Deepgram 的 Flux API
+  直接以音色标识符充当 model 参数。
+</Note>
+
+### DeepgramFluxHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。必须自行创建并管理。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.deepgram.com">
+  HTTP API base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须是 8000、16000、
+  24000、32000、44100、48000 之一。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool | None" default="None">
+  退出 Deepgram 模型改进计划（MIP）。设为 `True` 前，请先查阅 [MIP
+  指南](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)
+  了解对定价的影响。
+</ParamField>
+
+<ParamField path="tag" type="list[str] | None" default="None">
+  用于在用量报告中标识请求的标签。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramFluxHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [DeepgramFluxHttpTTSService
+  Settings](#deepgramfluxhttpttsservice-settings)。
+</ParamField>
+
+#### DeepgramFluxHttpTTSService Settings
+
+通过 `DeepgramFluxHttpTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新，从下一个请求起生效。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型                               | 默认值              | 说明                                                                |
+| ------------------ | ---------------------------------- | ------------------- | ------------------------------------------------------------------- |
+| `voice`            | `str`                              | `flux-heather-en`   | Flux 音色标识符（如 `flux-heather-en`、`flux-anjali-hi`）。         |
+| `speed`            | `float \| None`                    | `None`              | 语速倍率，范围 0.5 到 1.5，步长 0.05。`None` 保持 Flux 的默认语速。 |
+| `expressivity`     | `Literal[-2, -1, 0, 1, 2] \| None` | `None`              | 从平静到活泼的表现力范围。`None` 保持 Flux 的默认范围。             |
+| `normalize_volume` | `bool \| None`                     | `None`              | Flux 是否拉平生成语音的响度。`None` 保持 Flux 的默认值（拉平）。    |
+| `model`            | `str`                              | _(synced to voice)_ | 模型标识符。自动设置为与 `voice` 一致。_（继承。）_                 |
+| `language`         | `Language \| str`                  | `None`              | 用于把文本切分成句子的语言；不会发送给 Deepgram。_（继承。）_       |
+
+### DeepgramFluxSageMakerTTSService
+
+<ParamField path="endpoint_name" type="str" required>
+  部署了 Deepgram Flux TTS 模型的 SageMaker 端点名称（如
+  `"my-deepgram-flux-tts-endpoint"`）。
+</ParamField>
+
+<ParamField path="region" type="str" required>
+  端点所在的 AWS 区域（如 `"us-east-2"`）。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须是 8000、16000、
+  24000、32000、44100、48000 之一。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool | None" default="None">
+  退出 Deepgram 模型改进计划（MIP）。设为 `True` 前，请先查阅 [MIP
+  指南](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)
+  了解对定价的影响。
+</ParamField>
+
+<ParamField path="tag" type="list[str] | None" default="None">
+  用于在用量报告中标识请求的标签。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="TextAggregationMode.TOKEN"
+>
+  送入合成前的文本聚合方式。默认为 `TOKEN`，把 LLM token 直接流式送入
+  Flux，延迟最低。传 `TextAggregationMode.SENTENCE` 可先按句子聚合文本再合成。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramFluxSageMakerTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [DeepgramFluxSageMakerTTSService
+  Settings](#deepgramfluxsagemakerttsservice-settings)。
+</ParamField>
+
+#### DeepgramFluxSageMakerTTSService Settings
+
+通过 `DeepgramFluxSageMakerTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型                               | 默认值              | 说明                                                                                                                                                     |
+| ------------------ | ---------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `voice`            | `str`                              | `flux-heather-en`   | Flux 音色标识符（如 `flux-heather-en`、`flux-alexis-en`、`flux-cole-en`）。                                                                              |
+| `speed`            | `float \| None`                    | `None`              | 语速倍率，范围 0.5 到 1.5，步长 0.05。`None` 保持 Flux 的默认语速。通过 Flux 的 `Configure` 消息在已打开的连接上应用，因此更改语速会保留跨轮次声学状态。 |
+| `expressivity`     | `Literal[-2, -1, 0, 1, 2] \| None` | `None`              | 从平静到活泼的表现力范围。`None` 保持 Flux 的默认范围。Flux 在连接建立时固定表现力，因此更改会触发重连。                                                 |
+| `normalize_volume` | `bool \| None`                     | `None`              | Flux 是否在不同音色与轮次间拉平生成语音的响度。`None` 保持 Flux 的默认值（拉平）。连接建立时固定，因此更改会触发重连。                                   |
+| `model`            | `str`                              | _(synced to voice)_ | 模型标识符。自动设置为与 `voice` 一致。_（继承。）_                                                                                                      |
+| `language`         | `Language \| str`                  | `None`              | 用于把文本切分成句子的语言；不会发送给 Deepgram。更改会触发重连。_（继承。）_                                                                            |
+
+<Note>
+  `model` 字段会自动与 `voice` 保持同步，用于指标统计。Deepgram 的 Flux API
+  直接以音色标识符充当 model 参数。
+</Note>
+
+### DeepgramTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="settings" type="DeepgramTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [DeepgramTTSService
+  Settings](#deepgramttsservice-settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="wss://api.deepgram.com">
+  Deepgram API 的 WebSocket base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。必须是 `"linear16"`、`"mulaw"`、`"alaw"` 之一。Pipecat
+  把返回的音频按 16 位 PCM 原样透传、不做解码，因此只有 `"linear16"`
+  能正常播放。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool | None" default="None">
+  退出 Deepgram 模型改进计划（MIP）。设为 `True` 前，请先查阅 [MIP
+  指南](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)
+  了解对定价的影响。
+</ParamField>
+
+#### DeepgramTTSService Settings
+
+通过 `DeepgramTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值               | 说明                                                                                                                    |
+| ---------- | ----------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `model`    | `str`             | `None`               | 模型标识符。_（继承。）_                                                                                                |
+| `voice`    | `str`             | `"aura-2-helena-en"` | 音色标识符。_（继承。）_                                                                                                |
+| `language` | `Language \| str` | `None`               | 用于把文本切分成句子的语言；不会发送给 Deepgram。_（继承。）_                                                           |
+| `speed`    | `float \| None`   | `None`               | 语速倍率，范围 0.7 到 1.5。`None` 保持 Aura 的默认语速。Aura-2 的英语与西班牙语音色支持；西班牙语 Deepgram 建议 ≥ 0.9。 |
+
+### DeepgramHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 Deepgram API 密钥。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramHttpTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramHttpTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [DeepgramHttpTTSService
+  Settings](#deepgramhttpttsservice-settings)。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。必须自行创建并管理。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.deepgram.com">
+  HTTP API base URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。Pipecat 把返回的音频按 16 位 PCM 原样透传、不做解码，因此只有
+  `"linear16"` 能正常播放。
+</ParamField>
+
+<ParamField path="mip_opt_out" type="bool | None" default="None">
+  退出 Deepgram 模型改进计划（MIP）。设为 `True` 前，请先查阅 [MIP
+  指南](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)
+  了解对定价的影响。
+</ParamField>
+
+#### DeepgramHttpTTSService Settings
+
+通过 `DeepgramHttpTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值               | 说明                                                                                                                    |
+| ---------- | ----------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `model`    | `str`             | `None`               | 模型标识符。_（继承。）_                                                                                                |
+| `voice`    | `str`             | `"aura-2-helena-en"` | 音色标识符。_（继承。）_                                                                                                |
+| `language` | `Language \| str` | `None`               | 用于把文本切分成句子的语言；不会发送给 Deepgram。_（继承。）_                                                           |
+| `speed`    | `float \| None`   | `None`               | 语速倍率，范围 0.7 到 1.5。`None` 保持 Aura 的默认语速。Aura-2 的英语与西班牙语音色支持；西班牙语 Deepgram 建议 ≥ 0.9。 |
+
+### DeepgramSageMakerTTSService
+
+<ParamField path="endpoint_name" type="str" required>
+  部署了 Deepgram TTS 模型的 SageMaker 端点名称。
+</ParamField>
+
+<ParamField path="region" type="str" required>
+  SageMaker 端点所在的 AWS 区域（如 `"us-east-2"`）。
+</ParamField>
+
+<ParamField path="voice" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepgramSageMakerTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="DeepgramSageMakerTTSService.Settings"
+  default="None"
+>
+  服务设置。参见下文 [DeepgramSageMakerTTSService
+  Settings](#deepgramsagemakerttsservice-settings)。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="linear16">
+  音频编码格式。Pipecat 把返回的音频按 16 位 PCM 原样透传、不做解码，因此只有
+  `"linear16"` 能正常播放。
+</ParamField>
+
+#### DeepgramSageMakerTTSService Settings
+
+通过 `DeepgramSageMakerTTSService.Settings(...)` 经 `settings`
+构造参数传入的设置。用 `TTSUpdateSettingsFrame`
+发送的 `voice` 更改不会生效：会话保持开启时所用的音色。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值               | 说明                                                          |
+| ---------- | ----------------- | -------------------- | ------------------------------------------------------------- |
+| `model`    | `str`             | `None`               | 模型标识符。_（继承。）_                                      |
+| `voice`    | `str`             | `"aura-2-helena-en"` | 音色标识符。_（继承。）_                                      |
+| `language` | `Language \| str` | `None`               | 用于把文本切分成句子的语言；不会发送给 Deepgram。_（继承。）_ |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.deepgram.tts import DeepgramTTSService
+
+tts = DeepgramTTSService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramTTSService.Settings(
+        voice="aura-2-helena-en",
+    ),
+)
+```
+
+### Flux 服务
+
+```python
+from pipecat.services.deepgram.flux.tts import DeepgramFluxTTSService
+
+tts = DeepgramFluxTTSService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramFluxTTSService.Settings(
+        voice="flux-heather-en",
+        speed=1.05,
+        expressivity=1,
+    ),
+)
+```
+
+若要把文本先聚合为句子再合成，而不是流式发送 token，传 `text_aggregation_mode`：
+
+```python
+from pipecat.services.tts_service import TextAggregationMode
+
+tts = DeepgramFluxTTSService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    text_aggregation_mode=TextAggregationMode.SENTENCE,
+    settings=DeepgramFluxTTSService.Settings(
+        voice="flux-heather-en",
+    ),
+)
+```
+
+### Flux HTTP 服务
+
+```python
+import aiohttp
+
+from pipecat.services.deepgram.flux.tts import DeepgramFluxHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = DeepgramFluxHttpTTSService(
+        api_key=os.getenv("DEEPGRAM_API_KEY"),
+        aiohttp_session=session,
+        settings=DeepgramFluxHttpTTSService.Settings(
+            voice="flux-anjali-hi",
+        ),
+    )
+```
+
+### Flux SageMaker 服务
+
+```python
+from pipecat.services.deepgram.flux.sagemaker.tts import DeepgramFluxSageMakerTTSService
+
+tts = DeepgramFluxSageMakerTTSService(
+    endpoint_name=os.getenv("SAGEMAKER_TTS_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION"),
+    settings=DeepgramFluxSageMakerTTSService.Settings(
+        voice="flux-cole-en",
+        speed=1.05,
+    ),
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.deepgram.tts import DeepgramHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = DeepgramHttpTTSService(
+        api_key=os.getenv("DEEPGRAM_API_KEY"),
+        settings=DeepgramHttpTTSService.Settings(
+            voice="aura-2-helena-en",
+        ),
+        aiohttp_session=session,
+    )
+```
+
+### SageMaker 服务
+
+```python
+from pipecat.services.deepgram.sagemaker.tts import DeepgramSageMakerTTSService
+
+tts = DeepgramSageMakerTTSService(
+    endpoint_name=os.getenv("SAGEMAKER_TTS_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION"),
+    settings=DeepgramSageMakerTTSService.Settings(
+        voice="aura-2-helena-en",
+    ),
+)
+```
+
+## 注意事项
+
+- **服务选择**：Aura WebSocket 服务（`DeepgramTTSService`）与 Aura SageMaker 服务（`DeepgramSageMakerTTSService`）都支持带打断处理的实时流式，适合交互式对话。HTTP 服务（`DeepgramHttpTTSService`）更简单，但把每个请求当批量处理。Flux 服务（`DeepgramFluxTTSService` 与 `DeepgramFluxSageMakerTTSService`）是面向语音智能体的流式优先选项，具备 token 级流式传输与跨轮次韵律状态。`DeepgramFluxHttpTTSService` 把每个请求当批量合成，没有跨轮次韵律状态，适合流式服务不适用的场景。
+- **编码校验**：WebSocket 服务在初始化时校验 `encoding` 参数，遇到不支持的格式会抛出 `ValueError`。
+- **SageMaker 部署**：SageMaker 服务（`DeepgramSageMakerTTSService` 与 `DeepgramFluxSageMakerTTSService`）需要把 Deepgram TTS 模型部署到 AWS SageMaker 端点。设置步骤参见 [Deepgram SageMaker 部署指南](https://developers.deepgram.com/docs/deploy-amazon-sagemaker)。
+- **被拒绝的连接**：Deepgram 拒绝 WebSocket 连接时（设置超出范围、API 密钥错误），`ErrorFrame` 与 `on_connection_error` 事件会携带 Deepgram 给出的原因，如 `Deepgram refused the connection (HTTP 400): 'speed' must be within documented range.`。此时 `DeepgramTTSService` 与 `DeepgramFluxTTSService` 已不可用，配置了故障转移的话可以接管。速率限制（429）或服务器错误（5xx）会重试。
+- **发音提示**：Aura-2 服务（`DeepgramTTSService`、`DeepgramHttpTTSService` 与 `DeepgramSageMakerTTSService`）支持英语与西班牙语的内联发音对象。Flux 的内联发音标记处于抢先体验阶段，在任何 `speed` 不为 1.0 的连接上都会被致命错误 `DATA-0002` 拒绝，因此 `pronunciation_transform_ipa()` 会按原样朗读单词。每个模型支持哪些控制项参见[语音控制文档](https://developers.deepgram.com/docs/tts-voice-controls)。
+
+### Flux 说明
+
+- **Token 流式传输**：默认（`TextAggregationMode.TOKEN`）下，LLM token 会立即发送给 Flux，不为句子边界做缓冲。Flux 在内部自行确定合成边界，因此句子聚合通常只会增加延迟。
+- **跨轮次韵律**：Flux 在单条连接上跨轮次维护声学状态，在整个对话中保持韵律与节奏。该状态不受打断影响，并在连接的整个生命周期内持续存在（或直到服务器的一小时会话超时）。
+- **打断处理**：打断通过发送 Flux 的 `Interrupt` 消息取消当前轮次而不关闭连接，因此保持音色一致的跨轮次声学状态能在插话中幸存。由于打断不再关闭连接，`on_connected` 与 `on_disconnected` 不再在每次插话时触发。
+- **语音控制**：`speed`（0.5 到 1.5）通过 Flux 的 `Configure` 消息在已打开的连接上应用，因此更改语速会保留跨轮次声学状态。`expressivity`（-2 到 2）与 `normalize_volume` 在连接建立时固定，因此更改会触发重连。
+- **采样率**：支持的采样率为 8000、16000、24000、32000、44100 与 48000 Hz。不支持的采样率在连接时以警告报告，不会抛出 `ValueError`。
+- **音频格式**：Flux 音频始终以线性 PCM（`linear16`）返回，这也是 Pipecat 管道内部使用的格式。
+
+## Event Handlers
+
+WebSocket 与 SageMaker 服务（`DeepgramTTSService`、`DeepgramFluxTTSService`、`DeepgramSageMakerTTSService` 与 `DeepgramFluxSageMakerTTSService`）支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                                        |
+| --------------------- | ------------------------------------------- |
+| `on_connected`        | 已连接到 Deepgram（WebSocket 或 SageMaker） |
+| `on_disconnected`     | 已从 Deepgram 断开                          |
+| `on_connection_error` | 发生连接错误                                |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Deepgram")
+```

@@ -1,0 +1,439 @@
+---
+title: "Speechmatics 语音识别（STT）"
+sidebarTitle: "Speechmatics"
+description: "SpeechmaticsSTTService 通过 Agent STT API 实现实时语音识别（STT）：中间与最终结果、说话人分离，以及服务端或客户端轮次检测。"
+---
+
+## 概述
+
+`SpeechmaticsSTTService` 使用 Speechmatics 的 Agent STT WebSocket API 实现实时语音转写，支持中间与最终结果、说话人分离，以及服务端或客户端轮次检测。
+
+<Note>
+  Speechmatics 自带用户轮次开始与结束检测。使用 `TurnDetectionMode.VAD`
+  时，服务运行自己的 VAD 并自行关闭轮次，启动时自动请求
+  `ExternalUserTurnStrategies`。服务提出每个轮次边界，由这些策略裁决，因此
+  `should_interrupt`
+  就是打断（barge-in）的控制项。更多细节参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。由
+  Speechmatics 驱动轮次检测时，VAD（如 `SileroVADAnalyzer`，通过
+  `LLMUserAggregatorParams(vad_analyzer=...)` 设置）是可选的；想要有用的 STT
+  指标就配上。
+</Note>
+
+<CardGroup cols={2}>
+  <Card
+    title="Speechmatics Agent STT 参考"
+    icon="code"
+    href="https://docs.speechmatics.com/api-ref/agent-stt-websocket"
+  >
+    本服务对接的 Agent STT WebSocket API
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-speechmatics.py"
+  >
+    带打断处理的完整示例
+  </Card>
+  <Card
+    title="Speechmatics 官方文档"
+    icon="book"
+    href="https://docs.speechmatics.com/integrations-and-sdks/pipecat/stt"
+  >
+    Speechmatics 官方的本集成指南
+  </Card>
+  <Card
+    title="说话人分离指南"
+    icon="microphone"
+    href="https://docs.speechmatics.com/speech-to-text/features/diarization#speaker-diarization"
+  >
+    了解如何在音频中区分不同说话人
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Speechmatics 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[speechmatics]"
+```
+
+## 前置条件
+
+### Speechmatics 账号设置
+
+使用 Speechmatics STT 服务之前，需要：
+
+1. **Speechmatics 账号**：在 [Speechmatics](https://www.speechmatics.com/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **功能选择**：配置说话人分离等转写功能
+
+### 选择端点
+
+Speechmatics Agent STT 支持以下端点（默认 `EU2`）：
+
+| 区域     | 环境        | STT 端点                                    |
+| -------- | ----------- | ------------------------------------------- |
+| EU       | EU2（默认） | `wss://eu2.rt.speechmatics.com/v2/agent`    |
+| 所有区域 | Global      | `wss://global.rt.speechmatics.com/v2/agent` |
+| EU       | EU1         | `wss://eu.rt.speechmatics.com/v2/agent`     |
+| US       | US1         | `wss://us.rt.speechmatics.com/v2/agent`     |
+| AU       | AU1         | `wss://au.rt.speechmatics.com/v2/agent`     |
+
+`global.rt.speechmatics.com` 会把每条连接路由到最近的区域以获得最低延迟。它可能路由到任意区域，因此有数据驻留要求时请使用区域端点。完整列表参见
+[Supported endpoints](https://docs.speechmatics.com/get-started/authentication#supported-endpoints)。
+
+### 必需的环境变量
+
+- `SPEECHMATICS_API_KEY`：用于认证的 Speechmatics API 密钥
+- `SPEECHMATICS_RT_URL`：Speechmatics 端点 URL（可选，默认 EU2）
+
+## 配置
+
+### SpeechmaticsSTTService
+
+<ParamField path="api_key" type="str" default="None">
+  Speechmatics API 密钥。未提供时回落到 `SPEECHMATICS_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  Speechmatics API 的 base URL。回落到 `SPEECHMATICS_RT_URL` 环境变量，再默认为
+  `wss://eu2.rt.speechmatics.com/v2/agent`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。Speechmatics 接受 8000 和
+  16000；其他采样率会在服务连接时报永久错误。
+</ParamField>
+
+<ParamField
+  path="encoding"
+  type="AudioEncoding"
+  default="AudioEncoding.PCM_S16LE"
+>
+  音频编码格式。仅限构造时设置——不属于运行时可更新设置。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="SpeechmaticsSTTService.InputParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SpeechmaticsSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SpeechmaticsSTTService.Settings"
+  default="None"
+>
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Speechmatics 检测到用户说话时是否打断机器人输出。仅在 `turn_detection_mode`
+  设为 `VAD` 时生效。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="0.74">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `SpeechmaticsSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                          | 类型                         | 默认值        | 说明                                                                                                                                                                                                             |
+| ----------------------------- | ---------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                       | `str`                        | `"linden-1"`  | 使用的转写模型。`linden-1` 是 Agent STT 唯一接受的模型。*（继承自基础 STT 设置。）*取代 `operating_point`。                                                                                                      |
+| `language`                    | `Language \| str`            | `Language.EN` | 转写的语言代码。_（继承自基础 STT 设置。）_                                                                                                                                                                      |
+| `domain`                      | `str`                        | `None`        | Speechmatics API 的领域（domain），例如用于双语转写。                                                                                                                                                            |
+| `turn_detection_mode`         | `TurnDetectionMode`          | `EXTERNAL`    | 轮次如何结束。`EXTERNAL` 在收到 `VADUserStoppedSpeakingFrame`（如来自 Pipecat 自己的 VAD）时结束轮次；`VAD` 让 STT 服务运行自己的 VAD 并自行结束轮次。                                                           |
+| `speaker_format`              | `str \| None`                | `None`        | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。运行时更新该项不会触发重连。 |
+| `speaker_active_format`       | `str \| None`                | `None`        | *自 1.16.0 起弃用，2.0.0 移除。*改用 `speaker_format`，用 `{speaker}` 代替 `{speaker_id}`。带 `{speaker_id}`、`{text}`、`{ts}`、`{lang}` 属性的格式器。优先于 `speaker_format`。                                 |
+| `known_speakers`              | `list[SpeakerIdentifier]`    | `[]`          | 用于说话人归属的已知说话人标签与标识符。                                                                                                                                                                         |
+| `additional_vocab`            | `list[AdditionalVocabEntry]` | `[]`          | 用于提升特定词语识别率的附加词汇。                                                                                                                                                                               |
+| `operating_point`             | `Model \| str`               | `None`        | *自 1.10.0 起弃用，2.0.0 移除。*解析为 `model`，使用时会告警。两者同时给出时必须指向同一个值，否则抛出 `ValueError`。                                                                                            |
+| `enable_partials`             | `bool`                       | `None`        | 以 `AddPartialSegment` 发出中间片段，持续更新直到最终片段到达。Agent STT 默认启用 partials。设为 false 可禁用中间结果。                                                                                          |
+| `emit_sentences`              | `bool`                       | `None`        | 在每个句子结束时关闭一个片段，使每个句子作为独立的最终转写发出。                                                                                                                                                 |
+| `punctuation_overrides`       | `dict`                       | `None`        | STT 引擎的自定义标点覆盖。                                                                                                                                                                                       |
+| `transcript_filtering_config` | `dict`                       | `None`        | 转写后处理，形如 Speechmatics 的 `transcript_filtering_config` 对象。`remove_disfluencies` 去除"嗯""呃"之类填充词；`replacements` 改写匹配的词语。                                                               |
+| `enable_diarization`          | `bool`                       | `None`        | 启用说话人分离，把词语归属到各个说话人。转写在 `speaker.label` 中携带 Speechmatics 的说话人标签（如 `"S1"`，或你在 `known_speakers` 中指定的标签）。                                                             |
+| `speaker_sensitivity`         | `float`                      | `None`        | 说话人分离灵敏度。值越高越有助于区分相近的声音。                                                                                                                                                                 |
+| `max_speakers`                | `int`                        | `None`        | 最多检测的说话人数量。仅在说话人数量已知时使用。                                                                                                                                                                 |
+| `prefer_current_speaker`      | `bool`                       | `None`        | 在把相邻词语归入同一说话人时给予额外权重。                                                                                                                                                                       |
+
+## 轮次检测
+
+Speechmatics Agent STT 服务支持两种轮次检测模式：
+
+### 外部模式（默认）
+
+默认的 `TurnDetectionMode.EXTERNAL` 把端点检测交给调用方。服务自身不做端点检测，而是在收到
+`VADUserStoppedSpeakingFrame`（通常来自 Pipecat 自己的 VAD）时结束轮次。想让
+Pipecat 的 VAD 控制轮次边界时使用该模式。
+
+```python
+import os
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.speechmatics.stt import SpeechmaticsSTTService
+from pipecat.transcriptions.language import Language
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),  # Use Pipecat's VAD
+)
+
+...
+
+stt = SpeechmaticsSTTService(
+    api_key=os.getenv("SPEECHMATICS_API_KEY"),
+    settings=SpeechmaticsSTTService.Settings(
+        language=Language.EN,
+        speaker_format="<{speaker}>{text}</{speaker}>",
+    ),
+)
+```
+
+### VAD 模式
+
+`TurnDetectionMode.VAD` 让 Speechmatics 服务运行自己的 VAD
+并自行结束轮次。服务发出 `StartOfTurn` 和 `EndOfTurn`
+事件，向 Pipecat 的轮次策略提出轮次边界，并在服务端处理端点检测。
+
+```python
+stt = SpeechmaticsSTTService(
+    api_key=os.getenv("SPEECHMATICS_API_KEY"),
+    settings=SpeechmaticsSTTService.Settings(
+        language=Language.EN,
+        turn_detection_mode=SpeechmaticsSTTService.TurnDetectionMode.VAD,
+        speaker_format="<{speaker}>{text}</{speaker}>",
+    ),
+)
+```
+
+## 说话人分离
+
+Speechmatics STT 支持说话人分离，可区分音频中的不同说话人。`enable_diarization=True`
+时，每个 `TranscriptionFrame` 的 `speaker` 属性在 `speaker.label`
+中携带 Speechmatics 的说话人标签，`user_id` 仍是传输的用户 ID。
+
+如果提供了 `speaker_format`，`TranscriptionFrame`
+的文本输出会按该规范格式化。之后可以更新系统上下文，加入关于该格式的说明，以便了解哪个说话人说了哪些话。
+
+示例：
+
+- `<{speaker}>{text}</{speaker}>` → `<S1>Good morning.</S1>`。
+- `@{speaker}: {text}` → `@S1: Good morning.`。
+
+除非设置了 `speaker_format`，文本不会加上说话人前缀——包括用已弃用的
+`InputParams` 配置服务时。
+
+### 可用属性
+
+| 属性             | 说明                                        | 示例            |
+| ---------------- | ------------------------------------------- | --------------- |
+| `speaker`        | 说话人标签                                  | `S1`            |
+| `speaker_number` | 该说话人在会话中首次出现的顺序，从 `1` 开始 | `1`             |
+| `text`           | 转写文本                                    | `Good morning.` |
+
+## 语言支持
+
+<Note>
+  受支持语言的更多信息参见 [Speechmatics
+  文档](https://docs.speechmatics.com/speech-to-text/languages)。
+</Note>
+
+Speechmatics STT 支持以下语言与区域变体。
+
+创建 STT 对象时可以用 `language` 参数设置语言。例外是英/普双语，其代码为 `cmn_en`。
+
+| 语言代码       | 说明         | 区域变体                  |
+| -------------- | ------------ | ------------------------- |
+| `Language.AR`  | 阿拉伯语     | -                         |
+| `Language.BA`  | 巴什基尔语   | -                         |
+| `Language.EU`  | 巴斯克语     | -                         |
+| `Language.BE`  | 白俄罗斯语   | -                         |
+| `Language.BG`  | 保加利亚语   | -                         |
+| `Language.BN`  | 孟加拉语     | -                         |
+| `Language.YUE` | 粤语         | -                         |
+| `Language.CA`  | 加泰罗尼亚语 | -                         |
+| `Language.HR`  | 克罗地亚语   | -                         |
+| `Language.CS`  | 捷克语       | -                         |
+| `Language.DA`  | 丹麦语       | -                         |
+| `Language.NL`  | 荷兰语       | -                         |
+| `Language.EN`  | 英语         | `en-US`, `en-GB`, `en-AU` |
+| `Language.EO`  | 世界语       | -                         |
+| `Language.ET`  | 爱沙尼亚语   | -                         |
+| `Language.FA`  | 波斯语       | -                         |
+| `Language.FI`  | 芬兰语       | -                         |
+| `Language.FIL` | 菲律宾语     | -                         |
+| `Language.FR`  | 法语         | -                         |
+| `Language.GL`  | 加利西亚语   | -                         |
+| `Language.DE`  | 德语         | -                         |
+| `Language.EL`  | 希腊语       | -                         |
+| `Language.HE`  | 希伯来语     | -                         |
+| `Language.HI`  | 印地语       | -                         |
+| `Language.HU`  | 匈牙利语     | -                         |
+| `Language.IT`  | 意大利语     | -                         |
+| `Language.ID`  | 印度尼西亚语 | -                         |
+| `Language.GA`  | 爱尔兰语     | -                         |
+| `Language.JA`  | 日语         | -                         |
+| `Language.KO`  | 韩语         | -                         |
+| `Language.LV`  | 拉脱维亚语   | -                         |
+| `Language.LT`  | 立陶宛语     | -                         |
+| `Language.MS`  | 马来语       | -                         |
+| `Language.MT`  | 马耳他语     | -                         |
+| `Language.CMN` | 普通话       | -                         |
+| `Language.MR`  | 马拉地语     | -                         |
+| `Language.MN`  | 蒙古语       | -                         |
+| `Language.NO`  | 挪威语       | -                         |
+| `Language.PL`  | 波兰语       | -                         |
+| `Language.PT`  | 葡萄牙语     | -                         |
+| `Language.RO`  | 罗马尼亚语   | -                         |
+| `Language.RU`  | 俄语         | -                         |
+| `Language.SK`  | 斯洛伐克语   | -                         |
+| `Language.SL`  | 斯洛文尼亚语 | -                         |
+| `Language.ES`  | 西班牙语     | -                         |
+| `Language.SV`  | 瑞典语       | -                         |
+| `Language.SW`  | 斯瓦希里语   | -                         |
+| `Language.TA`  | 泰米尔语     | -                         |
+| `Language.TL`  | 塔加洛语     | -                         |
+| `Language.TH`  | 泰语         | -                         |
+| `Language.TR`  | 土耳其语     | -                         |
+| `Language.UG`  | 维吾尔语     | -                         |
+| `Language.UK`  | 乌克兰语     | -                         |
+| `Language.UR`  | 乌尔都语     | -                         |
+| `Language.VI`  | 越南语       | -                         |
+| `Language.CY`  | 威尔士语     | -                         |
+
+双语转写按如下方式使用 `language` 与 `domain` 参数：
+
+| 语言代码      | 说明            | 领域选项       |
+| ------------- | --------------- | -------------- |
+| `cmn_en`      | 英语 / 普通话   | -              |
+| `en_ms`       | 英语 / 马来语   | -              |
+| `Language.ES` | 英语 / 西班牙语 | `bilingual-en` |
+| `en_ta`       | 英语 / 泰米尔语 | -              |
+
+## 用法示例
+
+Pipecat 项目中包含以下示例：
+
+- 使用 Speechmatics STT 服务 → [voice-speechmatics.py](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-speechmatics.py)
+- 配合 VAD 使用 Speechmatics STT 服务 → [voice-speechmatics-vad.py](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-speechmatics-vad.py)
+- 用 Speechmatics STT 转写 → [transcription-speechmatics.py](https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-speechmatics.py)
+
+示例项目：
+
+- Guess Who → [Guess Who](https://github.com/sam-s10s/pipecat-guess-who)
+- Guess Who Board Game → [Guess Who](https://github.com/sam-s10s/pipecat-guess-who-irl)
+
+### 基本配置
+
+初始化 `SpeechmaticsSTTService` 并在管道中使用：
+
+```python
+from pipecat.services.speechmatics.stt import SpeechmaticsSTTService
+from pipecat.transcriptions.language import Language
+
+# Configure service
+stt = SpeechmaticsSTTService(
+    api_key="your-api-key",
+    settings=SpeechmaticsSTTService.Settings(
+        language=Language.FR,
+    )
+)
+
+# Use in pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant()
+])
+```
+
+### 启用说话人分离
+
+启用说话人分离，把转写出的词语归属到各个说话人。
+
+初始化 `SpeechmaticsSTTService` 并在管道中使用：
+
+```python
+from pipecat.services.speechmatics.stt import SpeechmaticsSTTService
+from pipecat.transcriptions.language import Language
+
+# Configure service
+stt = SpeechmaticsSTTService(
+    api_key="your-api-key",
+    settings=SpeechmaticsSTTService.Settings(
+        language=Language.EN,
+        turn_detection_mode=SpeechmaticsSTTService.TurnDetectionMode.VAD,
+        enable_diarization=True,
+        speaker_format="<{speaker}>{text}</{speaker}>",
+    )
+)
+
+# Use in pipeline
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant()
+])
+```
+
+## 方法
+
+### send_message()
+
+```python
+async def send_message(message: ClientMessageType | str, **kwargs: Any) -> None
+```
+
+向 Speechmatics 会话发送一条客户端消息，关键字参数会附加到消息载荷中。发送
+`ClientMessageType.GET_SPEAKERS` 可请求会话的说话人数据，数据通过
+[`on_speakers_result`](#event-handlers) 到达。会话未连接或消息无法发送时抛出
+`RuntimeError`。
+
+```python
+from speechmatics.agent_stt import ClientMessageType
+
+await stt.send_message(ClientMessageType.GET_SPEAKERS)
+```
+
+## 注意事项
+
+- **连接管理**：自动处理 WebSocket 连接与指数退避重连。瞬时失败会在缓冲音频的同时触发自动重连；永久错误（认证被拒、配置错误）会把服务标记为不可用。
+- **VAD 集成**：服务端 VAD 与轮次检测在 `VAD` 模式下可用
+
+## Event Handlers
+
+除 [`on_disconnected`](/zh-CN/api-reference/server/events/service-events#on_disconnected)
+服务事件外，Speechmatics 还提供：
+
+| 事件                 | 说明                                                                         |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `on_speakers_result` | 收到说话人识别结果。仅当会话连接时 `enable_diarization` 为 `True` 才会触发。 |
+
+```python
+@stt.event_handler("on_speakers_result")
+async def on_speakers_result(service, message):
+    print(f"Speaker result: {message}")
+```

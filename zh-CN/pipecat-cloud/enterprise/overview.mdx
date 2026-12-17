@@ -1,0 +1,74 @@
+---
+title: "Pipecat Enterprise 概览"
+sidebarTitle: "概览"
+description: "用 Pipecat Enterprise 在你自己的 Kubernetes 集群中运行 Pipecat Cloud 智能体：哪些仍由平台托管、哪些由你运营、哪些数据会离开你的集群，以及自托管区域如何通过一条出站连接与控制平面协作。"
+---
+
+import {
+  productNameSingular,
+  hostedName,
+  offeringName,
+  cliMinVersion,
+} from "/snippets/self-hosted-vars.mdx";
+
+**{offeringName}** 就是 Pipecat Cloud，只是你的智能体运行在你自己拥有的基础设施上。注册一个 {productNameSingular}（自托管区域）即可获得。
+
+{productNameSingular} 是一个运行在你所运营的 Kubernetes 集群中的 Pipecat Cloud 区域。Pipecat Cloud 仍然是控制平面：你部署智能体、启动会话、读取日志与会话记录的方式，与使用 {hostedName}（Daily 托管区域）时完全一致；而你的智能体在你的基础设施上执行——在你的网络里，紧邻你的数据。
+
+`pipecat cloud` CLI、REST API、Python SDK 与智能体镜像格式都与 {hostedName} 完全相同；[简介](/zh-CN/pipecat-cloud/introduction)列出了沿用不变的部分，Fundamentals 与 Guides 对两者一并讲解。本组的页面只覆盖需要由你运营的内容：集群、区域安装包，以及留在其中的数据。
+
+<Note>
+  {offeringName} 按组织开通。要开始使用，请[联系
+  销售](https://www.daily.co/contact/sales)。
+</Note>
+
+## 有哪些变化
+
+| 方面           | {hostedName}                      | 自托管区域                                                                                           |
+| -------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 智能体运行位置 | Daily 的基础设施                  | 你的 Kubernetes 集群                                                                                 |
+| 密钥           | 作为密钥集上传到 Pipecat Cloud    | 由你在集群中创建，并[按名称引用](/zh-CN/pipecat-cloud/enterprise/secrets)——密钥值从不离开你的集群    |
+| 智能体规模     | 固定的算力规格（profile）         | [显式指定 CPU 与内存，或使用你自己的算力规格（profile）](/zh-CN/pipecat-cloud/enterprise/sizing)     |
+| CPU 架构       | `arm64`                           | 取决于你的节点提供什么；注册时[声明](/zh-CN/pipecat-cloud/enterprise/sizing) `amd64`、`arm64` 或两者 |
+| WebSocket 端点 | `wss://api.pipecat.daily.co/ws/…` | 一个由你[暴露并注册](/zh-CN/pipecat-cloud/enterprise/websockets)的公网端点                           |
+| 智能体日志     | 由 Pipecat Cloud 存储             | 存储在[你自己的日志存储](/zh-CN/pipecat-cloud/enterprise/logs)中，可选且默认关闭                     |
+| 支撑服务       | 托管                              | 你需要提供一个 broker，以及可选的日志存储；安装包内置两者的开发级版本                                |
+| 扩容上限       | 你所在组织的副本数上限            | 没有平台强加的上限——上限就是你的集群容量                                                             |
+| 计费           | 每智能体分钟按规格计费            | 按你的企业协议；自托管区域中的智能体分钟数不按规格分档计量                                           |
+
+## 你的区域如何连接
+
+区域安装包会把一小组平台组件与你的智能体一起安装到你的集群中。其中的 **region agent（区域代理）**会建立一条到 Pipecat Cloud 的出站、双向认证 TLS 连接，并保持其常开。控制平面在你的区域中所做的一切——创建部署、启动会话、查询日志——都经由这条连接传输。没有任何东西入站连接到你的集群；相关证书在登记（enrollment）时签发并自动续期。会话流量——WebSocket 与电话音频——直达你的区域，从不经过控制平面。[架构](/zh-CN/pipecat-cloud/enterprise/architecture)一页会逐一介绍两个平面。
+
+## 哪些数据会离开你的集群
+
+运行 {productNameSingular} 会把你的数据留在你的区域中，同时让 Pipecat Cloud 获得管理它所需的足够信息：
+
+- **始终：**会话记录与每会话指标（起止时间、结果、CPU 与内存用量），以及区域自身的健康状态——已连接的 region agent、组件版本、证书到期时间。
+- **默认开启、按请求提供：**平台组件的只读诊断快照，Daily 支持团队可在你求助时拉取。它绝不包含密钥值或你的智能体日志。
+- **仅在你启用后：**智能体日志行，且仅当你组织中的成员查询它们时才会返回。
+- **从不从你的区域读取：**会话媒体不经过控制平面；引用/状态查询与支持包的响应不包含 Secret 或 ConfigMap 的值。
+
+Daily WebRTC 媒体使用 Daily 的媒体基础设施。你提交给 Pipecat Cloud 的配置——包括托管密钥值与部署设置——在你提交时即到达控制平面。如果你的智能体把某些值写进了日志，已启用的日志查询也可能返回它们。
+
+完整的明细见 [Pipecat Cloud 能看到什么](/zh-CN/pipecat-cloud/enterprise/what-daily-can-see)。
+
+## 开始使用
+
+<Steps>
+  <Step title="开通服务">
+    {offeringName} 由 Daily 按组织开通。[联系
+    销售](https://www.daily.co/contact/sales)即可开始。
+  </Step>
+  <Step title="准备集群">
+    查看[环境要求](/zh-CN/pipecat-cloud/enterprise/requirements)——一个合规的
+    Kubernetes 集群、两个平台前置组件，以及出站网络访问。
+  </Step>
+  <Step title="注册并安装">
+    按照[设置区域](/zh-CN/pipecat-cloud/enterprise/setup)操作：注册区域、生成登记令牌，并用
+    Helm 安装区域安装包。你需要 `pipecatcloud` {cliMinVersion} 或更高版本。
+  </Step>
+  <Step title="部署一个智能体">
+    向新区域部署的方式与向任何其他区域部署完全相同，然后启动一个会话。
+  </Step>
+</Steps>

@@ -1,0 +1,52 @@
+---
+title: "Pipecat Cloud REST API"
+"og:title": "Pipecat Cloud REST API - 概述"
+sidebarTitle: "REST API Overview"
+description: "Pipecat Cloud REST API 的 base URL、身份验证、错误处理与 OpenAPI 规范。"
+---
+
+Pipecat Cloud REST API 由一份 OpenAPI 3.0 规范描述：
+
+<Card
+  title="OpenAPI 规范"
+  icon="file-code"
+  href="https://docs.pipecat.ai/api-reference/pipecat-cloud/rest-reference/openapi.json"
+>
+  下载完整规范，用于生成客户端、运行 mock 或提供给 AI 工具。
+</Card>
+
+## Base URL
+
+API 按调用方分为两个 base URL：
+
+| API  | Base URL                                 | 用途                                         |
+| ---- | ---------------------------------------- | -------------------------------------------- |
+| 公共 | `https://api.pipecat.daily.co/v1/public` | 启动智能体会话，并向运行中的会话代理转发请求 |
+| 私有 | `https://api.pipecat.daily.co/v1`        | 管理智能体、密钥、构建、区域与组织设置       |
+
+## 身份验证
+
+所有端点都使用 `Authorization` 头中的 Bearer 令牌进行身份验证：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://api.pipecat.daily.co/v1/agents
+```
+
+- **公共 API** 端点使用**公共 API 密钥**——可安全用于启动会话的面向客户端的服务器。
+- **私有 API** 端点使用**私有 API 密钥**——务必只在服务器端保存。
+
+两种密钥都可在 [Pipecat Cloud
+控制台](https://pipecat.daily.co/)的 **Settings > API Keys** 下创建。
+
+## 错误
+
+错误响应具有统一的结构：
+
+```json
+{
+  "error": "Attempt to start agent when deployment is not in ready state. Is your image pull secret valid?",
+  "code": "PCC-1001"
+}
+```
+
+部署相关的错误码（`PCC-*`）记录在[错误码参考](/zh-CN/pipecat-cloud/fundamentals/error-codes)中。

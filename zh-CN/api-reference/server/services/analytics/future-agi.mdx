@@ -1,0 +1,118 @@
+---
+title: "Future AGI 可观测性"
+sidebarTitle: "Future AGI"
+description: "traceAI-pipecat 为 Pipecat 应用加入 Future AGI 的 OpenTelemetry 追踪与评估插桩，把管道 span 自动映射到 Future AGI 约定。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="future-agi"
+  maintainerUrl="https://github.com/future-agi"
+  repo="https://github.com/future-agi/traceAI"
+/>
+
+## 概述
+
+`traceAI-pipecat` 为 Pipecat 应用加入 OpenTelemetry 可观测性，支持对语音智能体进行追踪与监控，并自动把属性映射到
+[Future AGI](https://futureagi.com/) 的约定。它的工作方式是把 Pipecat 的
+OpenTelemetry span（LLM、STT、TTS、工具、会话）映射为 Future AGI 的追踪与评估格式，让你能在
+Future AGI 平台上观察和评估你的管道。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/future-agi/traceAI/tree/main/python/frameworks/pipecat"
+  >
+    Pipecat 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/traceAI-pipecat/"
+  >
+    PyPI 上的 `traceAI-pipecat` 包
+  </Card>
+  <Card title="Future AGI" icon="book" href="https://futureagi.com/">
+    了解更多 Future AGI 可观测性与评估平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add traceAI-pipecat
+```
+
+使用 gRPC 传输时，还要安装 gRPC extra：
+
+```bash
+uv add "fi-instrumentation[grpc]"
+```
+
+## 前置条件
+
+### Future AGI 账号设置
+
+使用该集成之前，需要：
+
+1. **Future AGI 账号**：在 [Future AGI](https://futureagi.com/) 注册
+2. **API 凭据**：来自你 Future AGI 账号的 API key 与 secret key
+
+### 必需的环境变量
+
+- `FI_API_KEY`：你的 Future AGI API key
+- `FI_SECRET_KEY`：你的 Future AGI secret key
+
+```python
+import os
+
+os.environ["FI_API_KEY"] = FI_API_KEY
+os.environ["FI_SECRET_KEY"] = FI_SECRET_KEY
+```
+
+## 设置
+
+先注册 tracer provider，再安装 Pipecat 属性映射，即可启用可观测性。该映射会更新你已有的
+span exporter，把 Pipecat 属性转换为 Future AGI 约定。
+
+```python
+from fi_instrumentation.otel import register, Transport, ProjectType
+from traceai_pipecat import enable_http_attribute_mapping
+
+# Register the tracer provider to establish the observability pipeline
+trace_provider = register(
+    project_type=ProjectType.OBSERVE,
+    project_name="My Pipecat Voice App",
+    transport=Transport.HTTP,
+    set_global_tracer_provider=True,
+)
+
+# Install attribute mapping to convert Pipecat attributes to Future AGI conventions
+enable_http_attribute_mapping()
+
+# Your Pipecat application code here...
+```
+
+使用 gRPC 传输时改用 `enable_grpc_attribute_mapping()`，或显式指定传输方式：
+
+```python
+from traceai_pipecat import enable_fi_attribute_mapping
+from fi_instrumentation.otel import Transport
+
+enable_fi_attribute_mapping(transport=Transport.HTTP)  # or Transport.GRPC
+```
+
+<Note>
+  先调用 `register()` 再安装属性映射，并确保传输类型与你的 tracer provider
+  配置一致。完整 API
+  参考、功能列表与故障排查见[源代码仓库](https://github.com/future-agi/traceAI/tree/main/python/frameworks/pipecat)。
+</Note>
+
+## 兼容性
+
+该集成面向 Pipecat 的 OpenTelemetry 追踪支持。仓库未给出具体测试过的 Pipecat
+版本；最新兼容性信息与变更日志请查看[源代码仓库](https://github.com/future-agi/traceAI/tree/main/python/frameworks/pipecat)。

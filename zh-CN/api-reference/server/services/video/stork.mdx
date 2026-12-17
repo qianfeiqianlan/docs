@@ -1,0 +1,149 @@
+---
+title: "Stork Live 数字人视频"
+sidebarTitle: "Stork Live"
+description: "StorkLiveAvatar 为 Pipecat 语音机器人提供由访客浏览器自行绘制的口型同步人脸，会话数量不限且不按分钟计费。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="jupiterspins"
+  maintainerUrl="https://github.com/jupiterspins"
+  repo="https://github.com/jupiterspins/stork-live/tree/main/integrations/pipecat"
+/>
+
+## 概述
+
+[Stork Live](https://www.stork.ai/live)
+是一个由访客浏览器自行绘制的会说话的数字人。数字人是一个约 8 MB
+的文件。页面里的一个小模型根据页面已从你的机器人收到的音频轨道驱动口型。机器人保留自己的
+STT、LLM、TTS 与传输：管道不携带视频帧，机器人的音频也不被改动。
+
+`StorkLiveAvatar` 是一个直通处理器。它通过一条 `stork-avatar` RTVI
+服务器消息告诉页面该画哪张脸，消息在客户端连接时和机器人每次开始说话时发送。机器人不调用任何外部服务，也不需要
+API 密钥，没有任何按分钟计费的项目。在页面里，`stork-live`
+客户端用一个免费的 site key（见前置条件）向 Stork
+上报每个会话。素材库中的人脸免费，并带有 "Powered by stork.ai" 标记。
+
+在页面里，开源 `stork-live` npm 包中的 `attachToPipecat(client, canvas)`
+绘制指定的人脸并跟随机器人的音频轨道。口型跟随机器人发出的任何音频，因此打断无需特殊处理：机器人停下，口型就停下。
+
+<Warning>
+  人脸由你页面中的 `stork-live` web 客户端绘制。没有它的客户端（如 Pipecat
+  预构建 UI）能播放机器人的语音，但不会显示人脸。参见[浏览器](#浏览器)。
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/jupiterspins/stork-live/tree/main/integrations/pipecat"
+  >
+    源代码、示例机器人与页面、测试与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-stork/"
+  >
+    PyPI 上的 `pipecat-stork` 包
+  </Card>
+  <Card
+    title="Web 客户端"
+    icon="code"
+    href="https://github.com/jupiterspins/stork-live"
+  >
+    绘制数字人的 Apache-2.0 客户端，带 TypeScript 类型
+  </Card>
+  <Card title="试一试" icon="play" href="https://www.stork.ai/live">
+    在浏览器里与数字人对话，无需注册
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-stork
+```
+
+页面从 npm（`npm install stork-live`）或 CDN
+`https://cdn.jsdelivr.net/npm/stork-live@0.2/src/pipecat.js` 加载 web 客户端。
+
+## 前置条件
+
+机器人无需任何准备。对真实站点上的页面，需要一个来自
+[stork.ai/dashboard/live](https://www.stork.ai/dashboard/live)
+的免费 site key，作为 `siteKey` 传入；localhost 上不需要。客户端在数字人挂载时上报该
+key、所用的人脸及其版本，以及说话时长；不涉及访客的任何信息。任务上必须启用
+RTVI，这是 Pipecat 的默认行为。
+
+### 环境变量
+
+- `STORK_AVATAR`（可选）：构造函数未指定时要绘制的数字人
+
+## 配置
+
+<ParamField path="avatar" type="str" default='"a"'>
+  素材库中的免费人脸（`"a"` 到 `"d"`），或你自己的数字人文件的 https
+  地址（不含扩展名）。依次回落到 `STORK_AVATAR`，再到 `"a"`。
+</ParamField>
+
+`await avatar.set_avatar("c")` 可在通话中途切换人脸。
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_stork import StorkLiveAvatar
+
+avatar = StorkLiveAvatar(avatar="a")
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        avatar,  # names the face; passes every frame through
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+## 浏览器
+
+```javascript
+import { attachToPipecat } from "stork-live/pipecat";
+
+// in a click handler, so the browser allows sound
+const audioContext = new AudioContext({ sampleRate: 16000 });
+
+const client = new PipecatClient({
+  transport: new SmallWebRTCTransport(),
+  enableMic: true,
+});
+const face = attachToPipecat(client, document.querySelector("canvas"), {
+  audioContext,
+  siteKey: "pk_stork_…", // free; not needed on localhost
+});
+await client.connect({ webrtcUrl: "/api/offer" });
+```
+
+数字人自己播放机器人的语音，约延迟三分之一秒，从而口型与声音对齐。不要再把机器人的音频轨道挂到
+`<audio>` 元素上，否则会听到两次声音。
+
+## 注意事项
+
+- 数字人以 512 像素显示头部与肩部。口型模型用英语训练。
+- 指定的人脸无法加载时，页面会报告错误并绘制默认人脸。
+- 用一张照片制作、不带标记的自有数字人是付费选项；参见
+  [stork.ai/live](https://www.stork.ai/live)。
+
+## 兼容性
+
+已在 Chrome 中于 Pipecat v1.17.0、`@pipecat-ai/client-js` 1.18 与
+`@pipecat-ai/small-webrtc-transport` 1.11 上测试。

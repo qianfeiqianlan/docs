@@ -1,0 +1,84 @@
+---
+title: "Pipecat Enterprise 算力规格选型"
+sidebarTitle: "规格选型与架构"
+description: "在自托管区域中为智能体做规格选型：用显式 CPU 与内存或组织算力规格（Agent Profile）定容，按部署指定 amd64 或 arm64 节点架构，并规划集群容量与扩缩容上限。"
+---
+
+import {
+  productName,
+  productNameSingular,
+  hostedName,
+} from "/snippets/self-hosted-vars.mdx";
+
+{hostedName}（Daily 托管区域）使用一组固定的[算力规格](/zh-CN/pipecat-cloud/fundamentals/deploy)为智能体选定规格。在 {productName}（自托管区域）中，硬件由你掌控，因此你可以为每次部署显式指定 CPU 与内存、定义组织自己的规格，并选择智能体运行的 CPU 架构。
+
+## 显式资源声明
+
+在部署时直接声明智能体获得的 CPU 与内存：
+
+```bash
+pipecat cloud deploy --region pce-acme-us-east --resources cpu=1,memory=2Gi
+```
+
+或在 `pcc-deploy.toml` 中声明：
+
+```toml
+region = "pce-acme-us-east"
+
+[resources]
+cpu = "1"
+memory = "2Gi"
+```
+
+数量使用 Kubernetes 记法：CPU 用整数核数或毫核（`2`、`500m`），内存带二进制后缀（`1Gi`、`512Mi`）。显式资源与算力规格互斥——一次部署只指定其一，在命令行传入其一时，会从 `pcc-deploy.toml` 中清除另一种。只有 {productName} 中的智能体才接受显式资源。
+
+<Note>
+  从关联的 Git 仓库部署的智能体暂不支持显式资源；这类智能体请改用规格。
+</Note>
+
+规格在部署创建时确定并随部署保留：运行中的智能体保持其启动时的资源，变更在下一次部署时才生效。`pipecat cloud project status` 会显示当前部署解析后的 CPU 与内存。
+
+## 组织算力规格
+
+如果你部署大量形态相同的智能体，可以一次性定义一个命名规格，之后按名称选用，用法与平台规格完全一致：
+
+```bash
+pipecat cloud project profiles create voice-large --cpu 2 --memory 4Gi --display-name "Voice (large)"
+pipecat cloud deploy --region pce-acme-us-east --profile voice-large
+```
+
+| 命令                                                | 作用                                                     |
+| --------------------------------------------------- | -------------------------------------------------------- |
+| `agent profiles list`                               | 平台规格目录加上你组织的规格，包含 CPU、内存、来源与状态 |
+| `agent profiles create <name> --cpu … --memory …`   | 定义一个规格；`--display-name` 设置选择器中显示的标签    |
+| `agent profiles update <name> [--cpu … --memory …]` | 修改规格（CPU 与内存须同时提供）或显示名称               |
+| `agent profiles disable <name>` / `enable <name>`   | 以可逆方式让规格不再被新部署选用                         |
+
+在控制台中，规格在 **Settings → Agent profiles** 下管理；对于 {productNameSingular} 中的智能体，智能体表单会在平台规格旁一并列出你组织的规格。
+
+规格是部署时套用的模板，而不是运行时设置：编辑规格不会影响任何正在运行的智能体，而之后任何使用该规格的服务部署——哪怕只改了镜像——都会采用新的规格。停用（disable）一个规格会阻止新部署选用它；已有部署不受影响。只要有部署仍在引用某个规格，它就无法被删除，这正是停用成为退役路径的原因。
+
+组织规格只能在 {productName} 中使用。平台规格（`agent-1x` 等）在其中仍然可用，并解析为对应的 CPU 与内存，但在你自己托管的区域中不携带任何计费含义。
+
+## 架构
+
+智能体根据其部署所声明的架构，运行在 `amd64` 或 `arm64` 节点上。什么组合是合法的由两点决定：
+
+1. **区域支持什么。**你在注册时声明（`pipecat cloud regions register … --architectures amd64,arm64 --default-architecture amd64`），并且随时可以用同一命令修改。只声明你的集群真正能调度的架构。`pipecat cloud regions list` 会显示每个区域支持及默认的架构。
+2. **部署声明什么。**当你的镜像只为一种架构构建时，请设置它，让智能体调度到匹配的节点上，而不是在启动时失败：
+
+   ```bash
+   pipecat cloud deploy --region pce-acme-us-east --architecture arm64
+   ```
+
+   或在 `pcc-deploy.toml` 中写 `architecture = "arm64"`。省略时应用区域默认值。
+
+CLI 会在上传任何内容之前对照区域校验这一选择；API 则会拒绝区域不支持的架构的部署。`pipecat cloud project status` 显示部署的架构；当区域支持多种架构时，控制台的智能体表单会提供选择器。
+
+<Tip>
+  如果你的集群两种架构都有，建议构建多架构镜像并让部署沿用区域默认值——这样只需修改区域默认值，就能把工作负载在节点池之间迁移，而不必逐个修改每个服务。
+</Tip>
+
+## 扩缩容上限
+
+适用于 {hostedName} 的每组织副本数上限不适用于 {productNameSingular}：`max_agents` 与其他地方一样默认为 10，但除集群容量外没有上限。请用预期并发数乘以分配给每个智能体的资源来规划智能体池容量，并留意自动扩缩器的备用容量——默认情况下，服务会为每个活跃或等待中的会话保留大约两个 Pod，让下一个会话总能找到热智能体。备用容量策略参见[配置](/zh-CN/pipecat-cloud/enterprise/configuration)。

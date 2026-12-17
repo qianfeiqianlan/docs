@@ -1,0 +1,243 @@
+---
+title: "Components"
+"og:title": "Components（组件）- React SDK"
+description: "Pipecat React SDK 的开箱即用组件：PipecatClientProvider、音频与视频渲染，以及可视化组件。"
+---
+
+Pipecat React SDK 提供多个组件，用于在应用中处理音频、视频与可视化。
+
+## PipecatClientProvider
+
+为应用提供 Pipecat 客户端上下文的根组件。它还内置会话状态管理，因此任何后代组件都可以使用
+[`usePipecatConversation`](/zh-CN/api-reference/client/react/hooks#usepipecatconversation)
+hook 访问消息，无需额外添加 provider。
+
+```jsx
+<PipecatClientProvider client={pcClient}>
+  {/* Child components can use usePipecatConversation, usePipecatClient, etc. */}
+</PipecatClientProvider>
+```
+
+**Props**
+
+<ParamField path="client" type="PipecatClient" required>
+  `PipecatClient` 的单例实例
+</ParamField>
+<ParamField path="autoInitDevices" type="boolean">
+  当客户端仍需要时，在 provider 挂载时调用 `client.initDevices()`。默认为
+  false，这样在用户主动操作之前不会请求设备权限。当同意流程已在别处处理时（例如一个会自行初始化设备的“加入”按钮），把它设为
+  true
+</ParamField>
+<ParamField path="jotaiStore" type="JotaiStore">
+  覆盖默认的 Jotai store。对已在用 Jotai 或运行多个客户端的应用有意义
+</ParamField>
+
+## PipecatClientAudio
+
+创建一个新的 `<audio>` 元素，挂载机器人的音频轨道。若要渲染自己的 `<audio>`
+元素，改用
+[`usePipecatClientAudioElement`](/zh-CN/api-reference/client/react/hooks#usepipecatclientaudioelement)。
+
+```jsx
+<PipecatClientAudio />
+```
+
+**Props**
+
+无需任何 props
+
+## PipecatClientVideo
+
+创建一个新的 `<video>` 元素，渲染机器人或本地参与者的视频轨道。
+
+```jsx
+<PipecatClientVideo
+  participant="local"
+  fit="cover"
+  mirror
+  onResize={({ aspectRatio, height, width }) => {
+    console.log("Video dimensions changed:", { aspectRatio, height, width });
+  }}
+/>
+```
+
+**Props**
+
+<ParamField path="participant" type="('local' | 'bot')" required>
+  定义渲染哪个参与者的视频轨道
+</ParamField>
+<ParamField path="trackType" type="('video' | 'screenVideo')">
+  渲染参与者的哪个视频轨道。默认：'video'。用 'screenVideo' 渲染屏幕共享
+</ParamField>
+<ParamField path="fit" type="('contain' | 'cover')">
+  视频应完整包含还是填满容器。默认：'contain'
+</ParamField>
+<ParamField path="mirror" type="boolean">
+  设置后强制镜像视频
+</ParamField>
+<ParamField path="onResize(dimensions: object)" type="function">
+  视频的渲染宽度或高度变化时触发
+</ParamField>
+
+其他 `<video>` 属性与 `ref` 会透传给底层元素。
+
+## PipecatClientCamToggle
+
+读取并设置本地参与者摄像头状态的无头组件。
+
+```jsx
+<PipecatClientCamToggle
+  onCamEnabledChanged={(enabled) => console.log("Camera enabled:", enabled)}
+  disabled={false}
+>
+  {({ disabled, isCamEnabled, onClick }) => (
+    <button disabled={disabled} onClick={onClick}>
+      {isCamEnabled ? "Disable Camera" : "Enable Camera"}
+    </button>
+  )}
+</PipecatClientCamToggle>
+```
+
+**Props**
+
+<ParamField path="onCamEnabledChanged(enabled: boolean)" type="function">
+  当本切换组件的 `onClick`
+  改变摄像头状态时触发，传入新值。在其他地方做的更改不会触发它。
+</ParamField>
+<ParamField path="disabled" type="boolean">
+  为 true 时，组件不允许切换摄像头状态。默认：false
+</ParamField>
+<ParamField path="children" type="function" required>
+  向子元素提供状态与处理器的 render prop
+</ParamField>
+
+## PipecatClientMicToggle
+
+读取并设置本地参与者麦克风状态的无头组件。
+
+```jsx
+<PipecatClientMicToggle
+  onMicEnabledChanged={(enabled) => console.log("Microphone enabled:", enabled)}
+  disabled={false}
+>
+  {({ disabled, isMicEnabled, onClick }) => (
+    <button disabled={disabled} onClick={onClick}>
+      {isMicEnabled ? "Disable Microphone" : "Enable Microphone"}
+    </button>
+  )}
+</PipecatClientMicToggle>
+```
+
+**Props**
+
+<ParamField path="onMicEnabledChanged(enabled: boolean)" type="function">
+  当本切换组件的 `onClick`
+  改变麦克风状态时触发，传入新值。在其他地方做的更改不会触发它。
+</ParamField>
+<ParamField path="disabled" type="boolean">
+  为 true 时，组件不允许切换麦克风状态。默认：false
+</ParamField>
+<ParamField path="children" type="function" required>
+  向子元素提供状态与处理器的 render prop
+</ParamField>
+
+## PipecatClientScreenShareToggle
+
+读取并设置本地参与者屏幕共享状态的无头组件。
+
+```jsx
+<PipecatClientScreenShareToggle
+  onScreenShareEnabledChanged={(enabled) =>
+    console.log("Screen share enabled:", enabled)
+  }
+>
+  {({ disabled, isScreenShareEnabled, onClick }) => (
+    <button disabled={disabled} onClick={onClick}>
+      {isScreenShareEnabled ? "Stop Sharing" : "Share Screen"}
+    </button>
+  )}
+</PipecatClientScreenShareToggle>
+```
+
+**Props**
+
+<ParamField
+  path="onScreenShareEnabledChanged(enabled: boolean)"
+  type="function"
+>
+  本地参与者的屏幕共享状态变化时触发
+</ParamField>
+<ParamField path="disabled" type="boolean">
+  为 true 时，组件不允许切换屏幕共享状态。默认：false
+</ParamField>
+<ParamField path="children" type="function" required>
+  向子元素提供状态与处理器的 render prop
+</ParamField>
+
+<Note>
+  启动屏幕共享会打开浏览器自带的选择器，因此必须由用户手势触发，例如上面示例中的点击处理器。用
+  [`PipecatClientVideo`](#pipecatclientvideo) 以 `trackType="screenVideo"`
+  渲染共享画面。
+</Note>
+
+## VoiceVisualizer
+
+在 `<canvas>` 元素上渲染音频输入电平的可视化表示。
+
+```jsx
+<VoiceVisualizer
+  participantType="local"
+  backgroundColor="white"
+  barColor="black"
+  barGap={1}
+  barWidth={4}
+  barMaxHeight={24}
+/>
+```
+
+**Props**
+
+<ParamField path="participantType" type="'local' | 'bot'" required>
+  要可视化音频的参与者类型
+</ParamField>
+<ParamField path="backgroundColor" type="string">
+  画布的背景色。默认：'transparent'
+</ParamField>
+<ParamField path="barColor" type="string">
+  电平条的颜色。默认：'black'
+</ParamField>
+<ParamField path="barCount" type="number">
+  显示的电平条数量。默认：5
+</ParamField>
+<ParamField path="barGap" type="number">
+  电平条之间的间距（像素）。默认：12
+</ParamField>
+<ParamField path="barWidth" type="number">
+  每条电平条的宽度（像素）。默认：30
+</ParamField>
+<ParamField path="barLineCap" type="('round' | 'square')">
+  电平条端部的形状。默认：'round'
+</ParamField>
+<ParamField path="barOrigin" type="('top' | 'bottom' | 'center')">
+  电平条的生长起点。默认：'center'
+</ParamField>
+<ParamField path="barMaxHeight" type="number">
+  满音量时每条电平条的最大高度（像素）。默认：120
+</ParamField>
+
+## UIJobGroupsProvider
+
+为 [`useUIJobGroups`](/zh-CN/api-reference/client/react/hooks#useuijobgroups)
+收集机器人的 UI 任务组。放在 `PipecatClientProvider` 内部。
+
+```jsx
+<UIJobGroupsProvider maxGroups={20}>
+  <App />
+</UIJobGroupsProvider>
+```
+
+**Props**
+
+<ParamField path="maxGroups" type="number">
+  保留的最大组数。超出时优先丢弃未在运行的最旧组；运行中的组不会被丢弃。默认：无上限
+</ParamField>

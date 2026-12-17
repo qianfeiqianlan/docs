@@ -1,0 +1,484 @@
+---
+title: "Sarvam AI 语音识别（STT）"
+sidebarTitle: "Sarvam"
+description: "SarvamSTTService、SarvamRealtimeSTTService 与 SarvamHttpSTTService 通过 WebSocket 或 REST 为印度诸语言提供语音识别（STT）。"
+---
+
+## 概述
+
+Sarvam AI 为印度诸语言提供三种语音识别服务：
+
+- **`SarvamSTTService`**：使用 Sarvam 的转写 WebSocket API，基于 VAD 分段，支持多种音频格式（默认 `saaras:v4` 模型）
+- **`SarvamRealtimeSTTService`**：使用 Sarvam 的 realtime WebSocket 端点（默认 `saaras:v4`，或 `saaras:v3-realtime`），带服务端端点检测、带内配置更新与更低延迟
+- **`SarvamHttpSTTService`**：把每个 VAD 检测到的语音段发给 Sarvam 的 REST API 并返回转写（默认 `saaras:v4` 模型，或 `saaras:v3`）
+
+<CardGroup cols={2}>
+  <Card
+    title="Sarvam STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.sarvam.stt.html"
+  >
+    Sarvam STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="SarvamSTTService 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-sarvam.py"
+  >
+    基于 VAD 轮次检测的完整示例
+  </Card>
+  <Card
+    title="SarvamRealtimeSTTService 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-sarvam-realtime.py"
+  >
+    手动端点检测的实时 STT
+  </Card>
+  <Card
+    title="Sarvam 官方文档"
+    icon="book"
+    href="https://docs.sarvam.ai/api-reference-docs/api-guides-tutorials/speech-to-text/overview"
+  >
+    Sarvam AI STT 官方文档与功能说明
+  </Card>
+  <Card
+    title="Sarvam AI 平台"
+    icon="microphone"
+    href="https://dashboard.sarvam.ai/"
+  >
+    获取 API 密钥与语音模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Sarvam 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[sarvam]"
+```
+
+## 前置条件
+
+### Sarvam AI 账号设置
+
+使用 Sarvam STT 服务之前，需要：
+
+1. **Sarvam AI 账号**：在 [Sarvam AI](https://dashboard.sarvam.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型访问**：
+   - `SarvamSTTService`：可访问 `saaras:v3` 与 `saaras:v4` 模型，支持多种模式（transcribe、translate、verbatim、translit、codemix）
+   - `SarvamRealtimeSTTService`：可访问 `saaras:v3-realtime` 与 `saaras:v4` 模型
+   - `SarvamHttpSTTService`：可访问 `saaras:v3` 与 `saaras:v4` 模型
+
+### 必需的环境变量
+
+- `SARVAM_API_KEY`：用于认证的 Sarvam AI API 密钥
+
+## 配置
+
+### SarvamSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Sarvam API 密钥。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  要使用的 Sarvam 模型。允许的值：`"saaras:v3"`、`"saaras:v4"`。_自 v0.0.105
+  起弃用。改用 `settings=SarvamSTTService.Settings(...)`。_
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道的输入采样率。
+</ParamField>
+
+<ParamField
+  path="mode"
+  type="Literal['transcribe', 'translate', 'verbatim', 'translit', 'codemix']"
+  default="None"
+>
+  运行模式。仅适用于支持该功能的模型（如
+  `saaras:v3`、`saaras:v4`）。默认为模型的默认模式。
+</ParamField>
+
+<ParamField path="input_audio_codec" type="str" default="wav">
+  输入文件的音频编解码器/格式。
+</ParamField>
+
+<ParamField path="keyterms" type="list[str]" default="None">
+  `saaras:v4` 的连接时识别提示。最多 50 条，每条 64
+  字符；每个短语单独一项。不能在运行时更新。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="SarvamSTTService.InputParams"
+  default="None"
+  deprecated
+>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SarvamSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="SarvamSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="keepalive_timeout" type="float" default="None">
+  无音频持续该秒数后发送静音以维持连接。`None` 表示禁用保活。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="SARVAM_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+<ParamField path="keepalive_interval" type="float" default="5.0">
+  启用保活时两次空闲检查之间的间隔（秒）。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `SarvamSTTService.Settings(...)`
+传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新，但 `model`、`vad_signals` 与 `high_vad_sensitivity`
+除外——它们不在运行时生效。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                            | 类型              | 默认值        | 说明                                                                                                                                                       |
+| ------------------------------- | ----------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                         | `str`             | `"saaras:v4"` | STT 模型标识。_（继承自基础 STT 设置。）_                                                                                                                  |
+| `language`                      | `Language \| str` | `None`        | 转写目标语言。_（继承自基础 STT 设置。）_`saaras:v3` 与 `saaras:v4` 默认为 "unknown"（自动检测）。                                                         |
+| `vad_signals`                   | `bool`            | `None`        | 在响应中启用 VAD 信号。启用后，服务根据服务器信号提出轮次开始与结束，由用户轮次策略把它们解析为 `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame`。 |
+| `high_vad_sensitivity`          | `bool`            | `None`        | 启用高 VAD 灵敏度，使语音检测响应更快。                                                                                                                    |
+| `positive_speech_threshold`     | `float`           | `None`        | VAD 概率阈值（0.0-1.0），帧概率高于该值视为语音。                                                                                                          |
+| `negative_speech_threshold`     | `float`           | `None`        | VAD 概率阈值（0.0-1.0），帧概率低于该值视为静音。                                                                                                          |
+| `min_speech_frames`             | `int`             | `None`        | 开始一个语音段所需的最少连续语音帧数。                                                                                                                     |
+| `first_turn_min_speech_frames`  | `int`             | `None`        | 第一个用户轮次所需的最少语音帧数。                                                                                                                         |
+| `negative_frames_count`         | `int`             | `None`        | 窗口内结束语音段所需的静音帧数。                                                                                                                           |
+| `negative_frames_window`        | `int`             | `None`        | 统计静音帧的滑动窗口大小（帧数）。                                                                                                                         |
+| `start_speech_volume_threshold` | `float`           | `None`        | 音量电平（dB），低于该值的音频过于安静、不算语音。                                                                                                         |
+| `interrupt_min_speech_frames`   | `int`             | `None`        | 判定一次打断所需的最少语音帧数。                                                                                                                           |
+| `pre_speech_pad_frames`         | `int`             | `None`        | 在检测到语音起点之前前置的音频帧数。                                                                                                                       |
+| `num_initial_ignored_frames`    | `int`             | `None`        | 连接开始时跳过的开头音频帧数。                                                                                                                             |
+
+### SarvamRealtimeSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Sarvam API 密钥。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="wss://api.sarvam.ai/speech-to-text-realtime/ws"
+>
+  实时 STT WebSocket 端点。
+</ParamField>
+
+<ParamField path="endpointing" type="Literal['vad', 'manual']" default="vad">
+  由哪一侧检测轮次边界：`vad` 为 Sarvam 自己检测，`manual`
+  为管道检测。决定该服务请求用户聚合器运行的轮次策略。默认 `vad`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  声明的输入音频采样率，8000 或 16000。`None` 采用管道输入采样率。
+</ParamField>
+
+<ParamField path="return_timestamps" type="bool" default="False">
+  最终转写是否包含片段偏移量。
+</ParamField>
+
+<ParamField path="keyterms" type="list[str]" default="None">
+  `saaras:v4` 的初始识别提示。最多 50 条，每条 64
+  字符；每个短语单独一项。两者同时给出时 `Settings.keyterms`
+  优先，并可在通话中途更改。
+</ParamField>
+
+<ParamField path="prefix_padding_ms" type="int" default="None">
+  可选的 VAD 前缀填充，仅在 `endpointing="vad"` 下使用。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="SarvamRealtimeSTTService.Settings"
+  default="None"
+>
+  运行时可更新的实时设置。参见下文 [Realtime Settings](#realtime-settings)。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Sarvam 检测到用户说话时是否打断机器人。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float"
+  default="SARVAM_REALTIME_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+<ParamField path="reconnect_on_error" type="bool" default="True">
+  连接断开时是否带退避地重新打开 WebSocket。为 `False`
+  或重连放弃后，转写停止，服务不再可用。
+</ParamField>
+
+### Realtime Settings
+
+通过 `settings` 构造参数以 `SarvamRealtimeSTTService.Settings(...)`
+传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新，但 `model` 除外——它不在运行时生效。
+
+| 参数                     | 类型                                                                    | 默认值           | 说明                                                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                  | `str`                                                                   | `saaras:v4`      | STT 模型标识。允许的值：`saaras:v4`、`saaras:v3-realtime`（需 beta 权限）。                                                          |
+| `language`               | `Language \| str \| None`                                               | `Language.EN_IN` | 转写目标语言。设为 `None` 让 Sarvam 自动检测每段话语的语言。不是 `Language` 值的字符串会原样发给 Sarvam。_（继承自基础 STT 设置。）_ |
+| `language_code`          | `str \| None`                                                           | `None`           | *自 1.13.0 起弃用，2.0.0 移除。*改用 `language`，自动检测则设为 `None`。                                                             |
+| `stream_type`            | `Literal['fast', 'balanced', 'simulated']`                              | `balanced`       | 流式节奏：`fast` 延迟最低，`balanced` 延迟适中，`simulated` 用于测试。                                                               |
+| `mode`                   | `Literal['transcribe', 'translate', 'verbatim', 'translit', 'codemix']` | `transcribe`     | 实时 STT 任务模式。                                                                                                                  |
+| `prompt`                 | `str \| None`                                                           | `None`           | 可选的解码提示词，用于引导转写风格。                                                                                                 |
+| `keyterms`               | `list[str] \| None`                                                     | `None`           | `saaras:v4` 的识别提示。最多 50 条，每条 64 字符；每个短语单独一项。`None` 或空列表清除。                                            |
+| `threshold`              | `float \| None`                                                         | `None`           | 可选的 VAD 灵敏度阈值（仅在 `endpointing="vad"` 下生效）。                                                                           |
+| `silence_duration_ms`    | `int \| None`                                                           | `None`           | 可选的语音结束检测静音时长（仅在 `endpointing="vad"` 下生效）。                                                                      |
+| `min_speech_duration_ms` | `int \| None`                                                           | `None`           | 可选的最短语音时长（仅在 `endpointing="vad"` 下生效）。                                                                              |
+
+### SarvamHttpSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Sarvam API 密钥。
+</ParamField>
+
+<ParamField
+  path="mode"
+  type="Literal['transcribe', 'translate', 'verbatim', 'translit', 'codemix']"
+  default="None"
+>
+  运行模式。默认为模型的默认模式（`transcribe`）。
+</ParamField>
+
+<ParamField path="keyterms" type="list[str]" default="None">
+  `saaras:v4` 的识别提示，随每个请求发送。最多 50 条，每条 64
+  字符；每个短语单独一项。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道的输入采样率。Sarvam 的 REST API 在 16
+  kHz 音频下表现最佳。
+</ParamField>
+
+<ParamField path="settings" type="SarvamHttpSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [HTTP Settings](#http-settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="SARVAM_HTTP_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### HTTP Settings
+
+通过 `settings` 构造参数以 `SarvamHttpSTTService.Settings(...)`
+传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新，下一个请求即生效。
+
+| 参数       | 类型              | 默认值        | 说明                                                                               |
+| ---------- | ----------------- | ------------- | ---------------------------------------------------------------------------------- |
+| `model`    | `str`             | `"saaras:v4"` | STT 模型标识。允许的值：`saaras:v3`、`saaras:v4`。其他取值会抛出 `ValueError`。    |
+| `language` | `Language \| str` | `None`        | 转写目标语言。`None` 让 Sarvam 自动检测每段话语的语言。_（继承自基础 STT 设置。）_ |
+
+## Usage
+
+### 基本设置（SarvamSTTService）
+
+```python
+import os
+
+from pipecat.services.sarvam.stt import SarvamSTTService
+
+stt = SarvamSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+)
+```
+
+### 使用语言与模型配置
+
+```python
+from pipecat.services.sarvam.stt import SarvamSTTService
+from pipecat.transcriptions.language import Language
+
+stt = SarvamSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    mode="transcribe",
+    settings=SarvamSTTService.Settings(
+        model="saaras:v4",
+        language=Language.HI_IN,
+    ),
+)
+```
+
+### 使用服务端 VAD
+
+```python
+from pipecat.services.sarvam.stt import SarvamSTTService
+
+stt = SarvamSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamSTTService.Settings(
+        vad_signals=True,
+        high_vad_sensitivity=True,
+    ),
+)
+```
+
+### HTTP 基本设置
+
+```python
+from pipecat.services.sarvam.stt import SarvamHttpSTTService
+from pipecat.transcriptions.language import Language
+
+stt = SarvamHttpSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamHttpSTTService.Settings(language=Language.HI_IN),
+)
+```
+
+### Realtime 基本设置
+
+```python
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+
+stt = SarvamRealtimeSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+)
+```
+
+### Realtime 语言与流类型配置
+
+```python
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+from pipecat.transcriptions.language import Language
+
+stt = SarvamRealtimeSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    settings=SarvamRealtimeSTTService.Settings(
+        language=Language.HI_IN,
+        stream_type="fast",
+        mode="transcribe",
+    ),
+)
+```
+
+### 使用手动端点检测的 Realtime
+
+```python
+from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transcriptions.language import Language
+
+# With manual endpointing, the pipeline drives turn boundaries
+stt = SarvamRealtimeSTTService(
+    api_key=os.getenv("SARVAM_API_KEY"),
+    endpointing="manual",
+    settings=SarvamRealtimeSTTService.Settings(
+        language=Language.EN_IN,
+        stream_type="balanced",
+    ),
+)
+
+# A VAD analyzer is required to mark turn boundaries
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+```
+
+### 更新 Realtime 配置
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+
+# Update settings mid-conversation without reconnecting
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=SarvamRealtimeSTTService.Settings(
+            language=Language.TA_IN,
+            stream_type="fast",
+            threshold=0.5,
+        )
+    )
+)
+```
+
+## 注意事项
+
+### SarvamSTTService
+
+- **支持的模型**：`saaras:v3` 与 `saaras:v4`。默认 `saaras:v4`。
+- **支持的语言**：孟加拉语（bn-IN）、古吉拉特语（gu-IN）、印地语（hi-IN）、卡纳达语（kn-IN）、马拉雅拉姆语（ml-IN）、马拉地语（mr-IN）、泰米尔语（ta-IN）、泰卢固语（te-IN）、旁遮普语（pa-IN）、奥里亚语（od-IN）、英语（en-IN）、阿萨姆语（as-IN）、乌尔都语（ur-IN）、迈蒂利语（mai-IN）、信德语（sd-IN）与孔卡尼语（kok-IN）。
+- **细粒度 VAD 调优**：两个模型都支持服务端 VAD，提供 10
+  个调优参数，覆盖语音检测阈值、帧数控制、语音前填充、打断灵敏度与开头帧跳过。
+- **VAD 模式**：`vad_signals=False`（默认）时，服务依赖 Pipecat 的本地 VAD，并在
+  `VADUserStoppedSpeakingFrame` 到达时清空服务器缓冲。`vad_signals=True`
+  时，服务使用 Sarvam 的服务端 VAD，根据服务器信号提出轮次开始与结束。该模式下它会自动请求
+  `ExternalUserTurnStrategies`，把这些提案解析为 `UserStartedSpeakingFrame` 与
+  `UserStoppedSpeakingFrame`，因此无需手动配置轮次策略。只有想覆盖此行为时才传入自己的
+  `user_turn_strategies`。该服务没有 `should_interrupt`
+  参数，因此它请求的策略在用户开始说话时总会打断机器人。
+
+### SarvamRealtimeSTTService
+
+- **支持的采样率**：仅支持 8000 Hz 与 16000 Hz。服务在初始化时校验采样率。
+- **支持的语言**：自动检测（`language=None`）、孟加拉语（bn-IN）、古吉拉特语（gu-IN）、印地语（hi-IN）、卡纳达语（kn-IN）、马拉雅拉姆语（ml-IN）、马拉地语（mr-IN）、泰米尔语（ta-IN）、泰卢固语（te-IN）、旁遮普语（pa-IN）、奥里亚语（or-IN）、英语（en-IN）、阿萨姆语（as-IN）、乌尔都语（ur-IN）、尼泊尔语（ne-IN）、孔卡尼语（kok-IN）、克什米尔语（ks-IN）、信德语（sd-IN）、梵语（sa-IN）、桑塔利语（sat-IN）、曼尼普尔语（mni-IN）、博多语（brx-IN）、迈蒂利语（mai-IN）与多格里语（doi-IN）。
+- **端点检测模式**：
+  - `endpointing="vad"`（默认）：由 Sarvam 的服务端 VAD 决定轮次边界。服务通过
+    `ProposedUserStartedSpeakingFrame` 与 `ProposedUserStoppedSpeakingFrame` 提出轮次帧。
+  - `endpointing="manual"`：由管道通过 `VADUserStartedSpeakingFrame` 与
+    `VADUserStoppedSpeakingFrame` 驱动轮次边界。需要用户聚合器配置 VAD 分析器。
+- **需要 VAD 分析器**：两种端点检测模式都需要 VAD 分析器。`vad`
+  下用于计时转写延迟；`manual` 下还负责向 Sarvam 标记轮次。
+- **带内配置更新**：设置可以在对话中途用 `STTUpdateSettingsFrame`
+  更新而无需重连。仅连接级取值（`sample_rate`、`return_timestamps`、`prefix_padding_ms`、`endpointing`）不能在运行时更新。
+- **流类型**：`fast` 延迟最低，`balanced` 延迟适中、质量更好，`simulated`
+  用于测试。流类型控制服务端清空节奏；客户端始终以 50ms 块发送音频。
+- **重连**：除非 `reconnect_on_error=False`，断开的连接会在后台重新打开；期间到达的音频不会被转写。被断开截断的话语以其最新的部分转写结束，重连后的语音开启新话语（`endpointing="manual"`
+  下，未结束的轮次会以 `speech_start` 重发）。Sarvam
+  拒绝的设置（如未知模型或语言），以及针对无效 API 密钥或账号无权使用模型的致命 `error`
+  事件，会直接引发永久错误而不重试；速率限制或额度耗尽仍会重试。连续三次连接都未能通过
+  `session.begin`
+  确认后，服务停止重连，[`ServiceSwitcher`](/api-reference/server/utilities/service-switchers/service-switcher)
+  因此切换到下一个服务。
+
+### SarvamHttpSTTService
+
+- **支持的模型**：`saaras:v3` 与 `saaras:v4`。默认 `saaras:v4`。
+- **需要 VAD**：服务转写 Pipecat 的 VAD 检测到的每个语音段，因此管道需要 VAD 分析器。
+- **语音段长度**：REST API 每个请求最多接受 30
+  秒音频。更长的语音段会按连续的 30 秒分片发送，各片转写拼接为一个
+  `TranscriptionFrame`。跨分片边界的词语转写可能不够准确。
+
+## Event Handlers
+
+`SarvamRealtimeSTTService` 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)（`on_connected`、`on_disconnected`、`on_connection_error`）。
+
+`SarvamSTTService` 仅在以 `settings=SarvamSTTService.Settings(vad_signals=True)` 构造时才提供以下事件：
+
+| 事件                | 说明                         |
+| ------------------- | ---------------------------- |
+| `on_speech_started` | Sarvam 的 VAD 检测到语音开始 |
+| `on_speech_stopped` | Sarvam 的 VAD 检测到语音结束 |
+| `on_utterance_end`  | 收到来自 Sarvam 的转写消息   |
+
+```python
+@stt.event_handler("on_speech_started")
+async def on_speech_started(service):
+    print("User started speaking")
+
+@stt.event_handler("on_utterance_end")
+async def on_utterance_end(service):
+    print("Utterance ended")
+```

@@ -1,0 +1,101 @@
+---
+title: "bitHuman 数字人视频"
+sidebarTitle: "bitHuman"
+description: "BitHumanVideoService 在你自己的进程中根据 Pipecat 智能体的 TTS 音频渲染口型同步的 bitHuman 数字人。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="bitHuman"
+  maintainerUrl="https://gitlab.com/bithuman"
+  repo="https://gitlab.com/bithuman/sdk/pipecat-bithuman"
+/>
+
+## 概述
+
+`BitHumanVideoService` 把机器人的 TTS 音频变成一个会说话的数字人。它推送
+`OutputImageRawFrame`（RGB）与配套的 `TTSAudioRawFrame`，口型与声音一同发出。数字人通过
+`bithuman` Python SDK 在你自己的进程中渲染。Expression 2
+用一张肖像让任意角色动起来；Essence 2 用一张肖像渲染照片级逼真的人物。
+
+打断已处理：收到 `InterruptionFrame` 时，数字人丢弃进行中的回复并回到空闲状态。
+
+## 安装
+
+```bash
+uv add pipecat-bithuman
+# Expression 2 avatars:
+uv add "pipecat-bithuman[expression-2]"
+```
+
+## 前置条件
+
+### bitHuman 账号设置
+
+1. 在 [www.bithuman.ai](https://www.bithuman.ai) 创建账号并创建一个 API secret。
+2. 下载数字人模型（`.imx`）。参见
+   [docs.bithuman.ai](https://docs.bithuman.ai/platforms/python)。
+
+### 必需的环境变量
+
+- `BITHUMAN_API_SECRET`：你的 bitHuman API secret。
+- `BITHUMAN_MODEL_PATH`：`.imx` 模型的路径（或传入 `model_path`）。
+
+渲染按活跃会话时长计费：在你自己的机器上每分钟 2 个积分。自 2026-10-12 起，使用 SDK 需要
+Creator 套餐或更高。参见 docs.bithuman.ai/pricing。
+
+## 配置
+
+`BitHumanVideoService` 的构造函数参数：
+
+<ParamField path="model_path" type="str" default="None">
+  数字人 `.imx` 模型的路径。默认取 `BITHUMAN_MODEL_PATH`。
+</ParamField>
+
+<ParamField path="api_secret" type="str" default="None">
+  bitHuman API secret。默认取 `BITHUMAN_API_SECRET`。从不会记录到日志。
+</ParamField>
+
+<ParamField path="sync_video_to_audio" type="bool" default="True">
+  为每帧图像设置 `sync_with_audio`，让传输在其音频之后显示该帧。
+</ParamField>
+
+<ParamField path="audio_passthrough_on_error" type="bool" default="True">
+  数字人失败时，原样转发 TTS 音频，让机器人继续说话。
+</ParamField>
+
+<ParamField path="stop_frame_timeout_s" type="float" default="2.0">
+  在这么长的静音且无说话结束信号后，释放被持有的 `TTSStoppedFrame`。
+</ParamField>
+
+<ParamField path="end_drain_timeout_s" type="float" default="30.0">
+  收到 `EndFrame` 后，等待排队语音播完的最长时间。
+</ParamField>
+
+该服务尚无运行时可更新的 `Settings`。
+
+数字人打开期间（说话或空闲）都会计量会话时长。它会在 `EndFrame`、`CancelFrame` 或清理时关闭。
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_bithuman import BitHumanVideoService
+
+avatar = BitHumanVideoService(model_path="avatar.imx")
+
+pipeline = Pipeline(
+    [transport.input(), stt, user_aggregator, llm, tts, avatar, transport.output(),
+     assistant_aggregator]
+)
+```
+
+在传输上启用 `video_out_enabled=True`。服务会在第一帧上记录帧尺寸；把
+`video_out_width` 与 `video_out_height` 设置为匹配的值。
+
+完整示例见[仓库](https://gitlab.com/bithuman/sdk/pipecat-bithuman/-/blob/main/examples/bot.py)。
+
+## 兼容性
+
+已在 Pipecat v1.12.0（Python 3.11 到 3.14）上测试。最新测试版本与变更日志请查看源代码仓库。

@@ -1,0 +1,830 @@
+---
+title: "客户端方法"
+"og:title": "客户端方法 - JavaScript SDK"
+description: "JavaScript SDK 中 PipecatClient 的方法：启动机器人、管理会话、发送消息与控制设备。"
+---
+
+import { methods, TransportTable } from "/snippets/js-transport-support.jsx";
+
+Pipecat JavaScript 客户端提供一套完整的方法，用于管理与机器人的交互及媒体处理。核心方法说明如下。
+
+## 会话连接
+
+### startBot()
+
+`async startBot(startBotParams: APIRequest): Promise<unknown>`
+
+该方法请求你的服务器端点来启动机器人，并可选地获取 `connect()` 连接 `Transport` 所需的连接参数。它返回一个 Promise，resolve 为服务器的响应。
+
+<ParamField path="startBotParams" type="APIRequest" required>
+
+`APIRequest` 对象应具有如下结构：
+
+    <Expandable title="APIRequest" defaultOpen="true">
+      <ParamField path="endpoint" type="string | URL | Request" required>
+        要调用的端点。可以是 URL 字符串或 `URL`；需要完全控制请求时也可以传
+        `Request` 对象。为 `Request` 时，`headers` 和 `requestData` 会被忽略。
+      </ParamField>
+        <ParamField path="headers" type="Headers">
+          可选，随请求发送给端点的请求头。可用于传递身份验证令牌或其他必要的请求头。
+        </ParamField>
+        <ParamField path="requestData" type="object">
+          可选，随请求发送给端点的请求数据。可用于向服务器端点传递额外数据。常用于传递初始提示词或初始化机器人所需的其他配置数据。
+        </ParamField>
+        <ParamField path="timeout" type="number">
+          可选，请求端点的超时时间（毫秒）。
+        </ParamField>
+    </Expandable>
+
+</ParamField>
+
+在 `startBot()` 过程中，传输状态将依次经过 "authenticating" 和 "authenticated" 两个状态。
+
+在调用你的端点之前，`startBot()` 会像 [`connect()`](#connect) 一样开启设备，因此任何权限弹窗都会出现在等待机器人之前。随后的 `connect()` 不会再次开启设备。
+
+```javascript
+try {
+  await pcClient.startBot({
+    endpoint: "/api/start", // Your server endpoint to start the bot
+    requestData: {
+      initial_prompt: "You are a pirate captain",
+      llm_provider: "openai",
+    },
+  });
+} catch (error) {
+  console.error("Error starting the bot:", error);
+}
+```
+
+### connect()
+
+`async connect(connectParams?: TransportConnectionParams | ConnectionEndpoint): Promise<BotReadyData>`
+
+该方法发起连接流程，可选择传入你的传输类建立连接所需的参数，或传入用于获取这些参数的服务器端点。
+
+<ParamField path="connectParams" type="TransportConnectionParams">
+
+包含你的传输所期望的 `TransportConnectionParams` 的对象。
+
+`TransportConnectionParams` 的预期结构请查看你的传输类文档。例如 DailyTransport 需要 `url` 和 `token`。
+
+*自 1.2.0 起弃用：*向 `connect()` 传入 `ConnectionEndpoint`（即 `APIRequest`）。请改用 `startBotAndConnect()`，或先调用 `startBot()` 再把其响应传给 `connect()`。
+
+</ParamField>
+
+用 try / catch 包裹该方法以处理启动阶段的错误：
+
+```typescript
+try {
+  await pcClient.connect({
+    webrtcRequestParams: { endpoint: "http://my-server/api/offer" },
+  });
+} catch (error) {
+  console.error("Error connecting to the bot:", error);
+}
+```
+
+在连接过程中，传输状态将依次经过以下状态："connecting"、"connected"、"ready"。
+
+`connect()` 会按 `enableMic` 和 `enableCam` [构造选项](/zh-CN/api-reference/client/js/client-constructor)开启设备，且每次连接都如此，包括 `disconnect()` 之后的连接。例外是入会前的体验：一旦你的应用在会话外调用了 `initDevices()`、`enableMic()` 或 `enableCam()`，在客户端的整个生命周期内，`connect()` 都会让设备保持应用设置的状态。设备启动失败不会中断连接；失败情况由 [`mediaState`](#mediastate) 报告。
+
+<Note>
+  异步调用 `connect()` 时，Promise 会在机器人和客户端都发出就绪信号后 resolve。
+  如果想不使用 `await` 调用 `connect()`，可以通过 `onBotReady` 回调或 `BotReady`
+  事件获知何时可以与机器人交互。
+</Note>
+
+如果会话在机器人就绪前结束，`connect()` 会以以下方式拒绝：
+
+- 机器人在 [`connectionTimeoutMs`](/zh-CN/api-reference/client/js/client-constructor) 内未就绪时，以 `ConnectionTimeoutError` 拒绝。
+- 你的应用调用 `disconnect()` 或机器人离开时，以 `ConnectionCancelledError` 拒绝。
+- 传输断开时，以 `TransportStartError` 拒绝。
+- 机器人上报致命错误时，以该错误拒绝。
+
+如果不使用 `await` 调用 `connect()`，请处理该 rejection。
+
+<Warning>
+  当传输处于 'authenticating'、'connecting'、'connected' 或 'ready' 状态时，
+  调用 `connect()`、`startBot()` 或 `startBotAndConnect()` 会抛出
+  `BotAlreadyStartedError`。再次连接前请先[断开](#disconnect)会话。
+</Warning>
+
+### startBotAndConnect()
+
+`async startBotAndConnect(startBotParams: APIRequest): Promise<BotReadyData>`
+
+该方法结合了 `startBot()` 和 `connect()` 的功能。它先请求你的服务器端点启动机器人，然后连接传输，并把端点响应作为连接参数传给传输。
+
+```javascript
+try {
+  await pcClient.startBotAndConnect({
+    endpoint: "/api/start", // Your server endpoint to start the bot
+    requestData: {
+      initial_prompt: "You are a pirate captain",
+      llm_provider: "openai",
+    },
+  });
+} catch (error) {
+  console.error("Error starting up:", error);
+}
+```
+
+它等价于：`pcClient.startBot(...).then((resp) => pcClient.connect(resp))`。
+
+### disconnect()
+
+`async disconnect(): Promise<void>`
+
+断开当前会话。传输状态将转为 "disconnecting"，再转为 "disconnected"。
+
+客户端断开时机器人退出并清理资源，这是常见做法。
+
+```typescript
+await pcClient.disconnect();
+```
+
+### disconnectBot()
+
+`disconnectBot(): void`
+
+触发机器人断开会话，客户端保持连接。
+
+```typescript
+pcClient.disconnectBot();
+```
+
+## 消息
+
+客户端与机器人之间的自定义消息。可用于向机器人发送数据、触发特定操作、响应服务器事件或查询服务器。
+
+更多内容见[自定义消息](/zh-CN/client/guides/custom-messaging)指南。
+
+### sendClientMessage()
+
+`sendClientMessage(msgType: string, data?: unknown): void`
+
+向机器人发送自定义消息，不期待响应。适用于向机器人发送数据或触发特定操作。
+
+<ParamField path="msgType" type="string" required>
+  标识该消息的字符串。
+</ParamField>
+
+<ParamField path="data" type="unknown">
+  可选，随消息发送的数据。可以是任何可 JSON 序列化的对象。
+</ParamField>
+
+### sendClientRequest()
+
+`async sendClientRequest(msgType: string, data: unknown, timeout?: number): Promise<unknown>`
+
+向机器人发送自定义请求并期待响应。适用于查询服务器或触发需要响应的特定操作。该方法返回一个 Promise，resolve 为响应中的数据。如果客户端在响应到达前断开，Promise 会以类型为 `'error-response'` 的 RTVIMessage 拒绝。
+
+<ParamField path="msgType" type="string" required>
+  标识该消息的字符串。
+</ParamField>
+
+<ParamField path="data" type="unknown" required>
+  随消息发送的数据。可以是任何可 JSON 序列化的值；没有数据时传 `undefined`。
+</ParamField>
+
+<ParamField path="timeout" type="number" default="10000">
+  可选，请求的超时时间（毫秒）。如果在此时间内未收到响应，将以类型为
+  `'error-response'` 的 RTVIMessage 拒绝。
+</ParamField>
+
+## 设备
+
+### initDevices()
+
+`async initDevices(): Promise<void>`
+
+基于 `enableCam`/`enableMic` 选项和默认值初始化媒体设备选择机制（即打开本地摄像头/麦克风）。可在 `connect()` 之前调用该方法来测试并切换摄像头与麦克风来源；此后 [`connect()`](#connect) 会让设备保持原状。
+
+```typescript
+await pcClient.initDevices();
+```
+
+它会驱动 [`mediaState`](#mediastate)：进入时两个设备都变为 `initializing`，传输报告已获取的设备随后变为 `granted`。未获取到的设备回落为 `uninitialized`。失败时，底层错误会对受影响的设备归类后重新抛出，调用方仍能看到它。
+
+<Note>
+  `initDevices()` 在会话之间只运行一次。在任何一次 `initDevices()`、
+  `enableMic()`、`enableCam()` 或 `connect()` 之后，后续调用只会重新发送可用的
+  麦克风、摄像头和扬声器列表，直到会话结束。要恢复启动失败的设备，请调用
+  `enableMic(true)` 或 `enableCam(true)`。
+</Note>
+
+### getAllMics()
+
+`async getAllMics(): Promise<MediaDeviceInfo[]>`
+
+以 [`MediaDeviceInfo[]`](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo) 形式返回可用麦克风列表。
+
+```typescript
+const mics = await pcClient.getAllMics();
+```
+
+### getAllCams()
+
+`async getAllCams(): Promise<MediaDeviceInfo[]>`
+
+以 [`MediaDeviceInfo[]`](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo) 形式返回可用摄像头列表。
+
+```typescript
+const cams = await pcClient.getAllCams();
+```
+
+### getAllSpeakers()
+
+`async getAllSpeakers(): Promise<MediaDeviceInfo[]>`
+
+以 [`MediaDeviceInfo[]`](https://developer.mozilla.org/en-US/docs/Web/API/MediaDeviceInfo) 形式返回可用扬声器列表。
+
+```typescript
+const speakers = await pcClient.getAllSpeakers();
+```
+
+### selectedMic
+
+`selectedMic: MediaDeviceInfo | Record<string, never>`
+
+当前选定的麦克风，以 `MediaDeviceInfo` 对象表示。未选择麦克风时返回空对象。
+
+```typescript
+const currentMic = pcClient.selectedMic;
+```
+
+### selectedCam
+
+`selectedCam: MediaDeviceInfo | Record<string, never>`
+
+当前选定的摄像头，以 `MediaDeviceInfo` 对象表示。未选择摄像头时返回空对象。
+
+```typescript
+const currentCam = pcClient.selectedCam;
+```
+
+### selectedSpeaker
+
+`selectedSpeaker: MediaDeviceInfo | Record<string, never>`
+
+当前选定的扬声器，以 `MediaDeviceInfo` 对象表示。未选择扬声器时返回空对象。
+
+```typescript
+const currentSpeaker = pcClient.selectedSpeaker;
+```
+
+### updateMic()
+
+`updateMic(micId: string): void`
+
+切换到 `micId` 标识的麦克风，该 ID 应对应 [`getAllMics()`](#getallmics) 返回列表中的某个 `deviceId`。
+
+<ParamField path="micId" type="string">
+  deviceId
+</ParamField>
+
+```typescript
+pcClient.updateMic(deviceId);
+```
+
+### updateCam()
+
+`updateCam(camId: string): void`
+
+切换到 `camId` 标识的摄像头，该 ID 应对应 [`getAllCams()`](#getallcams) 返回列表中的某个 `deviceId`。
+
+<ParamField path="camId" type="string">
+  deviceId
+</ParamField>
+
+```typescript
+pcClient.updateCam(deviceId);
+```
+
+### updateSpeaker()
+
+`updateSpeaker(speakerId: string): void`
+
+切换到 `speakerId` 标识的扬声器，该 ID 应对应 [`getAllSpeakers()`](#getallspeakers) 返回列表中的某个 `deviceId`。
+
+<ParamField path="speakerId" type="string">
+  deviceId
+</ParamField>
+
+```typescript
+pcClient.updateSpeaker(deviceId);
+```
+
+### enableMic(enable: boolean)
+
+`enableMic(enable: boolean): void`
+
+开启或关闭（取消静音或静音）客户端的麦克风输入。
+
+<ParamField path="enable" type="boolean" required>
+  布尔值，指示启用（`true`）还是禁用（`false`）麦克风。
+</ParamField>
+
+```typescript
+pcClient.enableMic(true);
+```
+
+### enableCam(enable: boolean)
+
+`enableCam(enable: boolean): void`
+
+开启或关闭客户端的摄像头输入。
+
+<ParamField path="enable" type="boolean" required>
+  布尔值，指示启用（`true`）还是禁用（`false`）摄像头。
+</ParamField>
+
+```typescript
+pcClient.enableCam(true);
+```
+
+### enableScreenShare(enable: boolean)
+
+`enableScreenShare(enable: boolean): void`
+
+从客户端设备发起屏幕共享。
+
+<ParamField path="enable" type="boolean" required>
+  布尔值，指示启用（`true`）还是禁用（`false`）屏幕共享。
+</ParamField>
+
+```typescript
+pcClient.enableScreenShare(true);
+```
+
+### isMicEnabled
+
+`isMicEnabled: boolean`
+
+用于判断客户端麦克风是否启用的访问器。在客户端首次设备调用、`startBot()` 或 `connect()` 之前，它返回 `enableMic` 构造选项的值，使入会前 UI 能在麦克风启动前显示正确状态。之后它返回麦克风是否已开启。
+
+```typescript
+const micEnabled = pcClient.isMicEnabled;
+```
+
+### isCamEnabled
+
+`isCamEnabled: boolean`
+
+用于判断客户端摄像头是否启用的访问器。在客户端首次设备调用、`startBot()` 或 `connect()` 之前，它返回 `enableCam` 构造选项的值（传输无法发送视频时为 `false`）。之后它返回摄像头是否已开启。
+
+```typescript
+const camEnabled = pcClient.isCamEnabled;
+```
+
+### isSharingScreen
+
+`isSharingScreen: boolean`
+
+用于判断客户端是否正在共享屏幕的访问器。
+
+```typescript
+const sharingScreen = pcClient.isSharingScreen;
+```
+
+### mediaState
+
+`get mediaState(): MediaState`
+
+麦克风和摄像头的逐设备状态，独立于传输的连接状态。用于渲染权限 UI：显示"授予访问权限"提示、错误提示，还是设备选择器。
+
+```typescript
+const { mic, cam } = pcClient.mediaState;
+
+if (mic.state === "error" && mic.reason === "blocked") {
+  // the user denied microphone permission
+}
+```
+
+返回一个快照。要跟踪变化，可订阅 `RTVIEvent.MediaStateUpdated`，或在构造函数中传入 [`onMediaStateChanged`](/zh-CN/api-reference/client/js/callbacks) 回调。在 React 中使用 [`useMediaState`](/zh-CN/api-reference/client/react/hooks#usemediastate)。
+
+<Expandable title="MediaState" defaultOpen="true">
+  <ParamField path="mic" type="DeviceStatus">
+    麦克风的状态。
+  </ParamField>
+  <ParamField path="cam" type="DeviceStatus">
+    摄像头的状态。
+  </ParamField>
+</Expandable>
+
+`DeviceStatus` 为 `{ state }`；当 `state` 为 `"error"` 时附加 `reason` 和可选的 `details`：
+
+| `state`         | 含义                             |
+| --------------- | -------------------------------- |
+| `uninitialized` | 该设备尚未运行过 `initDevices()` |
+| `initializing`  | 枚举或权限请求正在进行中         |
+| `granted`       | 已枚举，可以使用                 |
+| `error`         | 无法获取；见 `reason`            |
+
+| `reason`              | 含义                                          |
+| --------------------- | --------------------------------------------- |
+| `blocked`             | 用户拒绝了权限                                |
+| `already-in-use`      | 硬件正被其他应用占用                          |
+| `not-found`           | 没有匹配的硬件                                |
+| `invalid-constraints` | 请求的约束无法满足                            |
+| `not-supported`       | 浏览器 API 不可用：旧版浏览器或不安全的上下文 |
+| `unknown`             | 无法归类                                      |
+
+<Note>
+  扬声器不在跟踪范围内。输出设备没有权限或占用类故障，只有枚举，因此
+  `getAllSpeakers()` 和 `updateSpeaker()` 就是它的全部内容。
+</Note>
+
+### mediaSupport
+
+`get mediaSupport(): MediaSupport`
+
+本会话中各类媒体能否流通，由传输的支持情况与机器人能力共同决定。在 `bot-ready` 之前仅反映传输的情况。用于隐藏无法使用的媒体对应的控件。
+
+```typescript
+const { cam, screenShare } = pcClient.mediaSupport;
+
+if (cam === false) {
+  // hide the camera toggle
+}
+```
+
+返回一个快照。要跟踪变化，可订阅 `RTVIEvent.MediaSupportUpdated`，或在构造函数中传入 [`onMediaSupportChanged`](/zh-CN/api-reference/client/js/callbacks) 回调。在 React 中使用 [`useMediaSupport`](/zh-CN/api-reference/client/react/hooks#usemediasupport)。
+
+<Expandable title="MediaSupport" defaultOpen="true">
+  <ParamField path="mic" type="boolean" optional>
+    用户的麦克风音频（送往机器人）。
+  </ParamField>
+  <ParamField path="cam" type="boolean" optional>
+    用户的摄像头视频（送往机器人）。
+  </ParamField>
+  <ParamField path="screenShare" type="boolean" optional>
+    用户的屏幕共享（送往机器人）。
+  </ParamField>
+  <ParamField path="botAudio" type="boolean" optional>
+    机器人的音频（送往用户）。
+  </ParamField>
+  <ParamField path="botVideo" type="boolean" optional>
+    机器人的视频（送往用户）。
+  </ParamField>
+</Expandable>
+
+`false` 表示传输或机器人排除了该媒体。`true` 表示双方都支持。`undefined` 表示未被排除，应显示对应的 UI。
+
+### botCapabilities
+
+`get botCapabilities(): BotCapabilities | undefined`
+
+机器人在本会话中会做什么，来自其 `bot-ready` 消息。在 `bot-ready` 之前、断开之后，以及机器人不发送 capabilities 时（RTVI 协议早于 2.2.0），该值为 `undefined`。在 React 中使用 [`useBotCapabilities`](/zh-CN/api-reference/client/react/hooks#usebotcapabilities)。
+
+<Expandable title="BotCapabilities" defaultOpen="true">
+  <ParamField path="audio_in" type="boolean" optional>
+    机器人是否接收用户的音频。
+  </ParamField>
+  <ParamField path="audio_out" type="boolean" optional>
+    机器人是否向用户发送音频。
+  </ParamField>
+  <ParamField path="video_in" type="boolean" optional>
+    机器人是否接收用户的视频。
+  </ParamField>
+  <ParamField path="screen_in" type="boolean" optional>
+    机器人是否接收用户的屏幕共享。机器人自行采集视频源时省略。
+  </ParamField>
+  <ParamField path="video_out" type="boolean" optional>
+    机器人是否向用户发送视频。
+  </ParamField>
+  <ParamField path="metrics" type="boolean" optional>
+    机器人是否上报指标。
+  </ParamField>
+</Expandable>
+
+字段缺失表示机器人无法判断，`false` 表示机器人不具备该能力。
+
+### flowNode
+
+`get flowNode(): FlowNodeEnteredData | null`
+
+用 Pipecat Flows 构建的机器人对话流当前所在的节点：其最新一条 `flow-node-entered` 消息的数据（RTVI 2.4.0+）。在流进入第一个节点之前、断开之后，以及机器人未运行对话流时，该值为 `null`。要响应变化，请使用 [`onFlowNodeEntered`](/zh-CN/api-reference/client/js/callbacks) 回调。在 React 中使用 [`usePipecatFlowNode`](/zh-CN/api-reference/client/react/hooks#usepipecatflownode)。
+
+<Expandable title="FlowNodeEnteredData" defaultOpen="true">
+  <ParamField path="node" type="string">
+    进入的节点。子流的节点命名为 `<parent>.<node>`。
+  </ParamField>
+  <ParamField path="previous_node" type="string" optional>
+    流离开的节点。流的第一个节点没有该字段。
+  </ParamField>
+  <ParamField path="function" type="string" optional>
+    其调用把流带到此处的函数。机器人自行设置节点时没有该字段。
+  </ParamField>
+  <ParamField path="metadata" type="Record<string, unknown>" optional>
+    所进入节点的元数据，由机器人应用定义的 JSON 对象。
+  </ParamField>
+  <ParamField path="function_metadata" type="Record<string, unknown>" optional>
+    `function` 的元数据，由机器人应用定义的 JSON 对象。
+  </ParamField>
+  <ParamField path="parent" type="string" optional>
+    对子流的节点而言，即运行该子流的节点。
+  </ParamField>
+</Expandable>
+
+### needsInit()
+
+`needsInit(): boolean`
+
+`initDevices()` 是否还有未完成的工作：只要你通过 `enableMic` / `enableCam` 选择启用的任一设备仍处于 `uninitialized`，即为 `true`。你选择不启用的设备按设计保持 `uninitialized`，不计入。
+
+可用于决定是否显示设备提示。`connect()` 和 `startBot()` 不会参考它。
+
+## 轨道（音频与视频）
+
+### tracks()
+
+`tracks(): Tracks`
+
+返回一个 `Tracks` 对象，包含客户端和机器人可用的 `MediaStreamTrack` 对象。
+
+```typescript
+const tracks = pcClient.tracks();
+```
+
+**Tracks 类型**
+
+```typescript
+{
+  local: {
+    audio?: MediaStreamTrack;
+    video?: MediaStreamTrack;
+    screenAudio?: MediaStreamTrack;
+    screenVideo?: MediaStreamTrack;
+  },
+  bot?: {
+    audio?: MediaStreamTrack;
+    video?: MediaStreamTrack;
+  }
+}
+```
+
+## 高级 LLM 交互
+
+### sendText()
+
+`async sendText(content: string, options?: SendTextOptions = {}): Promise<string>`
+
+向用户的上下文追加文本的方法。适用于以文本输入代替用户的音频输入。
+
+返回发送文本消息的 ID。开启用户输入的 RTVI 2.2.0+ 机器人会用一条类型为 `chat` 的 `user-input` 消息确认收到该文本，消息中的 `msg_id` 即此 ID（见 [`onUserInput`](/zh-CN/api-reference/client/js/callbacks)）。
+
+<ParamField path="content" type="string" required>
+  要发送给机器人的文本内容。
+</ParamField>
+<ParamField path="options" type="SendTextOptions">
+  可选，指定机器人应如何处理该文本输入的选项。
+  <Expandable title="SendTextOptions" defaultOpen="true">
+    <ParamField path="run_immediately" type="boolean" default="true">
+      是否立即用更新后的上下文运行机器人。为 `false`
+      时，上下文会更新，但机器人要等到下一条消息或触发运行的动作（如用户说话）才会运行。
+    </ParamField>
+    <ParamField path="audio_response" type="boolean" default="true">
+      机器人是否以音频响应。为 `true` 时，机器人的响应会经 TTS 处理并播出。为
+      `false` 时，机器人跳过 TTS，仅以文本响应。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### sendFile()
+
+`async sendFile(file: RTVIFile | File, content: string, options?: SendFileOptions = {}): Promise<void>`
+
+向机器人发送文件并附带文本，两者都会追加到用户的上下文。过大无法内联发送的文件会上传到 `startBot()` 响应中通告的端点，或客户端选项 [`fileUploadEndpoint`](/zh-CN/api-reference/client/js/client-constructor)，然后以 URL 发送。
+
+<ParamField path="file" type="RTVIFile | File" required>
+  要发送的文件。可传浏览器 `File`，或 `RTVIFile` 对象。
+  <Expandable title="RTVIFile" defaultOpen="true">
+    <ParamField path="name" type="string" optional>
+      文件名。
+    </ParamField>
+    <ParamField path="format" type="string" required>
+      文件的 MIME 类型，或映射到对应 MIME 类型的简写，例如 `"png"`、`"pdf"` 或
+      `"mp3"`。
+    </ParamField>
+    <ParamField path="source" type="FileBytes | FileUrl" required>
+      要么是含 base64 编码数据的 `{ type: "bytes", bytes: string }`，要么是 `{
+      type: "url", url: string | URL }`。
+    </ParamField>
+  </Expandable>
+</ParamField>
+<ParamField path="content" type="string" required>
+  随文件发送的文本。
+</ParamField>
+<ParamField path="options" type="SendFileOptions">
+  <Expandable title="SendFileOptions" defaultOpen="true">
+    <ParamField path="run_immediately" type="boolean" optional>
+      是否立即用更新后的上下文运行机器人。
+    </ParamField>
+    <ParamField path="audio_response" type="boolean" optional>
+      机器人是否以音频响应。
+    </ParamField>
+    <ParamField path="custom_options" type="Record<string | number, Serializable>" optional>
+      随文件透传的服务商专属选项。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+```typescript
+await pcClient.sendFile(fileInput.files[0], "What is in this image?");
+```
+
+<Note>
+  `sendFile()` 要求机器人使用 RTVI 协议 2.2.0 或更高版本；对旧版机器人调用会抛出
+  `UnsupportedFeatureError`。
+</Note>
+
+### sendDTMF()
+
+`sendDTMF(dtmf: DTMFButton | string): void`
+
+向机器人发送 DTMF 按键：即来电者在电话键盘上按下的数字，用于导航 IVR 或输入账号。
+
+<ParamField path="dtmf" type="DTMFButton | string" required>
+  单个按键或按键序列，例如 `"5"` 或 `"123#"`。仅 `0`–`9`、`*` 和 `#`
+  有效；其他字符会在消息发送前抛出 `RTVIError`。
+</ParamField>
+
+```typescript
+pcClient.sendDTMF("1"); // one key
+pcClient.sendDTMF("4085551234#"); // a sequence, in order
+```
+
+<Note>
+  DTMF 要求机器人使用 RTVI 协议 2.0.0 或更高版本；对旧版机器人调用会抛出
+  `UnsupportedFeatureError`。按键序列到达 2.1.0+ 机器人时是单条消息，到达 2.0.x
+  机器人时是每个按键一条消息；这一差异由客户端处理。
+</Note>
+
+### registerFunctionCallHandler()
+
+`registerFunctionCallHandler(functionName: string, callback: FunctionCallCallback): void`
+
+注册一个函数调用处理函数，当机器人发起函数调用请求时会被调用。适用于服务器端函数处理需要来自客户端的信息才能执行函数调用，或客户端需要基于函数调用的执行执行某些操作的场景。
+
+<ParamField path="functionName" type="string" required>
+  要处理的函数名称。应与机器人上下文中的函数名一致。
+</ParamField>
+<ParamField path="callback" type="FunctionCallCallback" required>
+  `type FunctionCallCallback = (fn: FunctionCallParams) => Promise<LLMFunctionCallResult | void>`
+
+机器人发送函数调用请求时要调用的回调函数。该函数应接受以下参数：
+
+<Expandable title="FunctionCallParams" defaultOpen="true">
+  <ParamField path="functionName" type="string" required>
+    被调用函数的名称。应始终与你注册处理函数时使用的名称一致。
+  </ParamField>
+  <ParamField path="arguments" type="Record<string, unknown>" required>
+    传给函数调用的参数。这是一个键值对象，键为参数名，值为参数值。
+  </ParamField>
+</Expandable>
+
+回调应返回一个 Promise，resolve 为函数调用的结果；无需结果时可为 void。若返回结果，应为 `string` 或 `Record<string, unknown>`。
+
+</ParamField>
+
+### unregisterFunctionCallHandler()
+
+`unregisterFunctionCallHandler(functionName: string): void`
+
+移除为 `functionName` 注册的处理函数。
+
+<ParamField path="functionName" type="string" required>
+  注册处理函数时使用的名称。
+</ParamField>
+
+### unregisterAllFunctionCallHandlers()
+
+`unregisterAllFunctionCallHandlers(): void`
+
+移除所有已注册的函数调用处理函数。
+
+## 其他
+
+### transport
+
+`transport: Transport`
+
+客户端所用传输实例的安全访问器。适用于访问未直接暴露在客户端上的传输专属方法或属性。通过它调用 `initDevices()`、`connect()` 或 `disconnect()` 会抛出 `Error`；请改用客户端的方法。
+
+```typescript
+const transport = pcClient.transport as DailyTransport;
+transport.getSessionInfo();
+```
+
+### connected
+
+`connected: boolean`
+
+传输状态为 `connected` 或 `ready` 时为 `true`。
+
+### state
+
+`state: TransportState`
+
+当前[传输状态](/zh-CN/api-reference/client/js/transports/transport)。
+
+### version
+
+`version: string`
+
+`@pipecat-ai/client-js` 包的版本。
+
+### setLogLevel()
+
+`setLogLevel(level: LogLevel): void`
+
+设置客户端的日志级别。适用于调试和控制日志详细程度。日志级别定义在 `LogLevel` 枚举中：
+
+```typescript
+export enum LogLevel {
+  NONE = 0,
+  ERROR = 1,
+  WARN = 2,
+  INFO = 3,
+  DEBUG = 4,
+}
+```
+
+默认日志级别为 `LogLevel.DEBUG`。
+
+```typescript
+pcClient.setLogLevel(LogLevel.INFO);
+```
+
+## 用户界面
+
+这些方法让 UI 支持语音操作：客户端把屏幕内容流式送到服务器端的 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker) 并转发 UI 事件，机器人则通过命令驱动页面（通过 [`UICommand` 事件](/zh-CN/api-reference/client/js/callbacks)处理）。线上 payload 结构见 [RTVI 标准](/api-reference/standards/rtvi/latest#user-interface)，使用模式见[控制用户界面](/zh-CN/pipecat/learn/ui-worker)。
+
+### startUISnapshotStream()
+
+`startUISnapshotStream(options?: A11ySnapshotStreamerOptions): void`
+
+以 `ui-snapshot` 消息向机器人流式发送页面的无障碍快照。先发出一个初始快照，然后在 DOM、表单控件、焦点、滚动、调整大小和可见性变化时重新发出，由 `debounceMs` 合并。再次调用会替换现有的流。
+
+<ParamField path="options" type="A11ySnapshotStreamerOptions">
+  <Expandable title="A11ySnapshotStreamerOptions">
+    <ParamField path="debounceMs" type="number" default="300">
+      发出快照前的合并窗口。
+    </ParamField>
+    <ParamField path="trackViewport" type="boolean" default="true">
+      为屏幕外节点标记 `offscreen`，使机器人在对它们执行操作前先滚动。
+    </ParamField>
+    <ParamField path="logSnapshots" type="boolean" default="false">
+      把每条发出的快照记录到控制台。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### stopUISnapshotStream()
+
+`stopUISnapshotStream(): void`
+
+停止托管的快照流并拆除其观察器。可安全地重复调用。
+
+### A11ySnapshotStreamer
+
+`new A11ySnapshotStreamer(emitSnapshot: A11ySnapshotEmitter, options?: A11ySnapshotStreamerOptions)`
+
+`startUISnapshotStream()` 背后的类，用于把快照流式发送到机器人以外的目标。它在相同的触发条件下调用 `emitSnapshot(snapshot: A11ySnapshot)`，并接受相同的选项。`start()` 开始流式发送，`stop()` 拆除观察器；两者都可安全地多次调用。
+
+### sendUIEvent()
+
+`sendUIEvent(event: string, payload?: unknown): void`
+
+向机器人发送应用自定义的 UI 事件（路由到 worker 的 `@ui_event` 处理函数）。
+
+<ParamField path="event" type="string" required>
+  应用自定义的事件名（例如 `"note_click"`）。
+</ParamField>
+<ParamField path="payload" type="unknown">
+  可选，无 schema 的 payload。
+</ParamField>
+
+### cancelUIJobGroup()
+
+`cancelUIJobGroup(jobId: string, reason?: string): void`
+
+请求机器人取消进行中的任务组（仅对服务器标记为 `cancellable` 的组生效）。`jobId` 来自 [`UIJobGroup` 事件](/zh-CN/api-reference/client/js/callbacks)上的 `group_started` 信封。
+
+<ParamField path="jobId" type="string" required>
+  任务组 ID。
+</ParamField>
+<ParamField path="reason" type="string">
+  可选，人类可读的原因。
+</ParamField>
+
+<Note>
+  要对机器人的命令执行操作，可用导出的辅助函数 `findElementByRef(ref)`、
+  `findRefForElement(el)`、`snapshotDocument(root?, options?)` 和
+  `serializeSelection()` 把快照 ref 解析到实际 DOM 上。
+</Note>
+
+## 传输兼容性
+
+<TransportTable rows={methods()} />

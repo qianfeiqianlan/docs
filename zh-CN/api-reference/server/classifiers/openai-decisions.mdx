@@ -1,0 +1,207 @@
+---
+title: "OpenAIDecisionsClassifier"
+sidebarTitle: "OpenAI Decisions"
+"og:title": "OpenAIDecisionsClassifier - OpenAI Decisions 分类器"
+description: "OpenAIDecisionsClassifier 与 OpenAIDecisionsClient 通过 OpenAI 的 Decisions API 回答分类器问题。"
+---
+
+## 概述
+
+`OpenAIDecisionsClassifier` 通过 OpenAI 的 Decisions API 回答[分类器问题](/zh-CN/api-reference/server/classifiers/overview)。关于同一状态的全部问题会用一次请求发给 OpenAI。结构化状态、指令和描述都以 JSON 发送。
+
+`OpenAIDecisionsClassifier` 通过一个 `OpenAIDecisionsClient` 提问，该客户端负责持有 HTTP/2 连接、添加身份验证头、在 OpenAI 忙碌时重试并统计 token。用 API 密钥构建分类器，可让它拥有自己的客户端；也可以传入一个 `OpenAIDecisionsClient`，让多个分类器共享一条连接。
+
+<CardGroup cols={2}>
+  <Card
+    title="分类器问题示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers.py"
+  >
+    对通话转写提出是非、选择与评分问题。使用 `--openai` 运行。
+  </Card>
+  <Card
+    title="针对图像的提问"
+    icon="image"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers-images.py"
+  >
+    对图像提问，例如来自摄像头的帧。使用 `--openai` 运行。
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[openai]"
+```
+
+## 前置条件
+
+需要一个 OpenAI API 密钥，通常设置为环境变量：
+
+```bash
+OPENAI_API_KEY=...
+```
+
+## 配置
+
+### OpenAIDecisionsClassifier
+
+```python
+from pipecat.classifiers.openai.decisions.classifier import OpenAIDecisionsClassifier
+```
+
+<ParamField path="api_key" type="str | None" default="None">
+  OpenAI API 密钥，用于让分类器拥有自己的客户端。`api_key` 与 `client`
+  必填其一。
+</ParamField>
+
+<ParamField path="client" type="OpenAIDecisionsClient | None" default="None">
+  与其他分类器共享的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="model" type="str" default="gpt-6-luna">
+  自有客户端使用的决策模型。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.openai.com/v1">
+  自有客户端发送问题的地址。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  自有客户端等待答案的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  分类器名称，出现在日志与指标中。
+</ParamField>
+
+### OpenAIDecisionsClient
+
+```python
+from pipecat.classifiers.openai.decisions.client import OpenAIDecisionsClient
+```
+
+<ParamField path="api_key" type="str" required>
+  OpenAI API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.openai.com/v1">
+  API 的服务地址，例如要求数据驻留在欧洲时用 `https://eu.api.openai.com/v1`。
+</ParamField>
+
+<ParamField path="model" type="str" default="gpt-6-luna">
+  要使用的决策模型。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  等待回复的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="max_retries" type="int" default="3">
+  OpenAI 因忙碌而拒绝请求（HTTP 429 或 503）时的重试次数，采用指数退避。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import YesNoQuestion
+from pipecat.classifiers.openai.decisions.classifier import OpenAIDecisionsClassifier
+
+classifier = OpenAIDecisionsClassifier(api_key=os.getenv("OPENAI_API_KEY"))
+
+results = await classifier.yes_no(
+    "Hi, you've reached Dana. Leave a message.",
+    {"voicemail": YesNoQuestion(instructions="is this a voicemail?")},
+)
+results["voicemail"].is_yes
+results["voicemail"].probability
+```
+
+多数时候你不必亲自调用分类器：把它交给会提问的组件即可，例如 [`VoicemailDetector`](/zh-CN/api-reference/server/extensions/voicemail) 或 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)。
+
+### 共享客户端
+
+多个分类器可以共享一个 `OpenAIDecisionsClient`，从而共享同一个连接池和同一份 token 统计：
+
+```python
+from pipecat.classifiers.openai.decisions.classifier import OpenAIDecisionsClassifier
+from pipecat.classifiers.openai.decisions.client import OpenAIDecisionsClient
+
+client = OpenAIDecisionsClient(api_key=os.getenv("OPENAI_API_KEY"))
+
+voicemail = VoicemailDetector(classifier=OpenAIDecisionsClassifier(client=client))
+ui_worker = MyUIWorker("ui", llm=ui_llm, classifier=OpenAIDecisionsClassifier(client=client))
+```
+
+分类器自行创建的客户端会在分类器的 `cleanup()` 中关闭。共享客户端则保持打开，因此当所有使用它的分类器都完成之后，请自行调用 `await client.close()` 关闭。
+
+### 针对图像提问
+
+Decisions API 能看图像。把它们作为 [`ClassifierImage`](/zh-CN/api-reference/server/classifiers/overview#classifierimage) 对象，通过 `inputs=` 传给 `ask()`、`yes_no()`、`choice()` 或 `score()`：
+
+```python
+from pipecat.classifiers.base_classifier import ClassifierImage
+
+image = await ClassifierImage.from_frame(frame)  # e.g. a frame from the user's camera
+results = await classifier.yes_no(
+    "A frame from the user's camera.",
+    {"person": YesNoQuestion(instructions="Is there a person in the frame?")},
+    inputs=[image],
+)
+```
+
+图像以内联 base64 data URL 的形式放在状态之前，随一条用户消息发送。没有图像时，状态以纯文本发送。
+
+### 提前建立连接
+
+`setup()` 会在第一个问题之前建立与 OpenAI 的连接，因此第一个答案不必承担 TLS 握手开销。拥有分类器的组件（如 `VoicemailDetector`）会替你调用它。如果 setup 时无法建立连接，会记录一条警告，改由第一个问题来建立。
+
+## OpenAIDecisionsClassifier 属性
+
+| 属性              | 类型                    | 说明                                    |
+| ----------------- | ----------------------- | --------------------------------------- |
+| `client`          | `OpenAIDecisionsClient` | 该分类器提问所经过的客户端。            |
+| `model`           | `str`                   | 问题发往的决策模型。                    |
+| `supports_images` | `bool`                  | 始终为 `True`：Decisions API 能看图像。 |
+
+## OpenAIDecisionsClient 参考
+
+### 属性
+
+| 属性    | 类型                   | 说明                                                                    |
+| ------- | ---------------------- | ----------------------------------------------------------------------- |
+| `model` | `str`                  | 问题发往的决策模型。                                                    |
+| `usage` | `OpenAIDecisionsUsage` | 迄今所有请求累计消耗的 token，以 `input_tokens` 和 `output_tokens` 计。 |
+
+### 方法
+
+#### connect
+
+```python
+await client.connect()
+```
+
+通过查询模型建立与 OpenAI 的连接，这是一个开销很小的请求，同时校验密钥及其对该模型的访问权限。它只连接一次：被多个分类器共享的客户端会被每个分类器各自连接，但只有第一次调用会真正发送请求。OpenAI 不可达或拒绝请求时抛出 `ClassifierError`。
+
+#### close
+
+```python
+await client.close()
+```
+
+关闭连接池。
+
+## 指标
+
+每次调用后，`OpenAIDecisionsClassifier` 都会通过 [`on_metrics`](/zh-CN/api-reference/server/classifiers/overview#on_metrics) 事件报告调用耗时（`ProcessingMetricsData`）和消耗的 token（`LLMUsageMetricsData`）。
+
+## 注意事项
+
+- **限制**：选择题最多接受 255 个选项，对应 `pipecat.classifiers.openai.decisions.classifier` 中的 `OPENAI_DECISIONS_MAX_CHOICE_OPTIONS`。超出限制的问题在发送任何内容之前就会抛出 `ClassifierError`。
+- **图像**：一次调用最多接受 128 张图像，对应 `pipecat.classifiers.openai.decisions.classifier` 中的 `OPENAI_DECISIONS_MAX_IMAGES`。超过 128 张时，发送任何内容之前就会抛出 `ClassifierError`。该 API 的 `detail` 选项未开放，OpenAI 使用其默认值 `auto`。
+- **错误**：请求被拒绝、OpenAI 重试后仍然忙碌、服务器不可达、拒绝回答某个问题，或回复缺少某个问题的答案，都会抛出 `ClassifierError`。
+- **空闲连接**会保持打开 240 秒，因此两次提问之间的间隔不会带来新的 TLS 握手开销。

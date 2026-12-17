@@ -1,0 +1,59 @@
+---
+title: "LLMContextWorker"
+"og:title": "LLMContextWorker - 带上下文的 LLM Worker"
+description: "LLMContextWorker 在 LLMWorker 之上增加内置对话上下文与聚合器，适合有状态的智能体。"
+---
+
+`LLMContextWorker` 在
+[`LLMWorker`](/zh-CN/api-reference/server/workers/llm-worker)
+之上增加了内置的 `LLMContext` 与一对上下文聚合器，无需手动组装
+`LLMContextAggregatorPair` 即可跟踪自己的对话历史。管道会自动组装为
+`[user_aggregator, llm, assistant_aggregator]`。
+
+每个 `LLMContextWorker` 默认拥有自己的上下文；把同一个 `context=`
+传给多个 worker，即可让它们共享一段对话。
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.workers.llm import LLMContextWorker
+
+agent = LLMContextWorker("my_agent", llm=OpenAILLMService(api_key="..."))
+```
+
+## 配置
+
+从 [`LLMWorker`](/zh-CN/api-reference/server/workers/llm-worker)
+继承 `name`、`llm`、`active`、`bridged` 与 `defer_tool_frames`，另有：
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  可选的预构建 `LLMContext`。省略时会创建一个全新的空上下文。
+</ParamField>
+
+<ParamField
+  path="user_params"
+  type="LLMUserAggregatorParams | None"
+  default="None"
+>
+  用户聚合器的可选参数。
+</ParamField>
+
+<ParamField
+  path="assistant_params"
+  type="LLMAssistantAggregatorParams | None"
+  default="None"
+>
+  助手聚合器的可选参数。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  转发给 [`LLMWorker`](/zh-CN/api-reference/server/workers/llm-worker) 直至
+  `PipelineWorker` 的其他参数，如 `enable_tracing` 或 `observers`。
+</ParamField>
+
+## 属性
+
+| 属性                   | 类型                     | 说明                        |
+| ---------------------- | ------------------------ | --------------------------- |
+| `context`              | `LLMContext`             | 该智能体拥有的 `LLMContext` |
+| `user_aggregator`      | `LLMUserAggregator`      | 用户侧上下文聚合器          |
+| `assistant_aggregator` | `LLMAssistantAggregator` | 助手侧上下文聚合器          |

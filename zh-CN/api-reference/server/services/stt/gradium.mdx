@@ -1,0 +1,230 @@
+---
+title: "Gradium 语音识别（STT）"
+sidebarTitle: "Gradium"
+description: "GradiumSTTService 通过 Gradium WebSocket API 流式实时语音识别（STT）：多语言转写与用于智能轮次检测的语义 VAD。"
+---
+
+## 概述
+
+`GradiumSTTService` 通过 Gradium 的 WebSocket API 提供实时语音识别，支持多语言转写、用于智能轮次管理的语义语音活动检测，并在嘈杂环境中保持稳健表现。
+
+默认转写英语。将 `settings.language` 设为其他支持的语言（德语、西班牙语、法语、葡萄牙语），或设为 `"any"` 让 Gradium 自动检测语言。
+
+默认由管道的 VAD 结束每段话语。设置 `enable_turn_detection=True` 后改由服务端的端点检测信号驱动轮次：服务会广播 `ProposedUserStartedSpeakingFrame` 与 `ProposedUserStoppedSpeakingFrame`，并推荐 `ExternalUserTurnStrategies` 来裁决这些提案。
+
+<CardGroup cols={2}>
+  <Card
+    title="Gradium STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.gradium.stt.html"
+  >
+    Gradium STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-gradium.py"
+  >
+    包含打断处理的完整示例
+  </Card>
+  <Card
+    title="轮次检测示例"
+    icon="waveform-lines"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-gradium-turns.py"
+  >
+    服务端轮次检测示例
+  </Card>
+  <Card
+    title="Gradium 官方文档"
+    icon="book"
+    href="https://gradium.ai/api_docs.html#tag/STT"
+  >
+    Gradium 官方 STT API 文档
+  </Card>
+  <Card title="Gradium 平台" icon="microphone" href="https://gradium.ai/">
+    获取 API 密钥与语音模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Gradium 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[gradium]"
+```
+
+## 前置条件
+
+### Gradium 账号设置
+
+使用 Gradium STT 服务之前，需要：
+
+1. **Gradium 账号**：在 [Gradium](https://gradium.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+
+### 必需的环境变量
+
+- `GRADIUM_API_KEY`：用于认证的 Gradium API 密钥
+
+## 配置
+
+### GradiumSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Gradium API 密钥。
+</ParamField>
+
+<ParamField
+  path="api_endpoint_base_url"
+  type="str"
+  default="wss://api.gradium.ai/api/speech/asr"
+>
+  WebSocket 端点 URL。Gradium
+  会自动把流量路由到最近的端点。可覆盖以固定到特定区域或自定义部署。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="pcm">
+  基础音频编码类型，取值 `"pcm"`、`"wav"` 或 `"opus"`。对
+  PCM，会自动在采样率后追加组成输入格式（如 `"pcm"` 变为 `"pcm_16000"`）。PCM
+  接受 8000、16000、24000 Hz
+  采样率；其他采样率的音频会被重采样到不低于自身的最近可接受采样率（最高 24000
+  Hz）。服务发送的是管道的原始 PCM 音频、不做编码，因此 `"wav"` 与 `"opus"`
+  无法正确转写。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道的音频采样率。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="GradiumSTTService.InputParams"
+  default="None"
+  deprecated
+>
+  用于语言与延迟设置的配置参数。_自 v0.0.105 起弃用。_改用
+  `settings=GradiumSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="json_config" type="str" default="None" deprecated>
+  可选的 JSON 配置字符串，用于其他模型设置。settings 中的 `language` 与
+  `delay_in_frames` 会替换其中的同名键。_自 0.0.101 起弃用。_改用
+  `settings=GradiumSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="enable_turn_detection" type="bool" default="False">
+  用户轮次的开始与结束是否由服务端的端点检测信号决定，而不是管道的
+  VAD。开启后，服务会提议轮次边界（`ProposedUserStartedSpeakingFrame` 与
+  `ProposedUserStoppedSpeakingFrame`），并向用户聚合器推荐
+  `ExternalUserTurnStrategies`。
+</ParamField>
+
+<ParamField path="log_level" type="GradiumLogLevel | None" default="None">
+  要接收的 Gradium 服务器日志消息的最低级别（`"debug"`、`"info"`、`"warning"` 或
+  `"error"`），例如关于未知或已弃用设置的警告。每条消息按其自身级别记录。为
+  `None` 时服务器不发送任何日志。
+</ParamField>
+
+<ParamField path="settings" type="GradiumSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="GRADIUM_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `GradiumSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+轮次检测设置（`eot_horizon_s`、`eot_threshold`、`post_flush_cooldown_frames`）在服务未以 `enable_turn_detection=True` 构造时为 `None`；以该方式构造时它们取各自的默认值。
+
+| 参数                         | 类型              | 默认值        | 说明                                                                                                                                                                                                                                                               |
+| ---------------------------- | ----------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`                      | `str`             | `"default"`   | STT 模型标识。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                          |
+| `language`                   | `Language \| str` | `Language.EN` | 音频的预期语言。*（继承自基础 STT 设置。）*帮助模型锚定到特定语言并提升转写质量。默认 `Language.EN`；设为 `"any"` 让 Gradium 自动检测语言。                                                                                                                        |
+| `delay_in_frames`            | `int`             | `12`          | 生成文本之前的服务端延迟，以音频帧计（每帧 80ms）。延迟越高上下文越多，但延迟也越大。允许值：7、8、10、12、14、16、20、24、36、48。默认 12（960ms）。通过 json_config 发送给 Gradium API。                                                                         |
+| `eot_horizon_s`              | `float \| None`   | `3.0`         | 用哪个端点检测视界（horizon）驱动轮次决策；使用 `horizon_s` 最接近的 step 条目。_（仅在 `enable_turn_detection=True` 时使用。）_                                                                                                                                   |
+| `eot_threshold`              | `float \| None`   | `0.5`         | 该视界上的不活跃概率阈值：达到或超过时结束已开启的轮次，低于时开启新轮次。连接的第一个轮次在信号读数为不活跃后开启；一段轮次的转写推送之后，下一次低于阈值即开启新轮次。_（仅在 `enable_turn_detection=True` 时使用。）_                                           |
+| `post_flush_cooldown_frames` | `int \| None`     | `8`           | 一次 flush 完成后要忽略的 step 消息数量，此后下一个轮次才能开始或结束。flush 会向模型喂入 `delay_in_frames` 的静音，而端点检测信号在随后的帧上不可靠：它可能像语音恢复一样下降，然后在最初几帧真实音频上再次触发。_（仅在 `enable_turn_detection=True` 时使用。）_ |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.gradium.stt import GradiumSTTService
+
+stt = GradiumSTTService(
+    api_key=os.getenv("GRADIUM_API_KEY"),
+)
+```
+
+### 配置语言与延迟
+
+```python
+from pipecat.services.gradium.stt import GradiumSTTService
+from pipecat.transcriptions.language import Language
+
+stt = GradiumSTTService(
+    api_key=os.getenv("GRADIUM_API_KEY"),
+    settings=GradiumSTTService.Settings(
+        language=Language.EN,
+        delay_in_frames=8,
+    ),
+)
+```
+
+### 使用服务端轮次检测
+
+```python
+from pipecat.services.gradium.stt import GradiumSTTService
+
+stt = GradiumSTTService(
+    api_key=os.getenv("GRADIUM_API_KEY"),
+    enable_turn_detection=True,
+    settings=GradiumSTTService.Settings(
+        eot_horizon_s=3.0,
+        eot_threshold=0.5,
+    ),
+)
+```
+
+## 注意事项
+
+- **支持的语言**：德语、英语、西班牙语、法语和葡萄牙语。
+- **音频格式**：通过 `encoding` 与 `sample_rate` 参数配置。默认 PCM、使用管道的采样率。支持的 PCM 采样率：8000、16000、24000 Hz；其他输入采样率会被重采样。音频以 80ms 块发送。
+- **轮次检测**：设置 `enable_turn_detection=True` 后，用户轮次的开始与结束由服务端的端点检测信号决定。轮次开启时服务广播 `ProposedUserStartedSpeakingFrame`、结束时广播 `ProposedUserStoppedSpeakingFrame`，然后对服务端做 flush。flush 得到确认后才会到达最终的 `TranscriptionFrame`。本地 VAD 帧会被忽略。服务会推荐 `ExternalUserTurnStrategies`，由它把这些提案解析成用户轮次帧，并在转写到达之前保持轮次开启。
+
+## Event Handlers
+
+Gradium STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件              | 说明                                   |
+| ----------------- | -------------------------------------- |
+| `on_connected`    | 已连接到 Gradium WebSocket             |
+| `on_disconnected` | 已从 Gradium WebSocket 断开            |
+| `on_turn_start`   | 端点检测信号开启了轮次*（仅轮次检测）* |
+| `on_turn_end`     | 端点检测信号结束了轮次*（仅轮次检测）* |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Gradium")
+
+@stt.event_handler("on_turn_start")
+async def on_turn_start(service):
+    print("Turn started")
+
+@stt.event_handler("on_turn_end")
+async def on_turn_end(service):
+    print("Turn ended")
+```

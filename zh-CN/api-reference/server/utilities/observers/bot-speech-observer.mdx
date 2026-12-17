@@ -1,0 +1,50 @@
+---
+title: "机器人语音观察器"
+description: "BotSpeechObserver 在 TTS 服务产出文本时逐段上报机器人将要朗读的内容，并上报机器人语音何时结束或被打断。"
+---
+
+## 概述
+
+`BotSpeechObserver` 在 TTS 服务产出文本之时、播放之前，逐段上报机器人将要朗读的文本，并上报机器人语音的结束及其是否被打断。
+
+上报单词时间戳的 TTS 服务会一次产出一个单词，每个单词都带有展示时间戳（`pts`），标明其音频何时应到达传输。不产出时间戳的服务则按它生成的文本块产出，通常是一句话，没有 `pts`。表情音和停顿会被略过，因为机器人不会把它们作为单词读出来。被打断后，被截断回复的文本会被略过，直到 TTS 服务开始下一段回复。不可打断的文本会继续播放，因此仍会上报。
+
+## 事件
+
+两个处理器都在观察器的任务上按顺序运行，因此必须快速返回。
+
+| 事件                  | 参数                              | 说明                                                                                                                     |
+| --------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `on_bot_text`         | `observer`、`frame: TTSTextFrame` | 机器人将要朗读的每段文本都会调用。                                                                                       |
+| `on_bot_speech_ended` | `observer`、`interrupted: bool`   | 在机器人停止说话或被打断之后调用一次，针对自上次调用以来上报的文本。以被打断的方式结束后，此前上报的文本可能没有被听见。 |
+
+## Usage
+
+```python
+from pipecat.frames.frames import TTSTextFrame
+from pipecat.observers.bot_speech_observer import BotSpeechObserver
+from pipecat.pipeline.worker import PipelineWorker
+
+observer = BotSpeechObserver()
+
+@observer.event_handler("on_bot_text")
+async def on_bot_text(observer, frame: TTSTextFrame):
+    logger.info(f"Bot will say: {frame.text}")
+
+@observer.event_handler("on_bot_speech_ended")
+async def on_bot_speech_ended(observer, interrupted: bool):
+    logger.info(f"Bot speech ended (interrupted={interrupted})")
+
+worker = PipelineWorker(
+    pipeline,
+    observers=[observer],
+)
+```
+
+## 配置
+
+### 构造函数参数
+
+<ParamField path="**kwargs" type="Any">
+  传给父类 `BaseObserver` 的其他参数。
+</ParamField>

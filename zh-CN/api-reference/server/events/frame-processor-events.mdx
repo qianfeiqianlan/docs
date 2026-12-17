@@ -1,0 +1,173 @@
+---
+title: "FrameProcessor 事件"
+description: "通过每个帧处理器都可用的事件处理错误并监控帧处理，涵盖 on_error、on_usable_changed 与各帧处理钩子。"
+---
+
+## 概述
+
+Pipecat 中的每个帧处理器——包括所有服务、自定义处理器，以及传输的 `input()` 和 `output()`——都继承自 `FrameProcessor`，并提供一组用于错误处理和帧监控的事件。传输对象本身不是 `FrameProcessor`，不会发出这些事件。除 `on_usable_changed` 外，这些事件都是**同步的**，即处理器内联运行、必须快速执行，以免阻塞管道。
+
+## 事件一览
+
+| 事件                      | 说明                             |
+| ------------------------- | -------------------------------- |
+| `on_error`                | 该处理器发生了错误               |
+| `on_usable_changed`       | 处理器完成其工作的能力发生了变化 |
+| `on_before_process_frame` | 一帧即将被处理                   |
+| `on_after_process_frame`  | 一帧刚被处理完                   |
+| `on_before_push_frame`    | 一帧即将被推送给下一个处理器     |
+| `on_after_push_frame`     | 一帧刚被推送给下一个处理器       |
+
+## 错误处理
+
+### on_error
+
+该处理器发生错误时触发。它在 `ErrorFrame` 沿管道向上游推送之前调用，让你有机会在处理器层面处理错误。
+
+```python
+@tts.event_handler("on_error")
+async def on_tts_error(processor, error):
+    print(f"Error in {processor}: {error.error}")
+    if error.exception:
+        print(f"Exception: {error.exception}")
+    if error.processor and not error.processor.is_usable:
+        print("This processor can no longer do its job")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                 |
+| ----------- | ---------------- | -------------------- |
+| `processor` | `FrameProcessor` | 发生错误的处理器     |
+| `error`     | `ErrorFrame`     | 包含错误详情的错误帧 |
+
+`ErrorFrame` 提供：
+
+- `error`（str）：错误消息
+- `exception`（Exception | None）：底层异常（如有）
+- `category`（ErrorCategory | None）：失败类型，如 `AUTHENTICATION` 或 `SERVER`
+- `processor`（FrameProcessor | None）：错误的来源处理器。其 `is_usable` 已反映该错误，在这里读取即可知道该处理器是已彻底不可用，还是只是暂时出了状况
+- `fatal`（bool）：*自 v1.8.0 起弃用，2.0.0 移除。*改用 `processor.is_usable`
+
+<Note>
+  由于 `on_error`
+  是同步的，处理器会在错误帧向上游传播之前运行。请保持处理器快速——用它记录日志或设置标志，不要做
+  I/O 操作。
+</Note>
+
+### on_usable_changed
+
+处理器完成其工作的能力发生变化时触发，两个方向都会——错误让它无法工作时触发，[`set_usable(True)`](/zh-CN/pipecat/fundamentals/error-handling) 把它恢复时再次触发。
+
+```python
+@tts.event_handler("on_usable_changed")
+async def on_usable_changed(processor, is_usable):
+    if not is_usable:
+        await page_oncall(f"{processor} is down")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                 |
+| ----------- | ---------------- | -------------------- |
+| `processor` | `FrameProcessor` | 判定发生变化的处理器 |
+| `is_usable` | `bool`           | 它是否还能承接工作   |
+
+关于什么会让处理器不可用、管道会如何处理，参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+
+### 示例：跨多个处理器的错误处理
+
+```python
+async def handle_service_error(processor, error):
+    logger.error(f"Service error in {processor.name}: {error.error}")
+    # Notify monitoring system, set a flag, etc.
+
+# Register the same handler on multiple services
+stt.add_event_handler("on_error", handle_service_error)
+tts.add_event_handler("on_error", handle_service_error)
+llm.add_event_handler("on_error", handle_service_error)
+```
+
+## 帧处理钩子
+
+这些事件让你能观察帧流经处理器时的过程。适合调试、日志记录或轻量监控。
+
+### on_before_process_frame
+
+在一帧即将由此处理器的 `process_frame()` 方法处理之前立即触发。
+
+```python
+@stt.event_handler("on_before_process_frame")
+async def on_before_process(processor, frame):
+    print(f"{processor} is about to process: {frame}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                 |
+| ----------- | ---------------- | -------------------- |
+| `processor` | `FrameProcessor` | 即将处理该帧的处理器 |
+| `frame`     | `Frame`          | 即将被处理的帧       |
+
+### on_after_process_frame
+
+在一帧由此处理器的 `process_frame()` 方法处理完之后立即触发。
+
+```python
+@stt.event_handler("on_after_process_frame")
+async def on_after_process(processor, frame):
+    print(f"{processor} finished processing: {frame}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明               |
+| ----------- | ---------------- | ------------------ |
+| `processor` | `FrameProcessor` | 处理了该帧的处理器 |
+| `frame`     | `Frame`          | 已被处理的帧       |
+
+### on_before_push_frame
+
+在一帧即将被推送给管道中下一个处理器之前立即触发。
+
+```python
+@llm.event_handler("on_before_push_frame")
+async def on_before_push(processor, frame):
+    print(f"{processor} is about to push: {frame}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明             |
+| ----------- | ---------------- | ---------------- |
+| `processor` | `FrameProcessor` | 推送该帧的处理器 |
+| `frame`     | `Frame`          | 即将被推送的帧   |
+
+### on_after_push_frame
+
+在一帧刚被推送给管道中下一个处理器之后立即触发。
+
+```python
+@llm.event_handler("on_after_push_frame")
+async def on_after_push(processor, frame):
+    print(f"{processor} pushed: {frame}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明               |
+| ----------- | ---------------- | ------------------ |
+| `processor` | `FrameProcessor` | 推送了该帧的处理器 |
+| `frame`     | `Frame`          | 已被推送的帧       |
+
+<Warning>
+  所有帧处理事件都是**同步的**——处理器会阻塞管道直到完成。避免在这些处理器中做任何
+  I/O、对外部服务的 `await`
+  调用或其他慢操作。只把它们用于日志记录、计数或设置标志之类的快速操作。
+</Warning>
+
+## 相关内容
+
+- [事件](/zh-CN/api-reference/server/events/overview) - Pipecat 全部事件的概览
+- [PipelineWorker](/zh-CN/api-reference/server/pipeline/pipeline-worker#event-handlers) - 管道生命周期事件
+- [观察器模式](/zh-CN/api-reference/server/utilities/observers/observer-pattern) - 无侵入的管道监控

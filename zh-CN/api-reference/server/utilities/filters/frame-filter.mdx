@@ -1,0 +1,64 @@
+---
+title: "帧过滤器概述"
+description: "FrameFilter 只放行指定类型的帧、丢弃其余帧：类型过滤规则、EndFrame 与 SystemFrame 始终放行，以及管道使用示例。"
+---
+
+## 概述
+
+`FrameFilter` 是一个按帧类型过滤帧的处理器，只放行与指定类型匹配的帧（外加 `EndFrame`、`SystemFrame` 等系统帧）。
+
+## 构造函数参数
+
+<ParamField path="types" type="Tuple[Type[Frame], ...]" required>
+  应放行通过过滤器的帧类型元组
+</ParamField>
+
+## 工作原理
+
+帧经过过滤器时，会与提供的类型进行比对。只有匹配任一指定类型（或是系统帧）的帧才会向下游传递，其余帧全部丢弃。
+
+## 输出帧
+
+处理器始终放行：
+
+- 与任一指定类型匹配的帧
+- `EndFrame` 和 `SystemFrame` 实例（始终允许，以免阻塞管道）
+
+## 使用示例
+
+```python
+from pipecat.frames.frames import TextFrame, AudioRawFrame, Frame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.filters.frame_filter import FrameFilter
+from typing import Tuple, Type
+
+# Create a filter that only passes TextFrames and AudioRawFrames
+text_and_audio_filter = FrameFilter(
+    types=(TextFrame, AudioRawFrame)
+)
+
+# Add to pipeline
+pipeline = Pipeline([
+    source,
+    text_and_audio_filter,  # Filters out all other frame types
+    destination
+])
+```
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Input Frames] --> B[FrameFilter]
+    B --> C{Frame Type Check}
+    C -->|Matches Allowed Types| D[Output Frame]
+    C -->|System Frame| D
+    C -->|Other Frame Types| E[Dropped]
+```
+
+## 注意事项
+
+- 一种简单而强大的方式，可限制哪些帧类型流经管道的某些部分
+- 始终允许系统帧通过，保证管道正常运行
+- 可用于让管道的特定部分与某些帧类型隔离
+- 实现高效，开销极小

@@ -1,0 +1,110 @@
+---
+title: "Krisp VIVA 语音活动检测（VAD）"
+sidebarTitle: "Krisp VIVA"
+description: "KrispVivaVadAnalyzer 使用 Krisp VIVA SDK 检测语音活动（VAD），提供精确的语音边界。"
+---
+
+## 概述
+
+`KrispVivaVadAnalyzer` 是一个使用 Krisp VIVA SDK 检测音频流中语音的语音活动
+检测（VAD）分析器。它提供高精度语音检测，支持多种采样率。
+
+## 安装
+
+Krisp VIVA SDK 的安装方法参见 [Krisp 指南](/zh-CN/pipecat/features/krisp-viva)。
+
+## 前置条件
+
+你需要一个 Krisp VIVA VAD 模型文件（`.kef` 扩展名）。通过以下方式设置模型
+路径：
+
+- `model_path` 构造函数参数，或
+- `KRISP_VIVA_VAD_MODEL_PATH` 环境变量
+
+SDK v1.6.1+ 还需要在 `KRISP_VIVA_API_KEY` 环境变量中提供 Krisp API 密钥。
+分析器本身没有 `api_key` 参数；如果同进程中的另一个 Krisp 组件先初始化了
+SDK，则使用它的密钥。
+
+## 构造函数参数
+
+<ParamField path="model_path" type="str" default="None">
+  Krisp 模型文件路径（`.kef` 扩展名）。未提供时使用 `KRISP_VIVA_VAD_MODEL_PATH`
+  环境变量。
+</ParamField>
+
+<ParamField path="frame_duration" type="int" default="10">
+  帧时长，单位毫秒。必须是 10、15、20、30 或 32ms。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。必须是 8000、16000、32000、44100 或 48000。
+</ParamField>
+
+<ParamField path="params" type="VADParams" default="VADParams()">
+  语音活动检测参数对象
+  <Expandable title="properties">
+    <ParamField path="confidence" type="float" default="0.7">
+      语音检测的置信度阈值。值越高检测越严格。必须在 0 到 1 之间。
+    </ParamField>
+
+    <ParamField path="start_secs" type="float" default="0.2">
+      切换到 SPEAKING 状态前需要检测到语音的时长，单位秒。
+    </ParamField>
+
+    <ParamField path="stop_secs" type="float" default="0.2">
+      切换回 QUIET 状态前所需的静音时长，单位秒。
+    </ParamField>
+
+    <ParamField path="min_volume" type="float" default="0.6">
+      语音检测的最低音量阈值。必须在 0 到 1 之间。
+    </ParamField>
+
+  </Expandable>
+</ParamField>
+
+## 用法示例
+
+```python
+from pipecat.audio.vad.krisp_viva_vad import KrispVivaVadAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
+
+context = LLMContext(messages)
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        vad_analyzer=KrispVivaVadAnalyzer(
+            model_path="/path/to/model.kef",
+            params=VADParams(stop_secs=0.2)
+        ),
+    ),
+)
+```
+
+## 技术细节
+
+### 采样率要求
+
+该分析器支持五种采样率：
+
+- 8000 Hz
+- 16000 Hz
+- 32000 Hz
+- 44100 Hz
+- 48000 Hz
+
+### 模型要求
+
+- 模型文件必须带 `.kef` 扩展名
+- 模型路径可通过构造函数参数或环境变量指定
+- 模型在初始化时加载一次
+
+## 注意事项
+
+- 使用 Krisp VIVA SDK 的高精度语音检测
+- 支持多种采样率（8kHz 到 48kHz）
+- 需要外部 `.kef` 模型文件
+- 管道处理中线程安全
+- 自动管理会话
+- 帧时长可配置

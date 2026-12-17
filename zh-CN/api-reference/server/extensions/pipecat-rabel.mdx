@@ -1,0 +1,200 @@
+---
+title: "Rabel Bell"
+"og:title": "Rabel Bell - 用户轮次策略"
+description: "RabelBellUserTurnStrategies 用户轮次策略：按 Bell 对轮次如何结束的预测提前启动回复，预测不符则回退到最终转写。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="rabellabs"
+  maintainerUrl="https://github.com/rabellabs"
+  repo="https://github.com/rabellabs/pipecat-rabel"
+/>
+
+## 概述
+
+`RabelBellUserTurnStrategies` 的行为与 Pipecat 的
+[急切轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)一致，外加 Bell。目前已转写的文字会发给
+Bell（[Rabel Labs](https://rabellabs.com) 的托管模型），它可能给出一个关于轮次将如何结束的预测。
+停止策略会在用户还在说话时用 `start_user_turn_speculation()` 按预测启动 LLM。
+只有最终转写与预测吻合，Pipecat 才保留这份提前的回复，否则按最终转写作答。
+
+Bell 处于 beta 阶段。最适合来电者诉求高度集中的智能体，例如银行电话热线或订位台。来电者自由发挥时，Bell
+几乎无可预测，大多保持沉默，通话与不启用它时一样。它从每个智能体已结束的通话中学习该智能体的来电者，因此新智能体起初不会给出预测。
+演示智能体 `demo-bank` 已预训练且不再学习，所以第一次通话就能看到被保留的提前回复。Bell 响应慢或不可达时，该轮按未启用处理，只记录一行日志。
+
+在英文录制、按脚本演的银行来电（由 Deepgram Flux 转写）上，相比无提前启动的 Pipecat 1.16.0，Bell 每轮提前 170 ms 启动回复
+[159, 182]，代价是每轮多 0.07 次 LLM 调用。这里说的是 LLM 启动时间。Pipecat 会把提前的回复扣到轮次结束，来电者实际听到的提前量更少：在一次用 Claude Haiku 5.5 的测量中，首段音频每轮提前 133 ms
+[125, 142]。当时 Bell 已学习 1,070 通来电，并在 28 位它没听过的来电者上测量，Flux 的急切轮次结束关闭、无本地 VAD。这些数字用
+pipecat-rabel 0.3.0 测得。0.4.0 起 Bell 能在更多轮次上给出预测，Pipecat 一侧的数字尚未用该版本复测。方法、其余数据与局限见
+[benchmark](https://github.com/rabellabs/bell-benchmark)。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/rabellabs/pipecat-rabel"
+  >
+    pipecat-rabel 的源代码、示例机器人、测试与 issue
+  </Card>
+  <Card title="Rabel 文档" icon="book" href="https://rabellabs.com/docs">
+    API 密钥、定价、各智能体的状态以及 Rabel 保留哪些数据
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个社区维护的包，独立于 `pipecat-ai` 分发：
+
+```bash
+uv add pipecat-rabel
+```
+
+## 前置条件
+
+- **Pipecat 1.16.0 或更高版本**，Python 3.11 或更高版本
+- **Rabel API 密钥**，放在 `RABEL_API_KEY`，来自
+  [rabellabs.com](https://rabellabs.com)。前 10,000 分钟免费。
+- **会发送中间转写并结束轮次的语音识别（STT）服务**，如 Deepgram Flux
+
+<Note>
+  与 Pipecat 的急切轮次策略一样，它们会取代 Smart Turn。依赖 Smart Turn
+  的机器人需要将其关闭才能使用 Bell。
+</Note>
+
+## 配置
+
+```python
+from pipecat_rabel import RabelBellUserTurnStrategies
+```
+
+### RabelBellUserTurnStrategies
+
+停止策略是 `strategies.bell`。它与 `RabelBellUserTurnStrategies` 都接受 Pipecat 急切策略的 `match_policy` 与 `speculation_timeout`。
+
+<ParamField path="api_key" type="str | None" default="None">
+  Rabel API 密钥。为 `None` 时读取 `RABEL_API_KEY`。没有密钥时 Bell
+  保持关闭，策略即 Pipecat 的急切策略。
+</ParamField>
+
+<ParamField path="agent" type="str" default="default">
+  Bell 为哪个智能体学习：1 到 64 个小写字母、数字、`-` 与 `_`。
+  共用智能体名的通话共享 Bell 的学习成果。为你运行的每个语音智能体单独命名，如
+  `front-desk` 或 `billing`，并把该智能体的全部通话都放在它名下。
+</ParamField>
+
+<ParamField path="min_chance" type="float | None" default="None">
+  Bell 给出预测所需的最低置信度。`None` 为 Bell 的均衡设置。设为 0.67 到 0.99
+  时，每个预测的置信度都必须不低于该值：预测更少，错的更少，对的也更少。超出范围的值会被收敛到边界。
+</ParamField>
+
+<ParamField path="learn" type="bool" default="True">
+  `False` 表示本通话不让 Bell 学到任何东西。
+</ParamField>
+
+<ParamField path="report" type="bool" default="True">
+  在每轮结束时报告预测被保留还是丢弃，智能体的状态页因此可以展示。报告不携带任何文字。
+</ParamField>
+
+<ParamField path="user" type="str | None" default="None">
+  你为通话者选的 id，至多 128 字符。Bell
+  目前不使用它。绝不要放姓名、电话号码或地址。
+</ParamField>
+
+<ParamField path="vendor" type="str | None" default="None">
+  所用的语音识别服务，例如 `"deepgram/flux-general-en"`。仅用于用量报告。
+</ParamField>
+
+<ParamField path="connect_timeout" type="float" default="2.0">
+  与 API 建立会话允许的秒数。
+</ParamField>
+
+<ParamField path="answer_timeout" type="float" default="0.5">
+  预测在作答文字之后多少秒内仍然可用。更晚到达的预测会被丢弃。
+</ParamField>
+
+<ParamField path="url" type="str | None" default="None">
+  API 地址。为 `None` 时先读 `RABEL_API_URL`，否则使用 Rabel 的 API。
+</ParamField>
+
+## Usage
+
+把策略交给用户聚合器：
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+from pipecat_rabel import RabelBellUserTurnStrategies
+
+stt = DeepgramFluxSTTService(api_key=os.getenv("DEEPGRAM_API_KEY"))
+
+context = LLMContext()
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=RabelBellUserTurnStrategies(agent="demo-bank"),
+    ),
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+[`examples/bank_call.py`](https://github.com/rabellabs/pipecat-rabel/blob/main/examples/bank_call.py) 是基于
+`demo-bank` 的完整机器人。说一句 "I need to reset my password"，日志会显示预测与提前量。
+
+## 注意事项
+
+- **工具调用**：基于预测启动的回复绝不执行工具调用。
+- **结束轮次**：请让这些轮次策略来结束轮次。如果你的应用或用户聚合器之前的某个处理器（如
+  `UserTurnProcessor`）自行推送 `UserStoppedSpeakingFrame`，Pipecat
+  会在校验最终转写之前就放行提前的回复，用户可能听到两份回复。
+- **本地 VAD**：管道中有本地 VAD 时，停顿后又继续说话会撤回提前的回复。这次预测白白多花一次 LLM 调用。
+- **Flux 的急切轮次结束**：设置 Flux 的 `enable_eager_end_of_turn=True`
+  后，Pipecat 也会在 Flux 自己判定的轮次结束处提前作答。
+- **发送什么**：只有转写文本会发到 Rabel 的 API，从不发送音频。Rabel
+  保留哪些数据、如何删除，见其[说明](https://rabellabs.com/api-privacy)。
+
+## Event Handlers
+
+| 事件          | 说明                                                                    |
+| ------------- | ----------------------------------------------------------------------- |
+| `on_ready`    | 与 Bell 的会话建立。参数：`strategy, ready`。                           |
+| `on_guess`    | 基于 Bell 的预测启动提前回复。参数：`strategy, text, chance`。          |
+| `on_turn_end` | 发给 Bell 的一轮以最终转写结束。参数：`strategy, final, guess, right`。 |
+
+在 `strategies.bell` 上注册处理器：
+
+```python
+from loguru import logger
+
+strategies = RabelBellUserTurnStrategies(agent="demo-bank")
+
+
+@strategies.bell.event_handler("on_turn_end")
+async def on_turn_end(strategy, final, guess, right):
+    logger.info(f"Final words: {final!r}. Bell's guess: {guess!r}. Right: {right}")
+```
+
+`strategy.stats` 统计轮次数、收到的预测、已启动、已丢弃与正确的数量，以及按类别计的失败数。
+
+## 兼容性
+
+最后测试于 Pipecat v1.17.0。

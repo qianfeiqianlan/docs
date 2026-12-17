@@ -1,0 +1,79 @@
+---
+title: "LLM Frames（LLM 帧）"
+description: "Pipecat 的 LLM 帧参考：LLMContextFrame 上下文帧与函数调用辅助 dataclass，以及按基类组织的 LLM 相关帧链接。"
+---
+
+本页记录不适合放在基类页面上的 LLM 专属类型：`LLMContextFrame`（直接继承自
+`Frame`）和函数调用帧用到的辅助 dataclass。其余 LLM 相关帧记录在各自的基类页面上，链接见下方[相关帧](#相关帧)。
+
+## LLMContextFrame
+
+包含一份完整的 LLM 上下文。它是发给 LLM 服务的信号：摄取所提供的上下文并生成一次响应。
+
+直接继承自 `Frame`（不是 `DataFrame`、`ControlFrame` 或 `SystemFrame`）。
+
+<ParamField path="context" type="LLMContext" required>
+  包含消息、工具与配置的 LLM 上下文。
+</ParamField>
+
+<ParamField path="speculation" type="bool" default="False">
+  这次推理是否为投机（speculative），即从不属于对话的临时上下文运行。在轮次得到确认之前，其响应不得到达用户或上下文，且服务不得为它执行工具调用。
+</ParamField>
+
+## 函数调用辅助 Dataclass
+
+这些是作为函数调用帧字段使用的普通 dataclass，本身不是帧。
+
+### FunctionCallFromLLM
+
+表示 LLM 返回、待执行的一个函数调用。
+
+<ParamField path="function_name" type="str" required>
+  要调用的函数名。
+</ParamField>
+
+<ParamField path="tool_call_id" type="str" required>
+  该函数调用的唯一标识符。
+</ParamField>
+
+<ParamField path="arguments" type="Mapping[str, Any]" required>
+  要传给函数的参数。
+</ParamField>
+
+<ParamField path="context" type="Any" required>
+  发起该函数调用时的 LLM 上下文。
+</ParamField>
+
+### FunctionCallResultProperties
+
+配置函数调用执行完毕后结果的处理方式。
+
+<ParamField path="run_llm" type="bool | None" default="None">
+  收到该结果后是否运行 LLM。`None` 表示等同一 LLM
+  响应中的每个函数调用都返回后再运行一次（服务设 `group_parallel_tools=False`
+  时则每个结果各运行一次）。仅当结果为真值时生效：`None` 或空结果不会运行
+  LLM，即使设了 `True`。
+</ParamField>
+
+<ParamField
+  path="on_context_updated"
+  type="Callable[[], Awaitable[None]] | None"
+  default="None"
+>
+  结果写入上下文后执行的异步回调。
+</ParamField>
+
+<ParamField path="is_final" type="bool" default="True">
+  这是否是该函数调用的最终结果。设为 `False` 可发送以
+  `cancel_on_interruption=False`
+  注册的异步函数调用的中间更新。在任何其他调用上，为 `False`
+  的结果会被丢弃并给出警告。
+</ParamField>
+
+## 相关帧
+
+按基类组织的 LLM 相关帧：
+
+- **Data Frames**：[上下文管理](/zh-CN/api-reference/server/frames/data-frames)、[思考](/zh-CN/api-reference/server/frames/data-frames)、[工具配置](/zh-CN/api-reference/server/frames/data-frames)、[函数调用结果](/zh-CN/api-reference/server/frames/data-frames)
+- **Control Frames**：[响应边界](/zh-CN/api-reference/server/frames/control-frames)、[上下文摘要](/zh-CN/api-reference/server/frames/control-frames)、[思考帧](/zh-CN/api-reference/server/frames/control-frames)、[函数调用](/zh-CN/api-reference/server/frames/control-frames)、[服务设置](/zh-CN/api-reference/server/frames/control-frames)
+- **System Frames**：[函数调用](/zh-CN/api-reference/server/frames/system-frames)

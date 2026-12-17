@@ -1,0 +1,196 @@
+---
+title: "对话流动作"
+sidebarTitle: "动作"
+description: "在 Pipecat Flows 节点的特定时点执行自定义逻辑：内置 tts_say、end_conversation、function 动作的用法，以及自定义动作的两种注册方式与执行顺序。"
+---
+
+动作（action）让你能在对话流的特定时点执行自定义功能，从而精确控制执行时机与先后顺序。
+
+## 动作类型
+
+- `pre_actions` 在切换到新节点时立即执行，_先于_ LLM 推理开始。
+- `post_actions` 在 LLM 推理完成且 TTS 全部播报完毕后执行。
+
+## 内置动作
+
+Pipecat Flows 为常见场景提供了多个开箱即用的动作。
+
+| 动作类型           | 所需 Python                                    |
+| ------------------ | ---------------------------------------------- |
+| `tts_say`          | 无。不允许提供 `handler`。                     |
+| `end_conversation` | 无。不允许提供 `handler`。                     |
+| `function`         | 需要一个处理函数，在配置中按名称指定。         |
+| 自定义类型         | 需要一个处理函数，在配置中指定或在代码中注册。 |
+
+### tts_say
+
+立即播报一句话（适合“请稍候”类提示）：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+pre_actions:
+  - type: tts_say
+    text: Please hold while I process your request...
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+"pre_actions": [
+    {
+        "type": "tts_say",
+        "text": "Please hold while I process your request..."
+    }
+]
+```
+
+  </Tab>
+</Tabs>
+
+默认情况下，播报的文本会追加到 LLM 上下文。要阻止文本进入上下文，将 `append_text_to_context` 设为 false：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+pre_actions:
+  - type: tts_say
+    text: Processing...
+    append_text_to_context: false
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+"pre_actions": [
+    {
+        "type": "tts_say",
+        "text": "Processing...",
+        "append_text_to_context": False
+    }
+]
+```
+
+  </Tab>
+</Tabs>
+
+<Tip>
+  `tts_say` 动作的 `text` 可以包含 `{{ key }}`
+  占位符，在进入节点时由管理器的状态填充。参见[占位符](/zh-CN/pipecat/flows/state-management)。
+</Tip>
+
+### end_conversation
+
+优雅地结束对话：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+post_actions:
+  - type: end_conversation
+    text: Thank you for your time!
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+"post_actions": [
+    {
+        "type": "end_conversation",
+        "text": "Thank you for your time!"
+    }
+]
+```
+
+  </Tab>
+</Tabs>
+
+道别文本默认会追加到 LLM 上下文。将 `append_text_to_context` 设为 false 可阻止这一行为，用法与 `tts_say` 相同。
+
+### function
+
+在指定时机执行一个自定义函数。在配置中，`handler` 是 `Flow` 构建时传入的处理函数集合中某个可调用对象的*名称*；在代码中，它就是可调用对象本身：
+
+<Tabs>
+  <Tab title="声明式">
+
+```yaml
+pre_actions:
+  - type: function
+    handler: check_kitchen_status
+```
+
+```python handlers.py
+async def check_kitchen_status(action: dict, flow_manager: FlowManager) -> None:
+    """Check if the kitchen is open and log status."""
+    logger.info("Checking kitchen status")
+```
+
+  </Tab>
+  <Tab title="程序化">
+
+```python
+"post_actions": [
+    {
+        "type": "function",
+        "handler": end_conversation_handler
+    }
+]
+```
+
+  </Tab>
+</Tabs>
+
+`function` 动作必须提供处理函数；缺少处理函数的配置会加载失败。处理函数在管道中内联运行，排在机器人当前轮次之后，这正是其执行时机可预测的原因。
+
+## 自定义动作
+
+你可以定义自己的动作来处理特定业务逻辑或第三方集成。多数情况下，优先考虑 **function 动作**，因为它会在管道中的预期时机执行。
+
+自定义动作指 Flows 本身未提供的动作类型。为它提供实现有两种方式。
+
+**在配置中按名称指定处理函数。**与 `function` 动作类似，但使用你自己的类型。处理函数会在节点的动作执行时立即运行，而不是排队进入管道：
+
+```yaml
+pre_actions:
+  - type: notify_slack
+    handler: notify_slack
+    channel: "#support"
+    text: Session started
+```
+
+**在代码中注册。**配置中没有 `handler` 的自定义类型必须通过 `register_action()` 注册，程序化对话流提供的每一个自定义动作也都是通过这种方式：
+
+```python
+async def notify_slack(action: dict, flow_manager: FlowManager):
+    channel = action.get("channel", "#general")
+    await slack_client.post_message(channel=channel, text=action["text"])
+
+flow_manager.register_action("notify_slack", notify_slack)
+```
+
+无论哪种方式，除 `type` 和 `handler` 之外的所有键都会原样传入处理函数的 `action` 字典——比如上面的 `channel` 和 `text`。
+
+<Note>
+  动作处理函数应接受 `(action, flow_manager)` 两个参数。单参数形式 `(action)`
+  已废弃，将在 2.0.0 版本中移除。
+</Note>
+
+注册完成后，节点即可像使用其他动作一样使用它：`{"type": "notify_slack", "channel": "#support", "text": "Session started"}`。
+
+## 动作执行时机
+
+这一执行顺序保证了可预期的行为：
+
+1. **前置动作**在进入节点时最先运行（按定义顺序）
+2. **LLM 推理**处理该节点的消息与函数
+3. **TTS** 播报 LLM 的响应
+4. **后置动作**在 TTS 结束后运行（按定义顺序）
+
+这样的时序保证动作按正确的顺序执行，例如确保机器人在结束对话之前先把话说完。注意，自定义动作可能不遵循这一可预测的时序，这也是尽可能优先使用 function 动作的另一个理由。

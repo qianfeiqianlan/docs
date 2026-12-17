@@ -1,0 +1,191 @@
+---
+title: "xAI 语音识别（STT）"
+sidebarTitle: "xAI"
+description: "XAISTTService 经 xAI 的 WebSocket API 流式输出实时语音识别（STT）：中间结果、可配置端点检测、多通道音频与说话人分离。"
+---
+
+## 概述
+
+`XAISTTService` 使用 xAI 的 WebSocket STT API 提供实时语音转写，支持中间结果、可配置端点检测、多通道音频与说话人分离。
+
+服务把原始音频（PCM、μ-law 或 A-law）流式发送到 xAI 端点，并依据服务器的
+`is_final` 与 `speech_final`
+标志发出中间与最终转写帧。连接是持久的：音频持续流式发送，服务器自动检测话语边界。
+
+<CardGroup cols={2}>
+  <Card
+    title="xAI STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.xai.stt.html"
+  >
+    xAI STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-xai.py"
+  >
+    使用 xAI STT 的完整转写示例
+  </Card>
+  <Card
+    title="语音智能体示例"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-xai.py"
+  >
+    xAI STT、LLM 与 TTS 的完整语音智能体
+  </Card>
+  <Card
+    title="xAI 文档"
+    icon="book"
+    href="https://docs.x.ai/developers/rest-api-reference/inference/voice"
+  >
+    xAI 语音 API 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 xAI STT 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[xai]"
+```
+
+## 前置条件
+
+### xAI 账号设置
+
+使用 xAI STT 服务之前，需要：
+
+1. **xAI 账号**：在 [xAI](https://x.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **语言选择**：从 16 种受支持的语言中选择
+
+### 必需的环境变量
+
+- `XAI_API_KEY`：用于认证的 xAI API 密钥
+
+## 配置
+
+### XAISTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 xAI API 密钥（在 WebSocket 握手中用作 Bearer 令牌）。
+</ParamField>
+
+<ParamField path="ws_url" type="str" default="wss://api.x.ai/v1/stt">
+  xAI STT 的 WebSocket 端点 URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（Hz）。支持：8000、16000、22050、24000、44100、48000。为 `None`
+  时使用起始帧的输入采样率。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="pcm">
+  音频编码格式。`"pcm"`（有符号 16 位 LE）、`"mulaw"`、`"alaw"` 或 `"opus"`
+  之一。
+</ParamField>
+
+<ParamField path="settings" type="XAISTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="XAI_TTFS_P99">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `XAISTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                 | 类型                | 默认值                        | 说明                                                                                                                                                                                                                     |
+| -------------------- | ------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`              | `str`               | `"grok-voice-transcribe-2.0"` | 用于转写的 xAI 模型。_（继承自基础 STT 设置。）_                                                                                                                                                                         |
+| `language`           | `Language \| str`   | `Language.EN`                 | 识别语言。支持：AR、BN、DE、EN、ES、FR、HI、ID、IT、JA、KO、PT、RU、TR、VI、ZH。_（继承自基础 STT 设置。）_                                                                                                              |
+| `interim_results`    | `bool`              | `True`                        | 为 `True` 时，大约每 500ms 发出一次部分转写。                                                                                                                                                                            |
+| `endpointing`        | `int \| None`       | `None`                        | 触发携带该话语 `TranscriptionFrame` 的 speech-final 事件的静音时长（毫秒）。范围 0-5000。服务器默认 400ms。                                                                                                              |
+| `multichannel`       | `bool \| None`      | `None`                        | 为 `True` 时，对每条交织通道独立转写。要求 `channels` >= 2。                                                                                                                                                             |
+| `channels`           | `int \| None`       | `None`                        | 交织通道数量（2-8）。`multichannel` 为 `True` 时必需。                                                                                                                                                                   |
+| `diarize`            | `bool \| None`      | `None`                        | 为 `True` 时，服务器给每个词附加 `speaker` 字段标识检测到的说话人。最终转写的每段连续说话人片段会作为独立的帧推送，该说话人放在 `speaker.label` 中。中间转写没有 `speaker`。                                             |
+| `speaker_format`     | `str \| None`       | `None`                        | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。运行时更新该项不会触发重连。         |
+| `keyterm`            | `list[str] \| None` | `None`                        | 让识别向其偏置的术语，如产品名或专有名词。最多 100 条，每条 50 字符。                                                                                                                                                    |
+| `filler_words`       | `bool \| None`      | `None`                        | 为 `True` 时，转写保留"嗯""呃"之类填充词而不丢弃。                                                                                                                                                                       |
+| `format`             | `bool \| None`      | `None`                        | 为 `True` 时，服务器应用逆文本归一化（Inverse Text Normalization），把口语数字、货币与单位写成书面形式（"one hundred dollars" 变成 "$100"）。要求设置 `language`；对 ar、de、en、es、fr、ja、pt、ru、sv、vi 和 zh 生效。 |
+| `vad_threshold`      | `float \| None`     | `None`                        | 语音概率（0.0-1.0），高于该值的音频才会送转写。为 `None` 时使用服务器默认值；安静或嘈杂环境可调低。                                                                                                                      |
+| `smart_turn`         | `float \| None`     | `None`                        | 服务器语义轮次结束检测的置信度阈值（0.0-1.0）。设置后 `speech_final` 跟随检测到的轮次，而不是 `endpointing` 静音计时器。                                                                                                 |
+| `smart_turn_timeout` | `int \| None`       | `None`                        | 毫秒数（1-5000），超时后即使轮次结束检测未触发，服务器也把该轮次标记为最终。                                                                                                                                             |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+from pipecat.services.xai.stt import XAISTTService
+
+stt = XAISTTService(
+    api_key=os.getenv("XAI_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+import os
+from pipecat.services.xai.stt import XAISTTService
+from pipecat.transcriptions.language import Language
+
+stt = XAISTTService(
+    api_key=os.getenv("XAI_API_KEY"),
+    sample_rate=24000,
+    settings=XAISTTService.Settings(
+        language=Language.ES,
+        interim_results=True,
+        endpointing=1000,
+        diarize=True,
+    ),
+)
+```
+
+### 使用多通道音频
+
+```python
+import os
+from pipecat.services.xai.stt import XAISTTService
+
+stt = XAISTTService(
+    api_key=os.getenv("XAI_API_KEY"),
+    settings=XAISTTService.Settings(
+        multichannel=True,
+        channels=2,
+    ),
+)
+```
+
+## 注意事项
+
+- **连接管理**：WebSocket 连接是持久的，会话中途断开会自动重连。音频持续流式发送，服务器发出带 `is_final` 与 `speech_final` 标志的 `transcript.partial` 事件。中间结果（`is_final=false`）与分块最终（`is_final=true, speech_final=false`）作为 `InterimTranscriptionFrame` 推送。只有话语最终（`speech_final=true`）作为 `TranscriptionFrame` 推送，因为它重述整段话语，包括此前每个分块最终的文本。
+- **语言支持**：xAI STT 接受两位字母的语言代码。该代码偏置识别方向，并决定 `format` 设置应用的格式化规则。
+- **音频编码**：支持 PCM（有符号 16 位 LE）、μ-law、A-law 与 Opus 编码格式。追求最佳质量推荐 PCM。
+- **设置更新**：`speaker_format` 以外的设置变更需要重连 WebSocket。通过 `STTUpdateSettingsFrame` 更新设置时，服务自动处理断开与重连。
+
+## Event Handlers
+
+xAI STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件              | 说明                    |
+| ----------------- | ----------------------- |
+| `on_connected`    | 已连接到 xAI WebSocket  |
+| `on_disconnected` | 已从 xAI WebSocket 断开 |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to xAI STT")
+
+@stt.event_handler("on_disconnected")
+async def on_disconnected(service):
+    print("Disconnected from xAI STT")
+```

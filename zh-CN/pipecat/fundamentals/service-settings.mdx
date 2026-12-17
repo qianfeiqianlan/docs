@@ -1,0 +1,242 @@
+---
+title: "服务设置"
+sidebarTitle: "服务设置"
+description: "了解如何配置与更新 AI 服务的设置（Settings）：初始化时用 settings= 配置，运行时推送 UpdateSettingsFrame 在对话中途调整 LLM/TTS/STT 的模型、语音、语言等，以及 extra 传参与 InputParams 迁移。"
+---
+
+设置（Settings）是 AI 服务在运行时可配置的属性，包括模型、语音、语言、温度（temperature）以及其他服务商特有的选项。每个服务都暴露一个 `Settings` 类，你可以通过两种方式使用它：
+
+1. **在初始化时配置**：构造服务时传入 `settings=` 参数。
+2. **在运行时更新**：通过管道推送 `*UpdateSettingsFrame`，在对话中途修改设置。
+
+## 在初始化时配置设置
+
+向任意服务的构造函数传入 `settings=` 参数，并使用该服务的 `Settings` 类：
+
+```python
+import os
+
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4o",
+        temperature=0.7,
+        system_instruction="You are a helpful assistant.",
+    ),
+)
+```
+
+```python
+from pipecat.services.cartesia.tts import CartesiaTTSService
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(
+        voice="86e30c1d-714b-4074-a1f2-1cb6b552fb49",
+    ),
+)
+```
+
+```python
+from pipecat.services.deepgram.stt import DeepgramSTTService
+
+stt = DeepgramSTTService(
+    api_key=os.getenv("DEEPGRAM_API_KEY"),
+    settings=DeepgramSTTService.Settings(
+        model="nova-3",
+        language="en",
+        smart_format=True,
+    ),
+)
+```
+
+你只需要指定想要覆盖的设置项，其余设置都会使用服务的默认值。
+
+请只通过 `settings=` 传递设置。直接作为构造函数参数给出的设置名（例如 `CartesiaTTSService(voice="...")`）会被忽略并记录一条警告日志，最终使用默认值。
+
+## 各类服务的常用设置
+
+每种服务类型都有一组基础设置。具体服务可能会用服务商特有的字段对其扩展。
+
+### LLM 设置
+
+| 设置项                          | 类型    | 描述                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                         | `str`   | 模型标识符（例如 `"gpt-4o"`、`"claude-sonnet-4-5-20250929"`）                                                                                                                                                                                              |
+| `system_instruction`            | `str`   | 模型的系统提示词（system prompt）。它如何与 developer 消息及上下文系统消息交互，参见[上下文管理](/zh-CN/pipecat/learn/context-management)。                                                                                                                |
+| `temperature`                   | `float` | 采样温度                                                                                                                                                                                                                                                   |
+| `max_tokens`                    | `int`   | 生成的最大 token 数                                                                                                                                                                                                                                        |
+| `top_p`                         | `float` | 核采样（nucleus sampling）概率                                                                                                                                                                                                                             |
+| `top_k`                         | `int`   | Top-k 采样参数                                                                                                                                                                                                                                             |
+| `frequency_penalty`             | `float` | 频率惩罚                                                                                                                                                                                                                                                   |
+| `presence_penalty`              | `float` | 存在惩罚                                                                                                                                                                                                                                                   |
+| `seed`                          | `int`   | 用于结果可复现的随机种子                                                                                                                                                                                                                                   |
+| `use_provider_thinking_default` | `bool`  | 为 `True` 时，未配置思考（thinking）的模型将按其服务商的默认档位运行，而不是 Anthropic、OpenAI Responses 和 Google 服务原本发送的最低思考档位。默认为 `False`。                                                                                            |
+| `extensions`                    | `list`  | 要附加到服务上的 `BaseLLMExtension` 实例，或每个都能构建一个实例的可调用对象。更新时会在已附加的扩展基础上追加。可调用对象会为更新所到达的每个服务分别构建一个扩展——当更新会到达 `LLMSwitcher` 背后的所有 LLM 时这一点很重要，因为一个扩展只属于一个服务。 |
+
+### TTS 设置
+
+| 设置项     | 类型              | 描述             |
+| ---------- | ----------------- | ---------------- |
+| `model`    | `str`             | TTS 模型标识符   |
+| `voice`    | `str`             | 语音标识符或名称 |
+| `language` | `Language \| str` | 语音合成的语言   |
+
+### STT 设置
+
+| 设置项     | 类型              | 描述           |
+| ---------- | ----------------- | -------------- |
+| `model`    | `str`             | STT 模型标识符 |
+| `language` | `Language \| str` | 语音识别的语言 |
+
+<Note>
+  具体服务会用服务商特有的字段扩展这些基础设置。例如 Deepgram STT 增加了
+  `endpointing`、`smart_format`、`diarize` 等字段。完整可用设置列表请参阅各个
+  [服务文档](/zh-CN/api-reference/server/services/supported-services)。
+</Note>
+
+## 在运行时更新设置
+
+你可以在管道运行期间通过推送更新设置帧来修改服务设置。这适用于在对话中途切换语言、更换语音或调整 LLM 参数等场景。
+
+使用以下帧类型：
+
+| 帧                       | 作用对象 |
+| ------------------------ | -------- |
+| `LLMUpdateSettingsFrame` | LLM 服务 |
+| `TTSUpdateSettingsFrame` | TTS 服务 |
+| `STTUpdateSettingsFrame` | STT 服务 |
+
+只包含想要修改的字段，未指定的字段保持不变。
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+
+# Change TTS voice mid-conversation
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=CartesiaTTSService.Settings(voice="new-voice-id")
+    )
+)
+```
+
+```python
+from pipecat.frames.frames import LLMUpdateSettingsFrame
+
+# Lower the temperature for more deterministic responses
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAILLMService.Settings(temperature=0.2)
+    )
+)
+```
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+from pipecat.transcriptions.language import Language
+
+# Switch STT language to Spanish
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=DeepgramSTTService.Settings(language=Language.ES)
+    )
+)
+```
+
+<Note>更新设置帧不可被打断。即使用户发生打断，它们也总是会被处理。</Note>
+
+## 读取当前设置
+
+每个服务都有一个只读的 `settings` 属性，保存其当前设置，服务外部的代码可以读取它：
+
+```python
+llm.settings.model  # "gpt-4o-mini"
+```
+
+在服务应用运行时更新后，该属性会随之反映变化。请通过更新设置帧来修改设置，而不是直接给 `settings` 赋值，这样服务才能真正应用变更，其指标（metrics）也会报告新模型。
+
+## 服务特有的设置
+
+服务可以用服务商特有的字段扩展基础设置。例如：
+
+- **Cartesia TTS** 增加了 `generation_config`（音量、语速、情感）和 `pronunciation_dict_id`
+- **OpenAI TTS** 增加了 `instructions` 和 `speed`
+- **Deepgram STT** 增加了 `endpointing`、`smart_format`、`diarize`、`punctuate` 等许多字段
+- **OpenAI LLM** 增加了 `max_completion_tokens`
+
+这些服务特有的字段用法相同——可以在初始化时设置，也可以在运行时更新：
+
+```python
+from pipecat.services.cartesia.tts import CartesiaTTSService, GenerationConfig
+
+tts = CartesiaTTSService(
+    api_key=os.getenv("CARTESIA_API_KEY"),
+    settings=CartesiaTTSService.Settings(
+        voice="86e30c1d-714b-4074-a1f2-1cb6b552fb49",
+        generation_config=GenerationConfig(speed=1.2, emotion="excited"),
+    ),
+)
+```
+
+完整可用设置列表请参阅各个服务文档：
+
+## 传递额外参数
+
+每个 Settings 类都包含一个 `extra` 字典，用于传递 Pipecat 尚未提供专用字段的服务商特有参数。当服务商支持某些选项、但尚未被显式添加到 Settings dataclass 时，这很有用：
+
+```python
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4o",
+        extra={"logprobs": True, "top_logprobs": 5},
+    ),
+)
+```
+
+`extra` 中的值会原样传递给底层 API 调用。你也可以在运行时更新 `extra`：
+
+```python
+await worker.queue_frame(
+    LLMUpdateSettingsFrame(
+        delta=OpenAILLMService.Settings(
+            extra={"logprobs": False},
+        )
+    )
+)
+```
+
+<Note>
+  `extra` 字典在更新时会合并——新键会被加入、已有键会被覆盖，但 delta
+  中未出现的键保持不变。
+</Note>
+
+## 从 InputParams 迁移
+
+`InputParams` / `params=` 模式自 0.0.105 起已弃用。请改用 `Settings` / `settings=`。
+
+**之前：**
+
+```python
+llm = OpenAILLMService(
+    model="gpt-4o",
+    params=OpenAILLMService.InputParams(
+        temperature=0.7,
+    ),
+)
+```
+
+**之后：**
+
+```python
+llm = OpenAILLMService(
+    settings=OpenAILLMService.Settings(
+        model="gpt-4o",
+        temperature=0.7,
+    ),
+)
+```
+
+注意 `model` 已从顶层构造函数参数移入 `Settings`。在弃用期内新旧两种模式都仍可使用，但两者同时提供时以 `settings` 的值为准。

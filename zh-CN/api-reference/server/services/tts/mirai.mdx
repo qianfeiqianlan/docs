@@ -1,0 +1,129 @@
+---
+title: "Mirai 语音合成（TTS）"
+sidebarTitle: "Mirai"
+description: "MiraiTTSService 通过 Mirai 的 TTS API 流式合成自然的印地语、Hinglish 与古吉拉特语语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="snehmehta"
+  maintainerUrl="https://github.com/snehmehta"
+  repo="https://github.com/MiraiMinds/pipecat-mirai"
+/>
+
+## 概述
+
+`MiraiTTSService` 使用 [Mirai](https://miraiminds.co)
+的流式语音合成 API 把文本转换为语音，专为印度语言打造：印地语、Hinglish（天城文书写、
+夹杂拉丁字母英文单词）与古吉拉特语。音频经 HTTP 流式传输，约 100 ms
+出首段音频，并从 Mirai 的 48 kHz 重采样到你管道的输出采样率，
+包括电话通话的 8 kHz。
+
+该包还包括：
+
+- `MiraiRealtimeLLMService`：用于 Mirai 的语音到语音 Realtime API（OpenAI
+  Realtime 协议）。语音识别、轮次检测、模型与音色都在 Mirai
+  侧一同运行，这一个服务即可替代 STT、LLM 与 TTS。
+- `apply_output_lead()`：在机器人服务器繁忙时，避免经 Pipecat websocket
+  传输进行的电话通话音频断续。适用于任何 TTS 服务。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/MiraiMinds/pipecat-mirai"
+  >
+    Mirai 集成的源代码、示例、基准测试与 issue
+  </Card>
+  <Card title="Mirai" icon="book" href="https://docs.miraiminds.co">
+    进一步了解 Mirai 的语音合成 API
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-mirai
+```
+
+## 前置条件
+
+### Mirai 账号设置
+
+使用 Mirai 语音合成服务前，需要：
+
+1. **Mirai 账号**：在 [Mirai 控制台](https://sandbox.voice.miraiminds.co) 注册
+2. **API 密钥**：在控制台创建 API 密钥（`sk_live_...`）
+3. **音色选择**：选择 `ashu`、`neha`、`shruti` 或 `sameer`
+
+### 必需的环境变量
+
+- `MIRAI_API_KEY`：用于身份验证的 Mirai API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" default="None">
+  Mirai API 密钥。默认读取 `MIRAI_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="settings" type="MiraiTTSService.Settings" default="None">
+  运行时可配置设置：`voice`（默认 `"neha"`）与 `model`（默认 `"mira-tts"`）。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出采样率。默认使用管道的 `audio_out_sample_rate`。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://sandbox.voice.miraiminds.co/v1"
+>
+  API base URL。
+</ParamField>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_mirai import MiraiTTSService
+
+tts = MiraiTTSService(
+    api_key=os.getenv("MIRAI_API_KEY"),
+    settings=MiraiTTSService.Settings(voice="shruti"),
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+### 电话通话
+
+Pipecat 的 websocket 传输按精确实时节奏发送音频，因此事件循环一旦停滞就会让电话服务商
+供不上数据，通话方会听到语音断续。让传输略微超前运行：
+
+```python
+from pipecat_mirai import apply_output_lead
+
+transport = FastAPIWebsocketTransport(websocket, FastAPIWebsocketParams(serializer=serializer, ...))
+apply_output_lead(transport)  # up to 0.4 s ahead of real time
+```
+
+在存在事件循环停滞的 8 kHz Twilio 协议通话中，实测因断续被拉长的语音占比在 3
+路并发通话下从 6.6% 降到 0.08%，在 10 路并发下从 29.1% 降到 0.01%。
+
+## 兼容性
+
+已在 Pipecat v1.8.1 与 v1.12.0 上测试。

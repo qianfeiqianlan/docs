@@ -1,0 +1,157 @@
+---
+title: "错误处理"
+"og:title": "错误处理 - Pipecat Cloud SDK"
+description: "处理 Pipecat Cloud Python SDK 的错误：部署与会话操作抛出的异常类型，以及如何捕获它们。"
+---
+
+Pipecat Cloud SDK 定义了多个异常类，帮助你处理不同的错误情况。
+
+## 基础异常类
+
+### Error
+
+SDK 异常的基类，但它有一个例外成员：
+[`ConfigFileError`](#configfileerror) 直接继承自 `Exception`，因此捕获
+`Error` 不会捕获到它。
+
+```python
+from pipecatcloud.exception import Error
+
+try:
+    # SDK operation
+except Error as e:
+    print(f"A Pipecat Cloud error occurred: {e}")
+```
+
+## 会话错误
+
+### AgentStartError
+
+智能体启动失败时抛出。
+
+```python
+from pipecatcloud.exception import AgentStartError
+
+try:
+    response = await session.start()
+except AgentStartError as e:
+    print(f"Failed to start agent: {e}")
+    if e.error_code == "PCC-AGENT-AT-CAPACITY":
+        print("Agent pool at capacity. Try again later.")
+    elif e.error_code == "PCC-1002":
+        print("No API key provided.")
+```
+
+`Session.start()` 能报告的每一种失败都会抛出该异常——缺少 API
+密钥、智能体不存在、智能体未就绪、达到容量上限——因此要靠 `error_code`
+区分它们。
+
+#### 属性
+
+<ParamField path="message" type="string">
+  包含失败详情的错误消息，以错误码为前缀。
+</ParamField>
+
+<ParamField path="error_code" type="string | None">
+  API 的错误码，如 `PCC-1002` 或
+  `PCC-AGENT-AT-CAPACITY`。各错误码的含义见[故障排查](/zh-CN/pipecat-cloud/fundamentals/error-codes)。失败未携带结构化错误体时为
+  `None`。
+</ParamField>
+
+### AgentNotHealthyError
+
+由该包定义并导出，但 SDK 中没有任何代码抛出它。未处于就绪状态的智能体会以
+[`AgentStartError`](#agentstarterror) 的形式出现，因此应捕获后者：
+
+```python
+try:
+    response = await session.start()
+except AgentStartError as e:
+    print(f"Failed to start agent: {e}")
+    print("Check agent status with: pipecat cloud project status my-agent")
+```
+
+<Note>
+  它出现在 `pipecatcloud.__all__` 中，因此可以导入，也可以安全地写在 `except`
+  子句里——只是永远不会匹配。
+</Note>
+
+## 身份验证错误
+
+### AuthError
+
+身份验证失败或令牌过期时抛出。
+
+```python
+from pipecatcloud.exception import AuthError
+
+try:
+    # Operation requiring authentication
+except AuthError:
+    print("Your session has expired. Please log in again.")
+    # Prompt user to reauthenticate
+```
+
+#### 属性
+
+<ParamField
+  path="message"
+  type="string"
+  default="'Unauthorized / token expired. Please run `pipecat cloud auth login` to login again.'"
+>
+  说明身份验证失败原因的消息。
+</ParamField>
+
+## 配置错误
+
+### ConfigError
+
+配置存储或读取出现问题时抛出。
+
+```python
+from pipecatcloud.exception import ConfigError
+
+try:
+    # Operation requiring config
+except ConfigError as e:
+    print(f"Configuration error: {e.message}")
+    # Guide user to fix configuration
+```
+
+#### 属性
+
+<ParamField
+  path="message"
+  type="string"
+  default="'Failed to update configuration'"
+>
+  说明配置问题的消息。
+</ParamField>
+
+### ConfigFileError
+
+配置文件格式损坏时抛出。与这里其他异常不同，它继承的是 `Exception`
+而非 [`Error`](#error)，因此宽泛的 `except Error` 不会捕获到它。
+
+```python
+from pipecatcloud.exception import ConfigFileError
+
+try:
+    # Operation requiring config file
+except ConfigFileError:
+    print("Your configuration file is invalid or corrupted.")
+    print("Try recreating it with: pipecat cloud auth login")
+```
+
+### InvalidError
+
+尝试无效操作时抛出。
+
+```python
+from pipecatcloud.exception import InvalidError
+
+try:
+    # Potentially invalid operation
+except InvalidError as e:
+    print(f"Invalid operation: {e}")
+```

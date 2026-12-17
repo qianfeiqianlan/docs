@@ -1,0 +1,88 @@
+---
+title: "Small WebRTC 传输"
+"og:title": "Small WebRTC 传输 - iOS SDK"
+sidebarTitle: "Small WebRTC"
+description: "iOS SDK 的 SmallWebRTCTransport：Swift 客户端与 Pipecat 机器人之间的点对点 WebRTC，无需第三方服务商。"
+---
+
+`SmallWebRTCTransport` 在客户端与你的 Pipecat 应用之间建立点对点 WebRTC 连接。它基于 WebRTC 实现实时通信的双向音频与视频流。
+
+该传输面向轻量级实现。它要求你的 Pipecat 服务端包含对应的 [`SmallWebRTCTransport` 服务端实现](/zh-CN/api-reference/server/services/transport/small-webrtc)。
+
+## 安装
+
+将 `SmallWebRTCTransport` 包添加到你的项目：
+
+```swift
+.package(url: "https://github.com/pipecat-ai/pipecat-client-ios-small-webrtc.git", from: "0.0.1")
+
+// Add to your target dependencies
+.target(name: "YourApp", dependencies: [
+    .product(name: "PipecatClientIOSSmallWebrtc", package: "pipecat-client-ios-small-webrtc")
+])
+```
+
+## Usage
+
+使用 `SmallWebRTCTransport` 创建客户端：
+
+```swift
+import PipecatClientIOS
+import PipecatClientIOSSmallWebrtc
+
+let rtviClientOptions = RTVIClientOptions.init(
+    enableMic: currentSettings.enableMic,
+    enableCam: currentSettings.enableCam,
+    params: RTVIClientParams(
+        config: [
+            .init(
+                service: SmallWebRTCTransport.SERVICE_NAME,
+                options: [
+                    .init(name: "server_url", value: .string($PIPECAT_SERVER_URL))
+                ]
+            )
+        ]
+    )
+)
+self.rtviClientIOS = RTVIClient.init(
+    transport: SmallWebRTCTransport.init(options: rtviClientOptions),
+    options: rtviClientOptions
+)
+self.rtviClientIOS?.start() { result in
+    switch result {
+    case .failure(let error):
+        // handle error
+    case .success(_):
+        // handle success
+    }
+}
+```
+
+## API 参考
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/p2p-webrtc/video-transform/client/ios"
+  >
+    Video transform 演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-ios-small-webrtc/"
+  >
+    Small WebRTC 传输
+  </Card>
+</CardGroup>
+<Card
+  title="SmallWebRTCTransport 参考"
+  icon="book-open"
+  href="https://docs-ios.pipecat.ai/PipecatClientIOSSmallWebrtc/documentation/pipecatclientiossmallwebrtc"
+>
+  Small WebRTC 传输实现的完整 API 文档
+</Card>

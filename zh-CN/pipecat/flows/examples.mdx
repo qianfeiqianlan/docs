@@ -1,0 +1,124 @@
+---
+title: "Pipecat Flows 示例"
+sidebarTitle: "示例"
+description: "按写法分组的 Pipecat Flows 示例：声明式对话流配置（bot.py + flow.yaml + handlers.py），以及因需要代码而用 Python 编写的程序化对话流。"
+---
+
+每个示例只为了展示一件事。**声明式**示例是一个包含三个文件的文件夹——`bot.py` 运行管道，`flow.yaml` 是图结构，`handlers.py` 则是图中所引用的 Python 代码。**程序化**示例是单个文件，每个用 Python 编写都有具体的原因。
+
+## 声明式
+
+从这里开始。`hello_world` 同时提供两种写法，便于对照阅读。
+
+<CardGroup cols={2}>
+  <Card
+    title="Hello World"
+    icon="rocket"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/hello_world"
+  >
+    最精简的对话流：两个节点和一个工具。建议先读这个。
+  </Card>
+  <Card
+    title="Food Ordering"
+    icon="burger"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/food_ordering"
+  >
+    功能齐全的对话流：披萨与寿司之间的分支、一个
+    pre-action、一个全局函数，以及仅作为流转目标的条目。
+  </Card>
+  <Card
+    title="Restaurant Reservation"
+    icon="utensils"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/restaurant_reservation"
+  >
+    以工具结果为键的分支表，以及垫片（shim）模式：把与对话流无关的业务逻辑放在一个薄工具之下，由该工具把执行结果以
+    `status` 字段报告。
+  </Card>
+  <Card
+    title="Patient Intake"
+    icon="hospital"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/patient_intake"
+  >
+    数据采集工具、基于布尔结果的分支，以及从状态读取诊所名称与患者姓名等会话事实。
+  </Card>
+  <Card
+    title="Insurance Quote"
+    icon="shield"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/insurance_quote"
+  >
+    由计算值构建的提示词：处理函数把每次报价存入状态，结果节点用占位符读取，调整保障方案后会带着新数字重新进入该节点。
+  </Card>
+  <Card
+    title="Podcast Interview"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/podcast_interview"
+  >
+    一个会流转回自身的节点。
+  </Card>
+  <Card
+    title="Clinic Appointments"
+    icon="calendar-check"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/flows/yaml/clinic_appointments"
+  >
+    一个子流程（subflow）：核验来电者的步骤只写一次，由两个节点运行——一个返回预订，另一个返回取消。
+  </Card>
+</CardGroup>
+
+## 程序化
+
+以下每个示例都用 Python 编写，因为它的某个方面需要代码。参见[何时把对话流写成代码](/zh-CN/pipecat/flows/introduction)。
+
+<CardGroup cols={2}>
+  <Card
+    title="Hello World in Code"
+    icon="rocket"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/hello_world.py"
+  >
+    代码形式的最小对话流；与声明式 `hello_world` 成对。
+  </Card>
+  <Card
+    title="Food Ordering in Code"
+    icon="burger"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/food_ordering.py"
+  >
+    代码形式的点餐对话流，展示节点函数与边函数；也是下方 schema 变体的基础。
+  </Card>
+  <Card
+    title="Advanced Function Schemas"
+    icon="sliders"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/food_ordering_advanced_functionschema.py"
+  >
+    同一对话流改用 `FlowsFunctionSchema`：在披萨尺寸和类型上加
+    `enum`，在寿司份数上加数值范围——这些约束直接用函数时只能在提示词文字里暗示。
+  </Card>
+  <Card
+    title="Warm Transfer"
+    icon="phone-arrow-right"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/warm_transfer.py"
+  >
+    由传输事件驱动的对话流：机器人把来电者转接给人工坐席，在来电者听到并行管道播放的等待音乐时向坐席做情况简报，然后退出（仅限
+    DailyTransport）。
+  </Card>
+  <Card
+    title="Multi-Worker Handoff"
+    icon="arrow-right-arrow-left"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/multi_worker_handoff.py"
+  >
+    运行在 Worker 内部的对话流：结构化的预订 Worker
+    通过总线把对话移交给自由格式的 `LLMWorker`
+    路由器，再移交回来，双方共享同一段对话上下文。
+  </Card>
+  <Card
+    title="LLM Switching"
+    icon="arrows-rotate"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/flows/python/llm_switching.py"
+  >
+    在对话进行中切换 LLM 服务商；对话流本身只是为展示 `LLMSwitcher` 而设。
+  </Card>
+</CardGroup>
+
+<Tip>
+  所有示例均可在 [GitHub 上的 Pipecat
+  仓库](https://github.com/pipecat-ai/pipecat/tree/main/examples/flows)中找到，其
+  README 说明了环境搭建与运行方法。
+</Tip>

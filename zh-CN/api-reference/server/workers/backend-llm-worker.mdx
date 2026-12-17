@@ -1,0 +1,155 @@
+---
+title: "BackendLLMWorker"
+"og:title": "BackendLLMWorker - 后端 LLM Worker"
+description: "BackendLLMWorker 把一个 LLM 服务作为前端委托的后端运行，用于 LLMWithBackend 与 OpenAILiveLLMService 的客户端委托模式。"
+---
+
+<Warning>
+  `BackendLLMWorker` 处于 alpha 阶段：其 API 在版本之间可能变化。
+</Warning>
+
+## 概述
+
+`BackendLLMWorker`
+把任意 Pipecat LLM 服务作为对话前端的后端运行：前端继续与用户交谈，后端这个智能体处理需要工具或细致推理的工作。它扩展自
+[`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)，因此后端维护自己的对话，并按工作所需的多步骤调用工具。
+
+驱动它的前端有两种：以任意 LLM 服务为前端的
+[`LLMWithBackend`](/zh-CN/api-reference/server/composite-services/llm-with-backend)，以及客户端委托模式下的
+[`OpenAILiveLLMService`](/zh-CN/api-reference/server/services/s2s/openai-live)。完整讲解参见
+[LLM with a Backend](/zh-CN/pipecat/learn/llm-with-backend)。
+
+```python
+from pipecat.workers.llm import BackendLLMWorker, BackendOutput
+```
+
+```python
+backend = BackendLLMWorker(
+    llm=AnthropicLLMService(
+        api_key=os.getenv("ANTHROPIC_API_KEY"),
+        settings=AnthropicLLMService.Settings(system_instruction=BACKEND_INSTRUCTIONS),
+    ),
+    context=LLMContext(tools=[search_codebase, read_file, apply_patch, run_tests]),
+)
+```
+
+## 配置
+
+<ParamField path="llm" type="LLMService" required>
+  后端 LLM
+  服务。除非其设置配置了思考（thinking），它按服务商对该模型的默认思考设置运行。
+</ParamField>
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  后端的上下文，携带其工具。为 `None` 时使用全新的空上下文。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  该 Worker 在总线上的唯一名称。为 `None`
+  时自动生成；后端运行在另一个进程中、前端要按名称寻址它时，请显式指定。
+</ParamField>
+
+<ParamField
+  path="transform_output"
+  type="BackendOutputTransform | None"
+  default="None"
+>
+  模型产出的每个 [`BackendOutput`](#backendoutput)
+  在发送前都会经过它：返回要发送的输出以替代原输出，或返回 `None`
+  表示什么都不发送。通过 [`send_output()`](#send_output)
+  发送的输出会跳过它，除非该调用要求经过。
+</ParamField>
+
+<ParamField
+  path="pairing_instruction"
+  type="str"
+  default="BACKEND_PAIRING_INSTRUCTION"
+>
+  模型如何与前端协作，追加到 LLM
+  的系统指令中。自定义覆盖必须涵盖默认值所做的一切：前端会向它发送请求，用户只会听到它以
+  `SPOKEN_MARK` 标记的内容而听不到别的，以及如何处理工作期间到达的请求。
+</ParamField>
+
+<ParamField
+  path="user_params"
+  type="LLMUserAggregatorParams | None"
+  default="None"
+>
+  用户聚合器的参数。为 `None` 时使用外部轮次策略：后端没有可供检测轮次的音频。
+</ParamField>
+
+<ParamField
+  path="assistant_params"
+  type="LLMAssistantAggregatorParams | None"
+  default="None"
+>
+  助手聚合器的参数。
+</ParamField>
+
+<ParamField path="**kwargs" type="Any">
+  转发给
+  [`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker)
+  直至 `PipelineWorker` 的其他参数，如 `enable_tracing` 或 `observers`。
+</ParamField>
+
+LLM 服务拒绝该角色时抛出 `ValueError`。`OpenAILiveLLMService` 就会拒绝。
+
+## BackendOutput
+
+后端发往前端的一份输出：`transform_output` 接收与返回的内容，也是 `send_output()` 发送的内容。
+
+| 字段             | 类型   | 默认值  | 说明                                             |
+| ---------------- | ------ | ------- | ------------------------------------------------ |
+| `text`           | `str`  |         | 文本内容。                                       |
+| `is_thought`     | `bool` | `False` | 是否为推理摘要。                                 |
+| `prefers_spoken` | `bool` | `True`  | 后端是否希望用户听到这条内容。说什么由前端决定。 |
+
+`BackendOutputTransform` 是 `transform_output` 的类型：
+
+```python
+async def transform_output(output: BackendOutput) -> BackendOutput | None
+```
+
+## 属性
+
+继承 [`LLMContextWorker`](/zh-CN/api-reference/server/workers/llm-context-worker) 的属性。
+
+### working
+
+```python
+backend.working -> bool
+```
+
+后端手头有工作时为 `True`：有待处理的请求或模型运行，或有函数调用在途。
+
+## 方法
+
+### send_output
+
+```python
+async def send_output(
+    self, output: BackendOutput, *, apply_transform_output: bool = False
+) -> None
+```
+
+把应用自己产出的一份输出发送给前端，发送方式与模型输出相同。工具可以用它自行告知用户某件事，例如由预订系统措辞的预订确认。除非
+`apply_transform_output` 为 `True`，它会跳过 `transform_output`。没有附带前端时，该输出被丢弃并记录警告。
+
+## 常量
+
+`pipecat.workers.llm.backend_llm_worker` 的模块常量：
+
+| 常量                          | 含义                                                 |
+| ----------------------------- | ---------------------------------------------------- |
+| `BACKEND_PAIRING_INSTRUCTION` | 默认的 `pairing_instruction`。                       |
+| `SPOKEN_MARK`                 | `">>"`：模型在消息开头使用、表示要念给用户听的标记。 |
+
+## 注意事项
+
+- **用户听到什么**：模型以 `SPOKEN_MARK`
+  开头的消息会以 `prefers_spoken=True` 发送、标记被移除，无论同一轮次是否调用了工具。它写的其他一切（包括推理摘要）都以
+  `prefers_spoken=False`
+  发送：前端把它留作备注，不说出来。当标记出现在靠后的行首时，该行之前的文本是备注，其余会被说出。
+- **工作期间的请求**：后端工作时到达的请求会并入当前工作。模型会结合手头正在进行的任务理解请求，并可通过
+  `cancellable_by_llm=True` 赋予的 `cancel_<tool>` 工具停止长时间运行的工具。
+- **一次只服务一个前端**：该 Worker 只服务一个前端。该前端放手时（例如其管道结束），后端进行中的工作会被取消。

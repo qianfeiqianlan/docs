@@ -1,0 +1,123 @@
+---
+title: "Alkove Turn"
+"og:title": "Alkove Turn - Alkove Cue 轮次结束检测"
+description: "AlkoveTurnAnalyzer 参考：用 Alkove 的 Cue 模型做本地纯音频轮次结束检测，无需转写、API 密钥与 GPU，另附允许附和语通过的用户轮次开始策略。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="edbrdi"
+  maintainerUrl="https://github.com/edbrdi"
+  repo="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+/>
+
+## 概述
+
+`AlkoveTurnAnalyzer` 是一个轮次分析器，用于判断用户何时说完。它读取 Cue 的轮次结束（end-of-turn）预测头——Cue 是
+[Alkove](https://alkove.ai) 开源（Apache-2.0）语音 SDK 的语音检测模型。它无需转写、无需 API
+密钥、无需 GPU：Focus 与 Cue 用 Alkove 自己的推理引擎在本地 CPU 上运行，音频流入时，每段停顿每
+0.1 s 读取一次该预测头。
+
+同一个包还提供 `turn.interruption_strategy()`——一个用户轮次开始策略：机器人说话期间，只有当用户的语音持续满
+`min_duration` 秒，其轮次才开始，因此 "mm" 或 "yeah" 这类附和语不会打断机器人。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+  >
+    Pipecat 插件的代码、示例与 README
+  </Card>
+  <Card
+    title="模型卡"
+    icon="cube"
+    href="https://huggingface.co/alkove-ai/alkove-cue-1"
+  >
+    Cue 的权重（Apache-2.0）、轮次结束评估与局限
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-alkove
+```
+
+## 前置条件
+
+无需账号或 API 密钥。分析器创建时，模型（Focus 2.3 MB，连同随其加载的 Timbre
+0.97 MB，以及 Cue 1.3 MB）下载一次进入缓存，并用 sha256 校验。
+
+- **管道中要有 VAD 分析器**，例如
+  [`AlkoveVADAnalyzer`](/zh-CN/api-reference/server/services/vad/alkove-vad)
+- **语言**：已在英语、法语、西班牙语、意大利语、葡萄牙语、德语与荷兰语上评估
+
+## 配置
+
+`AlkoveTurnAnalyzer(params=AlkoveTurnParams(...), min_duration=0.7)`
+
+| 参数        | 默认值 | 说明                                                                 |
+| ----------- | ------ | -------------------------------------------------------------------- |
+| `threshold` | `0.6`  | 轮次结束概率超过该值即判定轮次完成。越低回答越快，也更容易打断用户。 |
+| `min_pause` | `0.3`  | 达到该秒数的停顿后，预测头的读取才能判定轮次完成。                   |
+| `max_pause` | `1.5`  | 停顿达到该秒数即判定轮次完成，无论预测头怎么读。                     |
+
+<ParamField path="min_duration" type="float" default="0.7">
+  机器人说话期间，用户语音（含短间隔）必须持续满该秒数，其轮次才会开始。由
+  `interruption_strategy()` 使用。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输入采样率。`None` 时使用传输的采样率。
+</ParamField>
+
+<ParamField path="models" type="alkove.Models | None" default="None">
+  要使用的模型。`None` 时每个进程加载一次 Focus 与 Cue，由所有会话共享。
+</ParamField>
+
+## Usage
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat_alkove import AlkoveTurnAnalyzer, AlkoveVADAnalyzer
+
+turn = AlkoveTurnAnalyzer()
+user_turn_strategies = UserTurnStrategies(
+    start=[turn.interruption_strategy(), TranscriptionUserTurnStartStrategy()],
+    stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=turn)],
+)
+user_params = LLMUserAggregatorParams(
+    user_turn_strategies=user_turn_strategies,
+    vad_analyzer=AlkoveVADAnalyzer(),
+)
+```
+
+## 工作方式
+
+- 停顿达到 `min_pause` 后，预测头的读取第一次超过 `threshold` 即判定轮次完成；停顿到
+  `max_pause` 时也是如此。每次轮次结束时预测头重新开始。
+- 分析器自己依次运行 Focus 与 Cue，使用用户聚合器拿到的音频：在
+  [`AlkoveFilter`](/zh-CN/api-reference/server/services/audio-filters/alkove)
+  之后，Focus 会运行两次。
+- `interruption_strategy()` 与分析器共享模型。机器人说话期间，较短的 "mm"
+  或 "yeah" 既不启动轮次，其转写也不会启动。机器人安静时，或它停下来而用户继续说时，
+  轮次与 Pipecat 的默认行为一样由 VAD 启动。
+
+## 兼容性
+
+已在 Pipecat 1.17.0 上测试。最新版本见
+[变更日志](https://github.com/alkove-ai/alkove/blob/main/CHANGELOG.md)。
+
+## 注意事项
+
+- 预测头听到的是声音，不是词语：它不知道 "my number
+  is" 是在等待更多内容。
+- 在 LiveKit 的 eot-bench 上评估，用的是用户与语音代理的真实轮次；结果见
+  [模型卡](https://huggingface.co/alkove-ai/alkove-cue-1)。

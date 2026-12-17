@@ -1,0 +1,140 @@
+---
+title: "fal 图像生成"
+sidebarTitle: "fal"
+description: "FalImageGenService 用 fal 优化过的 Stable Diffusion XL 模型从文本提示词生成图像，主打快速推理与低延迟。"
+---
+
+## 概述
+
+`FalImageGenService` 使用 fal 优化过的 Stable Diffusion XL
+模型提供高速图像生成能力。它支持多种图像尺寸、格式与生成参数，主打快速推理与低延迟图像生成。
+
+<CardGroup cols={2}>
+  <Card
+    title="fal 图像生成 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.fal.image.html"
+  >
+    Pipecat 的 fal 图像生成集成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/getting-started/04-sync-speech-and-image.py"
+  >
+    浏览使用 fal 图像生成的示例
+  </Card>
+  <Card title="fal 文档" icon="book" href="https://fal.ai/docs">
+    fal 官方 API 文档与模型指南
+  </Card>
+  <Card title="fal 平台" icon="image" href="https://fal.ai/">
+    访问高速 SDXL 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 fal 图像生成服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[fal]"
+```
+
+## 前置条件
+
+### fal 账号设置
+
+使用 fal 图像生成服务之前，需要：
+
+1. **fal 账号**：在 [fal Platform](https://fal.ai/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型选择**：从可用的快速 SDXL 模型中选择
+4. **HTTP 会话**：配置用于下载图像的 aiohttp 会话
+
+### 必需的环境变量
+
+- `FAL_KEY`：用于认证的 fal API 密钥
+
+## 配置
+
+<ParamField path="params" type="InputParams" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=FalImageGenService.Settings(...)`。
+</ParamField>
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于下载生成图像的 HTTP 客户端会话。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=FalImageGenService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="key" type="str" default="None">
+  可选的 fal API 密钥。提供时会设置 `FAL_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="settings" type="FalImageGenService.Settings" default="None">
+  运行时可配置的生成设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `FalImageGenService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                    | 类型            | 默认值               | 说明                                                             |
+| ----------------------- | --------------- | -------------------- | ---------------------------------------------------------------- |
+| `model`                 | `str`           | `"fal-ai/fast-sdxl"` | fal 模型标识。_（继承自基础设置。）_                             |
+| `seed`                  | `int \| None`   | `None`               | 用于可复现生成的随机种子。为 `None` 时使用随机种子。             |
+| `num_inference_steps`   | `int`           | `8`                  | 生成的推理步数。                                                 |
+| `num_images`            | `int`           | `1`                  | 要生成的图像数量。                                               |
+| `image_size`            | `str \| dict`   | `"square_hd"`        | 图像尺寸，字符串预设，或含 `width`/`height` 键的字典。           |
+| `expand_prompt`         | `bool`          | `False`              | 是否自动扩展/增强提示词。                                        |
+| `enable_safety_checker` | `bool`          | `True`               | 是否启用内容安全过滤。                                           |
+| `format`                | `str`           | `"png"`              | 输出图像格式。                                                   |
+| `negative_prompt`       | `str \| None`   | `None`               | 要从生成图像中排除的内容。为 `None` 时不随请求发送。             |
+| `guidance_scale`        | `float \| None` | `None`               | CFG 比例，即生成对提示词的贴合程度。为 `None` 时使用模型默认值。 |
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+import aiohttp
+from pipecat.services.fal.image import FalImageGenService
+
+async with aiohttp.ClientSession() as session:
+    image_gen = FalImageGenService(
+        aiohttp_session=session,
+        key=os.getenv("FAL_KEY"),
+        settings=FalImageGenService.Settings(
+            image_size="landscape_16_9",
+        ),
+    )
+```
+
+### 使用自定义设置
+
+```python
+image_gen = FalImageGenService(
+    aiohttp_session=session,
+    key=os.getenv("FAL_KEY"),
+    settings=FalImageGenService.Settings(
+        model="fal-ai/fast-sdxl",
+        image_size={"width": 1024, "height": 768},
+        num_inference_steps=12,
+        seed=42,
+        enable_safety_checker=True,
+    ),
+)
+```
+
+## 注意事项
+
+- **环境变量**：提供 `key` 构造参数时，会自动设置 `FAL_KEY` 环境变量。
+- **需要 HTTP 会话**：必须提供 `aiohttp.ClientSession`，用于从 fal 返回的 URL 下载生成图像。
+- **图像尺寸预设**：`image_size` 参数接受字符串预设（例如 `"square_hd"`、`"landscape_16_9"`），或含显式 `width` 与 `height` 值的字典。

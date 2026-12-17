@@ -1,0 +1,116 @@
+---
+title: "deAPI 大语言模型（LLM）"
+sidebarTitle: "deAPI"
+description: "DeAPILLMService 通过 deAPI 的 OpenAI 兼容 API 运行其聊天模型，支持流式响应与函数调用。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="deapi-ai"
+  maintainerUrl="https://github.com/deapi-ai"
+  repo="https://github.com/deapi-ai/pipecat-deapi"
+/>
+
+## 概述
+
+`DeAPILLMService` 把 Pipecat 接到 [deAPI](https://deapi.ai) 在
+`https://oai.deapi.ai/v1` 提供的聊天模型上。它扩展了 Pipecat 的
+`OpenAILLMService`，因此支持流式响应与函数调用。deAPI 的模型会先推理再回答；
+服务默认关闭推理，以免推迟第一个语音 Token。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/deapi-ai/pipecat-deapi"
+  >
+    deAPI 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="演示"
+    icon="play"
+    href="https://github.com/deapi-ai/pipecat-deapi/blob/main/demo/demo.mp4"
+  >
+    运行在 deAPI 上的智能体对话录屏
+  </Card>
+  <Card
+    title="deAPI 文档"
+    icon="book"
+    href="https://docs.deapi.ai/openai-compatibility"
+  >
+    该端点的 deAPI 文档
+  </Card>
+  <Card
+    title="API 密钥"
+    icon="key"
+    href="https://app.deapi.ai/settings/api-keys"
+  >
+    创建并管理你的 deAPI API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-deapi
+```
+
+## 前置条件
+
+1. **deAPI 账号**：在 [deAPI](https://deapi.ai) 注册
+2. **API 密钥**：在 [deAPI 面板](https://app.deapi.ai/settings/api-keys) 创建密钥
+
+### 必需的环境变量
+
+- `DEAPI_API_KEY`：你的 deAPI API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  deAPI API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://oai.deapi.ai/v1">
+  deAPI OpenAI 兼容 API 的 base URL。
+</ParamField>
+
+<ParamField path="settings" type="DeAPILLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+`DeAPILLMService.Settings` 在 `OpenAILLMService` 设置的基础上增加了：
+
+| 参数               | 类型          | 默认值            | 说明                                                                                                              |
+| ------------------ | ------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `model`            | `str`         | `"qwen3.8-flash"` | `GET https://oai.deapi.ai/v1/models` 返回的任意聊天模型。                                                         |
+| `reasoning_effort` | `str \| None` | `"none"`          | 模型在回答前的推理量：`none`、`minimal`、`low`、`medium`、`high`、`xhigh` 或 `max`。`None` 使用模型自己的默认值。 |
+
+并非每个模型都接受所有 `reasoning_effort` 值。例如 `glm-5.3` 只接受 `low`、
+`high` 与 `max`。API 会拒绝不支持的值，并返回该模型支持的值列表。
+
+## Usage
+
+```python
+import os
+
+from pipecat_deapi import DeAPILLMService
+
+llm = DeAPILLMService(
+    api_key=os.environ["DEAPI_API_KEY"],
+    settings=DeAPILLMService.Settings(
+        model="qwen3.8-flash",
+        system_instruction="You are a helpful assistant in a voice conversation.",
+    ),
+)
+```
+
+带函数调用的完整语音智能体参见[源代码仓库](https://github.com/deapi-ai/pipecat-deapi)。
+
+## 兼容性
+
+已用 Pipecat v1.17.0 测试。最新测试版本与变更日志请查看[源代码仓库](https://github.com/deapi-ai/pipecat-deapi)。

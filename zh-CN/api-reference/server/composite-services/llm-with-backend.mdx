@@ -1,0 +1,272 @@
+---
+title: "LLMWithBackend"
+"og:title": "LLMWithBackend - 前端 LLM 搭配后端"
+description: "LLMWithBackend 把负责对话的前端 LLM 与承担工具调用、严谨推理工作的后端 LLM 搭配使用，经 delegate 工具委派任务。"
+---
+
+<Warning>
+  `LLMWithBackend` 处于 alpha 阶段：其 API 在各版本之间可能变化。
+</Warning>
+
+## 概述
+
+`LLMWithBackend` 把保持与用户对话流畅的**前端** LLM，和承担需要工具或严谨推理工作的**后端** LLM 搭配在一起。它放在管道中原本放 LLM 的位置，并把后端作为一个独立智能体来运行。前端通过 `delegate` 工具把工作交给后端并继续与用户交谈，后端要说的话会回到前端的对话中，由前端转达给用户。
+
+组合服务持有一个或多个服务，并站在管道中原本放单个服务的位置。`LLMWithBackend` 持有前端服务；后端则是一个 [`BackendLLMWorker`](/zh-CN/api-reference/server/workers/backend-llm-worker)。
+
+完整讲解参见[搭配后端的 LLM](/zh-CN/pipecat/learn/llm-with-backend)。
+
+<CardGroup cols={2}>
+  <Card
+    title="示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/llm-with-backend"
+  >
+    带文本与语音到语音前端的工程助手
+  </Card>
+  <Card
+    title="BackendLLMWorker"
+    icon="server"
+    href="/zh-CN/api-reference/server/workers/backend-llm-worker"
+  >
+    运行后端 LLM 的 Worker
+  </Card>
+</CardGroup>
+
+```python
+from pipecat.pipeline.llm_with_backend import (
+    BackendConnector,
+    ExplicitBackendRequestStrategy,
+    LLMWithBackend,
+    PredictiveDelegation,
+    TranscriptBackendRequestStrategy,
+)
+```
+
+## LLMWithBackend
+
+`LLMWithBackend` 是一个 `Pipeline`，而不是 `LLMService`：函数、设置更新、事件处理器和
+`FlowManager` 都挂在它的 [`frontend`](#属性) 上。后端的工具放在后端自己的上下文里。
+
+### 配置
+
+<ParamField path="frontend" type="LLMService" required>
+  对话用 LLM 服务，文本或语音到语音均可。
+</ParamField>
+
+<ParamField path="backend" type="BackendLLMWorker | str" required>
+  后端 Worker，或在别处注册的 Worker
+  名称：注册在应用中，或共享总线上另一个进程里。这里给出的 Worker
+  会在管道启动时加入管道 Worker。
+</ParamField>
+
+<ParamField path="connector" type="BackendConnector | None" default="None">
+  委派的工作方式。为 `None` 时使用默认的
+  [`BackendConnector`](#backendconnector)。
+</ParamField>
+
+<ParamField
+  path="predictive_delegation"
+  type="PredictiveDelegation | None"
+  default="None"
+>
+  一个
+  [`PredictiveDelegation`](#predictivedelegation)，让需要后端的轮次更早启动后端。仅限文本前端。
+</ParamField>
+
+以下情况抛出 `ValueError`：
+
+- 前端是 `InworldRealtimeLLMService`、`UltravoxRealtimeLLMService` 或
+  `OpenAILiveLLMService`，它们不能充当前端（参见[注意事项](#注意事项)）。
+- 前端是语音到语音服务，而请求策略是
+  `TranscriptBackendRequestStrategy`（它要读取前端的上下文）。
+- 传入 `predictive_delegation` 的同时前端是语音到语音服务，或请求策略是
+  `ExplicitBackendRequestStrategy`（其 `delegate` 调用带 `request` 参数）。
+
+### 属性
+
+| 属性                    | 类型                           | 说明                                                      |
+| ----------------------- | ------------------------------ | --------------------------------------------------------- |
+| `frontend`              | `LLMService`                   | 前端 LLM 服务。                                           |
+| `backend`               | `BackendLLMWorker \| str`      | 后端 Worker，或在别处（如另一个进程）运行的 Worker 名称。 |
+| `connector`             | `BackendConnector`             | 连接两者的连接器。                                        |
+| `predictive_delegation` | `PredictiveDelegation \| None` | 更早启动后端的预测性委派，或 `None`。                     |
+| `tool`                  | `FunctionSchema`               | 安装在前端上的 `delegate` 工具。                          |
+
+## BackendConnector
+
+`BackendConnector` 管理前端与后端之间的交互。它定义 `delegate` 工具，在管道的整个生命周期内持有与后端的会话，并把后端产出的内容转换为前端对话中的消息。
+
+<ParamField
+  path="request_strategy"
+  type="BackendRequestStrategy | None"
+  default="None"
+>
+  `delegate` 调用如何变成后端的请求。为 `None` 时，文本前端用
+  [`TranscriptBackendRequestStrategy`](#transcriptbackendrequeststrategy)，语音到语音前端用
+  [`ExplicitBackendRequestStrategy`](#explicitbackendrequeststrategy)。
+</ParamField>
+
+<ParamField
+  path="frontend_pairing_instruction"
+  type="str"
+  default="FRONTEND_PAIRING_INSTRUCTION"
+>
+  前端模型如何与后端协作，会追加到其系统指令之后。自定义覆盖必须涵盖默认文本的全部内容：何时以及如何委派、对用户而言只有一个助手、委派之后做什么，以及如何处理后端的消息。请求策略的指引放在
+  `PAIRING_INSTRUCTION_STRATEGY_PLACEHOLDER`
+  所在的位置；策略没有指引时，放在文本之后。
+</ParamField>
+
+<ParamField path="respond_on_delegate" type="bool" default="True">
+  委派发出后前端是否立即回复，其确认语正来自这里。设为 `False`
+  可以只委派、不回复。
+</ParamField>
+
+<ParamField path="timeout_secs" type="float | None" default="30">
+  后端确认一个请求可花的时间，包括等待其就绪的时间。
+</ParamField>
+
+<ParamField path="client_trace" type="bool" default="False">
+  是否把与后端的每次交互以 RTVI `server-message`
+  发给客户端，用于调试。参见[帧](#帧)。
+</ParamField>
+
+```python
+connector = BackendConnector(respond_on_delegate=False)
+```
+
+## 请求策略
+
+请求策略定义 `delegate` 工具的参数与描述，并为每次 `delegate` 调用构建后端收到的请求。
+
+### TranscriptBackendRequestStrategy
+
+前端的模型不带参数调用 `delegate`，请求内容是自上次委派以来用户与助手轮次的转写（首次为整个对话）。文本前端的默认策略。它的
+`delegate` 调用不需要参数，因此可与预测性委派配合。它要读取前端的上下文，因此语音到语音前端不支持它。
+
+<ParamField
+  path="frontend_instruction"
+  type="str | None"
+  default="TRANSCRIPT_FRONTEND_INSTRUCTION"
+>
+  策略给前端模型的指引，放在配对指令中。
+</ParamField>
+
+<ParamField
+  path="tool_description"
+  type="str"
+  default="TRANSCRIPT_TOOL_DESCRIPTION"
+>
+  `delegate` 工具的描述文字。
+</ParamField>
+
+<ParamField
+  path="request_instruction"
+  type="str"
+  default="TRANSCRIPT_REQUEST_INSTRUCTION"
+>
+  后端应对转写做什么，放在转写之后。
+</ParamField>
+
+### ExplicitBackendRequestStrategy
+
+前端的模型自己措辞请求，写在 `delegate` 工具的 `request` 参数里。语音到语音前端的默认策略——它会在音频的转写进入上下文之前就用音频作出回复。
+
+<ParamField
+  path="frontend_instruction"
+  type="str | None"
+  default="EXPLICIT_FRONTEND_INSTRUCTION"
+>
+  策略给前端模型的指引，放在配对指令中。
+</ParamField>
+
+<ParamField
+  path="tool_description"
+  type="str"
+  default="EXPLICIT_TOOL_DESCRIPTION"
+>
+  `delegate` 工具的描述文字。
+</ParamField>
+
+<ParamField
+  path="request_instruction"
+  type="str"
+  default="EXPLICIT_REQUEST_INSTRUCTION"
+>
+  后端应对请求做什么，放在请求之后。
+</ParamField>
+
+## PredictiveDelegation
+
+<Warning>
+  `PredictiveDelegation` 处于 alpha 阶段：其 API 在各版本之间可能变化。
+</Warning>
+
+`PredictiveDelegation` 让需要后端的轮次更早启动后端。
+
+工作方式：在每个用户轮次上，一个是非分类器与前端的推理赛跑，判断该轮次是否需要后端。在前端产出第一段输出之前到达的"是"会立即委派该轮次并取消推理。"否"、迟到的答案或分类器出错都让轮次照常留给前端。前端绝不会为了等分类器而变慢。
+
+分类器读取前端模型所读取的内容：包括配对指令在内的系统指令、`delegate` 工具的描述，以及对话最近的消息。
+
+<ParamField path="classifier" type="BaseClassifier" required>
+  要咨询的是非[分类器](/zh-CN/api-reference/server/classifiers/overview)，例如
+  [`JevClassifier`](/zh-CN/api-reference/server/classifiers/jev)。
+</ParamField>
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+llm = LLMWithBackend(
+    frontend=frontend,
+    backend=backend,
+    predictive_delegation=PredictiveDelegation(
+        JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY"))
+    ),
+)
+```
+
+它需要文本前端，以及 `delegate` 调用不带参数的请求策略，例如默认的
+`TranscriptBackendRequestStrategy`。投机轮次（急切轮次结束）留给前端处理；前端过滤不完整用户轮次期间的所有轮次也如此。分类器的指标会以 `MetricsFrame` 推送。
+
+## 常量
+
+这些常量位于 `pipecat.pipeline.llm_with_backend.prompts`；请求指令除外，位于
+`pipecat.workers.llm.backend_llm_worker`；`DELEGATE_TOOL_NAME` 位于
+`pipecat.pipeline.llm_with_backend.connector`。默认文案的措辞请阅读[源码](https://github.com/pipecat-ai/pipecat/blob/main/src/pipecat/pipeline/llm_with_backend/prompts.py)。
+
+| 常量                                       | 含义                                                                        |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| `FRONTEND_PAIRING_INSTRUCTION`             | 默认的 `frontend_pairing_instruction`。                                     |
+| `PAIRING_INSTRUCTION_STRATEGY_PLACEHOLDER` | `"{strategy}"`：配对指令中放置请求策略指引的位置。                          |
+| `BACKEND_MESSAGE_RELAY_INSTRUCTION`        | 追加到每条面向用户的 `Backend: ` 消息之后：立即转述一次，即便对话已经推进。 |
+| `TRANSCRIPT_FRONTEND_INSTRUCTION`          | `TranscriptBackendRequestStrategy` 默认的 `frontend_instruction`。          |
+| `TRANSCRIPT_TOOL_DESCRIPTION`              | `TranscriptBackendRequestStrategy` 默认的 `tool_description`。              |
+| `TRANSCRIPT_REQUEST_INSTRUCTION`           | `TranscriptBackendRequestStrategy` 默认的 `request_instruction`。           |
+| `EXPLICIT_FRONTEND_INSTRUCTION`            | `ExplicitBackendRequestStrategy` 默认的 `frontend_instruction`。            |
+| `EXPLICIT_TOOL_DESCRIPTION`                | `ExplicitBackendRequestStrategy` 默认的 `tool_description`。                |
+| `EXPLICIT_REQUEST_INSTRUCTION`             | `ExplicitBackendRequestStrategy` 默认的 `request_instruction`。             |
+| `DELEGATE_TOOL_NAME`                       | `"delegate"`。                                                              |
+
+## 帧
+
+### 推送的帧
+
+| 帧                                                                                                                 | 字段                        | 效果                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`ExternalFunctionCall*Frame`](/zh-CN/api-reference/server/frames/system-frames#externalfunctioncallsstartedframe) | 函数名、调用 ID、参数、结果 | 后端发起的每个函数调用的每个阶段各一条。[`RTVIObserver`](/zh-CN/api-reference/server/rtvi/rtvi-observer) 会把它们作为函数调用事件上报给客户端。                               |
+| `RTVIServerMessageFrame`                                                                                           | `data`                      | 设置 `client_trace=True` 时，与后端的每次交互一条。`data["type"]` 为 `"llm-with-backend"`，`data["event"]` 为 `"request"`、`"output"`、`"tool_call"`、`"error"` 或 `"idle"`。 |
+
+## 注意事项
+
+- **前端上下文中的后端消息**：后端产出的内容会以 `developer` 消息追加到前端的上下文。面向用户的消息以 `Backend: `
+  开头、以 `BACKEND_MESSAGE_RELAY_INSTRUCTION` 结尾；其余消息保持沉默：`Backend (note): `
+  表示不面向用户的文字，`Backend (working): ` 表示后端正在发起的函数调用，`Backend (thinking): `
+  表示推理摘要。
+- **`delegate` 工具**：前端把 `delegate` 作为内置工具获得：它随每次推理与前端的自有工具一起发送，从不进入上下文的工具列表。`delegate`
+  调用开始时也会被公告，与前端的自有工具调用一样：前端的 `on_function_calls_started`
+  事件会触发，并推送一个 `FunctionCallsStartedFrame`，你的应用可以就此发言。该工具名已被保留，你不能把自己的工具注册为
+  `delegate`。
+- **不能充当前端的服务**：
+  - `InworldRealtimeLLMService`：其模型会再次调用 `delegate`，而不是接收后端的消息。
+  - `UltravoxRealtimeLLMService`：`delegate` 这类内置工具到不了它的会话。
+  - `OpenAILiveLLMService`：它本身就是带自有后端的前端，通过其[委派模式](/zh-CN/api-reference/server/services/s2s/openai-live)设置。它也不能充当后端。

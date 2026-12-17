@@ -1,0 +1,100 @@
+---
+title: "SonexLabs 语音合成（TTS）"
+sidebarTitle: "SonexLabs"
+description: "SonexTTSService 语音合成（TTS）：使用 SonexLabs 流式 TTS API 将文本转换为语音。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="ayushi-agarwall"
+  maintainerUrl="https://github.com/ayushi-agarwall"
+  repo="https://github.com/sonexlabs/pipecat-sonex"
+/>
+
+## 概述
+
+`SonexTTSService` 使用 [SonexLabs](https://sonexlabs.com)
+的流式语音合成 API 将文本转换为语音。它通过 HTTP 流式传输音频并保持连接保活
+（keep-alive），降低首字音频延迟；支持多种音色与语言，未指定语言时自动检测。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/sonexlabs/pipecat-sonex"
+  >
+    SonexLabs 集成的源代码、示例与 issue
+  </Card>
+  <Card title="SonexLabs" icon="book" href="https://sonexlabs.com">
+    进一步了解 SonexLabs 的语音合成服务
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-sonex
+```
+
+## 前置条件
+
+### SonexLabs 账号设置
+
+使用 SonexLabs 语音合成服务前，需要：
+
+1. **SonexLabs 账号**：在 [SonexLabs](https://sonexlabs.com) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从账号可用音色中选一个音色 ID
+
+### 必需的环境变量
+
+- `SONEX_API_KEY`：用于身份验证的 SonexLabs API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  SonexLabs API 密钥。
+</ParamField>
+
+<ParamField path="voice" type="str" required>
+  用于合成的音色 ID。
+</ParamField>
+
+<ParamField path="language" type="str" default="None">
+  可选的语言覆盖。不设置则从输入文本自动检测。
+</ParamField>
+
+<ParamField path="settings" type="SonexTTSService.Settings" default="None">
+  运行时可配置设置，例如 `speed`。
+</ParamField>
+
+## Usage
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_sonex import SonexTTSService
+
+tts = SonexTTSService(
+    api_key=os.getenv("SONEX_API_KEY"),
+    voice=os.getenv("SONEX_VOICE_ID"),
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+## 兼容性
+
+已用 Pipecat v1.7.0 测试。

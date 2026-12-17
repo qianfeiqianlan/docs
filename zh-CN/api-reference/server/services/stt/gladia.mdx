@@ -1,0 +1,229 @@
+---
+title: "Gladia 语音识别（STT）"
+sidebarTitle: "Gladia"
+description: "GladiaSTTService 通过 Gladia 的 WebSocket API 提供实时语音识别（STT）：99+ 种语言、自定义词汇、翻译与情感分析。"
+---
+
+## 概述
+
+`GladiaSTTService` 使用 Gladia 的 WebSocket API 提供实时语音识别，支持 99+
+种语言、自定义词汇、翻译、情感分析以及全面的进阶音频处理能力。
+
+<CardGroup cols={2}>
+  <Card
+    title="Gladia STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.gladia.html"
+  >
+    Gladia STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-gladia.py"
+  >
+    带打断处理的完整示例
+  </Card>
+  <Card
+    title="Gladia 文档"
+    icon="book"
+    href="https://docs.gladia.io/api-reference/live-flow"
+  >
+    Gladia 官方文档与功能说明
+  </Card>
+  <Card title="Gladia 平台" icon="microphone" href="https://www.gladia.io/">
+    获取多语言转写能力与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Gladia 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[gladia]"
+```
+
+## 前置条件
+
+### Gladia 账号设置
+
+使用 Gladia STT 服务之前，需要：
+
+1. **Gladia 账号**：在 [Gladia](https://www.gladia.io/) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **区域选择**：选择首选区域（EU-West 或 US-West）
+
+### 必需的环境变量
+
+- `GLADIA_API_KEY`：用于认证的 Gladia API 密钥
+
+## 配置
+
+### GladiaSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Gladia API 密钥。
+</ParamField>
+
+<ParamField path="region" type="Literal['us-west', 'eu-west']" default="None">
+  处理音频的区域。为 `None` 时默认 `"eu-west"`。
+</ParamField>
+
+<ParamField path="url" type="str" default="https://api.gladia.io/v2/live">
+  用于会话初始化的 Gladia API URL。
+</ParamField>
+
+<ParamField path="encoding" type="str" default="wav/pcm">
+  音频编码格式。
+</ParamField>
+
+<ParamField path="bit_depth" type="int" default="16">
+  音频位深。
+</ParamField>
+
+<ParamField path="channels" type="int" default="1">
+  音频通道数。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GladiaSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="params" type="GladiaInputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GladiaSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="GladiaSTTService.Settings" default="None">
+  STT 服务的设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="max_buffer_size" type="int" default="20971520">
+  音频缓冲区的最大字节数（默认 20MB）。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  当 Gladia 的 VAD 检测到用户说话时，机器人是否应被打断。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float" default="1.49">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `GladiaSTTService.Settings(...)` 经 `settings` 构造参数传入的设置。用 `STTUpdateSettingsFrame`
+发送的修改在运行时不生效：会话沿用其打开时的设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                                   | 类型                       | 默认值        | 说明                                                                                              |
+| -------------------------------------- | -------------------------- | ------------- | ------------------------------------------------------------------------------------------------- |
+| `model`                                | `str`                      | `"solaria-1"` | STT 模型标识。_（继承自基础 STT 设置。）_                                                         |
+| `language`                             | `Language \| str`          | `None`        | 语音识别语言。本服务不发送该字段，因此不生效。改用 `language_config`。_（继承自基础 STT 设置。）_ |
+| `language_config`                      | `LanguageConfig`           | `None`        | 支持语种切换的详细语言配置。                                                                      |
+| `custom_metadata`                      | `dict[str, Any]`           | `None`        | 随请求附带的元数据。                                                                              |
+| `endpointing`                          | `float`                    | `None`        | 判定语音结束的静音时长（秒）。                                                                    |
+| `maximum_duration_without_endpointing` | `int`                      | `5`           | 无静音时话语的最长持续（秒）。                                                                    |
+| `pre_processing`                       | `PreProcessingConfig`      | `None`        | 音频预处理选项（音频增强器、语音阈值）。                                                          |
+| `realtime_processing`                  | `RealtimeProcessingConfig` | `None`        | 实时处理特性（自定义词汇、翻译、NER、情感分析）。                                                 |
+| `messages_config`                      | `MessagesConfig`           | `None`        | WebSocket 消息过滤选项。                                                                          |
+| `enable_vad`                           | `bool`                     | `False`       | 启用 Gladia 的 VAD 做话语结束检测。启用后不要再在智能体中使用其他 VAD。                           |
+
+## Usage
+
+### 基础配置
+
+```python
+import os
+
+from pipecat.services.gladia.stt import GladiaSTTService
+
+stt = GladiaSTTService(
+    api_key=os.getenv("GLADIA_API_KEY"),
+)
+```
+
+### 使用语言配置
+
+```python
+from pipecat.services.gladia.stt import GladiaSTTService
+from pipecat.services.gladia.config import LanguageConfig
+
+stt = GladiaSTTService(
+    api_key=os.getenv("GLADIA_API_KEY"),
+    region="us-west",
+    settings=GladiaSTTService.Settings(
+        model="solaria-1",
+        language_config=LanguageConfig(
+            languages=["en", "es"],
+            code_switching=True,
+        ),
+    ),
+)
+```
+
+### 使用实时处理
+
+```python
+from pipecat.services.gladia.stt import GladiaSTTService
+from pipecat.services.gladia.config import (
+    RealtimeProcessingConfig,
+    CustomVocabularyConfig,
+    CustomVocabularyItem,
+    TranslationConfig,
+)
+
+stt = GladiaSTTService(
+    api_key=os.getenv("GLADIA_API_KEY"),
+    settings=GladiaSTTService.Settings(
+        realtime_processing=RealtimeProcessingConfig(
+            custom_vocabulary=True,
+            custom_vocabulary_config=CustomVocabularyConfig(
+                vocabulary=[
+                    CustomVocabularyItem(value="Pipecat", intensity=0.8),
+                    "Gladia",
+                ],
+            ),
+            translation=True,
+            translation_config=TranslationConfig(
+                target_languages=["fr", "de"],
+                model="enhanced",
+            ),
+        ),
+    ),
+)
+```
+
+## 注意事项
+
+- **基于会话的连接**：Gladia 采用两步连接流程：先通过 HTTP POST 初始化会话，再连接到返回的会话
+  URL。会话 URL 与 ID 由服务自动管理。
+- **音频缓冲**：服务在本地缓冲音频数据，连接后发送。连接断开并重连后，缓冲的音频会自动重发，尽量减少转写缺口。
+- **Keepalive**：周期性发送空音频块维持 Gladia 连接（keepalive 间隔 5 秒，超时 20 秒）。
+- **内置 VAD**：在 Settings 中设置 `enable_vad=True` 使用 Gladia 的服务端 VAD。服务会提出每个轮次边界，并自动请求
+  `ExternalUserTurnStrategies`，由它们把这些提案解析为 `UserStartedSpeakingFrame` 和
+  `UserStoppedSpeakingFrame`，因此无需手动配置轮次策略。只有想覆盖该行为时才传入自己的
+  `user_turn_strategies`。使用 Gladia 的 VAD 时，不要在管道中启用其他 VAD。
+- **翻译**：Gladia 支持实时翻译到多个目标语言。翻译结果以 `TranslationFrame` 推送。
+
+## Event Handlers
+
+Gladia STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件              | 说明                      |
+| ----------------- | ------------------------- |
+| `on_connected`    | 已连接到 Gladia WebSocket |
+| `on_disconnected` | 已断开 Gladia WebSocket   |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Gladia")
+```

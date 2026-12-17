@@ -1,0 +1,92 @@
+---
+title: "Quickdial 语音合成（TTS）"
+sidebarTitle: "Quickdial"
+description: "QuickdialTTSService 基于 Quickdial 实时 TTS API 生成语音，扩展自 Pipecat 的基础 TTSService。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Quickdial AI"
+  maintainerUrl="https://github.com/samay-ai"
+  repo="https://github.com/samay-ai/pipecat-quickdial"
+/>
+
+## 概述
+
+`QuickdialTTSService` 使用 [Quickdial](https://quickdial.ai/)
+的实时语音合成 API 从文本生成语音。它扩展自 Pipecat 的
+`TTSService`，把 `TTSAudioRawFrame` 音频推入管道。Quickdial
+在音频生成的同时流式输出，按字符计费。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/samay-ai/pipecat-quickdial"
+  >
+    Quickdial 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-quickdial/"
+  >
+    PyPI 上的 `pipecat-quickdial` 包
+  </Card>
+  <Card title="Quickdial" icon="book" href="https://quickdial.ai/">
+    进一步了解 Quickdial 并获取 API 密钥
+  </Card>
+  <Card title="文档" icon="file-lines" href="https://quickdial.ai/docs">
+    Quickdial API 参考（REST + WebSocket）
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-quickdial
+```
+
+## 前置条件
+
+1. **Quickdial 账号** —— 在 [web.quickdial.ai](https://web.quickdial.ai) 注册（免费 100,000 字符，无需信用卡）。
+2. **API 密钥** —— 在控制台创建。
+
+### 必需的环境变量
+
+```bash
+QUICKDIAL_API_KEY=qtts_live_your_key
+```
+
+## 配置
+
+| 参数          | 类型   | 默认值                       | 说明                                          |
+| ------------- | ------ | ---------------------------- | --------------------------------------------- |
+| `api_key`     | `str`  | `QUICKDIAL_API_KEY` 环境变量 | 你的 Quickdial API 密钥。                     |
+| `voice`       | `str`  | `"alba"`                     | 音色名称（参见音色目录 / `GET /v1/voices`）。 |
+| `base_url`    | `str`  | `https://api.quickdial.ai`   | API base URL。                                |
+| `sample_rate` | `int`  | `24000`                      | 输出采样率（Hz）。                            |
+| `params`      | `dict` | `None`                       | 可选的模型参数（如 `temperature`、`speed`）。 |
+
+## Usage
+
+```python
+import os
+
+from pipecat_quickdial import QuickdialTTSService
+
+tts = QuickdialTTSService(
+    api_key=os.getenv("QUICKDIAL_API_KEY"),
+    voice="alba",
+)
+
+# ...add `tts` to your Pipecat Pipeline([...])
+```
+
+## 更多资源
+
+- [GitHub 上的 pipecat-quickdial](https://github.com/samay-ai/pipecat-quickdial) —— 源代码、示例与 issue
+- [Quickdial API 文档](https://quickdial.ai/docs)

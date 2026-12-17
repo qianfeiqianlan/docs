@@ -1,0 +1,175 @@
+---
+title: "基于 Gemini Live 构建"
+description: "使用 Google Gemini Live API 与 Pipecat 构建实时语音智能体：语音到语音对话、视觉与电话场景，支持函数调用，并可部署到 Pipecat Cloud。"
+---
+
+Gemini Live 是 Google 的语音到语音（speech-to-speech）API，可以与 AI 进行自然、实时的语音对话。借助 Pipecat，你可以构建可用于生产的语音智能体，把 Gemini Live 用在电话、Web 和移动应用中。
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/server/services/s2s/gemini-live"
+  >
+    Gemini Live 服务文档
+  </Card>
+  <Card
+    title="Pipecat CLI"
+    icon="terminal"
+    href="/zh-CN/api-reference/cli/overview"
+  >
+    创建项目脚手架并部署
+  </Card>
+</CardGroup>
+
+## 功能能力
+
+Pipecat 的 Gemini Live 集成支持多种模态与部署目标：
+
+<CardGroup cols={2}>
+  <Card title="语音" icon="microphone">
+    实时语音到语音对话，具备自然的轮次切换与语音活动检测（VAD）
+  </Card>
+  <Card title="视觉" icon="eye">
+    在音频之外同时处理视频与屏幕共享，实现多模态交互
+  </Card>
+  <Card title="电话" icon="phone">
+    通过 Twilio WebSocket 集成构建电话语音智能体
+  </Card>
+  <Card title="工具使用" icon="wrench">
+    支持函数调用，实现外部集成与动态响应
+  </Card>
+</CardGroup>
+
+### 架构
+
+Pipecat 负责管理客户端与 Gemini Live 之间的连接：
+
+<Frame>![Gemini Live 架构](/images/gemini-live-architecture.png)</Frame>
+
+Pipecat 服务器通过 WebRTC（Web/移动端）或 WebSocket（电话）与客户端传输媒体流，同时与 Gemini Live 保持持久连接，完成实时 AI 处理。
+
+## 快速开始
+
+最快的上手方式是使用 Pipecat CLI：
+
+```bash
+# Install the CLI
+uv tool install "pipecat-ai[cli]"
+
+# Start a new project
+pipecat init
+```
+
+当 `init` 询问你想怎么构建时，选择 **Scaffold a runnable bot now**。向导会引导你完成以下选择：
+
+- **机器人类型**：Gemini Live（语音到语音）
+- **传输（Transport）**：Daily WebRTC、Twilio 或其他
+- **部署目标**：本地开发或 Pipecat Cloud
+
+<Tip>所有 CLI 命令都可以用 `pipecat`，也可以用更短的别名 `pc`。</Tip>
+
+## 起步项目
+
+这些完整的示例展示了 Gemini Live 在生产场景中的应用。每个示例都包含本地开发配置和 Pipecat Cloud 部署配置。
+
+### 电话机器人（Twilio）
+
+基于电话的语音智能体，使用 Gemini Live 与 Twilio WebSocket。演示通过“两真一假”游戏展示自然的对话流程。
+
+<Card
+  title="电话机器人起步项目"
+  icon="phone"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/gemini-live-starters/phone-bot"
+>
+  构建集成 Twilio 的生产级电话智能体
+</Card>
+
+**立即尝试**：拨打 **1-970-LIVE-API**（1-970-548-3274）与在线演示对话。
+
+**你将学到**：
+
+- Twilio WebSocket 传输配置
+- 在 Gemini Live 之外集成 Google STT/TTS
+- 来电的 TwiML 配置
+- 结合电话功能的 Pipecat Cloud 部署
+
+### Web 机器人（视觉）
+
+基于浏览器的智能体，具备屏幕共享与视觉能力，使用 Next.js 客户端和 Daily WebRTC 传输构建。
+
+<Note>
+  该起步项目目前仍在使用旧版 Voice UI Kit npm 包。新的 UI 开发请改用 [Pipecat
+  UI](/zh-CN/client/pipecat-ui)——它的替代品，组件通过 shadcn CLI
+  以源码形式安装。
+</Note>
+
+<Card
+  title="Web 机器人起步项目"
+  icon="browser"
+  href="https://github.com/pipecat-ai/pipecat-examples/tree/main/gemini-live-starters/web-bot"
+>
+  构建具备视觉与屏幕共享能力的 Web 智能体
+</Card>
+
+**你将学到**：
+
+- 面向 Web 客户端的 Daily WebRTC 传输
+- 使用 Gemini Live 处理视觉/屏幕共享
+- 使用旧版 Voice UI Kit 组件的 Next.js 客户端
+- 可调整大小的面板与事件日志
+
+## 部署
+
+两个起步项目都带有 [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 配置，由它负责扩缩容、监控与全球部署。
+
+```bash
+# Authenticate with Pipecat Cloud
+pipecat cloud auth login
+
+# Deploy your agent
+pipecat cloud deploy
+```
+
+每个起步项目都包含一个 `pcc-deploy.toml` 文件，为智能体配置与扩缩容提供了合理的默认值。
+
+<Card
+  title="Pipecat Cloud 部署"
+  icon="cloud"
+  href="/zh-CN/pipecat-cloud/fundamentals/deploy"
+>
+  进一步了解生产环境部署
+</Card>
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="函数调用"
+    icon="code"
+    href="/zh-CN/pipecat/learn/function-calling"
+  >
+    添加外部集成与动态响应
+  </Card>
+  <Card
+    title="React Client SDK"
+    icon="react"
+    href="/zh-CN/api-reference/client/react/overview"
+  >
+    构建自定义 Web 界面
+  </Card>
+  <Card
+    title="电话指南"
+    icon="phone-volume"
+    href="/zh-CN/pipecat-cloud/guides/telephony/twilio-websocket"
+  >
+    深入了解电话集成
+  </Card>
+  <Card
+    title="核心概念"
+    icon="graduation-cap"
+    href="/zh-CN/pipecat/learn/overview"
+  >
+    理解 Pipecat 管道与处理器
+  </Card>
+</CardGroup>

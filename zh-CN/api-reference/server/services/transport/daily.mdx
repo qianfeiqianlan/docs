@@ -1,0 +1,1006 @@
+---
+title: "Daily 传输（Transport）"
+"og:title": "Daily 传输（Transport） - Pipecat 服务端"
+sidebarTitle: "Daily"
+description: "DailyTransport 通过 Daily 托管的 WebRTC 基础设施连接 Pipecat 管道，提供实时音频与视频会话、参与者管理、内置转写、录制与电话功能。"
+---
+
+## 概述
+
+`DailyTransport` 使用 Daily 托管的 WebRTC 平台提供实时音频与视频通信。它处理双向媒体流、参与者管理、转写、录制与电话功能，无需自建 WebRTC 基础设施。WebRTC 连接、NAT 穿越与全球媒体路由的全部复杂性都由 Daily 管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="DailyTransport API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.daily.transport.html"
+  >
+    传输方法与配置选项
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-daily.py"
+  >
+    完整的 Daily 传输语音智能体示例
+  </Card>
+  <Card
+    title="Daily API 文档"
+    icon="book"
+    href="https://docs.daily.co/reference/rest-api"
+  >
+    Daily REST API 与平台官方文档
+  </Card>
+  <Card
+    title="Daily 控制台"
+    icon="external-link"
+    href="https://dashboard.daily.co/u/signup?pipecat=true"
+  >
+    注册 Daily API 并管理房间
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 `DailyTransport` 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[daily]"
+```
+
+## 前置条件
+
+### Daily 账号设置
+
+使用 DailyTransport 之前，你需要：
+
+1. **Daily 账号**：在 [Daily 控制台](https://dashboard.daily.co/u/signup?pipecat=true) 注册
+2. **API 密钥**：在控制台面板生成 Daily API 密钥
+3. **房间创建**：连接之前必须先创建 Daily 房间（参见 Usage 一节）
+
+### 必需的环境变量
+
+- `DAILY_API_KEY`：用于创建和管理房间的 Daily API 密钥
+
+## 主要特性
+
+- **托管式 WebRTC**：无需搭建任何基础设施——WebRTC 的全部复杂性由 Daily 处理
+- **多参与者支持**：以独立的音频/视频轨道处理多名参与者
+- **多轨道音频/视频**：可按轨道配置同时发布多条自定义音频与视频轨道，内置支持 Daily 的 `screenAudio` 与 `screenVideo` 目的地
+- **内置转写**：通过 Deepgram 集成实现实时语音转文本
+- **电话集成**：通过 [SIP](/zh-CN/pipecat/telephony/twilio-daily-sip)/[PSTN](/zh-CN/pipecat/telephony/daily-pstn) 支持电话号码呼入/呼出
+- **录制与直播**：内置通话录制与直播推流能力
+- **全球基础设施**：Daily 边缘网络确保全球低延迟
+- **高级控制**：参与者管理、权限与媒体路由
+
+## 配置
+
+### DailyTransport
+
+<ParamField path="room_url" type="str" required>
+  要连接的 Daily 房间 URL。
+</ParamField>
+
+<ParamField path="token" type="str | None" required>
+  房间的身份验证令牌，或 `None`。私有房间或需要特定权限时必填。
+</ParamField>
+
+<ParamField path="bot_name" type="str" required>
+  机器人在通话中的显示名称。
+</ParamField>
+
+<ParamField path="params" type="DailyParams" default="DailyParams()">
+  传输配置参数。参见下文 [DailyParams](#dailyparams)；继承的基础参数参见
+  [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params)。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### DailyParams
+
+继承 [TransportParams](/zh-CN/api-reference/server/services/transport/transport-params) 的全部参数（音频与视频设置），另有以下字段：
+
+<ParamField path="api_url" type="str" default="https://api.daily.co/v1">
+  Daily API base URL。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="">
+  Daily API 身份验证密钥。设置 `dialin_settings` 时必填。
+</ParamField>
+
+<ParamField path="audio_in_user_tracks" type="bool" default="True">
+  以独立轨道（而非混合流）接收用户音频。
+</ParamField>
+
+<ParamField path="dialin_settings" type="DailyDialinSettings" default="None">
+  呼入功能的设置。参见下文 [DailyDialinSettings](#dailydialinsettings)。
+</ParamField>
+
+<ParamField path="camera_out_enabled" type="bool" default="True">
+  是否启用主摄像头输出轨道。
+</ParamField>
+
+<ParamField
+  path="camera_out_send_settings"
+  type="Dict[str, Any]"
+  default="None"
+>
+  摄像头输出轨道的发布设置。该字典原样传给 Daily
+  客户端的摄像头发布设置，可完全控制编码、编解码器、比特率与帧率。参见 [Daily
+  VideoPublishingSettings](https://reference-python.daily.co/types.html#videopublishingsettings)。
+</ParamField>
+
+<ParamField
+  path="custom_audio_track_params"
+  type="Mapping[str, DailyCustomAudioTrackParams]"
+  default="None"
+>
+  自定义音频轨道的按目的地配置。参见下文
+  [DailyCustomAudioTrackParams](#dailycustomaudiotrackparams)。
+</ParamField>
+
+<ParamField
+  path="custom_video_track_params"
+  type="Mapping[str, DailyCustomVideoTrackParams]"
+  default="None"
+>
+  自定义视频轨道的按目的地配置。参见下文
+  [DailyCustomVideoTrackParams](#dailycustomvideotrackparams)。
+</ParamField>
+
+<ParamField path="initial_receive_bitrate" type="int | None" default="None">
+  预期下载带宽（比特/秒）。SFU
+  从该值开始估计可向机器人发送的速率，因此入站视频能更快达到完整质量。`None`
+  保持 Daily 默认的 1 Mbps。
+</ParamField>
+
+<ParamField path="microphone_out_enabled" type="bool" default="True">
+  是否启用主麦克风轨道。
+</ParamField>
+
+<ParamField path="transcription_enabled" type="bool" default="False">
+  是否启用 Daily 内置语音转写（由 Deepgram 提供支持）。需要
+  `token`：没有令牌时转写不会启动，并触发 `on_error`。
+</ParamField>
+
+<ParamField
+  path="transcription_settings"
+  type="DailyTranscriptionSettings"
+  default="DailyTranscriptionSettings()"
+>
+  转写服务的配置。参见下文
+  [DailyTranscriptionSettings](#dailytranscriptionsettings)。
+</ParamField>
+
+### DailyDialinSettings
+
+Daily 呼入（SIP）功能的设置。
+
+<ParamField path="call_id" type="str" default="">
+  通话 ID（UUID），表示 SIP 网络中的会话 ID。
+</ParamField>
+
+<ParamField path="call_domain" type="str" default="">
+  通话域（UUID），表示你在 SIP 网络上的 Daily 域。
+</ParamField>
+
+### DailyTranscriptionSettings
+
+Daily 内置转写服务（Deepgram）的配置。
+
+<ParamField path="language" type="str" default="en">
+  转写使用的 ISO 语言代码。
+</ParamField>
+
+<ParamField path="model" type="str" default="nova-2-general">
+  使用的 Deepgram 转写模型。
+</ParamField>
+
+<ParamField path="profanity_filter" type="bool" default="True">
+  是否过滤转写中的脏话。
+</ParamField>
+
+<ParamField path="redact" type="bool" default="False">
+  是否脱敏敏感信息。
+</ParamField>
+
+<ParamField path="endpointing" type="bool" default="True">
+  是否使用端点检测来确定语音分段。
+</ParamField>
+
+<ParamField path="punctuate" type="bool" default="True">
+  是否为转写添加标点。
+</ParamField>
+
+<ParamField path="includeRawResponse" type="bool" default="True">
+  是否包含来自 Deepgram 的原始响应数据。保持 `True`：设为 `False`
+  时，每条转写都作为 `InterimTranscriptionFrame` 推送，管道收不到任何
+  `TranscriptionFrame`。
+</ParamField>
+
+<ParamField
+  path="extra"
+  type="Mapping[str, Any]"
+  default='{"interim_results": True}'
+>
+  传给 Deepgram 转写服务的附加参数。
+</ParamField>
+
+### DailyCustomAudioTrackParams
+
+自定义音频轨道的配置。未提供 `send_settings` 时，轨道使用默认音频发布设置（比特率、声道配置等）。`custom_audio_track_params` 中没有对应条目的目的地会得到一条单声道轨道，采样率为传输的输出采样率。
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。默认为传输的输出采样率。
+</ParamField>
+
+<ParamField path="channels" type="int" default="1">
+  音频声道数。
+</ParamField>
+
+<ParamField path="send_settings" type="Dict[str, Any]" default="None">
+  该轨道可选的 Daily sendSettings 字典。参见 [Daily
+  AudioPublishingSettings](https://reference-python.daily.co/types.html#audiopublishingsettings)。
+</ParamField>
+
+### DailyCustomVideoTrackParams
+
+自定义视频轨道的配置。未提供 `send_settings` 时，轨道使用默认视频发布设置（帧率、比特率、编解码器等）。`custom_video_track_params` 中没有对应条目的目的地使用传输的 `video_out_width`、`video_out_height` 和 `video_out_color_format`。
+
+<ParamField path="width" type="int" default="1024">
+  视频宽度（像素）。
+</ParamField>
+
+<ParamField path="height" type="int" default="768">
+  视频高度（像素）。
+</ParamField>
+
+<ParamField path="color_format" type="str" default="RGB">
+  视频颜色格式（如 "RGB"、"RGBA"、"BGRA"）。
+</ParamField>
+
+<ParamField path="send_settings" type="Dict[str, Any]" default="None">
+  该轨道可选的 Daily sendSettings 字典。参见 [Daily
+  VideoPublishingSettings](https://reference-python.daily.co/types.html#videopublishingsettings)。
+</ParamField>
+
+## Usage
+
+DailyTransport 将你的 Pipecat 机器人接入 Daily 房间，机器人可通过音频、视频与数据通道与参与者交流。机器人加入之前，必须先用 Daily API 创建房间。
+
+该传输与 Pipecat 管道集成，把参与者音频交给你的 STT、LLM 与 TTS 服务处理，再把响应发回参与者。
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/transports/transports-daily.py)，包括：
+
+- Daily 房间创建与令牌管理
+- 带转写与 VAD 的传输配置
+- 管道集成与参与者事件处理
+- 录制与呼出等高级特性
+
+## 帧
+
+**发送给传输的帧：**
+
+| 帧                                       | 字段                                                   | 作用                                                                                                                                                                                                                                                       |
+| ---------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DailySIPTransferFrame`                  | `settings`                                             | 在前排队的音频播放完毕后，把电话或 SIP 通话转移到 `settings["toEndPoint"]`（电话号码或 SIP URI）。`settings` 中没有 `sessionId` 时转移的是呼出会话，否则是呼入会话。                                                                                       |
+| `DailySIPReferFrame`                     | `settings`                                             | 在前排队的音频播放完毕后，向 `settings["toEndPoint"]` 为通话发送 SIP REFER。`settings` 中没有 `sessionId` 时针对呼出会话发送，否则针对呼入会话；两者都没有则以错误失败。                                                                                   |
+| `DailyUpdateRemoteParticipantsFrame`     | `remote_participants`                                  | 在前排队的音频播放完毕后，应用 Daily 的[远程参与者更新](https://reference-python.daily.co/api_reference.html#daily.CallClient.update_remote_participants)，例如权限。                                                                                      |
+| `DailyOutputDTMFFrame`                   | `buttons`, `session_id`, `digit_duration_ms`, `method` | 在前排队的音频播放完毕后发送 DTMF 按键音。没有 `session_id` 时发送给呼出会话，否则是呼入会话；两者都不提供则不发送并推送一个 `ErrorFrame`。`digit_duration_ms` 或 `method`（`"telephone-event"`、`"sip-info"` 或 `"auto"`）为 `None` 时使用 Daily 默认值。 |
+| `DailyOutputDTMFUrgentFrame`             | `buttons`, `session_id`, `digit_duration_ms`, `method` | 立即发送 DTMF 按键音，行为同 `DailyOutputDTMFFrame`。                                                                                                                                                                                                      |
+| `DailyOutputTransportMessageFrame`       | `message`, `participant_id`                            | 在前排队的音频播放完毕后，向 `participant_id` 发送应用消息；为 `None` 时发给所有人。                                                                                                                                                                       |
+| `DailyOutputTransportMessageUrgentFrame` | `message`, `participant_id`                            | 立即发送应用消息，行为同 `DailyOutputTransportMessageFrame`。                                                                                                                                                                                              |
+
+Daily 拒绝转移、REFER 或参与者更新时，传输会推送一个 `ErrorFrame`。[`OutputDTMFFrame`](/zh-CN/api-reference/server/frames/data-frames#outputdtmfframe) 与 [`OutputDTMFUrgentFrame`](/zh-CN/api-reference/server/frames/system-frames#outputdtmfurgentframe) 也走 Daily 的 DTMF 通道而非音频按键音，目标是呼出会话，否则是呼入会话。
+
+**传输推送的帧：**
+
+| 帧                                | 字段                        | 含义                                                                                                                                                                             |
+| --------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DailyInputTransportMessageFrame` | `message`, `participant_id` | 来自参与者 `participant_id` 的应用消息，同时向上游与下游推送。它是 [`InputTransportMessageFrame`](/zh-CN/api-reference/server/frames/system-frames#inputtransportmessageframe)。 |
+
+把告别语和转移一起入队，转移会等告别语播放完毕再执行：
+
+```python
+from pipecat.frames.frames import TTSSpeakFrame
+from pipecat.transports.daily.transport import DailySIPTransferFrame
+
+goodbye = TTSSpeakFrame("Transferring you to our billing team now.")
+transfer = DailySIPTransferFrame(settings={"toEndPoint": "+15551234567"})
+# Otherwise the caller talking over the goodbye drops the transfer
+goodbye.interruptible = False
+transfer.interruptible = False
+
+await worker.queue_frames([goodbye, transfer])
+```
+
+由 LLM 决定的转移参见[实现冷转移](/zh-CN/pipecat/telephony/daily-pstn)。
+
+## 方法
+
+### capture_participant_transcription()
+
+```python
+async def capture_participant_transcription(participant_id: str)
+```
+
+为参与者请求 Daily 的内置转写。未设置 `transcription_enabled` 时什么也不做；参见[使用内置转写](#使用内置转写)。
+
+### capture_participant_audio()
+
+```python
+async def capture_participant_audio(
+    participant_id: str,
+    audio_source: str = "microphone",
+    sample_rate: int = 16000,
+)
+```
+
+捕获参与者音频源（`"microphone"`、`"screenAudio"` 或自定义轨道名）之一，以 `UserAudioRawFrame` 推送，`user_id` 设为该参与者，`transport_source` 设为 `audio_source`。默认 `audio_in_user_tracks=True` 时，每个参与者的麦克风在其加入时即被捕获，因此其他源需要调用该方法。要求 `audio_in_enabled=True` 且管道中包含 `transport.input()`。
+
+### capture_participant_video()
+
+```python
+async def capture_participant_video(
+    participant_id: str,
+    framerate: int | None = 30,
+    video_source: str = "camera",
+    color_format: str = "RGB",
+    *,
+    on_request_only: bool = False,
+)
+```
+
+捕获参与者视频源之一，把其帧以 `color_format` 作为 `UserImageRawFrame` 推送。其余参数的行为见[按需捕获视频](/zh-CN/api-reference/server/services/transport/transport-params)。要求 `video_in_enabled=True` 且管道中包含 `transport.input()`。
+
+### start_dialout()
+
+```python
+async def start_dialout(
+    settings: Mapping[str, Any] | None = None,
+) -> tuple[str, str | None]
+```
+
+从房间呼出并返回 `(session_id, error)`，成功时 `error` 为 `None`。`settings` 接受 Daily 的[呼出设置](https://reference-python.daily.co/api_reference.html#daily.CallClient.start_dialout)，如 `phoneNumber` 或 `sipUri`。房间需要启用呼出；参见 [Daily PSTN](/zh-CN/pipecat/telephony/daily-pstn) 与 [Daily SIP](/zh-CN/pipecat/telephony/daily-sip)。
+
+### stop_dialout()
+
+```python
+async def stop_dialout(participant_id: str) -> str | None
+```
+
+挂断对参与者的呼出通话，返回错误描述；成功时返回 `None`。
+
+### start_recording()
+
+```python
+async def start_recording(
+    streaming_settings: Mapping[str, Any] | None = None,
+    stream_id: str | None = None,
+    force_new: bool | None = None,
+) -> tuple[str, str | None]
+```
+
+启动 Daily 云端录制并返回 `(stream_id, error)`，成功时 `error` 为 `None`。必须通过 `enable_recording` 在房间或令牌上启用云端录制；参见 [DailyRESTHelper](/zh-CN/api-reference/server/utilities/daily/rest-helper)。录制事件见[录制](#录制)一节。
+
+```python
+@transport.event_handler("on_first_participant_joined")
+async def on_first_participant_joined(transport, participant):
+    stream_id, error = await transport.start_recording()
+    if error:
+        logger.error(f"Failed to start recording: {error}")
+```
+
+若要从机器人加入的那一刻起就开始录制，请用 `DailyRESTHelper` 配置会议令牌：
+
+```python
+from pipecat.transports.daily.utils import (
+    DailyMeetingTokenParams,
+    DailyMeetingTokenProperties,
+)
+
+token = await helper.get_token(
+    room_url="https://your-domain.daily.co/my-room",
+    params=DailyMeetingTokenParams(
+        properties=DailyMeetingTokenProperties(
+            enable_recording="cloud",
+            start_cloud_recording=True,
+        )
+    ),
+)
+```
+
+### stop_recording()
+
+```python
+async def stop_recording(stream_id: str | None = None) -> str | None
+```
+
+停止云端录制，返回错误描述；成功时返回 `None`。
+
+### update_publishing()
+
+```python
+async def update_publishing(publishing_settings: Mapping[str, Any]) -> str | None
+```
+
+更新机器人的[发布设置](https://reference-python.daily.co/types.html#publishingsettings)（如摄像头编码），返回错误描述；成功时返回 `None`。
+
+### participants()
+
+```python
+def participants() -> Mapping[str, Any]
+```
+
+按 Daily 报告的原样返回房间中的参与者，以参与者 ID 为键，机器人位于 `"local"` 键下。
+
+## 注意事项
+
+### 使用内置转写
+
+Daily 可以替你转写通话（由 Deepgram 提供支持），而不必在管道中添加专门的 STT 服务。在 `DailyParams` 上设置 `transcription_enabled=True`：
+
+```python
+from pipecat.transports.daily.transport import (
+    DailyTransport,
+    DailyParams,
+    DailyTranscriptionSettings,
+)
+
+transport = DailyTransport(
+    room_url,
+    token,
+    "Voice Bot",
+    DailyParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        transcription_enabled=True,
+        transcription_settings=DailyTranscriptionSettings(
+            language="en",
+            model="nova-3-general",
+        ),
+    ),
+)
+```
+
+启用后，Daily 在服务端运行转写，传输把 `TranscriptionFrame` 推入管道。**你无需再添加单独的 STT 服务**（不需要 `DeepgramSTTService` 等）——传输承担了这一角色。机器人收到的转写与通话中参与者看到的相同，也可以直接通过 [`on_transcription_message`](#on_transcription_message) 事件处理。
+
+传输只为传入 `capture_participant_transcription()` 的参与者请求转写，因此要转写每个参与者都需调用一次：
+
+```python
+@transport.event_handler("on_first_participant_joined")
+async def on_first_participant_joined(transport, participant):
+    await transport.capture_participant_transcription(participant["id"])
+```
+
+何时用它、何时用专门的 STT 服务：
+
+- **内置（`transcription_enabled=True`）**：少接一个服务。由 Daily 按参与者分钟计费，与你自己 Deepgram 密钥分开。对服务商与调优的控制较少。
+- **管道中的专门 STT 服务**：完全掌控服务商、模型与设置，计入你自己的服务商账号。大多数 Pipecat 示例采用这种方式。参见[语音识别](/zh-CN/pipecat/learn/speech-to-text)。
+
+<Warning>
+  只能启用一个 STT 服务。既启用 `transcription_enabled` **又**添加 STT
+  处理器，会把同一段音频转写两次、计费两次。
+</Warning>
+
+### 屏幕音频目的地
+
+DailyTransport 内置支持 Daily 的 `screenAudio` 目的地。当 `audio_out_destinations` 参数包含 `"screenAudio"` 时，传输启动时会自动创建一条专用的屏幕音频轨道：
+
+```python
+params = DailyParams(
+    audio_out_enabled=True,
+    audio_out_destinations=["screenAudio"]
+)
+
+# Route frames to the screen audio track
+frame = OutputAudioRawFrame(...)
+frame.transport_destination = "screenAudio"
+```
+
+可选地用自定义参数配置 `screenAudio` 轨道：
+
+```python
+params = DailyParams(
+    audio_out_enabled=True,
+    audio_out_destinations=["screenAudio"],
+    custom_audio_track_params={
+        "screenAudio": DailyCustomAudioTrackParams(
+            sample_rate=48000,
+            channels=2,
+            send_settings={"maxBitrate": 128000}
+        )
+    }
+)
+```
+
+### 屏幕视频目的地
+
+DailyTransport 内置支持 Daily 的 `screenVideo` 目的地。当 `video_out_destinations` 参数包含 `"screenVideo"` 时，传输启动时会自动创建一条专用的屏幕视频轨道：
+
+```python
+params = DailyParams(
+    video_out_enabled=True,
+    video_out_is_live=True,
+    video_out_width=1280,
+    video_out_height=720,
+    video_out_destinations=["screenVideo"]
+)
+
+# Route frames to the screen video track
+frame = OutputImageRawFrame(...)
+frame.transport_destination = "screenVideo"
+```
+
+### 摄像头发布设置
+
+`camera_out_send_settings` 参数提供对摄像头轨道发布配置的完全控制：
+
+```python
+params = DailyParams(
+    camera_out_send_settings={
+        "maxQuality": "high",
+        "encodings": {
+            "high": {"maxBitrate": 2_000_000, "maxFramerate": 30}
+        },
+    },
+)
+```
+
+<Warning>
+  `TransportParams.video_out_bitrate` 参数在 Daily 上已弃用。改用
+  `DailyParams.camera_out_send_settings`
+  配置摄像头发布编码（比特率、帧率、编解码器等）。
+</Warning>
+
+## Event Handlers
+
+DailyTransport 提供房间生命周期、参与者管理、消息、电话与录制相关的事件处理器。在传输实例上用 `@event_handler` 装饰器注册处理器。
+
+### 事件汇总
+
+| 事件                                   | 说明                           |
+| -------------------------------------- | ------------------------------ |
+| `on_joined`                            | 机器人已加入房间               |
+| `on_connected`                         | 机器人已连接到房间             |
+| `on_left`                              | 机器人已离开房间               |
+| `on_before_leave`                      | 即将离开房间（同步）           |
+| `on_error`                             | 发生传输错误                   |
+| `on_call_state_updated`                | 通话状态已变更                 |
+| `on_network_connection_status_updated` | 通话所需的网络连接中断或已连接 |
+| `on_first_participant_joined`          | 第一名参与者加入房间           |
+| `on_participant_joined`                | 一名参与者加入                 |
+| `on_participant_left`                  | 一名参与者离开                 |
+| `on_participant_updated`               | 参与者的状态已更新             |
+| `on_client_connected`                  | 一名参与者已连接               |
+| `on_client_disconnected`               | 一名参与者已断开               |
+| `on_active_speaker_changed`            | 当前说话人已变更               |
+| `on_app_message`                       | 已收到应用消息                 |
+| `on_transcription_message`             | 已收到转写消息                 |
+| `on_transcription_stopped`             | 转写已停止                     |
+| `on_transcription_error`               | 发生转写错误                   |
+| `on_recording_started`                 | 录制已开始                     |
+| `on_recording_stopped`                 | 录制已停止                     |
+| `on_recording_error`                   | 发生录制错误                   |
+| `on_dialin_connected`                  | 呼入通话已连接                 |
+| `on_dialin_ready`                      | 呼入 SIP 端点就绪              |
+| `on_dialin_stopped`                    | 呼入通话已停止                 |
+| `on_dialin_error`                      | 发生呼入错误                   |
+| `on_dialin_warning`                    | 呼入警告                       |
+| `on_dialout_answered`                  | 呼出通话已应答                 |
+| `on_dialout_connected`                 | 呼出通话已连接                 |
+| `on_dialout_stopped`                   | 呼出通话已停止                 |
+| `on_dialout_error`                     | 发生呼出错误                   |
+| `on_dialout_warning`                   | 呼出警告                       |
+| `on_dtmf_event`                        | 已收到 DTMF 按键音             |
+
+### 房间生命周期
+
+#### on_joined
+
+机器人成功加入 Daily 房间时触发。
+
+```python
+@transport.event_handler("on_joined")
+async def on_joined(transport, data):
+    print(f"Bot joined the room: {data}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                      |
+| ----------- | ---------------- | ------------------------- |
+| `transport` | `DailyTransport` | 传输实例                  |
+| `data`      | `dict`           | 来自 Daily 的加入事件数据 |
+
+#### on_connected
+
+机器人连接到 Daily 房间时触发。它是 `on_joined` 的别名，在所有传输类型上提供一致的事件名。
+
+```python
+@transport.event_handler("on_connected")
+async def on_connected(transport, data):
+    print(f"Bot connected to the room: {data}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                      |
+| ----------- | ---------------- | ------------------------- |
+| `transport` | `DailyTransport` | 传输实例                  |
+| `data`      | `dict`           | 来自 Daily 的加入事件数据 |
+
+#### on_left
+
+机器人离开 Daily 房间时触发。
+
+```python
+@transport.event_handler("on_left")
+async def on_left(transport):
+    print("Bot left the room")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明     |
+| ----------- | ---------------- | -------- |
+| `transport` | `DailyTransport` | 传输实例 |
+
+#### on_before_leave
+
+在机器人离开房间之前同步触发。用于必须在断开前完成的清理工作，例如停止转写。
+
+```python
+@transport.event_handler("on_before_leave")
+async def on_before_leave(transport):
+    print("About to leave the room...")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明     |
+| ----------- | ---------------- | -------- |
+| `transport` | `DailyTransport` | 传输实例 |
+
+<Note>
+  这是**同步**事件——所有处理器执行完毕之前，机器人不会离开房间。处理器要保持快速。
+</Note>
+
+#### on_error
+
+发生传输级错误时触发。
+
+通话在未调用 `leave()` 的情况下结束时（机器人被移出，或房间或会议结束）也会触发一次。此后传输会丢弃应用消息，直到重新加入。
+
+```python
+@transport.event_handler("on_error")
+async def on_error(transport, error):
+    print(f"Transport error: {error}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明     |
+| ----------- | ---------------- | -------- |
+| `transport` | `DailyTransport` | 传输实例 |
+| `error`     | `str`            | 错误消息 |
+
+#### on_call_state_updated
+
+通话状态变化时触发（如 joining、joined、leaving、left）。
+
+```python
+@transport.event_handler("on_call_state_updated")
+async def on_call_state_updated(transport, state):
+    print(f"Call state: {state}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明         |
+| ----------- | ---------------- | ------------ |
+| `transport` | `DailyTransport` | 传输实例     |
+| `state`     | `str`            | 新的通话状态 |
+
+#### on_network_connection_status_updated
+
+通话所需的网络连接中断或恢复时触发。
+
+`"signalling"` 连接中断期间，传输会记录警告并丢弃应用消息，直到重新连接。发送失败的应用消息会作为错误报告一次，直到某次发送成功。
+
+```python
+@transport.event_handler("on_network_connection_status_updated")
+async def on_network_connection_status_updated(transport, status):
+    print(f"{status['connection']}: {status['event']}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                                                                                                                 |
+| ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `transport` | `DailyTransport` | 传输实例                                                                                                             |
+| `status`    | `dict`           | `connection`（`"signalling"`、`"sendTransport"` 或 `"recvTransport"`）与 `event`（`"connected"` 或 `"interrupted"`） |
+
+### 参与者
+
+#### on_first_participant_joined
+
+第一名参与者（机器人除外）加入房间时触发。通常用它来开启对话。
+
+```python
+@transport.event_handler("on_first_participant_joined")
+async def on_first_participant_joined(transport, participant):
+    await worker.queue_frame(TTSSpeakFrame("Hello! How can I help you today?"))
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                    |
+| ------------- | ---------------- | ----------------------- |
+| `transport`   | `DailyTransport` | 传输实例                |
+| `participant` | `dict`           | 来自 Daily 的参与者数据 |
+
+#### on_participant_joined
+
+任何参与者加入房间时触发。
+
+```python
+@transport.event_handler("on_participant_joined")
+async def on_participant_joined(transport, participant):
+    print(f"Participant joined: {participant['id']}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                    |
+| ------------- | ---------------- | ----------------------- |
+| `transport`   | `DailyTransport` | 传输实例                |
+| `participant` | `dict`           | 来自 Daily 的参与者数据 |
+
+<Note>
+  参与者加入时，`on_participant_joined` 与 `on_client_connected`
+  都会触发。如果只需对第一名参与者做出反应，用 `on_first_participant_joined`。
+</Note>
+
+#### on_participant_left
+
+参与者离开房间时触发。
+
+```python
+@transport.event_handler("on_participant_left")
+async def on_participant_left(transport, participant, reason):
+    print(f"Participant {participant['id']} left: {reason}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                    |
+| ------------- | ---------------- | ----------------------- |
+| `transport`   | `DailyTransport` | 传输实例                |
+| `participant` | `dict`           | 来自 Daily 的参与者数据 |
+| `reason`      | `str`            | 参与者离开的原因        |
+
+#### on_participant_updated
+
+参与者状态变化时触发（如音频/视频轨道启用/禁用）。
+
+```python
+@transport.event_handler("on_participant_updated")
+async def on_participant_updated(transport, participant):
+    print(f"Participant updated: {participant['id']}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                          |
+| ------------- | ---------------- | ----------------------------- |
+| `transport`   | `DailyTransport` | 传输实例                      |
+| `participant` | `dict`           | 来自 Daily 的更新后参与者数据 |
+
+#### on_client_connected / on_client_disconnected
+
+与传输无关的别名，分别伴随 `on_participant_joined` 与 `on_participant_left` 触发，用于与其他传输兼容。两者都收到 `(transport, participant)`：`on_client_disconnected` 没有 `reason`。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, participant):
+    print(f"Client connected: {participant['id']}")
+```
+
+#### on_active_speaker_changed
+
+房间中的当前说话人变化时触发。
+
+```python
+@transport.event_handler("on_active_speaker_changed")
+async def on_active_speaker_changed(transport, participant):
+    print(f"Active speaker: {participant['id']}")
+```
+
+**参数：**
+
+| 参数          | 类型             | 说明                   |
+| ------------- | ---------------- | ---------------------- |
+| `transport`   | `DailyTransport` | 传输实例               |
+| `participant` | `dict`           | 当前说话人的参与者数据 |
+
+### 消息
+
+#### on_app_message
+
+收到来自参与者的应用消息时触发。
+
+```python
+@transport.event_handler("on_app_message")
+async def on_app_message(transport, message, sender):
+    print(f"Message from {sender}: {message}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明              |
+| ----------- | ---------------- | ----------------- |
+| `transport` | `DailyTransport` | 传输实例          |
+| `message`   | `Any`            | 消息内容          |
+| `sender`    | `str`            | 发送者的参与者 ID |
+
+#### on_transcription_message
+
+收到来自 Daily 内置转写服务的转写消息时触发。
+
+```python
+@transport.event_handler("on_transcription_message")
+async def on_transcription_message(transport, message):
+    print(f"Transcription: {message['text']}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                                                                    |
+| ----------- | ---------------- | ----------------------------------------------------------------------- |
+| `transport` | `DailyTransport` | 传输实例                                                                |
+| `message`   | `dict`           | 转写消息，含 `text`、`participantId`、`timestamp` 与 `rawResponse` 字段 |
+
+#### on_transcription_stopped / on_transcription_error
+
+用于监控 Daily 内置转写的事件。
+
+```python
+@transport.event_handler("on_transcription_stopped")
+async def on_transcription_stopped(transport, stopped_by, stopped_by_error):
+    print(f"Transcription stopped by {stopped_by} (error: {stopped_by_error})")
+
+@transport.event_handler("on_transcription_error")
+async def on_transcription_error(transport, message):
+    print(f"Transcription error: {message}")
+```
+
+**参数：**
+
+| 事件                       | 参数                                                       |
+| -------------------------- | ---------------------------------------------------------- |
+| `on_transcription_stopped` | `transport`, `stopped_by` (str), `stopped_by_error` (bool) |
+| `on_transcription_error`   | `transport`, `message` (str)                               |
+
+### 录制
+
+启动与停止录制参见 [start_recording()](#start_recording) 与 [stop_recording()](#stop_recording)。
+
+#### on_recording_started / on_recording_stopped / on_recording_error
+
+用于监控 Daily 内置录制功能的事件。
+
+```python
+@transport.event_handler("on_recording_started")
+async def on_recording_started(transport, status):
+    print(f"Recording started: {status}")
+
+@transport.event_handler("on_recording_error")
+async def on_recording_error(transport, stream_id, message):
+    print(f"Recording error for {stream_id}: {message}")
+```
+
+**参数：**
+
+| 事件                   | 参数                                            |
+| ---------------------- | ----------------------------------------------- |
+| `on_recording_started` | `transport`, `status` (dict)                    |
+| `on_recording_stopped` | `transport`, `stream_id` (str)                  |
+| `on_recording_error`   | `transport`, `stream_id` (str), `message` (str) |
+
+### 电话：呼入
+
+用于监控来电的事件。设置细节参见[电话指南](/zh-CN/pipecat/telephony/overview)。
+
+#### on_dialin_ready
+
+呼入 SIP 端点就绪、可以接听来电时触发。配置了 `dialin_settings` 时，Pipecat 会自动调用 Daily 的 `pinlessCallUpdate` API。
+
+```python
+@transport.event_handler("on_dialin_ready")
+async def on_dialin_ready(transport, sip_endpoint):
+    print(f"Dial-in ready at: {sip_endpoint}")
+```
+
+**参数：**
+
+| 参数           | 类型             | 说明         |
+| -------------- | ---------------- | ------------ |
+| `transport`    | `DailyTransport` | 传输实例     |
+| `sip_endpoint` | `str`            | SIP 端点 URI |
+
+#### on_dialin_connected / on_dialin_stopped / on_dialin_error / on_dialin_warning
+
+呼入通话的生命周期事件。都收到 `(transport, data)`，`data` 是含事件详情的 `dict`。
+
+```python
+@transport.event_handler("on_dialin_connected")
+async def on_dialin_connected(transport, data):
+    print(f"Dial-in connected: {data}")
+
+@transport.event_handler("on_dialin_error")
+async def on_dialin_error(transport, data):
+    print(f"Dial-in error: {data}")
+```
+
+### 电话：呼出
+
+用于监控呼出电话的事件。都收到 `(transport, data)`，`data` 是含事件详情的 `dict`。
+
+| 事件                   | 说明           |
+| ---------------------- | -------------- |
+| `on_dialout_answered`  | 呼出通话已应答 |
+| `on_dialout_connected` | 呼出通话已连接 |
+| `on_dialout_stopped`   | 呼出通话已停止 |
+| `on_dialout_error`     | 发生呼出错误   |
+| `on_dialout_warning`   | 呼出警告       |
+
+```python
+@transport.event_handler("on_dialout_answered")
+async def on_dialout_answered(transport, data):
+    print(f"Dial-out answered: {data}")
+
+@transport.event_handler("on_dialout_error")
+async def on_dialout_error(transport, data):
+    print(f"Dial-out error: {data}")
+```
+
+### 电话：DTMF
+
+#### on_dtmf_event
+
+收到电话呼叫方的 DTMF（双音多频）按键音时触发。传输会自动把一个 `InputDTMFFrame` 推入管道，让机器人能对按键做出反应。
+
+```python
+@transport.event_handler("on_dtmf_event")
+async def on_dtmf_event(transport, data):
+    tone = data["tone"]
+    print(f"Received DTMF tone: {tone}")
+```
+
+**参数：**
+
+| 参数        | 类型             | 说明                                             |
+| ----------- | ---------------- | ------------------------------------------------ |
+| `transport` | `DailyTransport` | 传输实例                                         |
+| `data`      | `dict`           | 来自 Daily 的 DTMF 事件数据，含 `tone`（字符串） |
+
+<Note>
+  DTMF 按键音会自动转换为 `InputDTMFFrame` 并推入
+  管道。你可以在处理器中处理这些帧来实现 IVR
+  菜单或其他电话交互。按键盘之外的按键音（`A` 到 `D`）会被记录并跳过，但
+  `on_dtmf_event` 处理器仍会收到它们。
+</Note>
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview)——Pipecat 全部事件的概览
+- [Daily REST Helper 工具](/zh-CN/api-reference/server/utilities/daily/rest-helper)
+- [Pipecat 开发版 Runner 的传输工具](/zh-CN/api-reference/server/utilities/runner/transport-utils)
+- [客户端 SDK 集成](/zh-CN/api-reference/client/js/transports/daily)

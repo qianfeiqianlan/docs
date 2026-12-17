@@ -1,0 +1,192 @@
+---
+title: "JevClassifier"
+sidebarTitle: "Jev"
+"og:title": "JevClassifier - TypeSafe Jev 分类器"
+description: "JevClassifier 与 JevClient 通过 Jev（TypeSafe 托管的分类模型）回答分类器问题，概率经过校准。"
+---
+
+## 概述
+
+`JevClassifier` 通过 Jev（TypeSafe 托管的分类模型）回答[分类器问题](/zh-CN/api-reference/server/classifiers/overview)。关于同一状态的全部问题会用一次请求发给 Jev，答案通常在约十分之一秒内返回。Jev 的概率经过校准，因此诸如"概率高于 0.8 就行动"这样的阈值在不同问题之间含义一致。
+
+`JevClassifier` 通过一个 `JevClient` 提问，该客户端负责持有 HTTP/2 连接、添加身份验证头、在 Jev 忙碌时重试并统计 token。用 API 密钥构建分类器，可让它拥有自己的客户端；也可以传入一个 `JevClient`，让多个分类器共享一条连接。
+
+<CardGroup cols={2}>
+  <Card
+    title="分类器问题示例"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers.py"
+  >
+    对通话转写提出是非、选择与评分问题。默认运行。
+  </Card>
+  <Card
+    title="针对图像的提问"
+    icon="image"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/features/features-classifiers-images.py"
+  >
+    对图像提问，例如来自摄像头的帧。默认运行。
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[typesafe]"
+```
+
+_`jev` extra 与 `pipecat.classifiers.jev` 模块自 v1.13.0 起弃用，2.0.0 移除。改用 `typesafe` extra 与 `pipecat.classifiers.typesafe.jev`。_
+
+## 前置条件
+
+需要来自 [TypeSafe](https://typesafe.ai) 的 Jev API 密钥，通常设置为环境变量：
+
+```bash
+TYPESAFE_API_KEY=...
+```
+
+## 配置
+
+### JevClassifier
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+```
+
+<ParamField path="api_key" type="str | None" default="None">
+  Jev API 密钥，用于让分类器拥有自己的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="client" type="JevClient | None" default="None">
+  与其他分类器共享的客户端。`api_key` 与 `client` 必填其一。
+</ParamField>
+
+<ParamField path="model" type="str" default="jev-1.13.0">
+  自有客户端使用的 Jev 模型。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.typesafe.ai">
+  自有客户端发送问题的地址。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  自有客户端等待答案的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="name" type="str | None" default="None">
+  分类器名称，出现在日志与指标中。
+</ParamField>
+
+### JevClient
+
+```python
+from pipecat.classifiers.typesafe.jev.client import JevClient
+```
+
+<ParamField path="api_key" type="str" required>
+  Jev API 密钥。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.typesafe.ai">
+  API 的服务地址。
+</ParamField>
+
+<ParamField path="model" type="str" default="jev-1.13.0">
+  要使用的 Jev
+  模型。它被固定为具体版本，以便你针对它调好的阈值持续成立。`jev-latest` 会跟随
+  TypeSafe 的最新发布。
+</ParamField>
+
+<ParamField path="timeout" type="float" default="10.0">
+  等待回复的秒数，超时抛出 `ClassifierError`。
+</ParamField>
+
+<ParamField path="max_retries" type="int" default="3">
+  Jev 因忙碌而拒绝请求（HTTP 429 或 529）时的重试次数，采用指数退避。
+</ParamField>
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+
+from pipecat.classifiers.base_classifier import YesNoQuestion
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+classifier = JevClassifier(api_key=os.getenv("TYPESAFE_API_KEY"))
+
+results = await classifier.yes_no(
+    "Hi, you've reached Dana. Leave a message.",
+    {"voicemail": YesNoQuestion(instructions="is this a voicemail greeting?")},
+)
+results["voicemail"].is_yes  # True
+results["voicemail"].probability  # 0.97
+```
+
+多数时候你不必亲自调用分类器：把它交给会提问的组件即可，例如 [`VoicemailDetector`](/zh-CN/api-reference/server/extensions/voicemail) 或 [`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)。
+
+### 共享客户端
+
+多个分类器可以共享一个 `JevClient`，从而共享同一个连接池和同一份 token 统计：
+
+```python
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+from pipecat.classifiers.typesafe.jev.client import JevClient
+
+client = JevClient(api_key=os.getenv("TYPESAFE_API_KEY"))
+
+voicemail = VoicemailDetector(classifier=JevClassifier(client=client))
+ui_worker = MyUIWorker("ui", llm=ui_llm, classifier=JevClassifier(client=client))
+```
+
+分类器自行创建的客户端会在分类器的 `cleanup()` 中关闭。共享客户端则保持打开，因此当所有使用它的分类器都完成之后，请自行调用 `await client.close()` 关闭。
+
+### 提前建立连接
+
+`setup()` 会在第一个问题之前建立与 Jev 的连接，因此第一个答案不必承担 TLS 握手开销。拥有分类器的组件（如 `VoicemailDetector`）会替你调用它。如果 setup 时无法建立连接，会记录一条警告，改由第一个问题来建立。
+
+## JevClassifier 属性
+
+| 属性     | 类型        | 说明                         |
+| -------- | ----------- | ---------------------------- |
+| `client` | `JevClient` | 该分类器提问所经过的客户端。 |
+| `model`  | `str`       | 问题发往的 Jev 模型。        |
+
+## JevClient 参考
+
+### 属性
+
+| 属性    | 类型       | 说明                                                                    |
+| ------- | ---------- | ----------------------------------------------------------------------- |
+| `model` | `str`      | 问题发往的 Jev 模型。                                                   |
+| `usage` | `JevUsage` | 迄今所有请求累计消耗的 token，以 `input_tokens` 和 `output_tokens` 计。 |
+
+### 方法
+
+#### connect
+
+```python
+await client.connect()
+```
+
+建立与 Jev 的连接。它只连接一次：被多个分类器共享的客户端会被每个分类器各自连接，但只有第一次调用会真正发送请求。Jev 不可达或拒绝请求时抛出 `ClassifierError`。
+
+#### close
+
+```python
+await client.close()
+```
+
+关闭连接池。
+
+## 指标
+
+每次调用后，`JevClassifier` 都会通过 [`on_metrics`](/zh-CN/api-reference/server/classifiers/overview#on_metrics) 事件报告调用耗时（`ProcessingMetricsData`）和 Jev 消耗的 token（`LLMUsageMetricsData`）。
+
+## 注意事项
+
+- **限制**：选择题最多接受 255 个选项，对应 `pipecat.classifiers.typesafe.jev.classifier` 中的 `JEV_MAX_CHOICE_OPTIONS`。超出限制的问题在发送任何内容之前就会抛出 `ClassifierError`。
+- **图像**：Jev 能看图像，因此 `supports_images` 为 `True`，`ask()`、`yes_no()`、`choice()` 和 `score()` 通过 `inputs=` 接受图像。Jev 接受 PNG 和 JPEG 图像，每边 256 到 1568 像素，超出范围的图像会被拒绝而不是缩放。WebP 图像会在发出任何请求之前抛出 `ClassifierError`。TypeSafe 以预览形式提供图像支持，因此这些限制可能在 Jev 各版本之间变化。
+- **错误**：请求被拒绝（错误中包含 Jev 给出的原因，例如 `Jev rejected the request: HTTP 400: Invalid image request.`）、Jev 重试后仍然忙碌、服务器不可达，或回复缺少某个问题的答案，都会抛出 `ClassifierError`。
+- **空闲连接**会保持打开 240 秒，因此两次提问之间的间隔不会带来新的 TLS 握手开销。

@@ -1,0 +1,255 @@
+---
+title: "Fly.io 部署 Pipecat 机器人"
+sidebarTitle: "Fly.io"
+description: "将 Pipecat 机器人部署到 Fly.io Machines：fly.toml 与 Dockerfile 配置、经 machines API 为每个会话拉起虚拟机的调度器，以及生产环境的注意事项。"
+---
+
+## 项目搭建
+
+这是[每会话一虚拟机](../patterns/vm-per-session)模式的一个实战示例：一个常驻调度器接收会话启动请求，调用 Fly 的 machines API 为每个会话拉起一台全新虚拟机。本示例中的机器人文件使用的是较早的独立 `main(room_url, token)` 形态，而不是较新的 `bot(runner_args)` [Runner 形态](../running-bots-locally)——两者在生产环境都可用；新机器人建议使用 Runner 形态，但这里展示的调度逻辑与你用哪种形态无关。
+
+我们在[概览](../overview)中提过，理想情况下调度器 Web 服务和 `bot.py` 应分别容器化。为了让示例保持简单，我们对两者使用同一个容器镜像。
+
+<Frame>![Fly.io Pipecat 部署架构](/images/deployment-fly.png)</Frame>
+
+### 安装 Fly CLI
+
+创建和设置 fly 账号的说明见[这里](https://fly.io/docs/getting-started/)。
+
+## 创建 Pipecat 项目
+
+<Note>
+  我们已经创建了一个模板项目，
+  见[这里](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/flyio-example)，你可以直接克隆。由于我们面向的是生产用例，本示例
+  使用 Daily（WebRTC）作为传输（Transport），但你可以按自己的喜好配置机器人。
+</Note>
+
+### 添加 fly.toml
+
+在项目目录的根目录添加一个 `fly.toml`。下面是一个基础示例：
+
+```toml fly.toml
+app = 'some-unique-app-name'
+primary_region = 'sjc'
+
+[build]
+
+[env]
+FLY_APP_NAME = 'some-unique-app-name'
+
+[http_service]
+internal_port = 7860
+force_https = true
+auto_stop_machines = true
+auto_start_machines = true
+min_machines_running = 0
+processes = ['app']
+
+[[vm]]
+memory = 512
+cpu_kind = 'shared'
+cpus = 1
+```
+
+对于用户量大的应用，请考虑你的 HTTP 服务需要多少资源才能承受负载。`bot.py` 的资源我们稍后再定义，所以这里你可以随意设置和扩缩容（`fly scale ...`）。
+
+### 环境配置
+
+我们的机器人需要一些 API 密钥和配置，所以在项目根目录创建一个 `.env`：
+
+```shell .env
+DAILY_API_KEY=
+OPENAI_API_KEY=
+ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID=
+FLY_API_KEY=
+FLY_APP_NAME=
+```
+
+当然，你具体需要哪些密钥取决于你在 `bot.py` 中使用了哪些服务。
+
+<Warning>
+  **重要：** 你的 `FLY_APP_NAME` 必须与 fly 实例的名称一致， 例如 fly.toml
+  中声明的那个。
+</Warning>
+
+`.env` 让我们能在本地开发中做测试，但不会包含在部署里。你需要把它们设置为 Fly 应用的 secrets，可以通过 Fly 控制台或 CLI 完成。
+
+`fly secrets set ...`
+
+## 容器化应用
+
+我们的 Fly 部署需要一个容器镜像；让我们在项目根目录创建一个简单的 `Dockerfile`：
+
+<CodeGroup>
+```shell Dockerfile
+FROM python:3.11-slim-bookworm
+
+# Open port 7860 for http service
+
+ENV FAST_API_PORT=7860
+EXPOSE 7860
+
+# Install Python dependencies
+
+COPY \*.py .
+COPY ./requirements.txt requirements.txt
+RUN pip3 install --no-cache-dir --upgrade -r requirements.txt
+
+# Install models
+
+RUN python3 install_deps.py
+
+# Start the FastAPI server
+
+CMD python3 bot_runner.py --port ${FAST_API_PORT}
+
+````
+
+```shell .dockerignore
+**/.DS_Store
+.env
+.env.*
+fly.toml
+````
+
+</CodeGroup>
+
+<Note>只要 Python 可用，你可以使用任何基础镜像</Note>
+
+我们的容器会做以下几件事：
+
+- 打开 `7860` 端口，对外提供 `bot_runner.py` FastAPI 服务。
+- 下载所需的 Python 依赖。
+- 下载 / 缓存 `bot.py` 所需的模型依赖。
+- 运行 `bot_runner.py` 并监听 Web 请求。
+
+### 下载的是哪些模型？
+
+为了支持语音活动检测（VAD），我们使用 Silero VAD。虽然它的文件不算大，但如果每台新机器都在运行时下载 Silero 模型，就会拖慢启动时间。所以我们把模型作为 Docker 镜像的一部分打包进去，让它被缓存、随时可用。
+
+当然，如果你计划在部署中包含更大的文件、又不想撑大镜像体积，也可以给每个实例挂载一个网络卷。
+
+## 在 `bot_runner.py` 中启动新虚拟机
+
+当用户与我们的 Pipecat 机器人开始一个会话时，我们希望在 fly.io 上启动一台拥有独立系统资源的新机器。
+
+让我们从示例仓库获取 bot_runner.py，见[这里](https://github.com/pipecat-ai/pipecat-examples/blob/main/deployment/flyio-example/bot_runner.py)。
+
+这个 Runner 与 Pipecat 仓库中的其他 Runner 不同；我们新增了一个方法，向 Fly 发送 REST 请求为该会话开通一台新机器。
+
+该方法作为 `/start_bot` 端点的一部分被调用：
+
+```python bot_runner.py
+import os
+
+FLY_API_HOST = os.getenv("FLY_API_HOST", "https://api.machines.dev/v1")
+FLY_APP_NAME = os.getenv("FLY_APP_NAME", "your-fly-app-name")
+FLY_API_KEY = os.getenv("FLY_API_KEY", "")
+FLY_HEADERS = {
+    'Authorization': f"Bearer {FLY_API_KEY}",
+    'Content-Type': 'application/json'
+}
+
+def spawn_fly_machine(room_url: str, token: str):
+    # Use the same image as the bot runner
+    res = requests.get(f"{FLY_API_HOST}/apps/{FLY_APP_NAME}/machines", headers=FLY_HEADERS)
+    if res.status_code != 200:
+        raise Exception(f"Unable to get machine info from Fly: {res.text}")
+    image = res.json()[0]['config']['image']
+
+    # Machine configuration
+    cmd = f"python3 bot.py -u {room_url} -t {token}"
+    cmd = cmd.split()
+    worker_props = {
+        "config": {
+            "image": image,
+            "auto_destroy": True,
+            "init": {
+                "cmd": cmd
+            },
+            "restart": {
+                "policy": "no"
+            },
+            "guest": {
+                "cpu_kind": "shared",
+                "cpus": 1,
+                "memory_mb": 1024 # Note: 512 is just enough to run VAD, but 1gb is better
+            }
+        },
+
+    }
+
+    # Spawn a new machine instance
+    res = requests.post(
+        f"{FLY_API_HOST}/apps/{FLY_APP_NAME}/machines",
+        headers=FLY_HEADERS,
+        json=worker_props)
+
+    if res.status_code != 200:
+        raise Exception(f"Problem starting a bot worker: {res.text}")
+
+    # Wait for the machine to enter the started state
+    vm_id = res.json()['id']
+
+    res = requests.get(
+        f"{FLY_API_HOST}/apps/{FLY_APP_NAME}/machines/{vm_id}/wait?state=started",
+        headers=FLY_HEADERS)
+
+    if res.status_code != 200:
+        raise Exception(f"Bot was unable to enter started state: {res.text}")
+```
+
+<Warning>
+  上面的机器人 Worker 使用一个共享 vCPU。共享 vCPU 可以突发超过其基准 CPU 配额，
+  但 [Fly 会在突发额度耗尽后把它限制回该配额](https://fly.io/docs/machines/cpu-performance/)。
+  需要持续占用更多 CPU 的机器人届时可能被限流，即使内存充足，实时音频处理也会被拖慢。
+  单纯增加内存并不会提高 CPU 配额。
+
+在生产环境使用这个规格之前，请按预期的完整会话时长测试你的管道，并在 Fly 的
+指标中关注 CPU 配额余量与限流情况。如果 Worker 耗尽了突发额度，考虑分配更多
+共享 vCPU 或改用 `performance` vCPU。CPU 需求取决于你的管道，包括其中的
+VAD、STT 和 TTS 服务；短时间测试适用的规格未必撑得起更长的通话。
+
+</Warning>
+
+我们要确保机器正常启动后才向用户返回任何数据。Fly 启动机器相当快，但如果耗时超出预期就会超时。根据你的传输方式，你可能想乐观地先给用户返回响应，让用户先加入房间、再轮询机器人的状态。
+
+## 启动 Fly 项目
+
+把你的机器人放上 Fly 只需要：
+
+`fly launch`，如果你在团队里则用 `fly launch --org orgname`。
+
+它会引导你完成一些配置，然后构建并部署你的 Docker 镜像。
+
+部署完成后，记得用必要的环境变量配置好应用的 secrets。
+
+如果一切顺利，之后可以用 `fly deploy` 更新任何改动。
+
+### 试一试
+
+向 `https://your-fly-url.fly.dev/start_bot` 发送一个 `POST` 请求来启动一个新的机器人实例。一切正常的话，它会返回一个房间 URL 和令牌。
+
+Fly 的一个很实用的功能是可以通过控制台监控你的机器（带实时日志）：
+
+https://fly.io/apps/YOUR-APP_NAME/machines
+
+这对监控你拉起的机器状态、以及在表现不符合预期时调试非常有帮助。
+
+<Note>
+  本示例被配置为 5 分钟后过期。机器人进程也被配置为在用户离开房间后退出。
+  这是确保不会有虚拟机悬挂的好办法，不过你大概率需要按自己的需求调整这一行为。
+
+你还会注意到我们把 `restart policy` 设为了 `no`。这可以防止机器在会话结束、
+进程退出之后再尝试重启。
+
+</Note>
+
+---
+
+## 重要注意事项
+
+这个示例在负载均衡和应用安全方面几乎没有做任何事。事实上，用户只要向 `bot_runner.py` 发送一个 `POST` 请求，就能在你的账号上拉起一台新机器。请务必配置实例数上限，或对请求做认证，避免成本失控。
+
+我们还在一台与 `bot_runner.py` 相同镜像的机器上部署了 `bot.py`。为了优化容器体积并提高安全性，可以考虑为每部分只打包其所需资源的独立镜像。

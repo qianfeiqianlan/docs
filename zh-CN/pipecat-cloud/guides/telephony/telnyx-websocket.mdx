@@ -1,0 +1,101 @@
+---
+title: "Pipecat Cloud 上的 Telnyx WebSocket"
+sidebarTitle: "Telnyx WebSocket 传输"
+description: "在 Pipecat Cloud 智能体中通过 WebSocket 媒体流接听 Telnyx 来电：TeXML Application 搭建、序列化器与配置。"
+---
+
+<Note>
+  本指南介绍 Telnyx WebSocket 集成中 Pipecat Cloud 侧的专属配置。包含呼入
+  （dial-in）、呼出（dial-out）、自定义参数与高级功能的完整指南，参见 [Telnyx
+  WebSocket 集成指南](/zh-CN/pipecat/telephony/telnyx-websockets)。
+</Note>
+
+Pipecat Cloud 对 Telnyx 的 WebSocket 传输（Transport）的原生支持，让你能把 AI 智能体接入 Telnyx 的语音基础设施。借助该集成，你的 Pipecat 机器人可以使用 Telnyx 的 WebSocket 流处理真实的电话呼叫。
+
+## 工作原理
+
+Pipecat Cloud 实现了 Telnyx 的双向 [Media Streaming 协议](https://developers.telnyx.com/docs/voice/programmable-voice/media-streaming)。音频流经 WebSocket 传输的同时，通话会话通过更新与每通电话唯一标识（`call_control_id`）关联的 Telnyx 可扩展标记语言（TeXML）来控制。
+
+当 Pipecat Cloud 收到来自 Telnyx 的 WebSocket 连接时，会处理 `connected` 与 `start` 消息来初始化一个新的机器人实例。所有 WebSocket 消息都会转发给你的机器人，包括你在 TeXML 中设置的任何自定义参数。这让你的机器人可以利用 Telnyx 的 Call Control API 实现高级呼叫控制——例如录制通话、转接人工坐席，或实现复杂的呼叫流程。
+
+<Frame>
+  <img src="/images/telnyx-ws-flow.png" />
+</Frame>
+
+## 前提条件
+
+在搭建该集成之前，请确保你已具备：
+
+- 一个具备语音能力的 Telnyx 账户
+- 一个 Pipecat Cloud 账户，以及一个兼容 Telnyx WebSocket 的机器人
+
+[pipecat-examples 仓库](https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot)中提供了一个开箱即建的 Telnyx WebSocket 机器人示例，附带完整源代码。
+
+## Pipecat Cloud 配置
+
+### 1. 获取你的组织名称
+
+使用 Pipecat CLI 查询你的 Pipecat Cloud 组织名称：
+
+```bash
+$ pipecat cloud organizations list
+```
+
+该命令会输出与你的账户关联的组织列表。例如：
+
+```bash
+Organization Name   Organization ID                  Active
+───────────────────────────────────────────────────────────
+Default Workspace   three-random-words-randomnumber  active
+```
+
+你需要的值位于 **Organization ID** 列——本指南后文所称的“组织名称”就是它。
+
+### 2. 创建 TeXML Application
+
+如果还没有电话号码，先[从 Telnyx 购买一个号码](https://support.telnyx.com/en/articles/4380325-search-and-buy-numbers)，然后用以下配置创建一个 [TeXML Application](https://developers.telnyx.com/docs/voice/programmable-voice/texml-setup)：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="wss://api.pipecat.daily.co/ws/telnyx?serviceHost=AGENT_NAME.ORGANIZATION_NAME" bidirectionalMode="rtp"></Stream>
+  </Connect>
+</Response>
+```
+
+替换占位值：
+
+- `AGENT_NAME` 换成你已部署机器人的名称（例如 `my-first-agent`）
+- `ORGANIZATION_NAME` 换成第 1 步得到的组织名称（例如 `three-random-words-randomnumber`）
+
+例如，如果你的智能体名为 "customer-support"、组织为 "industrious-purple-cat-12345"，那么 serviceHost 就是：`customer-support.industrious-purple-cat-12345`
+
+<Note>
+**使用区域端点**
+
+如果你把智能体部署到了特定区域，请使用该区域的 WebSocket 端点连接：
+
+`wss://{region}.api.pipecat.daily.co/ws/telnyx?serviceHost=AGENT_NAME.ORGANIZATION_NAME`
+
+例如欧洲区域：`wss://eu-central.api.pipecat.daily.co/ws/telnyx?serviceHost=my-agent.my-org`
+
+进一步了解[区域端点](/zh-CN/pipecat-cloud/guides/regions)。
+
+</Note>
+
+### 3. 把 TeXML Application 分配给你的电话号码
+
+1. 在 Telnyx 控制台中进入 Voice → Programmable Voice
+2. 在 TeXML Applications 标签页中，点击第 2 步创建的 TeXML Application 的铅笔图标
+3. 在 Numbers 标签页中，选择 Assign numbers
+4. 选择你要分配 TeXML Application 的号码
+5. 点击 Save 保存更改
+
+## 测试集成
+
+要测试集成，只需用任意电话拨打你的 Telnyx 号码。呼叫会接入你的 Pipecat Cloud 机器人，机器人会按照自身配置进行应答。
+
+## 后续步骤
+
+有关呼出、主叫方个性化、自定义参数与高级呼叫控制功能的完整实现细节，参见 [Telnyx WebSocket 集成指南](/zh-CN/pipecat/telephony/telnyx-websockets)。

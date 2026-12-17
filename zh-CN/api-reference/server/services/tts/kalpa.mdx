@@ -1,0 +1,200 @@
+---
+title: "Kalpa 语音合成（TTS）"
+sidebarTitle: "Kalpa"
+description: "KalpaTTSService 经 WebSocket 流式输出语音（TTS），KalpaHttpTTSService 经 HTTP 流式输出音频，均由 pipecat-kalpa 社区包提供。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Kalpa Labs"
+  maintainerUrl="https://github.com/kalpalabs"
+  repo="https://github.com/kalpalabs/pipecat-kalpa"
+/>
+
+## 概述
+
+[KalpaTTSService](#kalpattsservice) 经 Kalpa 的流式 WebSocket API
+把文本转换为语音。[KalpaHttpTTSService](#kalpahttpttsservice) 使用 HTTP 流式
+API。两个服务都由 Kalpa Labs 在 `pipecat-kalpa` 中维护。管道中 TTS
+的完整走查见[语音合成](/zh-CN/pipecat/learn/text-to-speech)。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/kalpalabs/pipecat-kalpa"
+  >
+    源代码、可运行示例、变更日志与 issue
+  </Card>
+  <Card
+    title="Kalpa API 文档"
+    icon="book"
+    href="https://docs.kalpalabs.ai/text-to-speech"
+  >
+    当前的模型、音色以及 HTTP 与 WebSocket API 行为
+  </Card>
+</CardGroup>
+
+[包 README](https://github.com/kalpalabs/pipecat-kalpa#readme)
+是该集成示例与版本兼容性的权威来源。
+
+## 安装
+
+从 PyPI 安装社区包：
+
+```bash
+uv add pipecat-kalpa
+```
+
+## 前置条件
+
+在 [Kalpa 控制台](https://kalpalabs.ai/dashboard/keys/) 创建 API 密钥。
+
+### 必需的环境变量
+
+- `KALPA_API_KEY`：你的 Kalpa API 密钥。
+
+从社区包导入服务类：
+
+```python
+from pipecat_kalpa import KalpaHttpTTSService, KalpaTTSService
+```
+
+## 配置
+
+### KalpaTTSService
+
+<ParamField path="api_key" type="str" required>
+  Kalpa API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="wss://api.kalpalabs.ai">
+  Kalpa API 的 WebSocket base URL。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="TextAggregationMode.TOKEN"
+>
+  送入合成前聚合传入文本的方式。`TOKEN` 让 LLM 文本随到随转发；`SENTENCE`
+  先聚合句子。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="KalpaTTSService.Settings | None"
+  default="None"
+>
+  运行时可配置设置。参见 [Settings](#settings)。
+</ParamField>
+
+### KalpaHttpTTSService
+
+<ParamField path="api_key" type="str" required>
+  Kalpa API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.kalpalabs.ai">
+  Kalpa API 的 HTTP base URL。
+</ParamField>
+
+<ParamField
+  path="aiohttp_session"
+  type="aiohttp.ClientSession | None"
+  default="None"
+>
+  共享的 HTTP 会话。为 `None`
+  时服务自建并自关会话。你自行提供的会话由你负责关闭。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="KalpaHttpTTSService.Settings | None"
+  default="None"
+>
+  运行时可配置设置。参见 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+设置通过 `KalpaTTSService.Settings(...)` 或
+`KalpaHttpTTSService.Settings(...)` 传入。两者都提供以下设置：
+
+| 参数       | 类型                      | 默认值                                   | 说明                                                                                                                            |
+| ---------- | ------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `model`    | `str \| None`             | `"kalpa-tts-1"`                          | 公开的模型 ID。参见 [Kalpa 模型](https://docs.kalpalabs.ai/models)。                                                            |
+| `voice`    | `str \| None`             | `"18c26f49-9f9c-400c-bec9-7467f28e1db5"` | 具名音色 ID，默认为 Arjun。请从 Kalpa 的[音色目录](https://docs.kalpalabs.ai/text-to-speech#named-voices)中选择模型支持的音色。 |
+| `language` | `Language \| str \| None` | `None`                                   | 引导 Pipecat 的分句。不会发送给 Kalpa。                                                                                         |
+
+对话中途可用
+[`TTSUpdateSettingsFrame`](/zh-CN/pipecat/fundamentals/service-settings)
+更改设置。更新 `model` 或 `voice` 会重连 WebSocket 服务。
+
+## Usage
+
+### 将 Kalpa 加入语音管道
+
+把服务放在 LLM 之后、传输输出之前。本例使用你现有的传输、STT、LLM 与上下文聚合器：
+
+```python
+import os
+
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_kalpa import KalpaTTSService
+
+tts = KalpaTTSService(api_key=os.getenv("KALPA_API_KEY"))
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+完整可运行示例见
+[voice agent 示例](https://github.com/kalpalabs/pipecat-kalpa/blob/v0.1.1/examples/voice.py)
+及其在包 README 中的说明。
+
+### 使用 HTTP 合成
+
+HTTP 服务放在管道中的同一位置：
+
+```python
+import os
+
+from pipecat_kalpa import KalpaHttpTTSService
+
+tts = KalpaHttpTTSService(api_key=os.getenv("KALPA_API_KEY"))
+```
+
+## 注意事项
+
+- **音频格式**：两个服务都输出 24 kHz 单声道 PCM
+  音频。输出传输会把它重采样到管道的输出速率。
+- **打断**：用户打断时，使用 Pipecat 的
+  [打断处理](/zh-CN/pipecat/fundamentals/interruptions)
+  停止播放。`KalpaTTSService` 会取消被中断的响应，并把连接留给后续语音复用。
+
+## Event Handlers
+
+`KalpaTTSService` 支持标准
+[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                      |
+| --------------------- | ------------------------- |
+| `on_connected`        | WebSocket 连接已打开。    |
+| `on_disconnected`     | WebSocket 连接已关闭。    |
+| `on_connection_error` | 发生 WebSocket 连接错误。 |
+
+## 兼容性
+
+已在 Python 3.11、3.12 与 3.13 上用 Pipecat 1.13.0 至 1.16.0
+测试。需要 Python 3.11 至 3.14 与 Pipecat 1.13 或更高版本。

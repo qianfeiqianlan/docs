@@ -1,0 +1,266 @@
+---
+title: "Zoom AI 语音识别（STT）"
+sidebarTitle: "Zoom AI"
+description: "ZoomAISTTService 经 Zoom AI Services 的 Scribe API Live 模式实现实时语音识别（STT）：Scribe 自带轮次检测，支持说话人分离、语言检测与自定义词汇。"
+---
+
+## 概述
+
+`ZoomAISTTService` 使用 Zoom AI Services 的 [Scribe API](https://developers.zoom.us/docs/ai-services/scribe/) 提供实时语音识别，以 [Live 模式](https://developers.zoom.us/docs/ai-services/scribe/live-mode/) 通过 WebSocket 流式发送音频。默认情况下，Scribe 自行检测每个用户轮次何时结束，因此无需本地
+VAD，服务即可为直播流驱动轮次检测。设 `vad_force_turn_endpoint=True`
+时改由 Pipecat 的 VAD 与轮次策略决定。它支持 Scribe
+的附加功能，包括 English Pro 模型、多语言模型、语言检测、说话人分离、自定义词汇与文本润色等。
+
+<CardGroup cols={2}>
+  <Card
+    title="Zoom AI STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.zoom_ai.stt.html"
+  >
+    Zoom AI STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-zoom-ai.py"
+  >
+    Scribe API 的完整语音智能体示例
+  </Card>
+  <Card
+    title="Scribe 文档"
+    icon="book"
+    href="https://developers.zoom.us/docs/ai-services/scribe/"
+  >
+    Zoom Scribe API 官方文档
+  </Card>
+  <Card title="Zoom AI Services" icon="microphone" href="https://www.zoom.ai/">
+    获取凭据并管理你的 Zoom AI Services 套餐
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Zoom AI 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[zoom-ai]"
+```
+
+## 前置条件
+
+### Zoom AI 账号设置
+
+使用 Zoom AI STT 之前，需要：
+
+1. **Zoom AI Services 访问权限**：通过 [Zoom AI Services](https://www.zoom.ai/) 注册
+2. **API 密钥**：创建 Zoom AI Services API 密钥。参见 [Get credentials](https://developers.zoom.us/docs/ai-services/auth/)。
+
+### 必需的环境变量
+
+- `ZOOM_AI_API_KEY`：你的 Zoom AI Services API 密钥
+
+## 配置
+
+### ZoomAISTTService
+
+<ParamField path="api_key" type="str" required>
+  Zoom AI Services API
+  密钥。每次连接与重连都会发送，因此在服务运行的整个期间必须保持有效。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://api.zoom.us/v2/aiservices/scribe/live"
+>
+  Scribe Live WebSocket URL。指向 localhost 以外主机的明文 `ws://` URL
+  会记录警告，因为 API 密钥与音频未经加密传输。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输入音频采样率（Hz）。为 `None` 时使用管道的音频采样率。音频会重采样为 16 kHz
+  发给 Scribe。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Scribe 开启的用户轮次是否打断机器人。仅在使用 Scribe
+  轮次检测（`vad_force_turn_endpoint=False`）时生效。
+</ParamField>
+
+<ParamField path="vad_force_turn_endpoint" type="bool" default="False">
+  选择轮次检测模式。`False` 时由 Scribe 的语音活动检测结束每个轮次。`True`
+  时关闭 Scribe 的语音活动检测，每个 `VADUserStoppedSpeakingFrame` 提交轮次，由
+  Pipecat 的 VAD 与用户轮次策略（如 Smart Turn）决定用户何时说完。需要本地 VAD
+  分析器。参见[使用 Pipecat 轮次检测](#使用-pipecat-轮次检测)。
+</ParamField>
+
+<ParamField path="settings" type="ZoomAISTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="ZOOM_AI_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。与 `vad_force_turn_endpoint=True`
+  配合使用；可按你的部署覆盖。参见 [STT
+  benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+### Settings
+
+通过 `ZoomAISTTService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。各项设置映射到 Scribe API
+的同名字段；各功能的用途与可用性参见
+[Scribe 文档](https://developers.zoom.us/docs/ai-services/scribe/)。Pipecat
+中设置的工作方式参见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                  | 类型                | 默认值           | 说明                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`               | `str \| None`       | `None`           | 识别模型，如 `zoom-scribe-en-pro` 或 `zoom-scribe-multilingual`。`None` 让 Scribe 自行选择兼容模型。参见 [Select a model](https://developers.zoom.us/docs/ai-services/scribe/speech-understanding/#select-a-model)。                                         |
+| `language`            | `Language \| str`   | `Language.EN_US` | 音频语言；开启语言检测时作为首选初始语言。                                                                                                                                                                                                                   |
+| `silence_duration_ms` | `int \| None`       | `350`            | 结束一个轮次的静音时长（毫秒）。Pipecat 默认 350ms，针对语音智能体场景优化。`None` 使用 Scribe 默认值。`vad_force_turn_endpoint=True` 时不用。                                                                                                               |
+| `diarization`         | `bool \| None`      | `False`          | Scribe 是否为每段转写标注说话人。参见[配置 Scribe 功能](#配置-scribe-功能)。                                                                                                                                                                                 |
+| `speaker_format`      | `str \| None`       | `None`           | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。                                                                         |
+| `language_detection`  | `str \| None`       | `None`           | 语言检测模式；Live 模式支持 `"continuous"`。`None` 关闭。参见[使用多语言模型](#使用多语言模型)。                                                                                                                                                             |
+| `vocabulary`          | `list[str] \| None` | `None`           | [自定义词汇](https://developers.zoom.us/docs/ai-services/scribe/custom-vocabulary/)：要识别的名称、缩写与术语。参见[配置 Scribe 功能](#配置-scribe-功能)。                                                                                                   |
+| `text_polishing`      | `bool \| None`      | `False`          | 是否以 [Text Polishing](https://developers.zoom.us/docs/ai-services/scribe/text-polishing/) 输出作为转写。仅支持 en-US。                                                                                                                                     |
+| `extra`               | `dict[str, Any]`    | `{}`             | 没有对应设置的其他 Scribe 字段，形如 [`session.update` 事件](https://developers.zoom.us/docs/ai-services/scribe/live-mode/#configure-the-session) 并合并进去，因此无需等待 Pipecat 更新即可使用新的 Scribe 功能。示例参见[使用多语言模型](#使用多语言模型)。 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.zoom_ai.stt import ZoomAISTTService
+
+stt = ZoomAISTTService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+)
+```
+
+### 配置 Scribe 功能
+
+Scribe 功能通过 `Settings` 设置。本例使用 English Pro
+模型，添加自定义词汇，并开启说话人分离：
+
+```python
+import os
+
+from pipecat.services.zoom_ai.stt import ZoomAISTTService
+from pipecat.transcriptions.language import Language
+
+stt = ZoomAISTTService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    settings=ZoomAISTTService.Settings(
+        model="zoom-scribe-en-pro",
+        language=Language.EN_US,
+        vocabulary=["Pipecat", "Zoom Scribe", "Kubernetes"],
+        diarization=True,
+    ),
+)
+```
+
+开启说话人分离后，每个 `TranscriptionFrame` 在 `speaker.label`
+中携带 Scribe 的标签（如 `"Speaker 1"`）。说话人发生变化的转写按每个说话人推一帧。当文本润色对转写改动过大而无法拆分时，帧不带
+`speaker`。Scribe 的事件在 `result` 中。
+
+各功能的用途参见 [Select a model](https://developers.zoom.us/docs/ai-services/scribe/speech-understanding/#select-a-model)、[Custom vocabulary](https://developers.zoom.us/docs/ai-services/scribe/custom-vocabulary/) 与
+[Scribe 文档](https://developers.zoom.us/docs/ai-services/scribe/)。
+
+### 使用多语言模型
+
+可能会切换语言的调用方请使用 `zoom-scribe-multilingual`
+配合连续语言检测。`language` 是 Scribe 预期首先出现的语言。每个
+`TranscriptionFrame` 在 `language` 中携带 Scribe 为该转写检测到的语言。
+
+```python
+import os
+
+from pipecat.services.zoom_ai.stt import ZoomAISTTService
+from pipecat.transcriptions.language import Language
+
+stt = ZoomAISTTService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    settings=ZoomAISTTService.Settings(
+        model="zoom-scribe-multilingual",
+        language=Language.EN_US,
+        language_detection="continuous",
+        # Optional: use candidate_languages to restrict detection.
+        extra={"config": {"language_detection": {"candidate_languages": ["en-US", "fr-FR"]}}},
+    ),
+)
+```
+
+受支持的语言参见 [Detect languages](https://developers.zoom.us/docs/ai-services/scribe/speech-understanding/#detect-languages) 与
+[Multilingual model languages](https://developers.zoom.us/docs/ai-services/scribe/speech-understanding/#multilingual-model-languages)。
+
+### 使用 Pipecat 轮次检测
+
+设 `vad_force_turn_endpoint=True` 关闭 Scribe 的语音活动检测，让 Pipecat 的
+VAD 与轮次策略决定用户何时说完。每个 `VADUserStoppedSpeakingFrame`
+提交轮次，Scribe 返回其最终转写。服务保留默认的用户轮次策略，因此用户聚合器需要
+VAD 分析器：
+
+```python
+import os
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.zoom_ai.stt import ZoomAISTTService
+
+stt = ZoomAISTTService(
+    api_key=os.getenv("ZOOM_AI_API_KEY"),
+    vad_force_turn_endpoint=True,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+```
+
+### 在流中途更新设置
+
+发送 `STTUpdateSettingsFrame`
+在对话中途更改设置。当前轮次结束后，服务会以新的 Scribe
+会话重连；`speaker_format` 例外，它无需重连即生效：
+
+```python
+from pipecat.frames.frames import STTUpdateSettingsFrame
+
+await worker.queue_frame(
+    STTUpdateSettingsFrame(
+        delta=ZoomAISTTService.Settings(vocabulary=["Pipecat", "Order 1001"])
+    )
+)
+```
+
+## 注意事项
+
+- **只有最终转写**：服务每轮推送一段最终转写，没有中间结果。
+- **空闲会话**：Scribe 会在 30 秒无音频后结束会话，因此输入停止时服务会发送保活静音（参见 [Session limits](https://developers.zoom.us/docs/ai-services/scribe/live-mode/#session-limits)）。保活静音与用于结束轮次的静音都计入用量。
+- **错误**：Zoom 拒绝连接时（如 API 密钥无效），错误信息包含 Zoom 给出的原因。Scribe 拒绝会话设置时，错误为 `INVALID_REQUEST` 类别，因为新会话也会被同样拒绝。错误包含会话的跟踪 ID（`x-zm-trackingid`），Zoom 支持用它定位会话。参见[错误处理](/zh-CN/pipecat/fundamentals/error-handling)。
+- **最终片段时延（TTFS）**：使用 Scribe 轮次检测时轮次边界由 Scribe 定义，服务不上报 TTFS 指标。`vad_force_turn_endpoint=True` 时使用 `ttfs_p99_latency` 上报 TTFS。
+
+## Event Handlers
+
+Zoom AI STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                            |
+| --------------------- | ------------------------------- |
+| `on_connected`        | 已连接到 Scribe Live WebSocket  |
+| `on_disconnected`     | 已从 Scribe Live WebSocket 断开 |
+| `on_connection_error` | 连接 Scribe Live 失败           |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Zoom Scribe")
+```

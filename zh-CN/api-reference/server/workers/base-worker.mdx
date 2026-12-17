@@ -1,0 +1,767 @@
+---
+title: "BaseWorker"
+"og:title": "BaseWorker - Worker 基类"
+description: "BaseWorker 是 Pipecat 多智能体框架的核心智能体类：生命周期、总线访问、任务协调与消息传递。"
+---
+
+## 概述
+
+`BaseWorker` 是所有智能体继承的抽象基类。它处理智能体生命周期、父子关系、总线通信与任务协调。
+
+`BaseWorker` 连接到
+[`WorkerBus`](/zh-CN/api-reference/server/bus/bus#workerbus)，在共享注册表中注册自己，接受激活/停用，并与其他智能体交换任务请求/响应。需要运行
+Pipecat 管道的智能体使用具体子类（如
+[`LLMWorker`](/zh-CN/api-reference/server/workers/llm-worker)），而 `BaseWorker`
+本身纯粹通过总线消息运作（如协调器、编排器）。
+
+```python
+from pipecat.workers.base_worker import BaseWorker, WorkerActivationArgs
+```
+
+## 配置
+
+<ParamField path="name" type="str | None" default="None">
+  该智能体的唯一名称，用于总线消息路由与注册表查找。为 `None`
+  时使用自动生成的名称（适用于不参与智能体间通信的实例）。
+</ParamField>
+
+<ParamField path="active" type="bool" default="True">
+  智能体启动时是否接受总线消息（见 `active` 属性）。以非激活状态启动适用于
+  Worker 轮流工作的多 Worker 部署：它先待在一边什么都不做，直到另一个 Worker
+  或应用把它激活。
+</ParamField>
+
+<ParamField path="check_dangling_tasks" type="bool" default="True">
+  Worker 结束时是否对仍在运行的任务发出警告。仅在 Worker
+  拥有自己的任务管理器时生效；共享 runner 任务管理器的 Worker 把报告留给
+  runner。
+</ParamField>
+
+<ParamField path="task_manager" type="BaseTaskManager | None" default="None">
+  用于处理 asyncio 任务的可选任务管理器。
+</ParamField>
+
+<Note>
+  总线不通过构造函数传入。智能体通过
+  [`WorkerRunner.add_workers()`](/zh-CN/api-reference/server/workers/runner#add_workers)
+  注册时由 runner 提供，该方法内部会调用 `attach()`。
+</Note>
+
+## 属性
+
+### bus
+
+```python
+agent.bus -> WorkerBus
+```
+
+该智能体所连接的总线。在调用 `attach()` 之前访问会抛出 `RuntimeError`。
+
+### worker_runner
+
+```python
+agent.worker_runner -> WorkerRunner
+```
+
+该智能体所连接的 runner。用它按名称访问同一 runner 上的另一个
+Worker，而不必让应用通过 `app_resources` 传入对象：
+
+```python
+ui_jobs = self.worker_runner.get_worker("ui-jobs")
+```
+
+在调用 `attach()` 之前访问会抛出 `RuntimeError`。
+[`FrameProcessor`](/zh-CN/api-reference/server/events/frame-processor-events) 与
+[`FunctionCallParams`](/zh-CN/pipecat/learn/function-calling)
+上也有相同的访问器，因此处理器与工具 handler 也能访问 runner。
+
+### active
+
+```python
+agent.active -> bool
+```
+
+该智能体是否接受总线消息。激活的智能体接收所有发给它的消息；未激活的只接收激活、停用、结束或取消消息，任务请求、帧或
+UI 事件都不会到达它，它的 `on_bus_message` 处理也不会运行。
+
+它主要在多 Worker 部署中有意义：让一个 Worker 靠边站，其余 Worker 继续工作。
+
+注册表监听不受此影响：无论这里返回什么，`@worker_ready` handler
+都会由 `WorkerRegistry` 触发，因为它们从不经过总线。
+
+### activation_args
+
+```python
+agent.activation_args -> dict | None
+```
+
+最近一次激活的参数；智能体未激活时为 `None`。智能体被停用时该值被清空。
+
+### parent
+
+```python
+agent.parent -> str | None
+```
+
+父智能体的名称；根智能体为 `None`。
+
+### registry
+
+```python
+agent.registry -> WorkerRegistry
+```
+
+该智能体连接的共享智能体注册表。在调用 `attach()` 之前访问会抛出 `RuntimeError`。
+
+### started_at
+
+```python
+agent.started_at -> float | None
+```
+
+该智能体就绪的 Unix 时间戳；尚未启动时为 `None`。
+
+### bridged
+
+```python
+agent.bridged -> bool
+```
+
+该智能体是否桥接到总线（从总线接收管道帧）。在 `BaseWorker`
+上始终为 `False`；`PipelineWorker` 等子类会覆盖它。
+
+### children
+
+```python
+agent.children -> list[BaseWorker]
+```
+
+通过 `add_workers()` 添加的子智能体列表。
+
+### active_jobs
+
+```python
+agent.active_jobs -> dict[str, BusJobRequestMessage]
+```
+
+该智能体正在处理的活跃任务请求，以 `job_id` 为键。
+
+### job_groups
+
+```python
+agent.job_groups -> dict[str, JobGroup]
+```
+
+该智能体发起的活跃任务组，以 `job_id` 为键。
+
+## 生命周期钩子
+
+重写这些方法以响应生命周期事件。重写时务必调用 `super()`。
+
+### on_activated
+
+```python
+async def on_activated(self, args: dict | None) -> None
+```
+
+该智能体被激活时调用。重写以响应激活。
+
+| 参数   | 类型           | 说明                 |
+| ------ | -------------- | -------------------- |
+| `args` | `dict \| None` | 调用方传入的可选参数 |
+
+### on_deactivated
+
+```python
+async def on_deactivated(self) -> None
+```
+
+该智能体被停用时调用。
+
+### on_worker_ready
+
+```python
+async def on_worker_ready(self, data: WorkerReadyData) -> None
+```
+
+另一个智能体就绪、可以接收消息时调用。对本地根智能体自动触发；对远程智能体，只对通过
+`watch_workers()` 监听的智能体触发；对子智能体，只在父智能体上触发。
+
+| 参数   | 类型                                                                           | 说明                   |
+| ------ | ------------------------------------------------------------------------------ | ---------------------- |
+| `data` | [`WorkerReadyData`](/zh-CN/api-reference/server/workers/types#workerreadydata) | 有关该就绪智能体的信息 |
+
+### on_worker_failed
+
+```python
+async def on_worker_failed(self, data: WorkerErrorData) -> None
+```
+
+子智能体报告错误时调用。
+
+| 参数   | 类型                                                                           | 说明             |
+| ------ | ------------------------------------------------------------------------------ | ---------------- |
+| `data` | [`WorkerErrorData`](/zh-CN/api-reference/server/workers/types#workererrordata) | 有关该错误的信息 |
+
+## 智能体管理
+
+### add_workers
+
+```python
+async def add_workers(self, *workers: BaseWorker, watch: bool = True) -> None
+```
+
+在该父智能体下注册一个或多个子智能体。每个子智能体的生命周期（结束、取消）由父智能体自动管理。默认同时监听子智能体，因此每个子智能体启动时父智能体会收到
+`on_worker_ready`。
+
+| 参数       | 类型         | 默认值 | 说明                                             |
+| ---------- | ------------ | ------ | ------------------------------------------------ |
+| `*workers` | `BaseWorker` |        | 要添加的一个或多个子智能体实例                   |
+| `watch`    | `bool`       | `True` | 是否监听新添加的每个子智能体的 `on_worker_ready` |
+
+### activate_worker
+
+```python
+async def activate_worker(
+    self,
+    worker_name: str,
+    *,
+    args: WorkerActivationArgs | None = None,
+    deactivate_self: bool = False,
+) -> None
+```
+
+按名称激活一个智能体。目标智能体的 `on_activated`
+钩子会带着所给参数被调用。目标不必已处于激活状态：激活会到达未激活的智能体，这正是让它变激活的机制。要交接（停用本智能体并激活目标），传
+`deactivate_self=True`。
+
+| 参数              | 类型                           | 默认值  | 说明                         |
+| ----------------- | ------------------------------ | ------- | ---------------------------- |
+| `worker_name`     | `str`                          |         | 要激活的智能体名称           |
+| `args`            | `WorkerActivationArgs \| None` | `None`  | 转发给 `on_activated` 的参数 |
+| `deactivate_self` | `bool`                         | `False` | 激活目标前是否先停用本智能体 |
+
+### deactivate_worker
+
+```python
+async def deactivate_worker(self, worker_name: str) -> None
+```
+
+按名称停用一个智能体。目标智能体的 `on_deactivated` 钩子会被调用。
+
+| 参数          | 类型  | 说明               |
+| ------------- | ----- | ------------------ |
+| `worker_name` | `str` | 要停用的智能体名称 |
+
+### watch_workers
+
+```python
+async def watch_workers(self, *worker_names: str) -> None
+```
+
+请求在一个或多个智能体注册时收到通知。对每个名称：智能体已注册则立即触发
+`on_worker_ready`，否则等到它注册时触发。
+
+| 参数            | 类型  | 说明               |
+| --------------- | ----- | ------------------ |
+| `*worker_names` | `str` | 要监听的智能体名称 |
+
+### end
+
+```python
+async def end(self, *, reason: str | None = None) -> None
+```
+
+请求优雅地结束会话。
+
+| 参数     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `reason` | `str \| None` | `None` | 人类可读的结束原因 |
+
+### cancel
+
+```python
+async def cancel(self, *, reason: str | None = None) -> None
+```
+
+请求立即取消所有智能体。
+
+| 参数     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `reason` | `str \| None` | `None` | 人类可读的取消原因 |
+
+### wait
+
+```python
+async def wait(self) -> None
+```
+
+等待该智能体完成。
+
+## 任务协调
+
+### request_job
+
+```python
+async def request_job(
+    self,
+    worker_name: str,
+    *,
+    params: JobParams | None = None,
+) -> str
+```
+
+向单个智能体发送任务请求（发出即不管）。发送前会等待智能体就绪。不等待任务完成；如需等待，使用回调（`on_job_response`、`on_job_completed`）或
+`job()`。
+
+| 参数          | 类型                | 默认值 | 说明                                                                      |
+| ------------- | ------------------- | ------ | ------------------------------------------------------------------------- |
+| `worker_name` | `str`               |        | 接收任务的智能体名称                                                      |
+| `params`      | `JobParams \| None` | `None` | 任务的 [`JobParams`](/zh-CN/api-reference/server/workers/types#jobparams) |
+
+**返回：** 生成的 `job_id`。
+
+### job
+
+```python
+def job(
+    self,
+    worker_name: str,
+    *,
+    params: JobParams | None = None,
+) -> JobContext
+```
+
+创建单智能体任务的上下文管理器。等待智能体就绪，发送任务请求，退出时等待响应。支持在块内使用
+`async for` 接收中间事件。
+
+| 参数          | 类型                | 默认值 | 说明                                                                      |
+| ------------- | ------------------- | ------ | ------------------------------------------------------------------------- |
+| `worker_name` | `str`               |        | 接收任务的智能体名称                                                      |
+| `params`      | `JobParams \| None` | `None` | 任务的 [`JobParams`](/zh-CN/api-reference/server/workers/types#jobparams) |
+
+**返回：** 一个可与 `async with` 一起使用的
+[`JobContext`](/zh-CN/api-reference/server/workers/types#jobcontext)。
+
+```python
+async with self.job("worker", params=JobParams(payload=data)) as j:
+    async for event in j:
+        if event.type == JobEvent.UPDATE:
+            print(event.data)
+
+print(j.response)
+```
+
+### request_job_group
+
+```python
+async def request_job_group(
+    self,
+    *worker_names: str,
+    params: JobGroupParams | None = None,
+) -> str
+```
+
+向多个智能体发送任务请求（发出即不管）。发送前会等待所有智能体就绪。
+
+| 参数            | 类型                     | 默认值 | 说明                                                                                  |
+| --------------- | ------------------------ | ------ | ------------------------------------------------------------------------------------- |
+| `*worker_names` | `str`                    |        | 接收任务的智能体名称                                                                  |
+| `params`        | `JobGroupParams \| None` | `None` | 任务组的 [`JobGroupParams`](/zh-CN/api-reference/server/workers/types#jobgroupparams) |
+
+**返回：** 组内所有智能体共享的生成的 `job_id`。
+
+### job_group
+
+```python
+def job_group(
+    self,
+    *worker_names: str,
+    params: JobGroupParams | None = None,
+) -> JobGroupContext
+```
+
+创建任务组的上下文管理器。等待智能体就绪，发送任务请求，退出时等待全部响应。支持在块内使用
+`async for` 接收中间事件。
+
+| 参数            | 类型                     | 默认值 | 说明                                                                                  |
+| --------------- | ------------------------ | ------ | ------------------------------------------------------------------------------------- |
+| `*worker_names` | `str`                    |        | 接收任务的智能体名称                                                                  |
+| `params`        | `JobGroupParams \| None` | `None` | 任务组的 [`JobGroupParams`](/zh-CN/api-reference/server/workers/types#jobgroupparams) |
+
+**返回：** 一个可与 `async with` 一起使用的
+[`JobGroupContext`](/zh-CN/api-reference/server/workers/types#jobgroupcontext)。
+
+```python
+async with self.job_group("w1", "w2", params=JobGroupParams(payload=data)) as jg:
+    async for event in jg:
+        if event.type == JobGroupEvent.UPDATE:
+            print(f"{event.worker_name}: {event.data}")
+
+for name, result in jg.responses.items():
+    print(name, result)
+```
+
+### cancel_job_group
+
+```python
+async def cancel_job_group(self, job_id: str, *, reason: str | None = None) -> None
+```
+
+取消一个正在运行的任务组。
+
+| 参数     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `job_id` | `str`         |        | 要取消的任务标识符 |
+| `reason` | `str \| None` | `None` | 人类可读的取消原因 |
+
+Worker
+自行决定的取消（关闭时、超时时，或通过 `cancel_on_error`）走这个方法，且不会被拒绝。来自
+Worker 外部的取消请求请使用 `request_cancel_job_group`。
+
+### request_cancel_job_group
+
+```python
+async def request_cancel_job_group(self, job_id: str, *, reason: str | None = None) -> bool
+```
+
+代表 Worker
+外部的调用方取消正在运行的任务组——客户端 UI、运维端点，任何外部介入者。只有以
+`JobGroupParams(cancellable=True)` 分发的任务组才会接受该请求。
+
+| 参数     | 类型          | 默认值 | 说明               |
+| -------- | ------------- | ------ | ------------------ |
+| `job_id` | `str`         |        | 要取消的任务标识符 |
+| `reason` | `str \| None` | `None` | 人类可读的取消原因 |
+
+**返回：** 任务组是否被取消。
+
+### request_job_update
+
+```python
+async def request_job_update(self, job_id: str, worker_name: str) -> None
+```
+
+请求某个 worker 智能体汇报进度。
+
+| 参数          | 类型  | 说明                   |
+| ------------- | ----- | ---------------------- |
+| `job_id`      | `str` | 任务标识符             |
+| `worker_name` | `str` | 要索取更新的智能体名称 |
+
+### send_job_response
+
+```python
+async def send_job_response(
+    self,
+    job_id: str,
+    response: dict | None = None,
+    *,
+    status: JobStatus = JobStatus.COMPLETED,
+    urgent: bool = False,
+) -> None
+```
+
+把任务响应发回请求方。发送后，该任务从活跃任务集合中移除。
+
+| 参数       | 类型                                                               | 默认值      | 说明             |
+| ---------- | ------------------------------------------------------------------ | ----------- | ---------------- |
+| `job_id`   | `str`                                                              |             | 要答复的任务     |
+| `response` | `dict \| None`                                                     | `None`      | 结果数据         |
+| `status`   | [`JobStatus`](/zh-CN/api-reference/server/workers/types#jobstatus) | `COMPLETED` | 完成状态         |
+| `urgent`   | `bool`                                                             | `False`     | 以系统优先级投递 |
+
+### send_job_update
+
+```python
+async def send_job_update(
+    self,
+    job_id: str,
+    update: dict | None = None,
+    *,
+    urgent: bool = False,
+) -> None
+```
+
+向请求方发送进度更新。
+
+| 参数     | 类型           | 默认值  | 说明             |
+| -------- | -------------- | ------- | ---------------- |
+| `job_id` | `str`          |         | 要更新的任务     |
+| `update` | `dict \| None` | `None`  | 进度数据         |
+| `urgent` | `bool`         | `False` | 以系统优先级投递 |
+
+### send_job_stream_start
+
+```python
+async def send_job_stream_start(self, job_id: str, data: dict | None = None) -> None
+```
+
+开始把任务结果流式发回请求方。
+
+| 参数     | 类型           | 默认值 | 说明                 |
+| -------- | -------------- | ------ | -------------------- |
+| `job_id` | `str`          |        | 要流式发送的任务     |
+| `data`   | `dict \| None` | `None` | 关于该流的可选元数据 |
+
+### send_job_stream_data
+
+```python
+async def send_job_stream_data(self, job_id: str, data: dict | None = None) -> None
+```
+
+向请求方发送一个流式数据块。
+
+| 参数     | 类型           | 默认值 | 说明             |
+| -------- | -------------- | ------ | ---------------- |
+| `job_id` | `str`          |        | 要流式发送的任务 |
+| `data`   | `dict \| None` | `None` | 数据块载荷       |
+
+### send_job_stream_end
+
+```python
+async def send_job_stream_end(self, job_id: str, data: dict | None = None) -> None
+```
+
+结束当前流，并把该智能体的任务标记为完成。
+
+| 参数     | 类型           | 默认值 | 说明             |
+| -------- | -------------- | ------ | ---------------- |
+| `job_id` | `str`          |        | 要流式发送的任务 |
+| `data`   | `dict \| None` | `None` | 可选的结尾元数据 |
+
+### create_job_group_and_request_job
+
+```python
+async def create_job_group_and_request_job(
+    self,
+    worker_names: list[str],
+    *,
+    params: JobGroupParams | None = None,
+) -> JobGroup
+```
+
+等待智能体就绪，创建任务组并发送请求。不等待任务组完成；需要等待请调用
+`group.wait()` 或使用 `job_group()`。由 `job()` 与 `job_group()` 内部使用。
+
+**返回：** 创建的
+[`JobGroup`](/zh-CN/api-reference/server/workers/types#jobgroup)。
+
+## 任务钩子
+
+重写这些方法以处理任务事件。重写时务必调用 `super()`。
+
+### on_job_request
+
+```python
+async def on_job_request(self, message: BusJobRequestMessage) -> None
+```
+
+该智能体收到不匹配任何具名 `@job` handler
+的任务请求时调用。重写以执行工作。用 `send_job_update()`
+汇报进度，用 `send_job_response()` 返回结果。
+
+### on_job_response
+
+```python
+async def on_job_response(self, message: BusJobResponseMessage) -> None
+```
+
+worker 智能体发送响应时调用。重写以在结果到达时逐个处理。
+
+### on_job_update
+
+```python
+async def on_job_update(self, message: BusJobUpdateMessage) -> None
+```
+
+worker 智能体发送进度更新时调用。
+
+### on_job_update_requested
+
+```python
+async def on_job_update_requested(self, message: BusJobUpdateRequestMessage) -> None
+```
+
+请求方索取进度更新时调用。重写以通过 `send_job_update()` 回发进度更新。
+
+### on_job_group_created
+
+```python
+async def on_job_group_created(self, group: JobGroup) -> None
+```
+
+该智能体创建任务组时调用，此时其智能体已就绪、任务请求尚未发送。如果它抛出异常或被取消，任务组会被取消，错误会送达分发任务的一方。
+
+| 参数    | 类型                                                             | 说明         |
+| ------- | ---------------------------------------------------------------- | ------------ |
+| `group` | [`JobGroup`](/zh-CN/api-reference/server/workers/types#jobgroup) | 创建的任务组 |
+
+### on_job_completed
+
+```python
+async def on_job_completed(self, result: JobGroupResponse) -> None
+```
+
+任务组中所有智能体都已响应时调用。
+
+### on_job_error
+
+```python
+async def on_job_error(self, message: BusJobResponseMessage) -> None
+```
+
+任务组因 worker 错误被取消时调用。worker 以 `ERROR` 或 `FAILED`
+状态响应且设置了 `cancel_on_error` 时触发。
+
+### on_job_stream_start
+
+```python
+async def on_job_stream_start(self, message: BusJobStreamStartMessage) -> None
+```
+
+worker 智能体开始流式发送时调用。
+
+### on_job_stream_data
+
+```python
+async def on_job_stream_data(self, message: BusJobStreamDataMessage) -> None
+```
+
+worker 智能体的每个流式数据块到达时调用。
+
+### on_job_stream_end
+
+```python
+async def on_job_stream_end(self, message: BusJobStreamEndMessage) -> None
+```
+
+worker 智能体结束流式发送时调用。
+
+### on_job_cancelled
+
+```python
+async def on_job_cancelled(self, message: BusJobCancelMessage) -> None
+```
+
+该智能体的任务被请求方取消时调用。重写以清理资源或停止进行中的工作。
+
+## 总线
+
+### accepts_bus_message
+
+```python
+def accepts_bus_message(self, message: BusMessage) -> bool
+```
+
+该智能体是否应收到这条消息。总线在每次投递前检查。返回 `False`
+只对这一个智能体丢弃该消息，其他智能体仍会收到。未激活的智能体只接收激活、停用、结束或取消消息。重写以实现自定义过滤。
+
+| 参数      | 类型                                                     | 说明               |
+| --------- | -------------------------------------------------------- | ------------------ |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 即将投递的总线消息 |
+
+**返回：** `True` 投递该消息，`False` 丢弃。
+
+### send_bus_message
+
+```python
+async def send_bus_message(self, message: BusMessage) -> None
+```
+
+在总线上发送一条消息。
+
+| 参数      | 类型                                                     | 说明             |
+| --------- | -------------------------------------------------------- | ---------------- |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 要发送的总线消息 |
+
+### send_bus_error_message
+
+```python
+async def send_bus_error_message(self, error: str) -> None
+```
+
+在总线上报告错误。子智能体向父智能体发送仅本地的消息；根智能体通过网络广播。
+
+| 参数    | 类型  | 说明       |
+| ------- | ----- | ---------- |
+| `error` | `str` | 错误的描述 |
+
+### on_bus_message
+
+```python
+async def on_bus_message(self, message: BusMessage) -> None
+```
+
+每条总线消息在内置生命周期处理之后都会调用。重写以处理自定义消息类型。
+
+| 参数      | 类型                                                     | 说明             |
+| --------- | -------------------------------------------------------- | ---------------- |
+| `message` | [`BusMessage`](/zh-CN/api-reference/server/bus/messages) | 要处理的总线消息 |
+
+## 装饰器
+
+### @job
+
+把智能体方法标记为任务 handler。被装饰的方法在初始化时自动收集，匹配的任务请求到达时被分发。每个请求在自己的
+asyncio 任务中运行，总线消息循环永远不会被阻塞。
+
+```python
+from pipecat.pipeline.job_decorator import job
+```
+
+该装饰器需要 `name` 参数：
+
+```python
+@job(name="research")
+async def on_research(self, message):
+    result = await do_research(message.payload)
+    await self.send_job_response(message.job_id, result)
+
+
+@job(name="write", sequential=True)
+async def on_write(self, message):
+    result = await do_write(message.payload)
+    await self.send_job_response(message.job_id, result)
+```
+
+<ParamField path="name" type="str" required>
+  要匹配的任务名。handler 只会收到名称匹配的请求。
+</ParamField>
+
+<ParamField path="sequential" type="bool" default="False">
+  为 `True` 时，同名请求按 FIFO 顺序逐个运行。为
+  `False`（默认）时，多个请求并发运行。等待时间计入请求方的超时。
+</ParamField>
+
+任务 handler 方法接收一个
+[`BusJobRequestMessage`](/zh-CN/api-reference/server/bus/messages#busjobrequestmessage)。
+
+Worker 停止时，仍在运行的 handler 会在其任务被答复为已取消之后被取消。
+
+handler 抛出异常时，请求方会收到 `JobStatus.ERROR` 响应，载荷为
+`{"error": str(e)}`，因此在未设置 `timeout` 时，请求方的 `job()` 会抛出
+[`JobError`](/zh-CN/api-reference/server/workers/exceptions#joberror)
+而不是无限等待。
+
+### @worker_ready
+
+把方法标记为特定智能体就绪的 handler。被装饰的方法在初始化时收集；智能体启动时会为每个
+handler 调用 `watch_workers`，被监听的智能体注册时该方法被调用。
+
+```python
+from pipecat.pipeline.worker_ready_decorator import worker_ready
+```
+
+```python
+@worker_ready(name="greeter")
+async def on_greeter_ready(self, data: WorkerReadyData) -> None:
+    await self.activate_worker("greeter", args=...)
+```
+
+<ParamField path="name" type="str" required>
+  要监听的智能体名称。
+</ParamField>
+
+handler 接收一个
+[`WorkerReadyData`](/zh-CN/api-reference/server/workers/types#workerreadydata) 实例。

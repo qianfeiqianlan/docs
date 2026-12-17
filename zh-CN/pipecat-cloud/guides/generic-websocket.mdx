@@ -1,0 +1,126 @@
+---
+title: "Pipecat Cloud 通用 WebSocket"
+sidebarTitle: "通用 WebSocket"
+description: "将任意 WebSocket 客户端接入 Pipecat Cloud 智能体：电话服务商、服务器对服务器链路或自定义集成，消息原样透传，配合序列化器解析协议。"
+---
+
+通用 WebSocket 端点是一种协议无关的方式，用于把 WebSocket 客户端连接到你的 Pipecat Cloud 智能体。与特定服务商的端点（`/ws/twilio`、`/ws/plivo` 等）不同，它不施加任何协议要求。消息在客户端与你的机器人之间直接中转，不做验证或转换。
+
+## 何时使用
+
+- **电话服务商**：接入任何支持 WebSocket 音频流的电话服务商。
+- **服务器对服务器集成**：通过 WebSocket 连接你自己的后端或第三方平台。
+- **自定义 WebSocket 客户端**：任何能建立 WebSocket 连接的客户端。
+
+<Note>
+  **Web 与移动客户端**：浏览器和移动应用可以通过 WebSocket 连接，但我们推荐
+  WebRTC。在应对网络波动、媒体质量与重连行为方面，WebRTC 比裸 WebSocket
+  表现更好。推荐的 Web 与移动方案参见 [Daily WebRTC
+  指南](/zh-CN/pipecat-cloud/guides/daily-webrtc)或 SmallWebRTC [客户端
+  SDK](/zh-CN/api-reference/client/js/overview)。
+</Note>
+
+## 端点
+
+```
+wss://{region}.api.pipecat.daily.co/ws/generic/{agentName}.{organizationName}
+```
+
+服务主机（`{agentName}.{organizationName}`）也可以作为查询参数提供：
+
+```
+wss://{region}.api.pipecat.daily.co/ws/generic?serviceHost={agentName}.{organizationName}
+```
+
+## 鉴权
+
+通用端点支持可选的 HMAC 令牌鉴权，由你智能体的 `websocket_auth` 设置控制。如何配置与使用令牌鉴权，参见 [WebSocket 鉴权指南](/zh-CN/pipecat-cloud/guides/websocket-authentication)。
+
+当 `websocket_auth` 设为 `none` 时，客户端无需令牌即可直接连接：
+
+```bash
+wscat -c "wss://us-west.api.pipecat.daily.co/ws/generic/my-agent.my-org"
+```
+
+## 消息格式
+
+通用端点同时支持文本与二进制 WebSocket 帧。你的机器人收到的消息与客户端发送的完全一致——不施加任何协议特定的解析或转换。
+
+客户端消息格式的处理由你的机器人代码负责。请根据客户端协议使用相应的[序列化器](/zh-CN/api-reference/server/services/serializers/introduction)，或为非标准客户端实现自定义消息处理。
+
+## 向机器人传递参数
+
+你可以在会话启动时，通过 WebSocket URL 上的 `?body=` 查询参数向机器人传递任意 JSON。该值必须是 base64 编码的 JSON，加入 URL 时还需做 URL 编码：base64 可能包含 `+`，而查询字符串会把它读作空格。Python 中用 `urllib.parse.urlencode`；JavaScript 中用 `URLSearchParams` 或 `encodeURIComponent`。你的机器人通过 `args.body` 接收解码后的原始内容——与 `daily`、`webrtc` 和 `moq` 传输的工作方式相同。机器人代码中的示例参见[传递数据](/zh-CN/pipecat-cloud/fundamentals/active-sessions)。
+
+URL 的组装方式取决于你的服务的 `websocket_auth` 设置。
+
+### `websocket_auth = "token"` 时
+
+`/start` 调用会顺带把你的 body 以 base64 编码返回，与令牌和 `wsUrl` 一起给出。连接时把它做 URL 编码并附加到 URL 上。如果 `wsUrl` 已带有查询字符串（例如你把令牌作为查询参数附加），请用 `&` 而不是第二个 `?` 追加 `body`：
+
+```python
+from urllib.parse import urlencode, urlsplit
+
+import requests
+import websockets
+
+resp = requests.post(
+    "https://api.pipecat.daily.co/v1/public/my-agent/start",
+    headers={"Authorization": "Bearer pk_your_public_key"},
+    json={"transport": "websocket", "body": {"caller_id": "abc123", "greeting": "こんにちは"}},
+).json()
+
+ws_url = resp["wsUrl"]
+if resp.get("body"):
+    # This body's base64 contains "+", which urlencode sends as %2B.
+    separator = "&" if urlsplit(ws_url).query else "?"
+    ws_url = f"{ws_url}{separator}{urlencode({'body': resp['body']})}"
+
+async with websockets.connect(
+    ws_url,
+    additional_headers={"Authorization": f"Bearer {resp['token']}"},
+) as ws:
+    ...
+```
+
+### `websocket_auth = "none"` 时
+
+该模式下没有 `/start` 调用——请自行对 JSON 做 base64 编码，并直接连接 WebSocket 端点：
+
+```python
+import base64
+import json
+from urllib.parse import urlencode
+
+import websockets
+
+body = {"caller_id": "abc123", "greeting": "こんにちは"}
+encoded = base64.b64encode(json.dumps(body, ensure_ascii=False).encode()).decode()
+url = f"wss://us-west.api.pipecat.daily.co/ws/generic/my-agent.my-org?{urlencode({'body': encoded})}"
+
+async with websockets.connect(url) as ws:
+    ...
+```
+
+<Note>
+  body 的最大尺寸为 **4 KB JSON**，以 base64 与 URL 编码之前计量。它小于
+  `daily`、`webrtc` 与 `moq` 传输的 1 MB 上限，因为 body 是作为 WebSocket
+  升级请求上的 URL 查询参数传输的，受接收服务器 URL 长度限制约束。无论
+  body 由 `/start` 编码还是由你自己的客户端代码编码，上限相同。
+
+主要由某些非 ASCII 字符（如半角片假名或全角字母）组成的长 body，编码后
+可能超过智能体接受的长度。此时连接会以代码 `1009` 关闭，关闭原因中给出
+智能体接受的长度。在 pipecat-base 0.1.14 或更高版本上重新部署智能体，
+可把该长度提高到覆盖整个上限。
+
+对 `websocket_auth = "none"` 的服务在 `/start` 调用中携带 `body` 会被
+`400 Bad Request` 拒绝——body 编码便利只对令牌鉴权的服务可用。请改为
+自行编码 body。
+
+</Note>
+
+## 会话无法启动时
+
+如果你的智能体实例池已满，WebSocket 连接会以代码 `1011`、原因 `Concurrency limit reached` 关闭。这与 `/start` 返回的 `429` [`PCC-AGENT-AT-CAPACITY`](/zh-CN/pipecat-cloud/fundamentals/error-codes) 错误一致。会话结束或你提升容量后，新连接即可成功。
+
+如果 Pipecat Cloud 短时间内无法接受会话，连接会以代码 `1013`、原因 `Service temporarily unavailable` 关闭。你的客户端可以重试连接。

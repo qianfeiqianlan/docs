@@ -1,0 +1,182 @@
+---
+title: "DeepSeek 大语言模型（LLM）"
+sidebarTitle: "DeepSeek"
+description: "DeepSeekLLMService 经 OpenAI 兼容接口访问 DeepSeek 大语言模型（LLM），继承自 OpenAILLMService。"
+---
+
+## 概述
+
+`DeepSeekLLMService` 通过 OpenAI 兼容接口提供 DeepSeek 大语言模型（LLM）的
+访问。它继承自 `OpenAILLMService`，以先进的推理能力支持流式响应、函数调用与
+上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="DeepSeek LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.deepseek.llm.html"
+  >
+    DeepSeek 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-deepseek.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card
+    title="DeepSeek 文档"
+    icon="book"
+    href="https://api-docs.deepseek.com/api/create-chat-completion"
+  >
+    DeepSeek 官方 API 文档与功能说明
+  </Card>
+  <Card
+    title="DeepSeek 平台"
+    icon="microphone"
+    href="https://platform.deepseek.com/"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 DeepSeek 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[deepseek]"
+```
+
+## 前置条件
+
+### DeepSeek 账号设置
+
+使用 DeepSeek LLM 服务之前，需要：
+
+1. **DeepSeek 账号**：在 [DeepSeek 平台](https://platform.deepseek.com/) 注册
+2. **API 密钥**：在账号控制台面板生成 API 密钥
+3. **模型选择**：从具备推理能力的可用 DeepSeek 模型中选择
+
+### 必需的环境变量
+
+- `DEEPSEEK_API_KEY`：用于身份验证的 DeepSeek API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 DeepSeek API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.deepseek.com/v1">
+  DeepSeek API 端点的 base URL。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=DeepSeekLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="DeepSeekLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `DeepSeekLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可
+配置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+<ParamField path="thinking" type="DeepSeekLLMService.ThinkingConfig | None" default="DeepSeekThinkingConfig(type='disabled')">
+  思考模式配置。服务默认将其设为禁用：DeepSeek 的 V4 模型否则会在每次回答前
+  运行一轮推理，推迟第一个语音 Token。设 `DeepSeekThinkingConfig(type="enabled")`
+  开启，或设 `None` 交给 DeepSeek 自己的默认值。
+
+**ThinkingConfig 字段：**
+
+- `type`（str）：思考模式。DeepSeek 的 V4 模型在回答前会思考，除非
+  `"disabled"` 将其关闭——对实时语音而言，这缩短了到第一个回答 Token 的等待
+  时间。取值：`"enabled"`、`"disabled"`。
+
+</ParamField>
+
+<ParamField path="safety_check" type="DeepSeekSafetyCheckConfig | None" default="None">
+  安全检查配置。默认不发送安全检查，DeepSeek 按自己的 `"low"` 审查级别处理。
+  设 `DeepSeekSafetyCheckConfig(level="high")` 让 DeepSeek 对请求的输入与模型
+  的输出进行审查。
+
+**SafetyCheckConfig 字段：**
+
+- `level`（str）：风险审查级别。`"high"` 会以普通助手文本的形式返回拒绝
+  标记，替代 DeepSeek 认为有风险的回答。取值：`"low"`、`"high"`。
+
+</ParamField>
+
+本服务还继承 `OpenAILLMService` 的设置。完整参数参考参见
+[OpenAI LLM Settings](/zh-CN/api-reference/server/services/llm/openai#settings)。
+未指定模型时，服务默认 `model="deepseek-flash"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.deepseek.llm import DeepSeekLLMService
+
+llm = DeepSeekLLMService(
+    api_key=os.getenv("DEEPSEEK_API_KEY"),
+    settings=DeepSeekLLMService.Settings(
+        model="deepseek-flash",
+    ),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.deepseek.llm import DeepSeekLLMService
+
+llm = DeepSeekLLMService(
+    api_key=os.getenv("DEEPSEEK_API_KEY"),
+    settings=DeepSeekLLMService.Settings(
+        model="deepseek-flash",
+        temperature=0.7,
+        top_p=0.9,
+        max_tokens=2048,
+    ),
+)
+```
+
+### 开启思考模式
+
+```python
+from pipecat.services.deepseek.llm import DeepSeekLLMService
+
+llm = DeepSeekLLMService(
+    api_key=os.getenv("DEEPSEEK_API_KEY"),
+    settings=DeepSeekLLMService.Settings(
+        model="deepseek-flash",
+        thinking=DeepSeekLLMService.ThinkingConfig(type="enabled"),
+    ),
+)
+```
+
+### 开启安全检查
+
+```python
+from pipecat.services.deepseek.llm import DeepSeekLLMService
+
+llm = DeepSeekLLMService(
+    api_key=os.getenv("DEEPSEEK_API_KEY"),
+    settings=DeepSeekLLMService.Settings(
+        model="deepseek-flash",
+        safety_check=DeepSeekLLMService.SafetyCheckConfig(level="high"),
+    ),
+)
+```
+
+## 注意事项
+
+- `seed` 与 `max_completion_tokens` 不会被本服务发送，因此无效。改用 `max_tokens`。
+- `run_inference()` 会忽略 `response_schema` 并给出警告，因此回复不受 schema 约束。

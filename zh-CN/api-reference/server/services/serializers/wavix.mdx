@@ -1,0 +1,145 @@
+---
+title: "Wavix 帧序列化器"
+sidebarTitle: "Wavix"
+description: "WavixFrameSerializer 在 Pipecat 帧与 Wavix WebSocket 媒体流协议之间转换音频，实现管道与 Wavix 电话之间的双向音频流。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="wavix"
+  maintainerUrl="https://github.com/wavix"
+  repo="https://github.com/wavix/pipecat-wavix"
+/>
+
+## 概述
+
+`WavixFrameSerializer` 在 Pipecat 帧与 [Wavix](https://wavix.com/) 的 WebSocket 媒体流格式之间转换音频，让 Pipecat 管道与 Wavix 电话之间实现双向音频流。它与 `FastAPIWebsocketTransport` 搭配，在 Wavix 通话之上构建语音应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/wavix/pipecat-wavix"
+  >
+    Wavix 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-wavix/"
+  >
+    PyPI 上的 `pipecat-wavix` 包
+  </Card>
+  <Card title="Wavix" icon="book" href="https://wavix.com/">
+    Wavix 电话平台与开发者文档
+  </Card>
+  <Card
+    title="创建账号"
+    icon="key"
+    href="https://docs.wavix.com/getting-started/create-account"
+  >
+    注册 Wavix 账号并预配一个电话号码
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-wavix
+```
+
+## 前置条件
+
+### Wavix 账号设置
+
+使用 Wavix 序列化器前，需要：
+
+1. **Wavix 账号**：在 [Wavix](https://docs.wavix.com/getting-started/create-account) 注册
+2. **电话号码**：预配一个具备语音能力的 Wavix 电话号码
+
+### 必需的环境变量
+
+- `WAVIX_API_KEY`：你的 Wavix API 密钥
+
+源代码仓库中的示例机器人还使用 `OPENAI_API_KEY`、`DEEPGRAM_API_KEY` 与 `CARTESIA_API_KEY`，供管道中的语音与 LLM 服务使用。
+
+## 配置
+
+序列化器用 `stream_id` 和一个可选的 `InputParams` 对象构造。
+
+<ParamField path="stream_id" type="str" required>
+  Wavix 媒体流标识符，用于给出站消息定址。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="WavixFrameSerializer.InputParams"
+  default="None"
+>
+  序列化器配置。未提供时默认为 `WavixFrameSerializer.InputParams()`。参见下文
+  [输入参数](#输入参数)。
+</ParamField>
+
+### 输入参数
+
+通过 `params` 构造参数以 `WavixFrameSerializer.InputParams(...)` 传入的配置。
+
+| 参数                | 类型            | 默认值      | 说明                                                |
+| ------------------- | --------------- | ----------- | --------------------------------------------------- |
+| `wavix_sample_rate` | `int`           | `24000`     | Wavix 期望的 WebSocket 线路采样率。                 |
+| `sample_rate`       | `Optional[int]` | `None`      | Pipecat 内部输入采样率。STT 与 VAD 通常用 `16000`。 |
+| `audio_track`       | `Optional[str]` | `"inbound"` | 应用于入站媒体的轨道过滤。设为 `None` 禁用过滤。    |
+
+<Note>
+  Wavix 使用固定的媒体格式：PCM16、24 kHz、单声道、小端、20 ms
+  帧。权威、最新的参数列表参见
+  [源代码仓库](https://github.com/wavix/pipecat-wavix)。
+</Note>
+
+## Usage
+
+把序列化器接入 `FastAPIWebsocketTransport`：
+
+```python
+from pipecat_wavix import WavixFrameSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketTransport,
+    FastAPIWebsocketParams,
+)
+
+WAVIX_SAMPLE_RATE = 24000
+BOT_SAMPLE_RATE = 16000
+
+serializer = WavixFrameSerializer(
+    stream_id=stream_id,
+    params=WavixFrameSerializer.InputParams(
+        wavix_sample_rate=WAVIX_SAMPLE_RATE,
+        sample_rate=BOT_SAMPLE_RATE,
+        audio_track="inbound",
+    ),
+)
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_in_passthrough=True,
+        audio_in_sample_rate=BOT_SAMPLE_RATE,
+        audio_out_enabled=True,
+        audio_out_sample_rate=WAVIX_SAMPLE_RATE,
+        add_wav_header=False,
+        serializer=serializer,
+        audio_out_10ms_chunks=2,
+        fixed_audio_packet_size=960,
+    ),
+)
+```
+
+出站音频会自动转换为 Wavix 要求的格式：PCM16、24 kHz、单声道、小端、20 ms 帧。完整的 `server.py` 与 `bot.py` 示例（包括 webhook 处理与通话控制）参见[源代码仓库](https://github.com/wavix/pipecat-wavix)。
+
+## 兼容性
+
+基于 `pipecat-ai==0.0.105` 构建（依据包依赖）。最新测试版本与变更日志见[源代码仓库](https://github.com/wavix/pipecat-wavix)。

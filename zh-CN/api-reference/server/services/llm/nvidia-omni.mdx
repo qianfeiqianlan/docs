@@ -1,0 +1,221 @@
+---
+title: "NVIDIA Nemotron Omni 大语言模型（LLM）"
+sidebarTitle: "NVIDIA Omni"
+description: "NvidiaOmniLLMService 运行 NVIDIA Nemotron Omni 模型（LLM），直接接收语音、图像与视频输入，可取代 STT 服务。"
+---
+
+## 概述
+
+`NvidiaOmniLLMService` 运行 NVIDIA Nemotron Omni 模型，这类模型除文本外还能接
+收语音、图像和视频，并以文本回复。它继承自
+[`NvidiaLLMService`](/zh-CN/api-reference/server/services/llm/nvidia)，因此流式、函数
+调用、推理帧和指标的表现与之一致。
+
+`audio_input` 决定管道形态：
+
+- **`audio_input=True`（默认）**：Omni 直接听取用户语音，取代 STT 服务。它在一次
+  请求内转写并回答每段口述轮次，并把转写文本以 `TranscriptionFrame` 推向上游供
+  上下文使用。管道仍需要 TTS 服务。
+- **`audio_input=False`**：Omni 作为文本 LLM 用于级联管道，位于 STT 服务之后。
+
+<CardGroup cols={2}>
+  <Card
+    title="NVIDIA Omni LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.nvidia.omni.llm.html"
+  >
+    NVIDIA Nemotron Omni 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-nvidia-omni.py"
+  >
+    无需 STT 服务即可听取用户语音的机器人
+  </Card>
+  <Card title="NVIDIA NIM 文档" icon="book" href="https://docs.nvidia.com/nim/">
+    NVIDIA NIM 官方文档与设置说明
+  </Card>
+  <Card
+    title="NVIDIA 开发者门户"
+    icon="microphone"
+    href="https://developer.nvidia.com/"
+  >
+    访问 NIM 服务并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[nvidia]"
+```
+
+## 前置条件
+
+### NVIDIA NIM 设置
+
+1. **NVIDIA 开发者账号**（仅云端点需要）：在 [NVIDIA 开发者门户](https://developer.nvidia.com/) 注册
+2. **API 密钥**（仅云端点需要）：生成 NVIDIA API 密钥
+3. **本地部署**（可选）：部署一个 Nemotron Omni 模型，并把 `base_url` 设为其地址
+
+### 必需的环境变量
+
+- `NVIDIA_API_KEY`：你的 NVIDIA API 密钥（云端点必需）
+
+## 配置
+
+```python
+from pipecat.services.nvidia.omni.llm import NvidiaOmniLLMService
+```
+
+<ParamField path="api_key" type="str | None" default="None">
+  NVIDIA API 密钥。云端点必需，本地部署不需要。
+</ParamField>
+
+<ParamField
+  path="base_url"
+  type="str"
+  default="https://integrate.api.nvidia.com/v1"
+>
+  OpenAI 兼容端点的 base URL。本地部署时传入本地地址（如
+  `http://localhost:8000/v1`）。
+</ParamField>
+
+<ParamField path="audio_input" type="bool" default="True">
+  Omni 是否直接听取用户语音，管道中不设 STT 服务。`False` 使其成为级联管道用的
+  文本 LLM。
+</ParamField>
+
+<ParamField path="context" type="LLMContext | None" default="None">
+  音频轮次作答所依据的上下文，直到第一个 `LLMContextFrame` 提供上下文为止。
+</ParamField>
+
+<ParamField path="settings" type="NvidiaOmniLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="request_timeout_secs" type="float" default="120.0">
+  HTTP 请求超时时间（秒）。
+</ParamField>
+
+构造函数还接受
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai) 的其余参数。
+
+### Settings
+
+通过 `NvidiaOmniLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配
+置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai#settings) 的设置均
+适用，默认值为 `model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"`、
+`temperature=0.6` 和 `top_p=0.95`。此外新增：
+
+| 参数                         | 类型          | 默认值 | 说明                                                                                                                                                                                                               |
+| ---------------------------- | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `audio_response_instruction` | `str \| None` | `None` | 音频输入模式下随用户语音一起发送的指令。`None` 使用 `DEFAULT_AUDIO_RESPONSE_INSTRUCTION`。自定义指令应继续要求 `<transcript>` 与 `<response>` 两段内容：缺少它们的回复仍会到达 TTS，但上下文中会缺少用户的这一轮。 |
+| `min_user_audio_secs`        | `float`       | `0.3`  | 开启一个轮次所需缓冲的最短语音时长（秒）。                                                                                                                                                                         |
+| `pre_speech_buffer_secs`     | `float`       | `0.2`  | 保留用户开始说话之前音频的时长（秒），避免话语开头被截断。                                                                                                                                                         |
+
+## Usage
+
+### 使用音频输入的语音机器人
+
+管道中没有 STT 服务。在用户聚合器上添加 VAD 分析器，让服务知道每轮的开始与结束：
+
+```python
+import os
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.nvidia.omni.llm import NvidiaOmniLLMService
+
+llm = NvidiaOmniLLMService(api_key=os.getenv("NVIDIA_API_KEY"))
+
+context = LLMContext()
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+```
+
+用户的文本要等转写到达才知道，因此从 `on_user_turn_message_added` 中读取：
+
+```python
+@user_aggregator.event_handler("on_user_turn_message_added")
+async def on_user_turn_message_added(aggregator, message):
+    print(f"User said: {message.content}")
+```
+
+### 级联管道
+
+设为 `audio_input=False` 时，在用户聚合器之前放置 STT 服务：
+
+```python
+llm = NvidiaOmniLLMService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+    audio_input=False,
+)
+```
+
+### 上下文中的音频与视频
+
+通过 `LLMContext.create_file_message()` 或 `create_audio_message()` 加入上下文的
+音频和视频文件，会以 Omni 能读取的形式发送。图像在两种模式下都可用。
+
+## 方法
+
+### run_multimodal_inference
+
+```python
+async def run_multimodal_inference(
+    context: LLMContext,
+    *,
+    max_tokens: int | None = None,
+    reasoning_budget: int | None = None,
+    temperature: float | None = None,
+    stream: bool = False,
+    on_text_delta: Callable[[str], Awaitable[None]] | None = None,
+    on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
+) -> NvidiaOmniInferenceResult
+```
+
+在对话之外运行一次性的请求，例如描述一段视频片段，返回带有 `text`、`reasoning`
+和 `finish_reason`（如 `"stop"` 或 `"length"`）的 `NvidiaOmniInferenceResult`。
+媒体通过 `context` 传入。
+
+| 参数                 | 类型                                       | 说明                                                                |
+| -------------------- | ------------------------------------------ | ------------------------------------------------------------------- |
+| `context`            | `LLMContext`                               | 要运行的上下文，包括其中的媒体。                                    |
+| `max_tokens`         | `int \| None`                              | 覆盖已配置的 Token 上限。                                           |
+| `reasoning_budget`   | `int \| None`                              | NVIDIA `reasoning_budget` 请求字段：模型可用于推理的最多 Token 数。 |
+| `temperature`        | `float \| None`                            | 覆盖已配置的温度参数。                                              |
+| `stream`             | `bool`                                     | 是否流式生成补全并调用 delta 回调。                                 |
+| `on_text_delta`      | `Callable[[str], Awaitable[None]] \| None` | 流式过程中每个响应文本 delta 到达时调用。                           |
+| `on_reasoning_delta` | `Callable[[str], Awaitable[None]] \| None` | 流式过程中每个推理 delta 到达时调用。                               |
+
+## 注意事项
+
+- **实时模式**：`audio_input=True` 时，服务把自己声明为实时服务，用户聚合器随之
+  切换到实时模式。它会等仍在进行的轮次完成后再回答每段口述轮次。
+- **打断**：如果用户在 Omni 转写完成之前打断某一轮，这段语音会与用户的下一句话一
+  起作答。
+- **上下文帧**：需要回答的上下文帧（如工具结果和键入的用户输入）在两种模式下都会
+  触发补全，因此 `LLMRunFrame` 欢迎语在两种模式下都有效。
+- **推理内容**：推理内容以 `LLMThought*Frame` 对象发出，不会发送给 TTS，与
+  [`NvidiaLLMService`](/zh-CN/api-reference/server/services/llm/nvidia) 相同。

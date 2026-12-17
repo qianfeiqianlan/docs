@@ -1,0 +1,300 @@
+---
+title: "Webhook 事件参考"
+sidebarTitle: "事件参考"
+description: "Pipecat Cloud 全部 Webhook 事件参考：投递信封格式，以及构建、部署、服务、消费、会话、API 密钥与密钥事件的负载结构。"
+---
+
+本页是 Pipecat Cloud 可投递到 [Webhook 端点](/zh-CN/pipecat-cloud/guides/webhooks)的事件完整目录。每一节列出事件的触发时机，以及它的 `data` 负载携带的内容。
+
+<Note>
+  该目录蕴含一条值得依赖的不变量：**只有真正可能触发的事件类型才会提供。**
+  你能订阅到的任何事件都不是占位符。
+</Note>
+
+## 信封格式
+
+每个事件都以相同的信封到达。不同事件类型之间只有 `data` 不同。
+
+```json
+{
+  "event_type": "build.succeeded",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {}
+}
+```
+
+| 字段         | 类型   | 描述                               |
+| ------------ | ------ | ---------------------------------- |
+| `event_type` | string | 事件类型，例如 `build.succeeded`。 |
+| `org`        | string | 组织名称。                         |
+| `created_at` | string | 事件发出时间（ISO 8601，UTC）。    |
+| `data`       | object | 按事件而异的负载，见下文说明。     |
+
+### 负载约定
+
+- 实体通过 `_id` / `_name` 成对字段标识（例如 `service_id` 加 `service_name`），而不是一个裸名词。
+- 字段名为 `snake_case`。
+- 金额一律用 `*_cents` 表示，为 JSON 数字。
+- 类枚举字段描述的是原因，而不是事件本身：`service.suspended` 上的 `reason` 取值为 `trial_exhausted`，而不是 `suspended`。
+
+<Warning>
+  **一个已记录的例外。** `session.started` 把服务名放在 `service` 字段， 而不是
+  `service_name`。它比这条约定更早发布，且已有订阅者在用，因此保持
+  原样。如果你跨事件类型做关联，这两种拼写的含义相同。
+</Warning>
+
+下文标记为 nullable 的字段始终存在，值可能为 `null`。标记为 optional 的字段在不适用时会被整体省略，请以防御性方式读取。
+
+## 构建
+
+| 事件              | 触发时机                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `build.started`   | 构建进入 `building` 状态，触发时机要么是 CodeBuild 接受触发调用时，要么是首次观测到其正在运行的状态检查时。 |
+| `build.succeeded` | CodeBuild 报告 `SUCCEEDED`。                                                                                |
+| `build.failed`    | CodeBuild 报告 `FAILED` 或 `STOPPED`，或者触发调用本身失败。                                                |
+| `build.timeout`   | CodeBuild 报告 `TIMED_OUT`。它与 `build.failed` 分开，便于你单独订阅超时。                                  |
+
+<Warning>
+  **`build.started` 是尽力而为的，不保证发出。** 构建状态靠周期性对账获得，
+  而不是流式推送，因此在两次检查之间完成的构建会直接进入终态，只发出终态
+  事件。不要把 `build.started` 与 `build.succeeded` 当作开/闭括号成对使用：
+  统计在途构建数的订阅者，或在 `build.started` 时开启追踪 span 的订阅者，
+  恰恰会在最快的那些构建上泄漏。请把终态事件视为权威。
+</Warning>
+
+| 字段                     | 类型             | 说明                                                            |
+| ------------------------ | ---------------- | --------------------------------------------------------------- |
+| `build_id`               | string           |                                                                 |
+| `region`                 | string           | 构建运行所在的区域。                                            |
+| `status`                 | string           | `building`、`success`、`failed` 或 `timeout`，与事件对应。      |
+| `triggered_by`           | string           | `api` 或 `github`。                                             |
+| `commit_sha`             | string \| null   | CLI 与 API 构建为 null。                                        |
+| `ref`                    | string \| null   | CLI 与 API 构建为 null。                                        |
+| `repo_full_name`         | string \| null   | `owner/repo`。CLI 与 API 构建为 null。                          |
+| `image_uri`              | string, optional | 构建产出的镜像。仅在 `build.succeeded` 上出现。                 |
+| `build_duration_seconds` | number, optional | 实际耗时（墙钟时间）。在三个终态事件上出现。                    |
+| `error_message`          | string, optional | 构建未成功的原因。在 `build.failed` 与 `build.timeout` 上出现。 |
+
+```json build.succeeded
+{
+  "event_type": "build.succeeded",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "build_id": "9f1c3a52-6b0e-4c11-9a76-2d5f8b41e0c7",
+    "region": "us-west-2",
+    "status": "success",
+    "commit_sha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4",
+    "ref": "refs/heads/main",
+    "repo_full_name": "acme-co/voice-agent",
+    "triggered_by": "github",
+    "image_uri": "123456789012.dkr.ecr.us-west-2.amazonaws.com/acme-co/voice-agent:e3b0c44",
+    "build_duration_seconds": 94
+  }
+}
+```
+
+## 部署
+
+| 事件                 | 触发时机                      |
+| -------------------- | ----------------------------- |
+| `deployment.created` | 服务的首次部署。              |
+| `deployment.updated` | 替换了运行中 pod 的重新部署。 |
+
+<Note>
+  **没有任何变更的部署不发出任何事件。** 当一次部署解析不出配置变更时， Pipecat
+  Cloud 会记录一个审计版本，但不创建部署、不替换 pod，也不发送
+  事件。`deployment.updated` 意味着 pod 确实被替换了。
+</Note>
+
+| 字段            | 类型           | 说明                                  |
+| --------------- | -------------- | ------------------------------------- |
+| `deployment_id` | string         |                                       |
+| `service_id`    | string         |                                       |
+| `service_name`  | string         |                                       |
+| `region`        | string         |                                       |
+| `build_id`      | string \| null | 被部署的构建。基于镜像的部署为 null。 |
+
+```json deployment.updated
+{
+  "event_type": "deployment.updated",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "deployment_id": "d1f7b2c8-4e35-4a90-8c62-7b1e9a0f3d44",
+    "service_id": "2a8e5c17-9d3b-4f60-a1e8-6c04b7f2591d",
+    "service_name": "voice-agent",
+    "region": "us-west-2",
+    "build_id": "9f1c3a52-6b0e-4c11-9a76-2d5f8b41e0c7"
+  }
+}
+```
+
+## 服务
+
+| 事件                | 触发时机                                   |
+| ------------------- | ------------------------------------------ |
+| `service.suspended` | 组织被暂停或试用额度用尽，服务随之被拆除。 |
+| `service.resumed`   | 暂停被解除。                               |
+
+只要暂停被解除，`service.resumed` 就会触发，哪怕已经没有任何需要恢复的东西，因此每个 `service.suspended` 都有与之对应的 `service.resumed`。
+
+| 字段           | 类型   | 说明                                                                        |
+| -------------- | ------ | --------------------------------------------------------------------------- |
+| `service_id`   | string |                                                                             |
+| `service_name` | string |                                                                             |
+| `region`       | string |                                                                             |
+| `reason`       | string | `trial_exhausted` 或 `account_suspended`。仅在 `service.suspended` 上出现。 |
+
+两种原因同时存在时上报 `trial_exhausted`：它更具体，也是你通过添加支付方式就能自行解决的那一个。
+
+```json service.suspended
+{
+  "event_type": "service.suspended",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "service_id": "2a8e5c17-9d3b-4f60-a1e8-6c04b7f2591d",
+    "service_name": "voice-agent",
+    "region": "us-west-2",
+    "reason": "trial_exhausted"
+  }
+}
+```
+
+## 消费
+
+| 事件                      | 触发时机                    | 负载                                                            |
+| ------------------------- | --------------------------- | --------------------------------------------------------------- |
+| `spend.threshold_reached` | 消费越过限额的 80% 或 90%。 | `percent`（`80` 或 `90`）、`current_spend_cents`、`limit_cents` |
+| `spend.limit_reached`     | 消费达到限额的 100%。       | `current_spend_cents`、`limit_cents`                            |
+| `spend.limit_cleared`     | 消费限额被移除。            | `previous_limit_cents`                                          |
+
+阈值在每个计费周期重新生效，因此一直停留在零限额的组织每个周期都会收到一次 `spend.limit_reached`。
+
+<Note>
+  限额 `0` 是刻意的熔断开关，并不代表“限额已解除”，也不会触发
+  `spend.limit_cleared`。该事件表示限额被彻底移除，且只携带此前生效的 限额值。
+</Note>
+
+```json spend.threshold_reached
+{
+  "event_type": "spend.threshold_reached",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "percent": 80,
+    "current_spend_cents": 8000,
+    "limit_cents": 10000
+  }
+}
+```
+
+## 会话
+
+| 事件              | 触发时机                                                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `session.started` | 智能体会话启动。对 WebSocket 传输而言，它在 API 发放会话令牌时触发，而不是在机器人就绪时。 |
+
+| 字段         | 类型             | 说明                                                                |
+| ------------ | ---------------- | ------------------------------------------------------------------- |
+| `session_id` | string           |                                                                     |
+| `service`    | string           | 服务名。拼写为 `service`，而不是 `service_name`；见上文提到的例外。 |
+| `region`     | string           |                                                                     |
+| `transport`  | string, optional | `daily`、`webrtc`、`websocket` 或 `moq`。未指定也未隐含传输时缺省。 |
+
+```json session.started
+{
+  "event_type": "session.started",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "session_id": "b4d9e017-52a3-4c8f-9e16-3f70a5c2d8b1",
+    "service": "voice-agent",
+    "transport": "daily",
+    "region": "us-west-2"
+  }
+}
+```
+
+## 组织
+
+| 事件                | 触发时机                                       | 负载                                                         |
+| ------------------- | ---------------------------------------------- | ------------------------------------------------------------ |
+| `org.trial_started` | 试用码首次被兑换。试用耗尽后的充值补加不发送。 | `org_name`、`trial_credits_cents`（试用码不含额度时为 null） |
+| `org.trial_ended`   | 试用额度耗尽，后续使用被阻止。                 | `org_name`、`amount_due_cents`                               |
+
+<Note>
+  `org.trial_ended` 表示试用**用完了**，而不是正常结束。添加支付方式同样会
+  结束试用，但刻意不发送该事件：订阅者会对该事件告警，而一次成功的转化不是
+  告警。
+</Note>
+
+`amount_due_cents` 是扣除已消耗额度之后仍欠付的金额，取自下一期账单的快照。
+
+## API 密钥
+
+| 事件              | 触发时机                                              |
+| ----------------- | ----------------------------------------------------- |
+| `api_key.created` | 创建了 API 密钥。                                     |
+| `api_key.rotated` | 轮换了 API 密钥。其 id 与名称不变，只有凭据本身变化。 |
+| `api_key.deleted` | 撤销了 API 密钥。                                     |
+
+| 字段            | 类型           | 说明                                                                 |
+| --------------- | -------------- | -------------------------------------------------------------------- |
+| `key_id`        | string         |                                                                      |
+| `name`          | string \| null | 密钥名称（如设置过）。                                               |
+| `type`          | string         | `public` 或 `private`。                                              |
+| `actor_user_id` | string \| null | 执行该操作的用户。私有 API 密钥路由上为 null——这类路由没有操作用户。 |
+
+<Warning>
+  任何 `api_key.*` 负载都**绝不包含密钥值本身**。请用这些事件来驱动审计
+  记录，而不是分发凭据。
+</Warning>
+
+## 密钥
+
+| 事件             | 触发时机                         |
+| ---------------- | -------------------------------- |
+| `secret.created` | 创建了密钥集。                   |
+| `secret.updated` | 密钥值发生变化。                 |
+| `secret.deleted` | 移除了密钥集或其中的单个密钥项。 |
+
+| 字段            | 类型               | 说明                                             |
+| --------------- | ------------------ | ------------------------------------------------ |
+| `set_name`      | string             |                                                  |
+| `region`        | string             |                                                  |
+| `type`          | string             | `secret` 或 `imagePullSecret`。                  |
+| `scope`         | string             | `set` 表示整个密钥集，`field` 表示其中的单个键。 |
+| `actor_user_id` | string \| null     | 私有 API 密钥路由上为 null。                     |
+| `field_names`   | string[], optional | 哪些键发生了变化。`scope` 为 `field` 时存在。    |
+
+移除某个字段会发出 `scope` 为 `field` 的 `secret.deleted`，而不是 `secret.updated`，因此镜像“存在哪些键”的订阅者能够区分“移除”与“值变更”。
+
+<Warning>任何 `secret.*` 负载都**绝不包含密钥值本身**。</Warning>
+
+```json secret.updated
+{
+  "event_type": "secret.updated",
+  "org": "acme-co",
+  "created_at": "2026-08-25T11:40:32.000Z",
+  "data": {
+    "set_name": "voice-agent-secrets",
+    "region": "us-west-2",
+    "type": "secret",
+    "scope": "field",
+    "actor_user_id": "user_2mK9xQvR3nL5pW8t",
+    "field_names": ["OPENAI_API_KEY"]
+  }
+}
+```
+
+## 未收录的事件
+
+有两种你可能预期存在的事件类型被刻意缺席：
+
+- **`deployment.deleted`** 已退役。部署永远不会被销毁，因此它不可能触发。已订阅它的端点仍能继续工作，但不会有任何事件到达。
+- **`session.ended`** 不提供。会话结束由这些事件发出服务之外的一个组件记录，因此不存在能如实上报它的挂钩点。它是被刻意缺席的，而不是提供了却静默不发。
+
+目前要检测会话结束，请使用 [Session API](/zh-CN/pipecat-cloud/guides/session-api) 或你智能体自身的埋点，而不是等待 Webhook。

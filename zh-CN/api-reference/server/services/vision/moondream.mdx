@@ -1,0 +1,140 @@
+---
+title: "Moondream 视觉理解"
+sidebarTitle: "Moondream"
+description: "MoondreamService 使用 Moondream 视觉模型在本地完成图像分析与视觉问答（VQA），支持 CUDA、Intel XPU 与 Apple MPS 硬件加速，全程无需外部 API。"
+---
+
+## 概述
+
+`MoondreamService` 使用 Moondream 模型提供本地图像分析与问答能力。它完全在你的本地机器上运行，支持多种硬件加速选项，包括 CUDA、Intel XPU 与 Apple MPS，适合注重隐私的计算机视觉应用。
+
+<CardGroup cols={2}>
+  <Card
+    title="Moondream Vision API Reference"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.moondream.vision.html"
+  >
+    Pipecat 的 Moondream 视觉集成 API 方法
+  </Card>
+  <Card
+    title="Example Implementation"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/vision/vision-moondream.py"
+  >
+    浏览使用 Moondream 视觉的示例
+  </Card>
+  <Card
+    title="Moondream Documentation"
+    icon="book"
+    href="https://docs.moondream.ai/"
+  >
+    Moondream 模型官方文档
+  </Card>
+  <Card
+    title="Hugging Face Model"
+    icon="microphone"
+    href="https://huggingface.co/vikhyatk/moondream2"
+  >
+    在 Hugging Face 上获取 Moondream 模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 Moondream 服务，请先安装所需依赖：
+
+```bash
+uv add "pipecat-ai[moondream]"
+```
+
+## 前置条件
+
+### 本地模型准备
+
+使用 Moondream 视觉服务之前，你需要：
+
+1. **模型下载**：首次运行时会自动从 Hugging Face 下载 Moondream 模型
+2. **硬件配置**：配置 CUDA、Intel XPU 或 Apple MPS 以获得最佳性能
+3. **存储空间**：确保有足够的磁盘空间存放模型文件
+4. **内存需求**：模型推理需要足够的 RAM/VRAM
+
+### 硬件加速
+
+服务会自动检测并使用最佳可用硬件：
+
+- **Intel XPU**：需要 intel_extension_for_pytorch
+- **NVIDIA CUDA**：用于 GPU 加速
+- **Apple Metal（MPS）**：面向 Apple Silicon 优化
+- **CPU**：任何系统的兜底选项
+
+### 配置选项
+
+- **模型选择**：选择 Moondream 模型版本与修订版本
+- **硬件覆盖**：需要时强制使用 CPU
+- **本地处理**：完全不调用外部 API，隐私无虞
+
+<Tip>无需任何 API 密钥——Moondream 完全在本地运行，兼顾隐私与可控。</Tip>
+
+## 配置
+
+<ParamField path="model" type="str | None" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=MoondreamService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="revision" type="str" default="2025-06-21">
+  要使用的具体模型修订版本。
+</ParamField>
+
+<ParamField path="use_cpu" type="bool" default="False">
+  是否强制使用 CPU 而不用硬件加速。为 `False` 时，服务会自动检测并使用最佳
+  可用设备（Intel XPU、CUDA、MPS 或 CPU）。
+</ParamField>
+
+<ParamField path="settings" type="MoondreamService.Settings" default="None">
+  运行时可配置的设置。参见下方 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数、以 `MoondreamService.Settings(...)` 传入的运行时
+设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数    | 类型  | 默认值                  | 说明                                         |
+| ------- | ----- | ----------------------- | -------------------------------------------- |
+| `model` | `str` | `"vikhyatk/moondream2"` | Moondream 模型标识符。_（继承自基础设置。）_ |
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.services.moondream.vision import MoondreamService
+
+vision = MoondreamService()
+```
+
+### 使用 Settings 并强制 CPU
+
+```python
+vision = MoondreamService(
+    revision="2025-06-21",
+    use_cpu=True,
+    settings=MoondreamService.Settings(
+        model="vikhyatk/moondream2",
+    ),
+)
+```
+
+<Tip>
+  已弃用的 `model` 构造参数自 v0.0.105 起由 `Settings` 取代。请改用 `Settings` /
+  `settings=`。迁移细节参见[服务设置
+  指南](/zh-CN/pipecat/fundamentals/service-settings)。
+</Tip>
+
+## 注意事项
+
+- **首次运行下载**：模型会在首次使用时自动从 Hugging Face 下载。请确保有足够的磁盘空间和网络访问。
+- **硬件自动检测**：`use_cpu=False`（默认值）时，服务按以下优先级检测可用硬件：Intel XPU、NVIDIA CUDA、Apple Metal（MPS），最后是 CPU。
+- **数据类型**：CUDA 与 MPS 使用 `float16` 以加快推理，XPU 与 CPU 使用 `float32`。
+- **阻塞式推理**：图像分析通过 `asyncio.to_thread` 在独立线程中运行，避免阻塞事件循环。

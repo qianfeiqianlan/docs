@@ -1,0 +1,165 @@
+---
+title: "Supertonic 语音合成（TTS）"
+sidebarTitle: "Supertonic"
+description: "SupertonicTTSService 将官方 Supertonic Python SDK 封装为 Pipecat 兼容的 TTSService 进行语音合成（TTS），模型在本地运行。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="architjambhule66-debug"
+  maintainerUrl="https://github.com/architjambhule66-debug"
+  repo="https://github.com/architjambhule66-debug/pipecat-supertonic"
+/>
+
+## 概述
+
+`SupertonicTTSService` 是官方
+[Supertonic](https://github.com/supertone-inc/supertonic) Python SDK 的
+Pipecat 兼容 `TTSService` 封装。它在本地运行 Supertonic 模型，输出
+`TTSAudioRawFrame` 音频。该包是独立的社区集成，与 Supertone 或 Supertonic
+团队并无关联。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/architjambhule66-debug/pipecat-supertonic"
+  >
+    Supertonic 集成的源代码、示例与 issue
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-supertonic/"
+  >
+    PyPI 上的 `pipecat-supertonic` 包
+  </Card>
+  <Card
+    title="Supertonic"
+    icon="book"
+    href="https://github.com/supertone-inc/supertonic"
+  >
+    官方 Supertonic SDK 与模型
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-supertonic
+```
+
+## 前置条件
+
+Supertonic 在本地运行；不需要账号或 API 密钥。默认情况下，服务会在首次使用时
+下载并缓存 Supertonic 模型（由 `auto_download` 参数控制）。
+
+在应用程序启动时、服务进入实际 Pipecat 管道之前，先调用 `warmup()`。服务不会
+在活跃的 TTS 请求期间惰性加载 Supertonic，未预热就使用会快速失败——这样可以
+避免首次请求的冷启动延迟，并保持 TTS 帧顺序稳定。
+
+## 配置
+
+<ParamField path="model" type="str" default="supertonic-3">
+  Supertonic 模型名。
+</ParamField>
+
+<ParamField path="voice" type="str" default="M1">
+  Supertonic 音色名。支持的音色：`F1`、`F2`、`F3`、`F4`、`F5`、`M1`、`M2`、
+  `M3`、`M4`、`M5`。
+</ParamField>
+
+<ParamField path="language" type="Language | str" default="Language.EN">
+  合成语言。
+</ParamField>
+
+<ParamField path="speed" type="float" default="1.05">
+  语速倍率。
+</ParamField>
+
+<ParamField path="total_steps" type="int" default="5">
+  合成步数。
+</ParamField>
+
+<ParamField path="max_chunk_length" type="int" default="None">
+  每个合成块的最大字符数。
+</ParamField>
+
+<ParamField path="silence_duration" type="float" default="0.3">
+  插入在合成块之间的静音时长。
+</ParamField>
+
+<ParamField path="auto_download" type="bool" default="True">
+  是否自动下载模型资源。
+</ParamField>
+
+<ParamField path="intra_op_num_threads" type="int" default="None">
+  ONNX intra-op 线程数。
+</ParamField>
+
+<ParamField path="inter_op_num_threads" type="int" default="None">
+  ONNX inter-op 线程数。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  生成音频的输出采样率。
+</ParamField>
+
+<ParamField path="settings" type="SupertonicTTSService.Settings" default="None">
+  运行时可配置设置。与直接参数同时提供时，`settings` 的值优先。参见下文
+  [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `SupertonicTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时
+可配置设置。
+
+| 参数               | 类型    | 默认值 | 说明                         |
+| ------------------ | ------- | ------ | ---------------------------- |
+| `speed`            | `float` | —      | 语速倍率。                   |
+| `total_steps`      | `int`   | —      | 合成步数。                   |
+| `max_chunk_length` | `int`   | —      | 每个合成块的最大字符数。     |
+| `silence_duration` | `float` | —      | 插入在合成块之间的静音时长。 |
+
+<Note>
+  `Settings` dataclass 继承自 Pipecat 的 `TTSSettings`。权威且最新的清单见
+  [源代码仓库](https://github.com/architjambhule66-debug/pipecat-supertonic)。
+</Note>
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_supertonic import SupertonicTTSService
+
+tts = SupertonicTTSService(
+    settings=SupertonicTTSService.Settings(
+        voice="M1",
+        language="en",
+        total_steps=5,
+        speed=1.05,
+    )
+)
+
+# Required before use in a live pipeline. Call during application startup.
+await tts.warmup()
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        llm,
+        tts,
+        transport.output(),
+    ]
+)
+```
+
+## 兼容性
+
+已在 `pipecat-ai==1.2.0` 与 `supertonic==1.2.1` 上测试。最新测试过的版本与
+变更日志见[源代码仓库](https://github.com/architjambhule66-debug/pipecat-supertonic)。

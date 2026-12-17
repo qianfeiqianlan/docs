@@ -1,0 +1,222 @@
+---
+title: "MLflow"
+"og:title": "MLflow - Pipecat 语音智能体追踪分析"
+description: "用 MLflow 追踪并分析 Pipecat 语音智能体对话：MLflow Tracing 以层级视图捕获 LLM 调用、工具使用、TTFB 延迟与 token 用量。"
+---
+
+## 概述
+
+[MLflow](https://mlflow.org/) 是一个管理端到端机器学习与 AI
+生命周期的[开源](https://github.com/mlflow/mlflow)平台。MLflow
+Tracing 为 AI 智能体执行提供细致的可观测性，以丰富的可视化 UI 捕获 LLM 调用、工具使用与智能体决策。
+
+Pipecat 内建的追踪基于
+[OpenTelemetry](/zh-CN/api-reference/server/utilities/opentelemetry)，因此可以把追踪直接发送到
+MLflow 的 OTLP 端点进行可视化与分析。
+
+<CardGroup cols={2}>
+  <Card
+    title="MLflow Tracing 文档"
+    icon="book"
+    href="https://mlflow.org/docs/latest/genai/tracing/"
+  >
+    了解 MLflow 的追踪能力
+  </Card>
+  <Card
+    title="MLflow Pipecat 集成"
+    icon="link"
+    href="https://mlflow.org/docs/latest/genai/tracing/integrations/listing/pipecat.html"
+  >
+    MLflow 为追踪 Pipecat 应用编写的指南
+  </Card>
+  <Card
+    title="MLflow GitHub"
+    icon="github"
+    href="https://github.com/mlflow/mlflow"
+  >
+    浏览 MLflow 开源仓库
+  </Card>
+  <Card title="MLflow 平台" icon="chart-line" href="https://mlflow.org/">
+    探索 MLflow 平台
+  </Card>
+</CardGroup>
+
+## 安装
+
+安装带追踪支持的 Pipecat 与 OTLP HTTP exporter：
+
+```bash
+uv add "pipecat-ai[tracing]" mlflow opentelemetry-exporter-otlp-proto-http
+```
+
+## 前置条件
+
+### 启动 MLflow
+
+用 `uvx` 启动 MLflow tracking server 最快（无需安装）：
+
+```bash
+uvx mlflow server --port 5000
+```
+
+MLflow UI 可在 [http://localhost:5000](http://localhost:5000) 访问。
+
+<Tip>
+  其他设置方式（包括 Docker 与 pip）参见 [MLflow
+  环境设置指南](https://mlflow.org/docs/latest/genai/getting-started/connect-environment/)。
+
+如果偏好托管方案，AWS SageMaker 或 Databricks 上的 [Managed
+MLflow](https://mlflow.org/docs/latest/genai/getting-started/databricks-trial/)
+提供全托管的 MLflow 体验，无需管理基础设施。
+
+</Tip>
+
+### 关键特性
+
+- **追踪可视化**：在层级追踪视图中查看每次 LLM 调用、STT/TTS 操作与对话轮次
+- **Token 用量跟踪**：监控各对话的输入/输出 token 数
+- **性能指标**：跟踪每个服务的 TTFB、处理时长与延迟
+- **评估框架**：用内建 LLM judge 与自定义 scorer 评估智能体输出
+- **开源**：完全开源、无厂商锁定，可随处自托管
+
+## 配置
+
+配置 OTLP HTTP exporter 把追踪发送给 MLflow：
+
+```python
+import os
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from pipecat.utils.tracing.setup import setup_tracing
+
+exporter = OTLPSpanExporter(
+    endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:5000/v1/traces"),
+)
+
+setup_tracing(
+    service_name="my-pipecat-bot",
+    exporter=exporter,
+)
+```
+
+MLflow 拒绝没有 `x-mlflow-experiment-id` 头的追踪。exporter 从
+`OTEL_EXPORTER_OTLP_HEADERS` 读取请求头，因此要在你的环境里设置它；端点不是默认值时，也一并设置：
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://localhost:5000/v1/traces"
+export OTEL_EXPORTER_OTLP_HEADERS="x-mlflow-experiment-id=0"
+```
+
+<Info>
+  `x-mlflow-experiment-id` 头指定追踪写入哪个 MLflow 实验。默认实验用
+  `0`，或创建一个专用实验：
+
+```bash
+mlflow experiments create --experiment-name "pipecat-traces"
+# Use the returned experiment ID in the header
+```
+
+</Info>
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+from dotenv import load_dotenv
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.utils.tracing.setup import setup_tracing
+from pipecat.workers.runner import WorkerRunner
+
+load_dotenv()
+
+# Initialize tracing with the MLflow exporter
+exporter = OTLPSpanExporter(
+    endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:5000/v1/traces"),
+)
+
+setup_tracing(
+    service_name="my-pipecat-bot",
+    exporter=exporter,
+)
+
+# Create your services
+stt = DeepgramSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+
+llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"])
+
+tts = CartesiaTTSService(
+    api_key=os.environ["CARTESIA_API_KEY"],
+    settings=CartesiaTTSService.Settings(voice="your-voice-id"),
+)
+
+# Create the context and its user/assistant aggregators
+context = LLMContext()
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+
+# Build pipeline
+pipeline = Pipeline(
+    [
+        transport.input(),
+        stt,
+        user_aggregator,
+        llm,
+        tts,
+        transport.output(),
+        assistant_aggregator,
+    ]
+)
+
+# Create the pipeline worker with tracing enabled
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(
+        enable_metrics=True,
+        enable_usage_metrics=True,
+    ),
+    enable_tracing=True,
+    enable_turn_tracking=True,
+)
+
+# Run the pipeline
+runner = WorkerRunner()
+await runner.add_workers(worker)
+await runner.run()
+```
+
+运行 Pipecat 应用后，打开 [http://localhost:5000](http://localhost:5000) 的
+MLflow UI，进入 **Traces**
+标签页查看语音智能体对话的详细追踪，包括带延迟与 token 用量的 STT、LLM、TTS span。
+
+![MLflow 中的 Pipecat 追踪](/images/mlflow-tracing.png)
+
+## 故障排查
+
+- **看不到追踪**：确认 MLflow 服务器正在运行，且 `OTEL_EXPORTER_OTLP_ENDPOINT`
+  指向正确地址
+- **缺少服务数据**：确保在 `PipelineParams` 中设置了 `enable_metrics=True`
+- **连接错误**：检查应用能否访问 MLflow 服务器，以及端点 URL 是否正确
+- **实验不对**：设置 `x-mlflow-experiment-id` 头，把追踪导向正确的实验
+
+## 参考资料
+
+- [MLflow Tracing Documentation](https://mlflow.org/docs/latest/genai/tracing/)
+- [MLflow OpenTelemetry Integration](https://mlflow.org/docs/latest/genai/tracing/app-instrumentation/opentelemetry.html)
+- [MLflow Pipecat Integration Guide](https://mlflow.org/docs/latest/genai/tracing/integrations/listing/pipecat.html)
+- [Pipecat OpenTelemetry Tracing](/zh-CN/api-reference/server/utilities/opentelemetry)

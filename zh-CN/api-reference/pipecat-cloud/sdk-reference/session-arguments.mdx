@@ -1,0 +1,197 @@
+---
+title: "会话参数"
+"og:title": "会话参数 - Pipecat Cloud SDK"
+description: "Pipecat Cloud 在会话启动时传给 bot() 入口的会话参数类型：PipecatSessionArguments、DailySessionArguments、WebSocketSessionArguments、SmallWebRTCSessionArguments 与 MOQSessionArguments。"
+---
+
+使用 Pipecat Cloud 创建智能体时，你的 `bot()` 入口函数会根据会话类型收到不同类型的参数。这些类描述了这些参数的结构。
+
+<Warning>
+  这些类型继承自 `pipecat-ai` 的 runner 参数类型，而 `pipecat-ai` 是
+  `pipecatcloud` 的可选依赖。缺少它时，从 `pipecatcloud.agent` 导入任何内容都会抛出
+  `ImportError`。请安装该 extra：
+
+```bash
+uv add "pipecatcloud[pipecat]"
+```
+
+基于 `pipecat-base` 构建的智能体镜像已自带 `pipecat-ai`；自行安装
+`pipecatcloud` 时才需要关心这个 extra。
+
+</Warning>
+
+## PipecatSessionArguments
+
+标准的 Pipecat Cloud 智能体会话参数，用于基础会话。
+
+```python
+from pipecatcloud.agent import PipecatSessionArguments
+
+def bot(args: PipecatSessionArguments):
+    print(f"Session ID: {args.session_id}")
+    print(f"Custom data: {args.body}")
+```
+
+### 属性
+
+<ParamField path="session_id" type="Optional[str]">
+  当前会话的唯一标识。
+</ParamField>
+
+<ParamField path="agent_config" type="str | None" default="None">
+  本次会话的智能体配置，内容与 Pipecat Cloud
+  下发时的文本完全一致；会话不带配置时为
+  `None`。其格式由读取它的机器人自行决定；`pipecatcloud` 不做解析，也不做校验。
+</ParamField>
+
+<ParamField path="body" type="Any">
+  经会话参数传给智能体的自定义数据。
+</ParamField>
+
+## DailySessionArguments
+
+使用 Daily WebRTC 房间进行语音/视频交互的会话的参数。
+
+```python
+from pipecat.runner.types import DailyRunnerArguments
+
+def bot(args: DailyRunnerArguments):
+    print(f"Session ID: {args.session_id}")
+    print(f"Daily room URL: {args.room_url}")
+    print(f"Daily token: {args.token}")
+    print(f"Custom data: {args.body}")
+```
+
+### 属性
+
+<ParamField path="session_id" type="Optional[str]">
+  当前会话的唯一标识。
+</ParamField>
+
+<ParamField path="agent_config" type="str | None" default="None">
+  本次会话的智能体配置，内容与 Pipecat Cloud
+  下发时的文本完全一致；会话不带配置时为
+  `None`。其格式由读取它的机器人自行决定；`pipecatcloud` 不做解析，也不做校验。
+</ParamField>
+
+<ParamField path="room_url" type="str">
+  Daily 房间的 URL。
+</ParamField>
+
+<ParamField path="token" type="str | None">
+  Daily 房间的身份验证令牌。
+</ParamField>
+
+<ParamField path="body" type="Any">
+  经会话参数传给智能体的自定义数据。
+</ParamField>
+
+## WebSocketSessionArguments
+
+使用 WebSocket 连接进行实时通信的会话的参数。
+
+```python
+from pipecat.runner.types import WebSocketRunnerArguments
+
+async def bot(args: WebSocketRunnerArguments):
+    print(f"Session ID: {args.session_id}")
+    await args.websocket.send_text("Hello from the agent!")
+```
+
+### 属性
+
+<ParamField path="session_id" type="Optional[str]">
+  当前会话的唯一标识。
+</ParamField>
+
+<ParamField path="agent_config" type="str | None" default="None">
+  本次会话的智能体配置，内容与 Pipecat Cloud
+  下发时的文本完全一致；会话不带配置时为
+  `None`。其格式由读取它的机器人自行决定；`pipecatcloud` 不做解析，也不做校验。
+</ParamField>
+
+<ParamField path="websocket" type="WebSocket">
+  用于与客户端通信的 FastAPI WebSocket 连接。
+</ParamField>
+
+## SmallWebRTCSessionArguments
+
+使用 `SmallWebRTCTransport` 的智能体的会话参数。
+
+```python
+from pipecatcloud.agent import SmallWebRTCSessionArguments
+
+async def bot(args: SmallWebRTCSessionArguments):
+    print(f"Session ID: {args.session_id}")
+```
+
+继承自 `pipecat-ai` 的 `SmallWebRTCRunnerArguments`，因此除 `session_id` 和
+`agent_config` 外，还带有该类型的全部字段。
+
+## MOQSessionArguments
+
+[Media over QUIC](/zh-CN/pipecat-cloud/guides/moq) 会话的会话参数，智能体的传输用它拨入所在区域的中继。
+
+```python
+from pipecatcloud.agent import MOQSessionArguments
+
+async def bot(args: MOQSessionArguments):
+    print(f"Session ID: {args.session_id}")
+    print(f"Namespace: {args.namespace}")
+```
+
+继承自 `pipecat-ai` 的 `MOQRunnerArguments`，因此 `create_transport` 会为它选择
+`"moq"` 项。Pipecat Cloud 上的 MoQ 需要 `pipecat-ai[moq]` 1.13.0 或更高版本。
+`pipecat-ai` 低于 1.12.0 时，`MOQSessionArguments` 不存在，导入会抛出
+`ImportError`。
+
+### 属性
+
+<ParamField path="session_id" type="Optional[str]">
+  当前会话的唯一标识。
+</ParamField>
+
+<ParamField path="agent_config" type="str | None" default="None">
+  本次会话的智能体配置，内容与 Pipecat Cloud
+  下发时的文本完全一致；会话不带配置时为
+  `None`。其格式由读取它的机器人自行决定；`pipecatcloud` 不做解析，也不做校验。
+</ParamField>
+
+<ParamField path="relay_url" type="str | None">
+  机器人拨入的中继 URL，查询串中带有本次会话的凭据。该值不会出现在对象的 `repr`
+  中；也不要把它写进日志。
+</ParamField>
+
+<ParamField path="namespace" type="str">
+  限定会话的作用域：机器人以 `<namespace>/<participant_id>` 发布，并订阅
+  `<namespace>/<peer_id>`。
+</ParamField>
+
+<ParamField path="participant_id" type="str">
+  机器人的参与者 ID，在 Pipecat Cloud 上为 `response`。
+</ParamField>
+
+<ParamField path="peer_id" type="str">
+  浏览器一侧的参与者 ID，在 Pipecat Cloud 上为 `request`。
+</ParamField>
+
+<ParamField path="body" type="Any">
+  经会话参数传给智能体的自定义数据。
+</ParamField>
+
+## SessionArguments
+
+其他类型共享的基类型。它提供 `session_id` 和 `agent_config`，并充当标记类型，因此可以标注一个接受任意会话类型的处理函数：
+
+```python
+from pipecatcloud.agent import SessionArguments
+
+def log_session(args: SessionArguments):
+    print(f"Session ID: {args.session_id}")
+```
+
+<Note>
+  上面每个具体类型都把 `pipecat-ai` 的 runner 基类列在**第一位**，把
+  `SessionArguments` 列在第二位。正是这个顺序保证了一旦 `pipecat-ai` 自身定义了
+  `session_id`，就以它的为准。因此如果你自己继承这些类型，不要调换基类顺序。
+</Note>

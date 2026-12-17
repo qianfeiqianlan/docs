@@ -1,0 +1,279 @@
+---
+title: "分布式智能体"
+sidebarTitle: "分布式智能体"
+description: "用 RedisBus 或 PgmqBus 搭建分布式总线，让 Pipecat 智能体运行在不同进程与机器上并自动互相发现：包含跨进程智能体交接示例、registry 发现机制与延迟、序列化注意事项。"
+---
+
+## 概览
+
+分布式智能体是连接到**同一总线**、但运行在不同进程或不同机器上的智能体。默认情况下，所有智能体在单个进程中通过本地总线运行。要做分布式部署，换用网络总线即可——所有智能体共享同一通道并自动相互发现，智能体代码本身无需改动。
+
+<Note>
+  分布式智能体共享一条总线。如果你需要连接**不同总线**上的智能体（相互隔离的网络、第三方服务），请参见[代理智能体](/zh-CN/pipecat/learn/proxy-agents)。
+</Note>
+
+## 搭建分布式总线
+
+Pipecat 提供两种分布式总线实现：RedisBus 与 PgmqBus。根据你的基础设施选择。
+
+### RedisBus
+
+每个进程都创建自己的 `WorkerRunner`，搭配一个连接到同一 Redis 通道的 `RedisBus`：
+
+```python
+from redis.asyncio import Redis
+from pipecat.bus.network.redis import RedisBus
+from pipecat.workers.runner import WorkerRunner
+
+redis = Redis.from_url("redis://localhost:6379")
+bus = RedisBus(redis=redis, channel="pipecat:my-app")
+runner = WorkerRunner(bus=bus, handle_sigint=True)
+```
+
+共享同一 `channel` 的所有 Runner 可以互相交换消息。智能体通过注册表快照自动相互发现。
+
+<Info>安装 Redis extra：`uv add "pipecat-ai[redis]"`</Info>
+
+### PgmqBus
+
+也可以使用以 PostgreSQL 消息队列（PGMQ）为后端的 `PgmqBus`：
+
+```python
+from pgmq.async_queue import PGMQueue
+from pipecat.bus.network.pgmq import PgmqBus
+from pipecat.workers.runner import WorkerRunner
+
+pgmq = PGMQueue(
+    host="localhost",
+    port="5432",
+    database="postgres",
+    username="postgres",
+    password="...",
+    pool_size=4,
+)
+await pgmq.init()
+bus = PgmqBus(pgmq=pgmq, channel="pipecat:my-app")
+runner = WorkerRunner(bus=bus, handle_sigint=True)
+```
+
+<Info>安装 PGMQ extra：`uv add "pipecat-ai[pgmq]"`</Info>
+
+## 示例：分布式交接
+
+本示例把双智能体交接拆分到相互独立的进程中：主智能体在一台机器上负责传输，LLM 智能体则在其他机器上独立运行。
+
+### 进程 1：主传输智能体
+
+主智能体拥有传输，并把帧桥接到总线上。它没有 LLM——只是等待远端的迎宾智能体注册，然后激活它。
+
+```python
+# main.py
+import os
+
+from redis.asyncio import Redis
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.bus import BusBridgeProcessor
+from pipecat.bus.network.redis import RedisBus
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.workers.runner import WorkerRunner
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.registry.types import WorkerReadyData
+from pipecat.services.cartesia.tts import CartesiaTTSService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.workers.llm import LLMWorkerActivationArgs
+
+MAIN_NAME = "acme"
+
+
+async def run_bot(transport, runner_args):
+    redis = Redis.from_url(runner_args.cli_args.redis_url)
+    bus = RedisBus(redis=redis, channel=runner_args.cli_args.channel)
+    runner = WorkerRunner(bus=bus, handle_sigint=runner_args.handle_sigint)
+
+    stt = DeepgramSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+    tts = CartesiaTTSService(
+        api_key=os.environ["CARTESIA_API_KEY"],
+        settings=CartesiaTTSService.Settings(
+            voice="86e30c1d-714b-4074-a1f2-1cb6b552fb49",
+        ),
+    )
+
+    context = LLMContext()
+    aggregators = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+    )
+
+    bridge = BusBridgeProcessor(
+        bus=runner.bus,
+        worker_name=MAIN_NAME,
+        name=f"{MAIN_NAME}::BusBridge",
+    )
+
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            stt,
+            aggregators.user(),
+            bridge,
+            tts,
+            transport.output(),
+            aggregators.assistant(),
+        ]
+    )
+
+    main = PipelineWorker(
+        pipeline,
+        name=MAIN_NAME,
+        params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+    )
+
+    # The remote greeter may take a moment to register on the bus, so only
+    # activate it once both the client is connected and the greeter is ready.
+    state = {"client_connected": False, "greeter_ready": False}
+
+    async def maybe_activate():
+        if not (state["client_connected"] and state["greeter_ready"]):
+            return
+        await main.activate_worker(
+            "greeter",
+            args=LLMWorkerActivationArgs(
+                messages=[{"role": "developer", "content": "Welcome the user."}],
+            ),
+        )
+
+    async def on_greeter_ready(_data: WorkerReadyData) -> None:
+        state["greeter_ready"] = True
+        await maybe_activate()
+
+    await runner.registry.watch("greeter", on_greeter_ready)
+
+    @transport.event_handler("on_client_connected")
+    async def on_client_connected(transport, client):
+        state["client_connected"] = True
+        await maybe_activate()
+
+    @transport.event_handler("on_client_disconnected")
+    async def on_client_disconnected(transport, client):
+        await runner.cancel()
+
+    await runner.add_workers(main)
+    await runner.run()
+```
+
+```bash
+python main.py --redis-url redis://localhost:6379
+```
+
+### 进程 2 和 3：LLM 智能体
+
+每个 LLM 智能体都作为独立进程运行：连接到同一 Redis 通道，等待被激活。继承 `LLMWorker` 来承载 `@tool` 方法，并在构造函数中传入 LLM 服务：
+
+```python
+# llm.py
+import argparse
+import asyncio
+import os
+
+from redis.asyncio import Redis
+
+from pipecat.bus.network.redis import RedisBus
+from pipecat.workers.runner import WorkerRunner
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.workers.llm import LLMWorker, LLMWorkerActivationArgs, tool
+
+
+class AcmeLLMAgent(LLMWorker):
+    def __init__(self, name: str, *, system_instruction: str, watch: list[str]):
+        llm = OpenAILLMService(
+            api_key=os.environ["OPENAI_API_KEY"],
+            settings=OpenAILLMService.Settings(system_instruction=system_instruction),
+        )
+        super().__init__(name, llm=llm, bridged=())
+        self._watch = watch
+
+    async def start(self) -> None:
+        """Watch sibling agents so handoff knows when they are available."""
+        await super().start()
+        await self.watch_workers(*self._watch)
+
+    @tool(cancel_on_interruption=False)
+    async def transfer_to_agent(self, params: FunctionCallParams, agent: str, reason: str):
+        """Transfer the user to another agent.
+
+        Args:
+            agent (str): The target agent.
+            reason (str): Transfer reason.
+        """
+        await params.result_callback(None)
+        await self.activate_worker(
+            agent,
+            args=LLMWorkerActivationArgs(
+                messages=[{"role": "developer", "content": reason}]
+            ),
+            deactivate_self=True,
+        )
+
+
+async def main_async():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("worker", choices=["greeter", "support"])
+    parser.add_argument("--redis-url", default="redis://localhost:6379")
+    parser.add_argument("--channel", default="pipecat:my-app")
+    args = parser.parse_args()
+
+    redis = Redis.from_url(args.redis_url)
+    bus = RedisBus(redis=redis, channel=args.channel)
+
+    agent = AcmeLLMAgent(
+        args.worker,
+        system_instruction="You are a greeter..." if args.worker == "greeter" else "You are support...",
+        watch=["support"] if args.worker == "greeter" else ["greeter"],
+    )
+
+    runner = WorkerRunner(bus=bus, handle_sigint=True)
+    await runner.add_workers(agent)
+    await runner.run()
+
+
+asyncio.run(main_async())
+```
+
+```bash
+# Run on Machine B
+python llm.py greeter --redis-url redis://your-redis-host:6379
+
+# Run on Machine C
+python llm.py support --redis-url redis://your-redis-host:6379
+```
+
+每个 LLM 智能体都会监视自己的同伴智能体，这样用户被移交时，目标智能体已被确认可用。你也可以在 Worker 子类上使用 `@worker_ready` 装饰器达到同样效果，在特定智能体注册时自动作出反应。
+
+## 发现机制
+
+Runner 通过共享总线自动交换注册表信息。要在某个智能体就绪时收到通知，可以用 `runner.registry.watch(...)` 监视它、在 worker 内部调用 `watch_workers()`，或使用 `@worker_ready` 装饰器——这些方式在本地和分布式环境下完全一致。
+
+## 注意事项
+
+- **延迟**：网络总线会引入额外开销。对延迟敏感的语音应用，应让主传输智能体与其激活中的 LLM 智能体在地理位置上彼此靠近，并靠近总线服务器（Redis 或 PostgreSQL）。
+- **序列化**：`RedisBus` 与 `PgmqBus` 都把消息序列化为 JSON。自定义帧类型需要向序列化器注册。
+- **单一通道**：同一通道上的所有智能体都能看到所有消息。不同的会话或应用应使用不同的通道。
+
+## 下一步
+
+分布式智能体共享同一条总线。当你需要连接跨总线或跨网络的智能体时，用代理把它们桥接起来。
+
+<Card
+  title="代理智能体"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/proxy-agents"
+>
+  通过 WebSocket 在不同总线上的智能体之间建立点对点桥接
+</Card>

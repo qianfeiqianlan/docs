@@ -1,0 +1,71 @@
+---
+title: "Pipecat Enterprise 环境要求"
+sidebarTitle: "环境要求"
+description: "注册自托管区域前需要满足的要求：Kubernetes 1.29+ 集群、cert-manager 与 trust-manager 平台前提、出站网络与节点要求（含 cgroup v2），以及平台组件的资源规划、支撑服务与工作站配置建议。"
+---
+
+import {
+  productNameSingular,
+  cliMinVersion,
+  registryHost,
+} from "/snippets/self-hosted-vars.mdx";
+
+注册 {productNameSingular} 之前，请确保你的集群、网络和工作站满足以下要求。
+
+## Kubernetes 集群
+
+- **一个合规的 Kubernetes 集群，版本 1.29 或更高。**任何发行版都可以——托管版（EKS、GKE、AKS、OKE）或自建均可。AWS EKS 与 Oracle OKE 的[参考架构](/zh-CN/pipecat-cloud/enterprise/reference/aws-eks)是经过验证的布局。
+- **运行智能体的节点需启用 cgroup v2。**每会话的 CPU 与内存指标从节点的 cgroup 文件系统采样，该文件系统必须是统一的（v2）层级结构——这是近期发行版的默认设置（Amazon Linux 2023、Ubuntu 22.04+、RHEL 9+）。在 cgroup v1 节点上，会话正常运行，但资源指标不可用，控制台也会明确说明；参见[会话指标](/zh-CN/pipecat-cloud/enterprise/logs)。
+- **为你要运行的架构准备节点。**智能体按每个部署声明的架构，被调度到 `amd64` 或 `arm64` 节点。为其中一种或两种提供节点，并在注册区域时[声明该区域支持的架构](/zh-CN/pipecat-cloud/enterprise/sizing)。
+- **一个允许特权 Pod 的智能体命名空间。**安装包会创建一个工作负载命名空间（默认 `pipecat-agents`），并打上 `pod-security.kubernetes.io/enforce: privileged` 标签，因为智能体 Pod 目前需要挂载宿主机路径来读取 cgroup 指标。如果你自己创建该命名空间（例如通过 GitOps 流水线），请应用该标签；没有可用的命名空间时，安装会拒绝继续。
+
+## 平台前提
+
+必须先于区域安装包安装两个集群级组件，因为安装包自身的资源依赖它们的 API：
+
+- **[cert-manager](https://cert-manager.io/)**（测试版本为 v1.18）——签发并续期区域的证书。
+- **[trust-manager](https://cert-manager.io/docs/trust/trust-manager/)**（测试版本为 v0.24）——把 Pipecat Cloud 的信任锚点分发到区域。
+
+两者都要连同各自的 CRD 一起安装（cert-manager 用 `crds.enabled=true`），并在安装区域安装包之前等待它们就绪。安装包会在安装时检查它们的 CRD，缺失任何一项都会以明确的错误信息失败。
+
+## 网络
+
+{productNameSingular} 只需要**出站**访问。除非你选择暴露一个 WebSocket 端点，否则没有任何东西入站连接到你的集群。
+
+| 目的地                              | 端口 | 用途                                                                      |
+| ----------------------------------- | ---- | ------------------------------------------------------------------------- |
+| `api.pipecat.daily.co`              | 443  | 区域注册、登记与证书自动续期                                              |
+| `region-gateway.pipecat.daily.co`   | 8443 | 区域网关：你的区域与 Pipecat Cloud 之间的持久、双向认证连接               |
+| {registryHost}                      | 443  | 拉取区域安装包与平台组件镜像                                              |
+| 你的 AI 服务商                      | 443  | 你的智能体调用的任何服务（STT、LLM、TTS 等）                              |
+| 你的电话或 WebSocket 客户端（入站） | 443  | 仅当你[暴露 WebSocket 端点](/zh-CN/pipecat-cloud/enterprise/websockets)时 |
+
+经过 NAT 的出站没有问题；不需要静态 IP 地址。智能体 Pod 还需要能访问 broker，以及（如果启用）你配置的日志存储。
+
+## 平台组件的资源规划
+
+平台组件运行在系统命名空间（默认 `pipecat-system`）中，默认值如下：
+
+| 组件                   | 副本数 | 每副本资源请求 |
+| ---------------------- | ------ | -------------- |
+| 会话激活服务           | 2      | 1 vCPU, 1 GiB  |
+| Operator               | 2      | 1 vCPU, 2 GiB  |
+| region agent           | 2      | 少量           |
+| 自动扩缩器             | 1      | 少量           |
+| 内置 broker 与日志存储 | 各 1   | 开发级         |
+
+按默认副本数，为平台规划大约 **6 vCPU 和 8 GiB**，节点至少要有 4 个可分配 vCPU。多个组件各自请求整整 1 个 vCPU，因此 2 vCPU 的节点最多容纳其中一个，`helm install --wait` 会超时并留下 Pending 的 Pod。
+
+智能体本身的容量在此之上另计。按预期的并发量和[你为每个智能体分配的资源](/zh-CN/pipecat-cloud/enterprise/sizing)来估算——一个语音智能体通常需要 0.5 vCPU 和 1 GiB。像 [EKS 参考架构](/zh-CN/pipecat-cloud/enterprise/reference/aws-eks)那样为智能体 Pod 设置专用的、自动扩缩的节点池，可以让平台容量与智能体容量互不影响。
+
+## 支撑服务
+
+安装包内置了单副本 broker 和可选的单节点日志存储。两者都仅用于评估。生产环境区域应提供：
+
+- **一个兼容 Valkey 或 Redis 的 broker**，启用 TLS 与密码认证，可从集群访问。平台用它处理会话激活与自动扩缩信号。
+- **一个用于智能体日志的 OpenSearch 集群**——仅当你[启用日志存储](/zh-CN/pipecat-cloud/enterprise/logs)时。
+
+## 你的工作站
+
+- 带 `pipecatcloud` 插件的 Pipecat CLI，版本 {cliMinVersion} 或更高，并已[登录](/zh-CN/api-reference/cli/cloud/auth)到一个开通了自托管区域的组织。
+- `helm` 3.8 或更高版本（需要 OCI registry 支持）与 `kubectl`，均已配置指向目标集群。

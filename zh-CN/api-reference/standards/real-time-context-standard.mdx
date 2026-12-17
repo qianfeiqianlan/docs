@@ -1,0 +1,280 @@
+---
+title: "实时上下文标准"
+description: "实时上下文标准（RCS）：语音智能体中各模型之间随文本流传递超越纯文本上下文的开放标准，涵盖感知与表达两类上下文、ABNF 语法与生产者/消费者要求。"
+---
+
+实时上下文标准（Real-time Context Standard，RCS）定义语音智能体中的模型如何在纯文本之外相互传递上下文。语音智能体是一条模型链：语音转文本（STT）转写用户的话，LLM 写出回复，文本转语音（TTS）把它说出来。它们之间传递的是文本，于是非词语的信息沿途丢失——用户的声音听上去如何、谁说了什么、是想正式发言还是只应了一声"嗯"，以及回复应该怎么说。RCS
+把这些上下文放进同一条文本流，采用链上任何模型都能产生和读取的格式。
+
+RCS 0.1
+携带用户声音听上去如何、智能体应当如何说话。谁在说话、何时想发言则在[路线图](#路线图)上。
+
+<Warning>
+  本页记录的是 RCS 0.1，尚属 alpha。在 1.0
+  之前，任何版本都可能在格式、词表与上下文类型上做出不向后兼容的变更。参见[版本](#版本)。
+</Warning>
+
+## 设计原则
+
+RCS 上下文由 LLM 在流式生成回复时写入，由模型逐句读取并据此行动。标记的每个 token 都是
+LLM 在用户听到之前就要生成的 token，因此这些格式宁可牺牲一点表达力，也要把 token
+数压到最低：
+
+- **Token 少。**标签是括号里的短名称，如 `<<warm>>` 或
+  `[[laugh]]`。它只花几个 token，而 SSML 或其他 XML 标记要花好几倍。
+- **句子之间没有闭合标签。**表达方式标签持续到下一个标签为止，span
+  在自己的句子内闭合。每句话一写出来就可以说，无需等待标记闭合。
+- **可安全截断。**回复可以在任何位置停止——正常结束或被用户打断。未完成标签的残余会被移除，因此不会说出畸形的标记。
+- **内联可读。**上下文随模型之间本就在传递的文本流动。标记对后续轮次读回它的 LLM 仍然可读。
+
+## 一致性
+
+MUST、SHOULD 与 MAY 的用法遵循 [RFC
+2119](https://www.rfc-editor.org/rfc/rfc2119) 的定义。
+
+一个模型（连同其旁路的任何处理器）只要满足某个上下文类型的要求，就作为该类型的生产者或消费者符合
+RCS。它无需支持每种上下文类型，也无需同时扮演两种角色。
+
+文法采用 [ABNF](https://www.rfc-editor.org/rfc/rfc5234)，`< >` 中为文字说明。
+
+## 术语
+
+- **上下文模型（Context model）**：语音智能体中产生或消费上下文的模型，如语音转文本（STT）模型、LLM、文本转语音（TTS）模型或分类器。
+- **上下文类型（Context type）**：RCS 携带的一类上下文。每种上下文类型定义自己的方向、格式、词表，以及模型如何声明对它的支持。
+- **生产者（Producer）**：写出某类上下文的模型，或其旁路的处理器。
+- **消费者（Consumer）**：读取某类上下文或据其行动的模型，或其前置的处理器。
+- **能力（Capabilities）**：生产者上报或消费者执行的内容，在对话开始前声明，使上游模型只写会被用到的东西。
+
+## 上下文如何流动
+
+```mermaid
+flowchart LR
+    U([User audio]) --> STT[STT and perception producers]
+    STT -- "words + perception" --> LLM[LLM]
+    LLM -- "words + expression tags" --> TTS[TTS]
+    TTS --> A([Agent audio])
+```
+
+上下文类型随它所描述的词语内联流动。
+
+能力在带外声明。RCS 定义每份声明的字段，列在各上下文类型之下；声明如何到达读取它的模型、用什么编码，由实现自行决定。
+
+## 感知
+
+用户是怎么说出那番话的：语气、语速，以及从音频或词语中读出的其他信号。
+
+- **方向**：从 STT 模型或其后的分类器模型，到 LLM。
+- **生产者**：任何读取用户一轮话说得如何的模型。
+- **消费者**：LLM，在用户消息的开头读取它。
+
+### 格式
+
+感知读数（reading）位于用户消息的最前面，后跟一个空格和词语本身：
+
+```text wrap
+([tone frustrated=0.86, neutral=0.10],[speech_rate value=4.1]) Can you tell me where my order is?
+```
+
+```text
+reading     = "(" signal *( "," signal ) ")"
+signal      = "[" name SP ( labels / value ) "]"
+labels      = label "=" confidence *( ", " label "=" confidence )
+value       = "value=" number
+name        = 1*name-char
+label       = 1*name-char
+name-char   = <any character except whitespace, "=", ",", "[", "]", "(" and ")">
+confidence  = DIGIT "." 2DIGIT                      ; 0.00 to 1.00
+number      = [ "-" ] 1*DIGIT [ "." 1*DIGIT ] [ "e" ( "-" / "+" ) 1*DIGIT ]
+```
+
+- 以标签形式读取的信号给出其最可能的标签，最可能的在前，各带一个 0 到 1
+  的置信度。置信度低于 0.5 属于猜测。
+- 以数值形式读取的信号给出一个度量，如速率或强度。
+- `value` 与指数中的 `e` 为小写。`value` 是保留字：它不是标签。
+
+### 生产者要求
+
+- 生产者 MUST 只在用户消息的开头写读数，且后跟一个空格。
+- 生产者 MUST 只写一轮话的最终读数。没有读数的轮次 MUST 不带任何前缀。
+- 生产者 MUST 按最可能在前列出信号的标签。
+- 生产者 MUST 在对话开始前声明它上报的每个信号，且 MUST NOT 上报未声明的信号。
+
+### 消费者要求
+
+- 消费者 MUST 把读数当作关于用户词语的上下文来读，而不是当作用户说的话。
+- 消费者 MUST NOT 在自己的输出中写读数。
+- 消费者 SHOULD NOT 对置信度低于 0.5 的标签采取行动。
+- 消费者 MAY 忽略不认识的信号。
+
+### 声明感知
+
+生产者在对话开始前声明它上报的每个信号，以便告知 LLM 如何解读它们：
+
+| 字段          | 含义                                             |
+| ------------- | ------------------------------------------------ |
+| `name`        | 信号名称，如它在读数中的写法，如 `tone`          |
+| `description` | 一句关于如何解读的简述，如单位或取值范围；可为空 |
+| `labels`      | 以标签形式读取的信号可上报的标签；数值形式则为空 |
+
+RCS 0.1 没有共享的信号词表：由生产者自行命名。
+
+## 表达
+
+智能体应当如何说出回复：词语的表达方式，以及词语之间的声音与停顿。
+
+- **方向**：从 LLM 或其后的分类器模型，到 TTS 模型。
+- **生产者**：学会了这些标签的 LLM，或在 LLM 的纯文本回复上添加标签的分类器模型。
+- **消费者**：TTS 模型，以及任何跟随智能体表达方式的东西，如客户端应用或实时数字人。
+
+### 标签
+
+| 标签                  | 示例                | 说明                                                                                                       |
+| --------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `<<delivery>>`        | `<<warm>>`          | 设定其后词语的表达方式，直到下一个表达方式标签或回复结束。表达方式可以是多个词，如某种口音                 |
+| `<<neutral>>`         | `<<neutral>>`       | 回到音色的基线状态，直到下一个表达方式标签或回复结束                                                       |
+| `<<delivery: words>>` | `<<slow: 4 7 2 9>>` | span：只用该表达方式说这几个词，叠加在周围的表达方式之上。`<<neutral: words>>` 用基线说这些词。span 不嵌套 |
+| `^^words^^`           | `^^did^^ ship`      | 重读这些词                                                                                                 |
+| `[[sound]]`           | `[[laugh]]`         | 在该处发出一个声音                                                                                         |
+| `[[pause N]]`         | `[[pause 600]]`     | 停顿 N 毫秒                                                                                                |
+
+```text wrap
+<<sympathetic>> I'm so sorry about the wait. <<warm>> Good news, though: it ^^did^^ ship yesterday. [[breath]] Your tracking number is <<slow: 4 7 2 9>>.
+```
+
+### 语法
+
+```text
+delivery-tag = "<<" name ">>"
+span         = "<<" span-name ":" *WSP span-words ">>"
+emphasis     = "^^" stressed "^^"
+sound-tag    = "[[" name "]]"
+pause-tag    = "[[pause" SP 1*DIGIT "]]"
+name         = *( span-char / ":" )
+span-name    = 1*span-char
+span-char    = letter / DIGIT / "_" / " " / "'" / "-" / "/"
+letter       = <any Unicode letter>
+span-words   = 1*<any character except an angle bracket or a line break>
+stressed     = 1*<any character except a line break>
+```
+
+- 标签不跨换行。
+- 当文本能匹配多条规则时，span 优先于表达方式标签，停顿优先于声音标签。重读词语在其后的第一个
+  `^^` 处结束。
+- 名称区分大小写，通用名称与 `pause`
+  为小写。名称两端的空格被忽略。
+- 空的 `<<>>` 与 `<<neutral>>` 一样回到基线。空的 `[[]]` 被省去。
+- span 里可以放重读词语，但不能放另一个 span 或标签。重读词语里不能放标签。
+- RCS 0.1
+  没有转义。能匹配标签的文本就按标签读取。未配对的
+  `^^`，或回复末尾未闭合的 `<<` 或 `[[`，会被移除。其他不构成标签开头的
+  `<<` 或 `[[` 就是普通文本。
+
+### 生产者要求
+
+- 生产者 SHOULD 只写消费者声明过的表达方式与声音，存在通用名称时用通用名称。
+- 生产者 SHOULD 只在消费者声明的范围内写停顿，且只在消费者声明支持重读时才重读。
+- 生产者 MUST NOT 在 span 内或重读词语内写标签。
+- 生产者 MUST 以 `^^words^^` 的形式写重读，而不是写成表达方式。
+
+### 消费者要求
+
+- 消费者 MUST NOT 把标签读出来。无法执行的标签 MUST 从语音中略去。
+- 消费者 MUST 从括号形状判断标签的种类，但通用名称或消费者声明过的名称在另一种括号里仍保持原种类：`[[warm]]`
+  仍是表达方式，`<<laugh>>` 仍是声音。
+- 消费者 MUST 移除回复末尾未完成的标签，或被打断截断的标签，且不把它读出来。
+- 对声明过的每种表达方式与声音，无论以通用名称还是消费者自己的名称写出，消费者 MUST 都能执行。
+
+智能体 SHOULD 把 LLM 带标签写出的回复按原样保留在对话上下文中，让后续轮次能看到它是怎么说出来的。
+
+### Universal Names
+
+表达方式与声音以通用名称命名，无论 TTS 模型为何，名称一致。消费者把每个通用名称换成自己的名称，例如
+TTS 模型把 `warm` 执行为 `warmly`。
+
+- **每个词只有一种拼法**：表达方式用形容词，如 `nervous`；声音用基本词形，如 `laugh`。
+- **不同的词保持区分**，因此 `content` 与 `happy` 都是名称。
+- **只有音色能发出的声音**才有名称。音效（如掌声）没有。
+- **其他任何名称**按原样透传，供接受自由文本的消费者使用，如某种口音。
+
+有两个保留名称：`neutral`（音色的基线）与 `emphasis`（重读词语上报的表达方式）。
+
+<AccordionGroup>
+  <Accordion title="表达方式（118）">
+    `affectionate`, `agitated`, `alarmed`, `amazed`, `amused`, `angry`,
+    `annoyed`, `anticipating`, `anxious`, `apologetic`, `appalled`, `ashamed`,
+    `bored`, `calm`, `cautious`, `compassionate`, `confident`, `confused`,
+    `contemplative`, `contemptuous`, `content`, `crying`, `curious`, `cute`,
+    `deadpan`, `dejected`, `delighted`, `depressed`, `desperate`, `determined`,
+    `disappointed`, `disdainful`, `disgusted`, `dismissive`, `distant`,
+    `doubtful`, `dramatic`, `elated`, `embarrassed`, `empathetic`,
+    `encouraging`, `enthusiastic`, `envious`, `euphoric`, `excited`, `fast`,
+    `fearful`, `flirtatious`, `frustrated`, `grateful`, `guilty`, `happy`,
+    `hesitant`, `hopeful`, `hurt`, `hysterical`, `impressed`, `indifferent`,
+    `insecure`, `ironic`, `jealous`, `lonely`, `loud`, `mad`, `melancholic`,
+    `mischievous`, `mocking`, `moved`, `muttering`, `mysterious`, `nervous`,
+    `nostalgic`, `optimistic`, `outraged`, `panicked`, `peaceful`,
+    `pessimistic`, `playful`, `professional`, `proud`, `questioning`,
+    `reassuring`, `regretful`, `rejected`, `relaxed`, `relieved`, `resigned`,
+    `sad`, `sarcastic`, `satisfied`, `scared`, `screaming`, `serene`, `serious`,
+    `sheepish`, `shouting`, `sincere`, `singing`, `skeptical`, `slow`, `soft`,
+    `somber`, `stern`, `surprised`, `sympathetic`, `thoughtful`, `threatened`,
+    `tired`, `triumphant`, `trusting`, `uncertain`, `unhappy`, `upset`,
+    `urgent`, `warm`, `whispering`, `wistful`, `worried`
+  </Accordion>
+  <Accordion title="声音（46）">
+    `breath`, `burp`, `cackle`, `chuckle`, `clear throat`, `cough`, `cry`, `deep
+    breath`, `exhale`, `gasp`, `giggle`, `groan`, `growl`, `grunt`, `gulp`,
+    `hiccup`, `hiss`, `huff`, `hum`, `inhale`, `laugh`, `laugh harder`, `light
+    breath`, `lip smack`, `moan`, `pant`, `scoff`, `sharp exhale`, `shriek`,
+    `shush`, `sigh`, `sneeze`, `sniff`, `sniffle`, `snore`, `snort`, `sob`,
+    `start laughing`, `swallow`, `tongue click`, `um`, `wheeze`, `whimper`,
+    `whistle`, `woo`, `yawn`
+  </Accordion>
+</AccordionGroup>
+
+### 上报表达方式
+
+上报自己执行了什么的消费者（例如向客户端应用上报）以通用名称列表报告每个词的表达方式：当前生效的表达方式、span
+的表达方式叠加其上，重读词则报告 `emphasis`。`<<warm>> it ^^did^^
+ship` 会把 `did` 上报为 `["warm", "emphasis"]`。空列表表示音色基线。每个声音与停顿在其执行之处单独上报。
+
+### 声明表达
+
+TTS 模型在对话开始前声明自己能执行什么，使生产者只会拿到这些标签：
+
+| 字段               | 含义                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| 表达方式           | 它能执行的表达方式，按自己的名称                                                       |
+| 声音               | 它能执行的声音，按自己的名称                                                           |
+| 自由文本           | 是否也接受用几个词描述的表达方式或声音；每种单独声明                                   |
+| 通用名称           | 与通用名称不同时，它自己的对应名称                                                     |
+| 停顿               | 它能做出的最短与最长停顿；不做则为无                                                   |
+| 重读               | 是否重读词语                                                                           |
+| 表达方式可变的范围 | 回复中任意位置，还是仅限句与句之间。只能在句间切换的模型会以 span 的表达方式说完整句话 |
+
+## 版本
+
+| 版本 | 变更                   |
+| ---- | ---------------------- |
+| 0.1  | 首个版本：感知与表达。 |
+
+0.1 中，声明不携带版本号。
+
+## 实现
+
+- **Pipecat** 1.15.0 及以后在[富表达对话](/zh-CN/pipecat/features/expressive-conversation)中实现了 RCS 0.1。
+- **Pipecat 客户端**经
+  [RTVI](/zh-CN/api-reference/standards/rtvi-standard) 2.3.0
+  及以后接收上报的表达方式、声音、停顿与感知读数。RCS 不定义上下文如何到达客户端应用。
+
+## 路线图
+
+后续版本正在考虑的上下文类型：
+
+- **说话人分离**：谁在说话，用于多人对话。
+- **意图**：某人何时想发言，以及所说的话是否需要回应。
+
+## 参与
+
+RCS 是开放标准，任何框架或模型都可产生和消费。要提议变更或新的上下文类型，请在
+[GitHub](https://github.com/pipecat-ai/pipecat/issues) 上开一个 issue。

@@ -1,0 +1,59 @@
+---
+title: "恒等过滤器"
+description: "IdentityFilter 原样放行所有帧、不做任何修改的直通处理器：适合测试 ParallelPipeline 管道，可作占位或基类。"
+---
+
+## 概述
+
+`IdentityFilter` 是一个简单的直通处理器，原样转发所有帧，不做任何修改或过滤。它在管道中充当透明层，让所有帧不加改变地流过。
+
+<Tip>另请了解观察器——它提供类似功能，但不要求处理器驻留在管道中。</Tip>
+
+## 构造函数参数
+
+`IdentityFilter` 的构造函数除继承自 `FrameProcessor` 的参数外，不接受任何特定参数。
+
+## 工作原理
+
+帧经过处理器时，会立即沿原方向转发，不做任何改变。这适用于所有帧类型和两个方向（上游与下游）。
+
+## 使用场景
+
+虽然在功能上等同于完全没有过滤器，但 `IdentityFilter` 在以下场景仍有用：
+
+- 测试 `ParallelPipeline` 配置，确保帧不会被复制
+- 作为占位，以后可能在这里加入更复杂的过滤器
+- 通过在子类中加日志来监控管道中的帧流
+- 作为更复杂条件过滤器的基类
+
+## 使用示例
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.processors.filters.identity_filter import IdentityFilter
+
+# Create an identity filter
+pass_through = IdentityFilter()
+
+# Add to pipeline
+pipeline = Pipeline([
+    source,
+    pass_through,  # All frames pass through unchanged
+    destination
+])
+```
+
+## 帧流向
+
+```mermaid
+graph LR
+    A[Input Frame] --> B[IdentityFilter] --> C[Output Frame]
+```
+
+## 注意事项
+
+- 最简单的过滤器实现
+- 原样放行所有帧，不做修改
+- 在测试并行管道时很有用
+- 可充当占位或基类
+- 正常运行时零开销

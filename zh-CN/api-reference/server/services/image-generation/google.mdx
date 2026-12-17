@@ -1,0 +1,134 @@
+---
+title: "Google 图像生成"
+sidebarTitle: "Google"
+description: "GoogleImageGenService 用 Google 的 Gemini 图像模型从文本提示词生成图像，支持多图、宽高比与分辨率设置。"
+---
+
+## 概述
+
+`GoogleImageGenService` 使用 Google 的 Gemini 图像模型提供高质量图像生成能力。它支持从文本提示词生成多张图像，提供多种自定义选项，并能深入理解提示词，生成照片级真实感与艺术风格的图像。
+
+<CardGroup cols={2}>
+  <Card
+    title="Google 图像生成 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.google.image.html"
+  >
+    Pipecat 的 Google 图像生成 API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/getting-started/03-still-frame.py"
+  >
+    浏览使用 Google 图像生成的示例
+  </Card>
+  <Card
+    title="Gemini 图像生成文档"
+    icon="book"
+    href="https://cloud.google.com/vertex-ai/generative-ai/docs/image/overview"
+  >
+    Google Gemini 图像生成官方文档
+  </Card>
+  <Card
+    title="Google Cloud Console"
+    icon="image"
+    href="https://console.cloud.google.com/"
+  >
+    访问 Gemini 模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Google 图像生成服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[google]"
+```
+
+## 前置条件
+
+### Google Cloud 设置
+
+使用 Google 图像生成服务之前，需要：
+
+1. **Google Cloud 账号**：在
+   [Google Cloud Console](https://console.cloud.google.com/) 设置
+2. **API 密钥**：生成具有 Gemini API 访问权限的 Google API 密钥
+3. **项目配置**：为你的项目启用 Gemini API
+4. **模型访问**：确保能访问 Gemini 图像模型
+
+### 必需的环境变量
+
+- `GOOGLE_API_KEY`：用于认证的 Google API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Google AI API 密钥。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=GoogleImageGenService.Settings(...)`。
+</ParamField>
+
+<ParamField path="http_options" type="Any" default="None">
+  Google AI 客户端的 HTTP 选项。未在此设置时，API 版本默认为 `v1beta`。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="GoogleImageGenService.Settings"
+  default="None"
+>
+  运行时可配置的生成设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `GoogleImageGenService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数               | 类型          | 默认值                     | 说明                                                                                                        |
+| ------------------ | ------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `model`            | `str`         | `"gemini-3.1-flash-image"` | Gemini 图像模型标识。_（继承自基础设置。）_                                                                 |
+| `number_of_images` | `int`         | `1`                        | 每个提示词生成的图像数量（1-8）。每张图像都是一次独立请求。                                                 |
+| `aspect_ratio`     | `str \| None` | `"1:1"`                    | 生成图像的宽高比，例如 `"1:1"` 或 `"16:9"`。`None` 表示保持模型自身的默认值。                               |
+| `image_size`       | `str \| None` | `None`                     | 生成图像的分辨率，取 `"1K"`、`"2K"` 或 `"4K"` 之一。`None` 表示保持模型自身的默认值。支持的尺寸因模型而异。 |
+| `negative_prompt`  | `str \| None` | `None`                     | *自 1.13.0 起弃用，2.0.0 移除。*没有替代参数。Gemini 图像模型不接受负面提示词，该值会被忽略。               |
+
+## Usage
+
+### 基础设置
+
+```python
+import os
+
+from pipecat.services.google.image import GoogleImageGenService
+
+image_gen = GoogleImageGenService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+)
+```
+
+### 使用设置
+
+```python
+image_gen = GoogleImageGenService(
+    api_key=os.getenv("GOOGLE_API_KEY"),
+    settings=GoogleImageGenService.Settings(
+        model="gemini-3.1-flash-image",
+        number_of_images=2,
+        aspect_ratio="16:9",
+    ),
+)
+```
+
+## 注意事项
+
+- **RGB 输出**：生成的图像会转换为 RGB 格式，以兼容默认渲染 RGB 视频的输出传输。
+- **顺序生成**：`number_of_images` 大于 1 时，每张图像都在单独的请求中生成，逐张依次处理。
+- **无需 HTTP 会话**：Google 直接在 API 响应中返回图像数据，下载不需要单独的 HTTP 会话。
+- **指标支持**：Google 图像生成支持 TTFB 指标跟踪。

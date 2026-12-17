@@ -1,0 +1,204 @@
+---
+title: "检测空闲用户"
+sidebarTitle: "空闲检测"
+description: "如何检测并响应用户空闲：LLMUserAggregator 的 user_idle_timeout 与 on_user_turn_idle 事件、运行时更新超时、从客户端连接起计时，以及区分空闲与等待（waiting）两种沉默。"
+---
+
+## 概述
+
+在对话式应用中，妥善处理用户沉默或不活跃的情况非常重要。Pipecat 通过 `LLMUserAggregator` 和 `UserTurnProcessor` 提供内置的空闲检测，让机器人在用户一段时间未说话时做出恰当响应。
+
+## 工作原理
+
+空闲检测会监控用户活动，并：
+
+1. 在机器人说完话时启动计时器（`BotStoppedSpeakingFrame`）；设置了 `user_idle_on_client_connected` 时，客户端连接时也会启动
+2. 用户或机器人开始说话时取消计时器
+3. 在函数调用、后台工作和进行中的用户轮次期间抑制计时器（避免在打断期间误触发）
+4. 在一段没有转写内容、也未得到回复的用户轮次结束后重新启动计时器（例如背景噪音）
+5. 计时器到期时发出 `on_user_turn_idle` 事件
+6. 让你可以在应用代码中实现渐进式响应，或优雅地结束对话
+
+## 基本实现
+
+### 第 1 步：启用空闲检测
+
+创建聚合器时设置 `user_idle_timeout` 参数即可启用空闲检测：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_idle_timeout=5.0,  # Detect idle after 5 seconds
+    ),
+)
+```
+
+### 第 2 步：处理空闲事件
+
+创建一个事件处理器，在用户变得空闲时作出响应：
+
+```python
+@user_aggregator.event_handler("on_user_turn_idle")
+async def on_user_turn_idle(aggregator):
+    # Send a reminder to the user
+    message = {
+        "role": "developer",
+        "content": "The user has been quiet. Politely ask if they're still there.",
+    }
+    await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+```
+
+### 第 3 步：实现重试逻辑（可选）
+
+要实现渐进式响应，可以在应用中跟踪重试次数：
+
+```python
+class IdleHandler:
+    def __init__(self):
+        self._retry_count = 0
+
+    def reset(self):
+        self._retry_count = 0
+
+    async def handle_idle(self, aggregator):
+        self._retry_count += 1
+
+        if self._retry_count == 1:
+            # First attempt - gentle reminder
+            message = {
+                "role": "developer",
+                "content": "The user has been quiet. Politely ask if they're still there.",
+            }
+            await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+        elif self._retry_count == 2:
+            # Second attempt - more direct
+            message = {
+                "role": "developer",
+                "content": "The user is still inactive. Ask if they'd like to continue.",
+            }
+            await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+        else:
+            # Third attempt - end conversation
+            await aggregator.push_frame(
+                TTSSpeakFrame("It seems like you're busy. Have a nice day!")
+            )
+            await aggregator.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+
+# Use the handler
+idle_handler = IdleHandler()
+
+@user_aggregator.event_handler("on_user_turn_idle")
+async def on_user_turn_idle(aggregator):
+    await idle_handler.handle_idle(aggregator)
+
+@user_aggregator.event_handler("on_user_turn_started")
+async def on_user_turn_started(aggregator, strategy):
+    idle_handler.reset()  # Reset retry count when user speaks
+```
+
+## 从客户端连接起检测空闲
+
+计时器通常只在机器人说完话时启动，因此以用户轮次开场的对话（例如没有问候语的通话）永远不会报告从一开始就保持沉默的空闲用户。设置 `user_idle_on_client_connected=True` 可让客户端连接时也开始等待。如果机器人先开口，它的语音仍会像往常一样取消计时器。默认值为 `False`：
+
+```python
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_idle_timeout=5.0,
+        user_idle_on_client_connected=True,  # Also start the wait on client connection
+    ),
+)
+```
+
+## 在运行时更新超时
+
+你可以在运行时通过推送 `UserIdleTimeoutUpdateFrame` 来启用、禁用或修改空闲超时：
+
+```python
+from pipecat.frames.frames import UserIdleTimeoutUpdateFrame
+
+# Enable idle detection (or change timeout)
+await worker.queue_frame(UserIdleTimeoutUpdateFrame(timeout=10.0))
+
+# Disable idle detection
+await worker.queue_frame(UserIdleTimeoutUpdateFrame(timeout=0))
+```
+
+**立即生效**：超时更新立即生效。如果空闲计时器当前正在运行，它会以新时长重新启动。如果机器人正在等待用户开口，而你启用了一个正的超时值（例如从 `0` 改为 `10.0`），计时器会立即进入待触发状态，不必等到机器人的下一轮次。
+
+当你只想在对话的特定时点启用空闲检测，或希望根据上下文调整超时时间时，这会很有用。
+
+## 检测等待中的用户
+
+机器人轮次结束后的沉默有两种含义，取决于机器人是否仍在后台工作：
+
+- **空闲**：没有后台工作在进行。用户可能已经离开。`user_idle_timeout` 和 `on_user_turn_idle` 覆盖这种情况。
+- **等待**：机器人正在执行异步后台工作，例如异步函数调用（`cancel_on_interruption=False`），或 `LLMWithBackend` 后端尚在处理的工作。`user_waiting_timeout` 和 `on_user_waiting` 覆盖这种情况。
+
+后台工作进行期间，空闲超时不会触发。要在等待期间主动问候用户，请设置 `user_waiting_timeout`。默认值 `0` 表示关闭：
+
+```python
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_idle_timeout=5.0,
+        user_waiting_timeout=8.0,  # Check in after 8 seconds of quiet during background work
+    ),
+)
+
+@user_aggregator.event_handler("on_user_waiting")
+async def on_user_waiting(aggregator):
+    message = {
+        "role": "developer",
+        "content": "You're still working on the user's request. Briefly let them know.",
+    }
+    await aggregator.push_frame(LLMMessagesAppendFrame([message], run_llm=True))
+```
+
+后台工作由 `BackgroundWorkStartedFrame` 和 `BackgroundWorkFinishedFrame` 一对帧界定，两者共享一个 `work_id`。`LLMService` 和 `LLMWithBackend` 会替你广播它们。如果某个组件会派发其他后台工作（例如向另一个 Worker 派发任务），也应广播这一对帧，让用户被计为等待而非空闲。
+
+这两个事件还会以帧的形式广播，即 `UserTurnIdleFrame` 和 `UserWaitingFrame`，都携带 `quiet_secs`（无人说话已持续多久），其他处理器因此可以对任一种沉默作出处理。运行时可用 `UserWaitingTimeoutUpdateFrame` 修改等待超时，方式与 `UserIdleTimeoutUpdateFrame` 修改空闲超时相同：
+
+```python
+from pipecat.frames.frames import UserWaitingTimeoutUpdateFrame
+
+await worker.queue_frame(UserWaitingTimeoutUpdateFrame(timeout=10.0))
+```
+
+## 最佳实践
+
+- **设置合适的超时**：较短的超时（5-10 秒）适合语音对话
+- **使用渐进式响应**：从温和提醒开始，逐渐变得更加直接
+- **限制重试次数**：2-3 次尝试无果后，考虑通过推送 `EndWorkerFrame` [优雅地结束对话](/zh-CN/pipecat/learn/pipeline-termination)
+- **在用户活动时重置**：使用 `on_user_turn_started` 事件在用户说话时重置重试计数器
+- **让 LLM 自然回应**：用 developer 消息提示 LLM，而不是硬编码的 TTS 回复，交互会更自然
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card
+    title="试用用户空闲示例"
+    icon="code"
+    iconType="duotone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/turn-management/turn-management-detect-user-idle.py"
+  >
+    探索一个完整可运行的示例，演示如何在 Pipecat 中检测用户不活跃并作出响应。
+  </Card>
+
+  <Card
+    title="轮次事件"
+    icon="book"
+    iconType="duotone"
+    href="/zh-CN/api-reference/server/utilities/turn-management/turn-events"
+  >
+    了解所有可用的轮次事件及其参数。
+  </Card>
+</CardGroup>
+
+实现用户空闲检测可以改善对话体验：机器人能够优雅地应对用户不活跃的时段，既可以提示用户重新参与，也可以在适当时礼貌地结束对话。

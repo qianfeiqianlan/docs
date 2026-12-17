@@ -1,0 +1,118 @@
+---
+title: "富表达 TTS 服务"
+sidebarTitle: "TTS Services"
+description: "能演绎表达标签的 TTS 服务与模型、各自支持的能力、Tavus 数字人的情绪映射，以及 ExpressionCapabilities。"
+---
+
+## 概述
+
+TTS 服务通过其表达适配器演绎表达标签。适配器声明服务能演绎什么，并用服务商的标记语法写入每个标签。下表所列服务对所列模型或音色具备适配器。其他任何 TTS 服务或模型都只会照读文字：标签不会进入语音。
+
+完整流程参见[富表达对话](/zh-CN/pipecat/features/expressive-conversation)。
+
+## 支持的服务
+
+| 服务                                                                                                | 模型或音色                                | 声音               | 表达方式                   | 停顿（ms） | 重读 | 表达方式切换 |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------ | -------------------------- | ---------- | ---- | ------------ |
+| [`AzureTTSService`, `AzureHttpTTSService`](/zh-CN/api-reference/server/services/tts/azure)          | DragonHD 与 DragonHD Omni 音色            | 列表所列           | 列表所列                   |            |      | 任意位置     |
+| [`CambTTSService`](/zh-CN/api-reference/server/services/tts/camb)                                   | `mars-instruct`                           | 列表所列           | 列表所列                   | 100–10000  |      | 任意位置     |
+| [`CartesiaTTSService`, `CartesiaHttpTTSService`](/zh-CN/api-reference/server/services/tts/cartesia) | 全部                                      | 笑声               | 列表所列                   | 100–5000   |      | 句子之间     |
+| [`ElevenLabsHttpTTSService`](/zh-CN/api-reference/server/services/tts/elevenlabs)                   | `eleven_v3`、`eleven_v4` 模型             | 列表所列或自由文本 | 列表所列或自由文本         | 100–3000   | 是   | 任意位置     |
+| [`ElevenLabsDialogueTTSService`](/zh-CN/api-reference/server/services/tts/elevenlabs)               | 全部                                      | 列表所列或自由文本 | 列表所列或自由文本         | 100–3000   | 是   | 任意位置     |
+| [`FishAudioTTSService`](/zh-CN/api-reference/server/services/tts/fish)                              | S2 与 S3 模型                             | 列表所列或自由文本 | 列表所列或自由文本         | 100–1500   | 是   | 任意位置     |
+| [`GeminiTTSService`](/zh-CN/api-reference/server/services/tts/google)                               | Gemini 3.8 TTS 模型，经 Gemini API        | 列表所列           | 自由文本、`slow` 与 `fast` | 100–2000   | 是   | 句子之间     |
+| [`InworldTTSService`, `InworldHttpTTSService`](/zh-CN/api-reference/server/services/tts/inworld)    | `inworld-tts-2`                           | 列表所列           | 自由文本、`slow` 与 `fast` | 100–10000  | 是   | 任意位置     |
+| [`InworldTTSService`, `InworldHttpTTSService`](/zh-CN/api-reference/server/services/tts/inworld)    | `inworld-tts-2-flash`                     | 列表所列           |                            | 100–10000  |      | 任意位置     |
+| [`MiniMaxHttpTTSService`](/zh-CN/api-reference/server/services/tts/minimax)                         | `speech-2.8` 模型                         | 列表所列           | 列表所列                   | 10–99990   |      | 句子之间     |
+| [`MistralTTSService`](/zh-CN/api-reference/server/services/tts/mistral)                             | Voxtral 3 模型，如 `voxtral-mini-tts-3-0` | 列表所列           | 列表所列                   |            |      | 任意位置     |
+| [`SonioxTTSService`](/zh-CN/api-reference/server/services/tts/soniox)                               | `tts-rt-v2`                               | 列表所列           | 列表所列                   | 100–2000   | 是   | 任意位置     |
+
+- **列表所列**：服务演绎它声明的名称（服务商自己的名称），LLM 拿到的是它们的通用名称。清单见服务商文档。
+- **自由文本**：服务还接受用几个词描述的表达方式或声音，因此任何名称都会按原样传入。
+- **停顿**：超出范围的停顿会被收敛到范围内。没有范围的服务不做停顿。
+- **表达方式切换**：回复中表达方式可以变化的位置。句子之间模式下，一句话按其开头文字的表达方式说出，一个片段所在的整句按该片段的表达方式说出。
+
+表达适配器按服务的模型或音色选择，因此设置变更可能改变服务的演绎能力，LLM 会随之学到新标签。
+
+## 数字人
+
+### Tavus
+
+[`TavusTransport`](/zh-CN/api-reference/server/services/transport/tavus) 会把数字人形象的表情设为跟随机器人语音的表达方式，随每个词的说出而变化。形象显示的是表达方式中除 `slow`、`fast` 与重读之外第一个名称对应的情绪，例如 `["warm", "slow"]` 显示开心。声音基线以及不在表中的表达方式显示中性。启动时，会对策略中没有对应情绪的表达方式给出警告。
+
+| 表达方式                               | `TavusEmotion` |
+| -------------------------------------- | -------------- |
+| `calm`, `curious`, `confident`         | `NEUTRAL`      |
+| `warm`, `excited`, `grateful`, `happy` | `HAPPINESS`    |
+| `sympathetic`, `apologetic`, `sad`     | `SADNESS`      |
+| `surprised`                            | `SURPRISE`     |
+| `angry`                                | `ANGER`        |
+| `fearful`, `scared`                    | `FEAR`         |
+| `disgusted`                            | `DISGUST`      |
+| `contemptuous`                         | `CONTEMPT`     |
+
+```python
+from pipecat.transports.tavus.transport import TAVUS_DELIVERY_EMOTIONS, TavusEmotion
+```
+
+`TAVUS_DELIVERY_EMOTIONS` 以 `dict[str, TavusEmotion]` 的形式保存这张表。
+
+## ExpressionCapabilities
+
+TTS 服务能演绎的内容，由其表达适配器声明，并在启动时经 `TTSMetadataFrame.expression` 携带。
+
+```python
+from pipecat.expressive.expression import (
+    DeliveryScope,
+    ExpressionCapabilities,
+    ExpressionTerm,
+)
+```
+
+| 字段                        | 类型                                                     | 说明                                                                                                                           |
+| --------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `sounds`                    | `list[ExpressionTerm]`                                   | 服务能发出的声音，按其自己的名称。                                                                                             |
+| `delivery`                  | `list[ExpressionTerm]`                                   | 服务施加到其后文字上的表达方式，按其自己的名称。                                                                               |
+| `allows_free_text_sounds`   | `bool`                                                   | 服务是否还接受 `sounds` 之外、用几个词描述的声音。默认 `False`。                                                               |
+| `allows_free_text_delivery` | `bool`                                                   | 服务是否还接受 `delivery` 之外的表达方式。默认 `False`。                                                                       |
+| `pause_range_ms`            | `tuple[int, int] \| None`                                | 最短与最长停顿（毫秒）；服务不能停顿时为 `None`。                                                                              |
+| `emphasis`                  | `bool`                                                   | 服务是否重读以 `^^word^^` 标记的词。默认 `False`。                                                                             |
+| `delivery_scope`            | `DeliveryScope`                                          | 回复中表达方式可以变化的位置：`ANYWHERE`（默认）或 `SENTENCE`。                                                                |
+| `service_vocabulary`        | `dict[ExpressionDelivery \| ExpressionSound, list[str]]` | 服务对通用名称使用自有叫法时的对应名称，按优先级排列，如 `{ExpressionDelivery.WARM: ["warmly"]}`。未列出的通用名称按原样发送。 |
+
+`ExpressionTerm` 是一个声音或表达方式：`name` 用服务自己的名称，`description` 说明何时使用（会展示给 LLM），或为 `""`。
+
+### delivery_name
+
+```python
+delivery_name(name: str) -> str | None
+```
+
+给定标签中写入的名称，返回服务演绎该表达方式所用的名称；不能演绎时返回 `None`。
+
+### sound_name
+
+```python
+sound_name(name: str) -> str | None
+```
+
+返回服务演绎该声音所用的名称；不能演绎时返回 `None`。
+
+## 添加适配器
+
+要让其他 TTS 服务支持富表达，可子类化 `BaseExpressionAdapter` 并设为服务的 `expression_adapter_class`，或重写 `get_expression_adapter()` 按模型或音色选择适配器。服务只会按其能力声明可演绎的内容调用适配器，名称用服务自己的。
+
+```python
+from pipecat.adapters.tts.base_expression_adapter import BaseExpressionAdapter
+```
+
+| 方法                                             | 返回值                                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `capabilities()`                                 | 服务的 `ExpressionCapabilities`；没有则为 `None`。                                          |
+| `format_text(text, delivery, previous_delivery)` | 要发送的文字及其表达方式。`previous_delivery` 是其前文的表达方式；回复开头的文字为 `None`。 |
+| `format_sound(name)`                             | 声音在文本中相应位置的标记。                                                                |
+| `format_pause(duration_ms)`                      | 停顿的标记，时长在服务范围内。                                                              |
+| `format_end(delivery)`                           | 结束一句请求时附加的文字，用于本应延续到句外的标记；无需则为 `""`。                         |
+| `request_settings(delivery)`                     | 随请求文本一并发送的设置，用于把部分表达作为设置项的服务（如语速）；没有则为 `{}`。         |
+
+请用空格把标记与文字分开，使服务报告的词级时间戳与发送给它的文本对齐。

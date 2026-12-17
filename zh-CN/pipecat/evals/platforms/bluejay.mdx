@@ -1,0 +1,156 @@
+---
+title: "Bluejay 评估平台"
+description: "Bluejay 是面向语音 AI 智能体的仿真、可观测性与评估平台：无代码仿真测试与生产通话监控原生集成 Pipecat，支持 Pipecat Cloud 与 WebSocket 自托管接入，并提供 OpenTelemetry 链路与 Evaluate API。"
+---
+
+## 概述
+
+[Bluejay](https://getbluejay.ai) 是专为语音 AI 智能体打造的仿真、可观测性与评估平台。它提供与 Pipecat 直接集成的无代码仿真测试和生产通话监控——无论你运行在 Pipecat Cloud 上还是自托管。
+
+<Frame>
+  <video autoPlay muted loop playsInline>
+    <source src="/videos/pipecat_dashboard_demo.mp4" type="video/mp4" />
+  </video>
+</Frame>
+
+借助 Bluejay，你可以：
+
+- 运行自动化仿真，呼叫你的智能体并评估其回复
+- 定义覆盖打断、意外输入、多轮流程等边缘情况的测试场景
+- 用自动化质量评分监控每一通生产通话
+- 随时间跟踪评估指标，尽早发现回退
+
+## Pipecat Cloud 集成
+
+如果你的智能体部署在 [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 上，Bluejay 提供两条零配置的集成路径：
+
+<CardGroup cols={2}>
+  <Card title="无代码 API 集成" icon="key" iconType="duotone" href="https://docs.getbluejay.ai/simulation-integrations/pipecat#pipecat-simulations">
+    在 Bluejay 控制台中输入你的 Pipecat Cloud API 密钥与智能体名称。
+    Bluejay 会直接连接你智能体的 API 来启动仿真会话，无需任何代码改动。
+  </Card>
+
+  <Card title="无代码电话集成" icon="phone" iconType="duotone" href="https://docs.getbluejay.ai/test/simulations/overview">
+    把你智能体的电话号码填入 Bluejay，立即开始运行仿真。Bluejay 会像真实
+    用户一样呼叫你的智能体，通过电话链路测试端到端行为。
+  </Card>
+</CardGroup>
+
+<Tip>
+  电话集成测试的是完整通话链路——从电话网络到你的智能体再返回——因此特别
+  适合发现那些只有在真实通话条件下才会暴露的问题。
+</Tip>
+
+## 自托管集成
+
+如果你在自己的基础设施上运行 Pipecat，Bluejay 通过 WebSocket 连接与之集成。把 Bluejay 指向你智能体的 WebSocket 端点，它就会建立一个会话，直接对你的智能体运行仿真。
+
+配置步骤参见 [Bluejay WebSocket 集成指南](https://docs.getbluejay.ai/simulation-integrations/websockets)。
+
+## 可观测性
+
+仿真覆盖的是部署前测试，而可观测性则确保你的智能体在面对真实用户时保持质量。通过 Bluejay 的 [Evaluate API](https://docs.getbluejay.ai/api-reference/endpoint/evaluate)，你可以提交任意一通生产通话进行自动评估。
+
+```python
+import requests
+
+url = "https://api.getbluejay.ai/v1/evaluate"
+headers = {"X-API-Key": "<your-bluejay-api-key>"}
+payload = {
+    "agent_id": "<your-bluejay-agent-id>",
+    "start_time_utc": "2025-03-31T18:30:00Z",
+    "participants": [
+        {"role": "AGENT", "name": "Healthcare Agent Harry"},
+        {"role": "USER", "name": "John Doe"},
+    ],
+    "recording_url": "https://s3.amazonaws.com/my-recordings/call-123.wav",
+}
+
+response = requests.post(url, json=payload, headers=headers)
+```
+
+<Note>
+  把 evaluate 端点接入你智能体的会话清理逻辑，即可自动评估每一通生产
+  通话，无需人工干预。
+</Note>
+
+## 链路追踪
+
+Bluejay 支持[链路追踪](https://docs.getbluejay.ai/monitor/traces)，实时监控并观察智能体的执行流程、延迟与性能。trace 遵循 [OpenTelemetry](https://opentelemetry.io/docs/what-is-opentelemetry/) 标准，因此可以使用任何兼容的埋点库，包括 OpenInference、Langfuse 和 OpenLLMetry。
+
+向 Bluejay 发送 trace 的步骤：
+
+1. 对你的应用埋点，把 trace 导出到 Bluejay 的 OTLP 端点
+2. 在 [Evaluate API](https://docs.getbluejay.ai/api-reference/endpoint/evaluate) 请求中带上 `trace_id`，把 trace 关联到通话评估
+3. 在 Bluejay 控制台中对照通话评估查看 trace
+
+### 示例：OpenTelemetry 配置
+
+配置 OpenTelemetry SDK，把 trace 导出到 Bluejay：
+
+```python
+from opentelemetry.sdk import trace as trace_sdk
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+
+endpoint = "https://otlp.getbluejay.ai/v1/traces"
+resource = Resource.create({SERVICE_NAME: "my-pipecat-agent"})
+
+tracer_provider = trace_sdk.TracerProvider(resource=resource)
+headers = {
+    "X-API-KEY": "<your-bluejay-api-key>",
+}
+
+tracer_provider.add_span_processor(
+    SimpleSpanProcessor(OTLPSpanExporter(endpoint, headers=headers))
+)
+```
+
+tracer provider 配置好后，即可将它与任何 OpenTelemetry 兼容的埋点库配合使用。例如，自动追踪 LLM 调用：
+
+```python
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+```
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="Bluejay 文档"
+    icon="book"
+    iconType="duotone"
+    href="https://docs.getbluejay.ai"
+  >
+    完整的配置指南、API 参考与配置选项。
+  </Card>
+
+<Card
+  title="Pipecat 集成指南"
+  icon="plug"
+  iconType="duotone"
+  href="https://docs.getbluejay.ai/simulation-integrations/pipecat"
+>
+  将 Bluejay 连接到你的 Pipecat 智能体的分步指南。
+</Card>
+
+<Card
+  title="Pipecat Evals"
+  icon="clipboard-check"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/overview"
+>
+  Pipecat 内置的行为测试框架。
+</Card>
+
+  <Card
+    title="保存转写文本"
+    icon="scroll"
+    iconType="duotone"
+    href="/zh-CN/pipecat/fundamentals/saving-transcripts"
+  >
+    捕获对话转写文本，供评估工具使用。
+  </Card>
+</CardGroup>

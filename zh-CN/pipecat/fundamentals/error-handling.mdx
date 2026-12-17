@@ -1,0 +1,194 @@
+---
+title: "错误处理"
+sidebarTitle: "错误处理"
+description: "在 Pipecat 中处理服务故障：用 is_usable 与 ErrorCategory 区分可恢复与永久性错误，配置 ProcessorUnusablePolicy 策略并恢复失效的服务。"
+---
+
+语音智能体的故障分两种，区分它们基本上就是错误处理的全部要义。返回 503 的服务商，下一次请求大概率就正常了；而拒绝你 API 密钥的服务商每一次都会拒绝，不断重试的机器人只会一直沉默下去。
+
+Pipecat 用一个问题区分两者：**这个处理器还能正常工作吗？**
+
+## is_usable
+
+每个 [`FrameProcessor`](/zh-CN/pipecat/fundamentals/custom-frame-processor) 都会报告自己是否还能工作：
+
+```python
+if not stt.is_usable:
+    # This service is finished until something changes.
+    ...
+```
+
+处理器在可能恢复的故障面前保持可用；一旦其工作注定无法成功——API 密钥被拒、模型或音色不存在，或连续失败次数太多以至于放弃尝试——它就会变为不可用。
+
+变为不可用之后，框架对它的处理方式也随之改变：
+
+- STT 与 TTS 服务停止接受工作，而不是对每段音频或每段文本各失败一次
+- WebSocket 服务停止重连，而不是反复重试已被服务商拒绝的凭据
+- 连续 4 次连接失败的 WebSocket 服务会停止尝试并变为不可用。两次尝试之间会等待，至少等到 `Retry-After` 响应头要求的时长（最长 30 秒）
+- [`ServiceSwitcher`](/zh-CN/api-reference/server/composite-services/service-switcher) 会故障转移到其他服务商
+
+该标志在错误上报时即被设置，因此处理器在读取 `frame.processor.is_usable` 时，看到的正是与当前所处理错误相伴的那次判定。
+
+## ErrorCategory
+
+错误自带一个类别，说明这是哪种故障，与产生它的服务商无关：
+
+| 类别               | 含义                                     |
+| ------------------ | ---------------------------------------- |
+| `AUTHENTICATION`   | 凭据缺失或无效                           |
+| `AUTHORIZATION`    | 凭据有效但无权访问该资源                 |
+| `INVALID_REQUEST`  | 请求格式有误，或指定了不存在的模型或音色 |
+| `RATE_LIMIT`       | 短时间窗口内请求过多                     |
+| `QUOTA`            | 账户额度或用量配额已耗尽                 |
+| `CONNECTIVITY`     | 无法连接到服务                           |
+| `SERVER`           | 服务商报告了内部故障                     |
+| `APPLICATION`      | 应用自身出错，而非服务商                 |
+| `CONTENT_FILTERED` | 服务商的内容政策拒绝了该请求             |
+| `UNKNOWN`          | 无法确定原因                             |
+
+```python
+from pipecat.utils.errors import ErrorCategory
+```
+
+`AUTHENTICATION`、`AUTHORIZATION` 与 `INVALID_REQUEST` 属于**永久性**错误：在凭据或配置改变之前，重试只会得到同样的结果。上报一个永久性错误，正是让处理器变为不可用的原因。请直接读取 `category.is_permanent`，而不要自己罗列这三种类别。
+
+<Note>
+  `APPLICATION`
+  用于服务报告它所调用代码中的故障——比如某个工具处理器——或在服务已修复其上下文（例如移除被拒的文件或图片消息）后，服务商拒绝了应用提供的内容。这类故障不代表服务自身的健康状况，因此永远不会让服务变为不可用。
+</Note>
+
+`CONTENT_FILTERED` 同样不属于永久性错误：拒绝只针对该请求的内容，服务对下一个请求仍然可用，只是被拒的请求不会再有响应。OpenAI Chat Completions 与 Responses LLM 服务在遇到带 `code: content_filter` 的 HTTP 400 时就是这样上报的。
+
+## 决定管道的行为
+
+`PipelineWorker` 接受一个策略，决定处理器变为不可用时该怎么办：
+
+```python
+from pipecat.pipeline.worker import PipelineWorker, ProcessorUnusablePolicy
+
+worker = PipelineWorker(
+    pipeline,
+    processor_unusable_policy=ProcessorUnusablePolicy.END,
+)
+```
+
+| 策略       | 行为                                 |
+| ---------- | ------------------------------------ |
+| `CONTINUE` | 上报错误并继续运行。默认值           |
+| `END`      | 优雅地结束管道，先让排队的帧处理完毕 |
+| `CANCEL`   | 立即取消管道，丢弃排队的帧           |
+
+该策略**每个处理器只应用一次**，而不是每次失败的请求都应用——只要管道还在使用某个不可用的处理器，它就会持续失败，而这个决定只需做一次。
+
+`CONTINUE` 把决定权交给你的应用：当 `ServiceSwitcher` 会进行故障转移，或机器人能在降级状态下继续运行时，这是正确的默认值。当一个带着失效服务的机器人已无事可做时，选择 `END`；Pipecat 的示例采用的就是它，这样示例会直接停止，而不是带着一个永远不会响应的服务继续运行。
+
+## 在应用中做出响应
+
+处理 `on_error` 事件，自行决定如何应对：
+
+```python
+@stt.event_handler("on_error")
+async def on_error(processor, frame):
+    if frame.processor and not frame.processor.is_usable:
+        logger.error(f"{frame.processor} is finished: {frame.error}")
+        await notify_ops(frame.category)
+    else:
+        logger.warning(f"Recoverable: {frame.error}")
+```
+
+无论向哪个方向变化，只要处理器的可用性判定发生改变，`on_usable_changed` 就会触发：
+
+```python
+@stt.event_handler("on_usable_changed")
+async def on_usable_changed(processor, is_usable):
+    logger.info(f"{processor} usable: {is_usable}")
+```
+
+## 恢复服务
+
+处理器一旦不可用，就会一直保持这种状态，除非你另有指示。等故障原因修复之后——换上新凭据、更正音色 ID——把它恢复：
+
+```python
+await stt.set_usable(True)
+```
+
+之后它会重新接受工作，`ServiceSwitcher` 也会把它列为候选。切换到仍被标记为不可用的服务会被拒绝，因此必须先完成恢复。
+
+## 从自己的处理器上报错误
+
+```python
+await self.push_error(
+    "Provider rejected the request",
+    exception=exc,
+    category=ErrorCategory.INVALID_REQUEST,
+)
+```
+
+传入永久性的 `category` 会把处理器标记为不可用。当你确知处理器已经无法工作，而所用类别本身又表达不出这一点时——例如重试次数已耗尽——请传入 `force_treat_as_permanent=True`，而不要生造一个类别。
+
+实现 `_classify_error()`，把你处理器能识别的异常映射到相应类别。自带 HTTP 状态码的错误会自动据此分类：401 映射到 `AUTHENTICATION`，403 到 `AUTHORIZATION`，429 到 `RATE_LIMIT`，5xx 到 `SERVER`。
+
+## 从 fatal 错误迁移
+
+`ErrorFrame.fatal`、`push_error()` 的 `fatal` 参数以及 `FatalErrorFrame` 均已弃用，将在 2.0.0 中移除。致命错误会直接取消管道，把“这个服务坏了”和“这次运行结束了”混为一谈，应用对此没有任何发言权。
+
+<Warning>传入 `fatal=True` 仍会取消管道，并伴随一条警告。</Warning>
+
+应该用哪种替代方式，取决于这个错误实际想表达什么：
+
+**错误导致其处理器无法工作。**上报它，然后让策略决定：
+
+```python
+await self.push_error("API key rejected", force_treat_as_permanent=True)
+```
+
+`ProcessorUnusablePolicy.CANCEL` 复现了 `fatal=True` 的行为。通常 `END` 和 `CONTINUE` 是更好的选择。
+
+**错误与处理器状态无关，但管道应当停止。**先上报错误，再显式结束管道：
+
+```python
+await self.push_error("Session limit reached")
+await self.push_frame(EndWorkerFrame(), FrameDirection.DOWNSTREAM)
+```
+
+用 `EndWorkerFrame` 让排队的帧处理完毕，或用 `CancelWorkerFrame` 直接丢弃它们。两者都应向下游（默认方向）推入，这样排在它前面的帧会先被处理。
+
+读取错误时，把 `if frame.fatal:` 换成对处理器的检查：
+
+```python
+if frame.processor and not frame.processor.is_usable:
+    ...
+```
+
+## 相关页面
+
+<CardGroup cols={2}>
+  <Card
+    title="服务切换"
+    icon="shuffle"
+    href="/zh-CN/api-reference/server/composite-services/service-switcher"
+  >
+    自动故障转移到其他服务商
+  </Card>
+  <Card
+    title="PipelineWorker"
+    icon="gear"
+    href="/zh-CN/api-reference/server/pipeline/pipeline-worker"
+  >
+    管道事件，包括 on_pipeline_error
+  </Card>
+  <Card
+    title="帧处理器事件"
+    icon="bell"
+    href="/zh-CN/api-reference/server/events/frame-processor-events"
+  >
+    on_error 与 on_usable_changed
+  </Card>
+  <Card
+    title="系统帧"
+    icon="layer-group"
+    href="/zh-CN/api-reference/server/frames/system-frames"
+  >
+    ErrorFrame 及其字段
+  </Card>
+</CardGroup>

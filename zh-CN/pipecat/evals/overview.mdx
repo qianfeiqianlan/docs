@@ -1,0 +1,269 @@
+---
+title: "Pipecat Evals 评估框架概览"
+sidebarTitle: "概览"
+description: "Pipecat Evals 是框架内置的智能体行为评估系统：脚本化场景逐轮断言精确交互，模拟场景用 LLM 扮演来电者，评审模型（judge）按语义标准判定，文本模式跳过 STT 与 TTS 快速迭代。"
+---
+
+Pipecat Evals 是框架内置的智能体行为评估系统。你描述一段对话以及期望出现的行为，Pipecat 就会拿你的真实智能体（同一条管道、同一批服务、同一份代码）去运行它，并告诉你这个期望是否仍然成立。
+
+描述这段对话有两种方式。**脚本化**（scripted）场景把用户的每一轮写死，并逐轮检查智能体做出了什么：一句精确的话、一次函数调用、一个延迟预算，或一条由评审模型裁定的自然语言 `eval:` 标准。
+
+```yaml capital_question.yaml
+name: capital_question
+
+scenarios:
+  - name: capital_question
+    turns:
+      - user: "What is the capital of Germany?"
+        expect:
+          - event: response
+            eval: "the response says the capital of Germany is Berlin"
+```
+
+**模拟**（simulated）场景则把用户这一侧交给一个带人设（persona）与目标（goal）的 LLM，由评审模型根据整段对话判断智能体是否办成了这件事、办得怎么样：
+
+```yaml book_table.yaml
+name: book_table
+
+scenarios:
+  - name: available
+    persona: |
+      Jamie, booking dinner for two tonight at 6 PM. Gives a name and phone number
+      when asked (Jamie Lee, 555-0142). Polite, answers one question at a time.
+    goal: "Book a table for two at 6 PM, then end the call."
+    success: "the bot confirmed a reservation for two at 6 PM"
+
+    metrics:
+      - name: politeness
+        criterion: "the reply is courteous, never curt or dismissive"
+        min_score: 1
+```
+
+两者都用同一条命令运行：
+
+```bash
+pipecat eval run capital_question.yaml book_table.yaml
+```
+
+## 评估为什么重要
+
+语音智能体是概率性系统。同一个智能体每次运行可能给出不同的回答，而一次提示词微调、一次模型升级或一次服务替换，都可能悄悄破坏原本正常的行为：某个函数不再被调用、上下文不再跨轮次保留、一次打断让对话脱轨。人工测试能发现其中一些问题，但它缓慢、不可重复，也不可能在每次变更时都跑一遍。
+
+评估让智能体行为变得可测试，就像单元测试让代码变得可测试一样：
+
+- **回归安全**：每次提示词、模型或管道变更之后运行你的场景，在用户发现问题之前先发现破坏。
+- **快速迭代**：文本模式评估完全跳过 STT 和 TTS，一次完整对话测试几秒即可跑完，不产生任何音频服务成本。
+- **语义断言**：评审模型检查的是含义（“回答中说首都是柏林”），而不是精确字符串，因此措辞变化不会让测试失败。
+- **全流程覆盖**：模拟来电者用自己的话追求一个目标，因此你检验的是智能体能否办成整件事，而不只是某条脚本化路径是否仍然有效。
+- **面向 AI 编码助手的反馈信号**：评估给编码助手一条可运行的命令和一个可读取的通过/失败结果，把“写智能体代码”与“验证代码”闭合成环。参见[评估闭环](/zh-CN/pipecat/evals/the-eval-loop)。
+
+Pipecat 自身就依赖这套框架：每次发布之前，一个评估套件会端到端驱动 100 多个示例智能体，脚本化场景与模拟场景并行运行。
+
+## 两种场景类型
+
+场景文件在 `scenarios:` 下列出一个或多个场景，每个场景都有一个由自身键决定的**类型**（kind）：`turns:` 使它成为脚本化场景，`persona:` 使它成为模拟场景。一个文件可以同时容纳两者，且每个场景都以 `<file>/<scenario>` 的形式独立运行。
+
+| 类型       | 你要写的内容                                                                                                  | 最适合                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **脚本化** | 用户的轮次，每轮带上期望回报的事件：`text_contains`、带参数的 `function_call`、`within_ms`，或 `eval:` 标准。 | 精确控制用户一侧的检查。你清楚用户说什么，因此可以精确断言智能体必须做什么：带这些参数调用这个工具、说这句话、在这个预算内完成、从这次打断中恢复。 |
+| **模拟**   | 一个 `persona:`、一个 `goal:`、一个 `success:` 标准和 `metrics:`。LLM 扮演来电者，完成后挂断。                | 面向整个目标的检查。来电者会适应智能体的任何回答，因此一个文件就能覆盖真实对话可能走的许多路径，并由评审模型判定目标是否达成、回复质量如何。       |
+
+两者回答的是不同的问题。脚本化场景问的是“用户这样说时，智能体是否做了这件确切的事？”，它的强项是控制：输入是固定的，断言因此可以精确。模拟场景问的是“智能体能否帮这位来电者达成目标？”，它的强项是灵活：来电者会随智能体的回答而调整，你不必为对话的每种可能走向都写一个场景。
+
+<CardGroup cols={2}>
+  <Card
+    title="脚本化场景"
+    icon="file-pen"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/scripted-scenarios"
+  >
+    轮次、事件与断言：`eval:`、`text_contains:`、函数调用、延迟预算、DTMF、
+    视觉与打断。
+  </Card>
+
+  <Card
+    title="模拟场景"
+    icon="user-headset"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/simulated-scenarios"
+  >
+    人设与目标、成功标准、判定与测量的指标，以及多次运行。
+  </Card>
+</CardGroup>
+
+## 工作原理
+
+Pipecat Evals 由两部分组成：
+
+1. **评估传输（eval transport）。** 你的智能体无需改动，用评估传输运行。如果你的智能体使用 `create_transport()` 和开发运行器（development runner），这一点已经内置：用 `python bot.py` 启动它，dev runner 的 `/ws` 路由就会接受 harness 的 WebSocket 连接并讲 RTVI 协议。harness 会在 RTVI 握手之前发送一条携带其连接标志的 `eval-connect` 消息，`create_transport()` 依据它构建评估传输，因此同一条路径也适用于 Pipecat Cloud 上的会话。
+
+2. **评估 harness。** harness 作为 RTVI 客户端连到该传输上，扮演对话中用户的一侧：脚本化场景的轮次，或人设 LLM 的回复。它收集智能体发出的事件（转写文本、LLM 响应、语音输出、函数调用与时序），对脚本按顺序断言，对模拟则把整份对话记录交给评审模型。
+
+当场景断言的是含义而非精确文本时，由**评审模型**（judge）按自然语言标准评估智能体的输出：脚本化场景中的每条 `eval:` 断言，以及模拟中的 `success:` 标准加每一条受判定的指标。评审模型是一个[分类器](/zh-CN/pipecat/learn/classifiers)：默认是本地运行的 LLM（借助 [Ollama](https://ollama.com)），也可以是任何其他 LLM，或 Jev 这类专用分类模型，它能在几百毫秒内给出每项检查的答案。另有一个 LLM 充当解释器（explainer），为每条未通过的判定给出原因。
+
+### 文本与音频模式
+
+每种类型的场景还各有一个**模态**（modality）：
+
+| 模式             | 用户输入                               | 智能体输出                               | 最适合                                    |
+| ---------------- | -------------------------------------- | ---------------------------------------- | ----------------------------------------- |
+| **文本**（默认） | 以文本发送，绕过 STT                   | LLM 文本；自动跳过 TTS                   | 对提示词、逻辑与函数调用的快速廉价迭代    |
+| **音频**         | 由 harness 运行的 TTS 合成（默认本地） | 真实合成语音，由 harness 运行的 STT 转写 | 对完整 STT、LLM、TTS 管道的真正端到端覆盖 |
+
+文本模式锻炼的是智能体真实的管道与上下文处理，同时跳过音频服务，因此不产生任何 TTS 或 STT 用量，运行也快。音频模式会合成用户的声音（脚本化轮次或人设的回复），让它流经智能体真实的 STT，并转写智能体实际说出的音频以供评审。这能发现只在真实语音中出现的问题：轮次检测、发音相近的词、插话（barge-in）。语音到语音（speech-to-speech）智能体没有独立的文本 LLM 步骤，因此只能在音频模式下评估。
+
+类型与模态相互独立，因此一个场景有四种运行方式：
+
+|            | 文本                                                                 | 音频                                                                                              |
+| ---------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **脚本化** | 内层循环：提示词、工具调用及其参数、多轮上下文、插话。可以频繁运行。 | 真实语音路径上的单项行为：数字、姓名与口音如何被转写；轮次交替与 VAD 时序；智能体的语音听感如何。 |
+| **模拟**   | 面对一位用自己方式措辞的来电者，端到端跑通一个流程。对话级质量。     | 真实来电者的体验。发布前的最后一道检查，也是语音到语音智能体的唯一选项。                          |
+
+## 可以评估什么
+
+- **回复内容**：对智能体的回复做子串检查（`text_contains`）或语义评审（`eval`）。
+- **多轮上下文**：验证智能体记得更早的轮次。
+- **函数调用**：断言特定工具被调用、带特定参数，可以在单个脚本化轮次内，也可以横跨整段模拟对话。
+- **打断**：在回复中途插话，验证智能体能恢复（`send_after`）。
+- **延迟**：用 `within_ms` 设置逐事件预算，或用 `latency` 度量约束一次模拟中最慢的回复。
+- **目标与结果**：模拟来电者是否得到了想要的东西，或在不应满足时被正确拒绝。
+- **对话质量**：礼貌、简洁等逐回复标准，在一次模拟的每个回复上打分。
+- **视觉**：在智能体请求图片时提供一张，并评审它对图片的描述。
+
+## YAML 还是 Python
+
+场景是 YAML 文件，因此易于编写、评审和分享。所有能力也都以库的形式提供：以编程方式加载并运行任意类型的场景、用代码构建场景、注入自定义评审模型或人设 LLM，或从你自己的工具编排整套套件。参见[使用 Evals 库](/zh-CN/pipecat/evals/library)。
+
+## 环境要求
+
+- **Pipecat CLI**：`pipecat eval` 命令随 CLI extra 一起提供：`uv tool install "pipecat-ai[cli]"`。如果你改为在项目中加入 `pipecat-ai[cli]`，则用 `uv run pipecat eval` 运行它们（就像 `uv run bot.py` 一样）。同样的命令也可以通过 `python -m pipecat.evals` 使用。
+- **评审模型**（用于 `eval:` 断言，以及每次模拟）：默认是 Ollama 上的 LLM（`ollama pull gemma4:12b`），也可以把场景的 `judge:` 块指向任何其他 LLM，或 Jev 这类分类器。参见[用 `judge:` 评审](/zh-CN/pipecat/evals/scenario-configuration)。
+- **人设 LLM**（仅模拟需要）：默认与评审模型使用同一个本地 Ollama 模型，因此模拟不需要 API key。`simulator:` 块可以指定另一个 Ollama 模型，或任何支持函数调用、经 `factory:` 提供的 OpenAI 兼容模型。
+- **音频服务**（仅音频模式）：harness 需要一个 TTS 来合成用户的声音，以及一个 STT 来转写智能体的语音。两者都可以是本地模型或基于 HTTP 的服务；默认值都是本地的（Kokoro 与 Moonshine 或 Whisper，通过 `uv add "pipecat-ai[kokoro,moonshine]"` 或 `uv add "pipecat-ai[kokoro,whisper]"` 安装），它们在首次使用时下载一次，之后运行无需任何密钥、也没有按次成本。这里不支持 WebSocket 流式服务，这让 harness 保持简单。
+- **智能体自身的凭据**：被测的是你的真实智能体，因此它需要与平时相同的服务 API 密钥。
+
+## 生产环境评估
+
+Pipecat Evals 是为开发而构建的：快速、本地、可重复，且在每次变更时运行。智能体部署之后，第三方评估平台可以用生产规模的测试与监控来补充它：
+
+- **在部署链路上测试**：通过 API、WebSocket 或电话进行测试呼叫，覆盖多样的来电人群、真实电话网络条件与负载，真正打到用户实际使用的传输路径。
+- **可观测性**：对线上流量持续评估，自动为通话与转写打质量分，提供音频信号指标，并跟踪长期趋势以发现质量漂移。
+
+<CardGroup cols={2}>
+  <Card
+    title="Bluejay"
+    icon="bird"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/platforms/bluejay"
+  >
+    仿真、可观测与评估平台，原生集成 Pipecat Cloud。支持无代码的 API、
+    WebSocket 与电话测试。
+  </Card>
+
+<Card
+  title="Cekura"
+  icon="shield-check"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/platforms/cekura"
+>
+  自动化测试与监控平台，原生集成 Pipecat，支持基于 WebRTC/文本的测试，并支持
+  Mock 工具、自定义动态变量等更多能力！
+</Card>
+
+<Card
+  title="Coval"
+  icon="flask-vial"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/platforms/coval"
+>
+  面向语音智能体的 AI 原生仿真与评估平台，被 QA、工程、运营、AI 与管理团队
+  信赖。
+</Card>
+
+<Card
+  title="Roark"
+  icon="waveform"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/platforms/roark"
+>
+  基于 Daily 传输、原生集成 Pipecat Cloud 的仿真、可观测、追踪与指标平台：
+  人设、流程、内置指标，以及用于采集生产通话的即插即用 observer。
+</Card>
+
+<Card
+  title="Arize"
+  icon="chart-line"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/platforms/arize"
+>
+  面向语音智能体的可观测与在线评估。用 OpenInference（OpenTelemetry）自动埋点
+  Pipecat 以追踪每一轮，再在 Arize AX 或开源 Phoenix 上对线上流量运行
+  LLM-as-judge 评估。
+</Card>
+
+<Card
+    title="Agnost AI"
+    icon="magnifying-glass-chart"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/platforms/agnost"
+  >
+  在生产对话上做在线评估。导出 Pipecat 的 OpenTelemetry trace，然后匹配自然
+  语言描述的失败模式，并用 LLM-as-judge 评估器为每段对话打分。
+</Card>
+</CardGroup>
+
+<Note>
+  正在为 Pipecat
+  构建评估集成？欢迎为[文档仓库](https://github.com/pipecat-ai/docs) 提交 PR。
+</Note>
+
+Pipecat 的其他构件可以接入任何评估工作流：[指标](/zh-CN/pipecat/fundamentals/metrics)（TTFB、处理时间与用量）、[保存转写文本](/zh-CN/pipecat/fundamentals/saving-transcripts)（离线分析）、[OpenTelemetry](/zh-CN/api-reference/server/utilities/opentelemetry)（延迟追踪），以及[观察器](/zh-CN/api-reference/server/utilities/observers/observer-pattern)（自定义埋点）。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="快速开始"
+    icon="rocket"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/quickstart"
+  >
+    几分钟内在现有智能体上运行一个脚本化场景和一次模拟。
+  </Card>
+
+<Card
+  title="脚本化场景"
+  icon="file-pen"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/scripted-scenarios"
+>
+  完整的脚本化格式：轮次、期望、模态与评审模型。
+</Card>
+
+<Card
+  title="模拟场景"
+  icon="user-headset"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/simulated-scenarios"
+>
+  人设、目标、成功标准、判定与测量的指标，以及多次运行。
+</Card>
+
+<Card
+  title="评估套件"
+  icon="list-check"
+  iconType="duotone"
+  href="/zh-CN/pipecat/evals/suites"
+>
+  从一份清单拉起多个智能体，并并发运行两种类型的多个场景。
+</Card>
+
+  <Card
+    title="评估闭环"
+    icon="arrows-rotate"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/the-eval-loop"
+  >
+    让编码助手编写智能体代码、运行评估并自动迭代，直到智能体变得更好。
+  </Card>
+</CardGroup>

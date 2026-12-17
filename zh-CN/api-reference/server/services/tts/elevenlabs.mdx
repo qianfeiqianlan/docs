@@ -1,0 +1,381 @@
+---
+title: "ElevenLabs 语音合成（TTS）"
+sidebarTitle: "ElevenLabs"
+description: "ElevenLabsTTSService（WebSocket）、ElevenLabsHttpTTSService（HTTP）与面向 Eleven v3/v4 的 ElevenLabsDialogueTTSService 语音合成（TTS）。"
+---
+
+## 概述
+
+ElevenLabs 通过三个服务实现提供高质量语音合成：
+
+- **`ElevenLabsTTSService`**（WebSocket）——带词级时间戳的实时流式合成，支持音频上下文管理与打断处理。交互式应用推荐使用。
+- **`ElevenLabsHttpTTSService`**（HTTP）——较简单的批量式合成。适合非交互场景或无法使用 WebSocket 连接的情况。
+- **`ElevenLabsDialogueTTSService`**（WebSocket）——使用多上下文 Text-to-Dialogue 端点，提供 Eleven v3 与 v4 对话模型（`eleven_v3`、`eleven_v3_conversational`、`eleven_v4_turbo`）。默认模型为 `eleven_v4_turbo`。这些模型支持内联音频标签。需要工作空间有 Text-to-Dialogue API 的访问权限。
+
+<CardGroup cols={2}>
+  <Card
+    title="ElevenLabs TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.elevenlabs.tts.html"
+  >
+    全部参数与方法的完整 API 参考
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-elevenlabs.py"
+  >
+    WebSocket 流式传输的完整示例
+  </Card>
+  <Card
+    title="ElevenLabs 文档"
+    icon="book"
+    href="https://elevenlabs.io/docs/api-reference/text-to-speech/v-1-text-to-speech-voice-id-multi-stream-input"
+  >
+    ElevenLabs TTS 官方 API 文档
+  </Card>
+  <Card
+    title="音色库"
+    icon="microphone"
+    href="https://elevenlabs.io/voice-library"
+  >
+    浏览并克隆社区音色
+  </Card>
+  <Card
+    title="Text-to-Dialogue 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-elevenlabs-dialogue.py"
+  >
+    使用 Eleven v3 与 v4 模型的完整示例
+  </Card>
+  <Card
+    title="Text-to-Dialogue 文档"
+    icon="book"
+    href="https://elevenlabs.io/docs/api-reference/text-to-dialogue/ttd-multi-websocket"
+  >
+    ElevenLabs Text-to-Dialogue 官方 API 文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+```bash
+uv add "pipecat-ai[elevenlabs]"
+```
+
+## 前置条件
+
+1. **ElevenLabs 账号**：在 [ElevenLabs](https://elevenlabs.io/app/sign-up) 注册
+2. **API 密钥**：在账号控制台生成 API 密钥
+3. **音色选择**：从[音色库](https://elevenlabs.io/voice-library)选择音色 ID
+
+设置以下环境变量：
+
+```bash
+export ELEVENLABS_API_KEY=your_api_key
+```
+
+## 配置
+
+### ElevenLabsTTSService
+
+<ParamField path="api_key" type="str" required>
+  ElevenLabs API 密钥。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=ElevenLabsTTSService.Settings(voice=...)`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=ElevenLabsTTSService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.elevenlabs.io">
+  WebSocket 端点 URL。自定义部署或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。必须是 8000、
+  16000、22050、24000、32000、44100 或 48000；其他采样率会记录警告，服务改为请求
+  24000 Hz 音频并重采样到输出采样率。
+</ParamField>
+
+<ParamField path="auto_mode" type="bool" default="None">
+  是否启用 ElevenLabs 的 auto 模式，该模式禁用服务端分块调度与缓冲以降低延迟。
+  发送完整句子或短语时推荐启用。为 `None`（默认）时，`SENTENCE` 聚合自动启用
+  auto 模式，`TOKEN` 聚合自动禁用——因为 token
+  流式传输依赖服务端分块调度器积累足够文本， 才能合成出自然的语音。
+</ParamField>
+
+<ParamField path="enable_ssml_parsing" type="bool" default="None">
+  ElevenLabs 是否解析文本中的 SSML 标签。为 `None` 时不发送该参数，应用
+  ElevenLabs 的默认值。
+</ParamField>
+
+<ParamField path="enable_logging" type="bool" default="None">
+  是否启用 ElevenLabs 服务端日志。设为 `False` 即零保留模式（仅企业版）。为
+  `None` 时不发送该参数，应用 ElevenLabs 的默认值。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  控制送入合成前的文本聚合方式。`SENTENCE`（`None`
+  时的行为）把文本缓冲到句子边界，语音更自然。`TOKEN` 直接流式发送
+  token，延迟更低。从 `pipecat.services.tts_service` 导入。
+</ParamField>
+
+<ParamField path="aggregate_sentences" type="bool" default="None" deprecated>
+  _自 0.0.104 起弃用，2.0.0 移除。_改用 `text_aggregation_mode`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=ElevenLabsTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField
+  path="pronunciation_dictionary_locators"
+  type="List[PronunciationDictionaryLocator]"
+  default="None"
+  deprecated
+>
+  _自 1.6.0 起弃用，2.0.0 移除。_改用 `text_transforms` 参数配合
+  `replace_text`。发音词典替换可能改写朗读的词语，使其与送入合成的文本不再一致，从而破坏基于对齐的词完成跟踪——后者负责把朗读的文本对应回对话上下文。
+</ParamField>
+
+<ParamField path="pause_frame_processing" type="bool" default="False">
+  轮次结束后是否暂存后续帧，直到该轮音频播放完毕。默认情况下，多个上下文在同一条
+  socket 上并发合成（例如同时推送两条 `TTSSpeakFrame`，或接连的多个轮次），
+  音频仍按顺序播放。设为 `True` 可暂存帧直到音频播放完毕。
+</ParamField>
+
+<ParamField path="settings" type="ElevenLabsTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### ElevenLabsHttpTTSService
+
+HTTP 服务接受与 WebSocket 服务相同的参数，但不包括 `url`、`auto_mode`、
+`enable_ssml_parsing` 与 `pause_frame_processing`，区别如下：
+
+<ParamField path="aiohttp_session" type="aiohttp.ClientSession" required>
+  用于 HTTP 请求的 aiohttp 会话。必须自行创建并管理。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.elevenlabs.io">
+  HTTP API base URL（WebSocket 服务则用 `url`）。
+</ParamField>
+
+<ParamField
+  path="pronunciation_dictionary_locators"
+  type="List[PronunciationDictionaryLocator]"
+  default="None"
+  deprecated
+>
+  _自 1.6.0 起弃用，2.0.0 移除。_改用 `text_transforms` 参数配合
+  `replace_text`。发音词典替换可能改写朗读的词语，使其与送入合成的文本不再一致，从而破坏基于对齐的词完成跟踪——后者负责把朗读的文本对应回对话上下文。
+</ParamField>
+
+### ElevenLabsDialogueTTSService
+
+<ParamField path="api_key" type="str" required>
+  ElevenLabs API 密钥。
+</ParamField>
+
+<ParamField path="url" type="str" default="wss://api.elevenlabs.io">
+  WebSocket 端点 URL。自定义部署或经代理的部署可覆盖。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  输出音频采样率（Hz）。为 `None` 时使用管道配置的采样率。接受与
+  `ElevenLabsTTSService` 相同的采样率。
+</ParamField>
+
+<ParamField path="enable_logging" type="bool" default="None">
+  是否启用 ElevenLabs 服务端日志。设为 `False` 即零保留模式（仅企业版）。
+</ParamField>
+
+<ParamField path="seed" type="int" default="None">
+  用于生成可复现结果的随机种子。
+</ParamField>
+
+<ParamField
+  path="text_aggregation_mode"
+  type="TextAggregationMode"
+  default="None"
+>
+  Text-to-Dialogue 会逐字拼接连续输入，因此只支持 `SENTENCE`
+  聚合。其他值会被忽略并记录警告。
+</ParamField>
+
+<ParamField path="pause_frame_processing" type="bool" default="True">
+  轮次结束后是否暂存后续帧，直到该轮音频播放完毕。设为 `False`
+  可让多个上下文在同一条 socket 上并发合成（例如同时推送两条
+  `TTSSpeakFrame`，或接连的多个轮次）。音频仍按顺序播放。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="ElevenLabsDialogueTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Text-to-Dialogue
+  settings](#text-to-dialogue-settings)。
+</ParamField>
+
+### Settings
+
+通过 `ElevenLabsTTSService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                         | 类型              | 默认值                | 说明                                                                                                                                                                         |
+| ---------------------------- | ----------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                      | `str`             | `"eleven_flash_v2_5"` | ElevenLabs 模型标识符。WebSocket 服务遇到 Eleven v3 与 v4 模型会记录警告——它的端点不提供这些模型；请改用 `ElevenLabsDialogueTTSService` 或 HTTP 服务。_（继承自基础设置。）_ |
+| `voice`                      | `str`             | `None`                | 音色标识符。_（继承自基础设置。）_                                                                                                                                           |
+| `language`                   | `Language \| str` | `None`                | 语言代码。仅对接受语言代码的模型生效；参见注意事项。_（继承自基础设置。）_                                                                                                   |
+| `stability`                  | `float`           | `None`                | 音色一致性（0.0–1.0）。值越低越有表现力，值越高越稳定。                                                                                                                      |
+| `similarity_boost`           | `float`           | `None`                | 音色清晰度及与原始音色的相似度（0.0–1.0）。                                                                                                                                  |
+| `style`                      | `float`           | `None`                | 风格夸张程度（0.0–1.0）。值越高，音色的风格特征越明显。                                                                                                                      |
+| `use_speaker_boost`          | `bool`            | `None`                | 增强清晰度与目标说话人相似度。                                                                                                                                               |
+| `speed`                      | `float`           | `None`                | 语速。WebSocket：0.7–1.2。HTTP：0.25–4.0。                                                                                                                                   |
+| `apply_text_normalization`   | `Literal`         | `None`                | 文本规范化：`"auto"`、`"on"` 或 `"off"`。在 `ElevenLabsTTSService` 上，运行时更改会触发重连。                                                                                |
+| `optimize_streaming_latency` | `int`             | `None`                | 仅 HTTP 服务。延迟优化级别（0–4）。值越高延迟越低，但会牺牲质量。                                                                                                            |
+
+<Note>
+  `None` 值不会发送，因此应用 ElevenLabs API
+  的默认值。这些参数如何相互影响，参见 [ElevenLabs 音色
+  设置](https://elevenlabs.io/docs/api-reference/text-to-speech/v-1-text-to-speech-voice-id-multi-stream-input)。
+</Note>
+
+### Text-to-Dialogue settings
+
+`ElevenLabsDialogueTTSService.Settings(...)`
+接受的设置更少。Text-to-Dialogue 只读取 `stability`，以及在 v4
+模型上读取 `clone_strength`；文本转语音端点接受的其他音色设置会被静默忽略。
+
+| 参数                       | 类型              | 默认值              | 说明                                                                                                                                                                                                                |
+| -------------------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                    | `str`             | `"eleven_v4_turbo"` | 必须是 Eleven v3 或 v4 模型（`eleven_v3`、`eleven_v3_conversational` 或 `eleven_v4_turbo`）；其他值会记录警告。                                                                                                     |
+| `voice`                    | `str`             | `None`              | 音色标识符。                                                                                                                                                                                                        |
+| `language`                 | `Language \| str` | `None`              | 语言代码。Eleven v4 Turbo 支持 84 种语言；v3 支持 74 种，v2.5 系列模型支持 32 种。                                                                                                                                  |
+| `stability`                | `float`           | `None`              | 音色稳定性（0.0–1.0）。`0.0` 最有表现力但可能出现幻觉，`0.5` 最贴近参考录音，`1.0` 最稳定但对音频标签的响应最弱。                                                                                                   |
+| `clone_strength`           | `float`           | `None`              | Professional Voice Clone 强度（0.0–1.0）：音色跟随克隆样本的程度，以及 v4 Professional Voice Clone 以 PVC 还是 IVC 运行。ElevenLabs 建议多数场景取 `0`。仅发送给 `eleven_v4` 模型；在其他模型上会被丢弃并记录警告。 |
+| `apply_text_normalization` | `Literal`         | `None`              | ElevenLabs 是否在朗读前把数字、日期与货币转换为词语：`"on"` 总是转换，`"off"` 跳过转换，`"auto"` 由 ElevenLabs 决定。不设置时 ElevenLabs 应用 `"auto"`。运行时更改会使服务重连。                                    |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+
+tts = ElevenLabsTTSService(
+    api_key=os.getenv("ELEVENLABS_API_KEY"),
+    settings=ElevenLabsTTSService.Settings(
+        voice="21m00Tcm4TlvDq8ikWAM",  # Rachel
+    ),
+)
+```
+
+### 自定义音色设置
+
+```python
+from pipecat.transcriptions.language import Language
+
+tts = ElevenLabsTTSService(
+    api_key=os.getenv("ELEVENLABS_API_KEY"),
+    settings=ElevenLabsTTSService.Settings(
+        voice="21m00Tcm4TlvDq8ikWAM",
+        model="eleven_flash_v2_5",
+        language=Language.ES,
+        stability=0.7,
+        similarity_boost=0.8,
+        speed=1.1,
+    ),
+)
+```
+
+### 运行时更新设置
+
+音色设置可以在对话中途用 `TTSUpdateSettingsFrame` 更改：
+
+```python
+from pipecat.frames.frames import TTSUpdateSettingsFrame
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSSettings
+
+await worker.queue_frame(
+    TTSUpdateSettingsFrame(
+        delta=ElevenLabsTTSSettings(
+            stability=0.3,
+            speed=1.1,
+        )
+    )
+)
+```
+
+### HTTP 服务
+
+```python
+import aiohttp
+from pipecat.services.elevenlabs.tts import ElevenLabsHttpTTSService
+
+async with aiohttp.ClientSession() as session:
+    tts = ElevenLabsHttpTTSService(
+        api_key=os.getenv("ELEVENLABS_API_KEY"),
+        settings=ElevenLabsHttpTTSService.Settings(
+            voice="21m00Tcm4TlvDq8ikWAM",
+        ),
+        aiohttp_session=session,
+    )
+```
+
+### Text-to-Dialogue（Eleven v3 与 v4）
+
+```python
+from pipecat.services.elevenlabs.dialogue.tts import ElevenLabsDialogueTTSService
+
+tts = ElevenLabsDialogueTTSService(
+    api_key=os.getenv("ELEVENLABS_API_KEY"),
+    settings=ElevenLabsDialogueTTSService.Settings(
+        voice=os.getenv("ELEVENLABS_VOICE_ID"),
+        model="eleven_v4_turbo",
+        stability=0.5,
+    ),
+)
+```
+
+## 注意事项
+
+- **接受 `language` 的模型**：六个模型接受语言代码——`eleven_flash_v2_5` 与 `eleven_turbo_v2_5` 支持 32 种语言；`eleven_v3` 与 `eleven_v3_conversational` 支持 74 种；`eleven_v4` 与 `eleven_v4_turbo` 支持 84 种（在 v3 语言集基础上新增阿斯图里亚斯语、缅甸语、粤语、毛利语、马耳他语、蒙古语、奥克语、奥里亚语、塔吉克语与乌兹别克语）。其他任何模型（包括 `eleven_multilingual_v2`）都从文本自身检测语言；在这些模型上设置 `language` 会记录警告并丢弃该代码。模型不支持的语言代码同样被丢弃。
+- **WebSocket 与 HTTP**：两个服务都报告词级时间戳。WebSocket 服务保持一条连接并把文本流式写入，更适合交互式对话。HTTP 服务为每段文本单独发一次请求。
+- **文本聚合**：默认启用句子聚合（`text_aggregation_mode=TextAggregationMode.SENTENCE`）。缓冲到句子边界可获得更自然的语音。设置 `text_aggregation_mode=TextAggregationMode.TOKEN` 直接流式发送 token，可获得更低延迟。`auto_mode` 参数会根据聚合模式自动配置，以获得最佳质量。
+- **词级时间戳精度**：词级时间戳默认对应原始输入文本，可在转写与 LLM 上下文中保留非拉丁文字。文本规范化（`apply_text_normalization`）不影响使用哪个对齐字段。
+- **服务选择**：Flash、Turbo v2.5 与 Multilingual 模型用 `ElevenLabsTTSService`——它的音色控制项更全。Eleven v3 与 v4 对话模型用 `ElevenLabsDialogueTTSService`。`ElevenLabsTTSService` 在构造时遇到 Eleven v3 或 v4 模型会记录警告，因为它的 WebSocket 端点不提供这些模型；`ElevenLabsHttpTTSService` 也能通过 HTTP 提供这些模型。
+- **Text-to-Dialogue 访问权限**：`ElevenLabsDialogueTTSService` 需要工作空间有 ElevenLabs Text-to-Dialogue WebSocket API 的访问权限。
+- **音频标签**：Eleven v3 与 v4 会演绎 `[laughs]`、`[excited]` 之类的内联音频标签。它们在对齐结果中以朗读字符的形式返回，因此除非文本过滤器将其移除，否则会以文本形式进入 LLM 上下文。
+- **提前设置音色**：Text-to-Dialogue 会拒绝未指明已注册上下文的 keepalive。服务连接时若未设置 `voice`，连接会在 20 秒后空闲超时。
+- **发音词典**：`pronunciation_dictionary_locators` 参数自 v1.6.0 起弃用。改用 `text_transforms` 参数配合 `replace_text`。发音词典替换可能改写朗读的词语，使其与送入合成的文本不再一致，从而破坏基于对齐的词完成跟踪。客户端的 `replace_text` 转换会被正确跟踪，保持词级时间戳精度。
+- **发音提示**：`ElevenLabsTTSService` 与 `ElevenLabsHttpTTSService` 仅在 v2 模型（`eleven_flash_v2`、`eleven_turbo_v2`）上支持 SSML `<phoneme>` 标签。WebSocket 服务需要 `enable_ssml_parsing=True`；HTTP 服务始终读取 SSML。`ElevenLabsDialogueTTSService`（v3 模型）读取斜杠之间的 IPA，而非 SSML 标签。
+
+## Event Handlers
+
+ElevenLabs TTS 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明                           |
+| --------------------- | ------------------------------ |
+| `on_connected`        | 已连接到 ElevenLabs WebSocket  |
+| `on_disconnected`     | 已从 ElevenLabs WebSocket 断开 |
+| `on_connection_error` | 发生 WebSocket 连接错误        |
+
+```python
+@tts.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to ElevenLabs")
+```

@@ -1,0 +1,228 @@
+---
+title: "FastAPI WebSocket 传输（Transport）"
+sidebarTitle: "FastAPI WebSocket"
+description: "FastAPIWebsocketTransport 在 FastAPI 应用中通过 WebSocket 承载 Pipecat 会话，与电话 FrameSerializer 配合使用。"
+---
+
+## 概述
+
+`FastAPIWebsocketTransport` 为 FastAPI Web 应用提供 WebSocket 支持，通过 WebSocket 连接实现实时音频通信。它主要面向与 Twilio、Telnyx、Plivo 等服务商的电话集成，支持双向音频流与可配置的序列化器。
+
+<Warning>
+FastAPIWebsocketTransport 最适合电话应用与服务端 WebSocket 集成。
+
+对于通用的客户端/服务器应用，我们建议使用基于 WebRTC 的传输，以获得更健壮的网络与媒体处理。
+
+</Warning>
+
+<CardGroup cols={2}>
+  <Card
+    title="FastAPI WebSocket API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.transports.websocket.fastapi.html"
+  >
+    FastAPI WebSocket 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot"
+  >
+    完整的 Twilio 电话集成示例
+  </Card>
+  <Card
+    title="FastAPI 文档"
+    icon="book"
+    href="https://fastapi.tiangolo.com/advanced/websockets/"
+  >
+    FastAPI WebSocket 官方文档
+  </Card>
+  <Card
+    title="电话序列化器"
+    icon="settings"
+    href="/zh-CN/api-reference/server/services/serializers/introduction"
+  >
+    了解电话服务商支持的 FrameSerializer
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 FastAPIWebsocketTransport 前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[websocket]"
+```
+
+## 前置条件
+
+### FastAPI 应用设置
+
+使用 FastAPIWebsocketTransport 之前，你需要：
+
+1. **FastAPI 应用**：搭建一个 FastAPI Web 应用
+2. **WebSocket 端点**：为实时通信配置 WebSocket 路由
+3. **电话服务商**：设置与 Twilio、Telnyx 或 Plivo 的集成
+4. **帧序列化器**：为你的电话服务商配置合适的序列化器
+
+### 配置选项
+
+- **序列化器选择**：根据电话服务商选择帧序列化器
+- **音频参数**：配置采样率与音频格式
+- **连接管理**：处理 WebSocket 生命周期与重连
+
+### 主要特性
+
+- **电话集成**：针对 Twilio、Telnyx 与 Plivo 的 WebSocket 流优化
+- **帧序列化**：内置支持电话服务商的音频格式
+- **FastAPI 集成**：在 FastAPI 应用中无缝处理 WebSocket
+- **双向音频**：两个方向的实时音频流
+
+## 配置
+
+### FastAPIWebsocketTransport
+
+<ParamField path="websocket" type="WebSocket" required>
+  FastAPI WebSocket 连接实例，已通过 `await websocket.accept()` 接受连接。
+</ParamField>
+
+<ParamField path="params" type="FastAPIWebsocketParams" required>
+  传输配置参数。
+</ParamField>
+
+<ParamField path="input_name" type="str" default="None">
+  输入传输处理器的可选名称。
+</ParamField>
+
+<ParamField path="output_name" type="str" default="None">
+  输出传输处理器的可选名称。
+</ParamField>
+
+### FastAPIWebsocketParams
+
+继承 `TransportParams`，另有 WebSocket 专属参数。
+
+<ParamField path="add_wav_header" type="bool" default="False">
+  是否为发出的音频帧添加 WAV 头。
+</ParamField>
+
+<ParamField path="serializer" type="FrameSerializer" default="None">
+  用于编码/解码 WebSocket
+  消息的帧序列化器。电话服务商的专属音频格式应使用电话序列化器（如
+  `TwilioFrameSerializer`、`TelnyxFrameSerializer`）。没有序列化器时，传输会丢弃收到的消息且不发送任何内容。传输会把写入的每一帧都交给序列化器，因此自定义
+  `FrameSerializer` 对不发送的帧应返回 `None`。
+</ParamField>
+
+<ParamField path="session_timeout" type="int" default="None">
+  会话超时（秒）。设置后，会话超过该时长会触发
+  `on_session_timeout`。传输不会自行关闭连接，需要在你的处理器中结束会话。`None`
+  表示禁用超时。
+</ParamField>
+
+<ParamField path="fixed_audio_packet_size" type="int" default="None">
+  对原始 PCM 音频载荷可选的定长分包。当对端的 WebSocket
+  媒体端点要求严格的音频分帧时有用（例如 16kHz PCM16 单声道下 20ms 为 640
+  字节）。
+</ParamField>
+
+<ParamField path="ws_close_timeout" type="float" default="0.5">
+  断开连接时等待 WebSocket
+  关闭握手的最大时长（秒）。防止已死亡或半关闭的对端（例如服务商侧已拆除的电话通话）把管道关闭卡在
+  ASGI
+  服务器的关闭握手超时上。对需要更长时间才能优雅关闭的高延迟对端可调大该值。
+</ParamField>
+
+<ParamField path="allowed_origins" type="list[str]" default="[]">
+  WebSocket 连接允许的来源列表。空列表允许所有来源。设置后，`Origin`
+  头缺失或不在允许列表中的连接会在 WebSocket 握手完成前被拒绝。默认取
+  `PIPECAT_ALLOWED_ORIGINS` 环境变量（逗号分隔）。
+</ParamField>
+
+## Usage
+
+FastAPIWebsocketTransport 与你的 FastAPI 应用集成，处理电话 WebSocket 连接。它与电话帧序列化器配合，处理来自电话通话的音频流。
+
+<Note>
+  设置了 `params.allowed_origins` 且连接的 `Origin`
+  头缺失或不在允许列表中时，传输构造函数会抛出
+  `ValueError`。这种情况下由调用方负责关闭 WebSocket。
+</Note>
+
+完整实现参见[完整示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot)，包括：
+
+- FastAPI WebSocket 端点配置
+- 电话服务商集成搭建
+- 帧序列化器配置
+- 音频处理管道集成
+
+## Event Handlers
+
+FastAPIWebsocketTransport 提供客户端连接生命周期与会话管理相关的事件处理器。在传输实例上用 `@event_handler` 装饰器注册处理器。
+
+### 事件汇总
+
+| 事件                     | 说明                    |
+| ------------------------ | ----------------------- |
+| `on_client_connected`    | 客户端 WebSocket 已连接 |
+| `on_client_disconnected` | 客户端 WebSocket 已断开 |
+| `on_session_timeout`     | 会话超时                |
+
+### 连接生命周期
+
+#### on_client_connected
+
+传输启动时触发，此时管道已在连接的 WebSocket 上运行。
+
+```python
+@transport.event_handler("on_client_connected")
+async def on_client_connected(transport, websocket):
+    print("Client connected")
+```
+
+**参数：**
+
+| 参数        | 类型                        | 说明                       |
+| ----------- | --------------------------- | -------------------------- |
+| `transport` | `FastAPIWebsocketTransport` | 传输实例                   |
+| `websocket` | `WebSocket`                 | FastAPI WebSocket 连接对象 |
+
+#### on_client_disconnected
+
+客户端从 WebSocket 断开时触发。传输自行关闭连接时（如 `EndFrame` 或
+`CancelFrame`）不触发。
+
+```python
+@transport.event_handler("on_client_disconnected")
+async def on_client_disconnected(transport, websocket):
+    print("Client disconnected")
+```
+
+**参数：**
+
+| 参数        | 类型                        | 说明                       |
+| ----------- | --------------------------- | -------------------------- |
+| `transport` | `FastAPIWebsocketTransport` | 传输实例                   |
+| `websocket` | `WebSocket`                 | FastAPI WebSocket 连接对象 |
+
+#### on_session_timeout
+
+会话超过配置的 `session_timeout` 时长时触发。仅在参数中设置了
+`session_timeout` 时触发。
+
+```python
+@transport.event_handler("on_session_timeout")
+async def on_session_timeout(transport, websocket):
+    print("Session timed out")
+```
+
+**参数：**
+
+| 参数        | 类型                        | 说明                       |
+| ----------- | --------------------------- | -------------------------- |
+| `transport` | `FastAPIWebsocketTransport` | 传输实例                   |
+| `websocket` | `WebSocket`                 | FastAPI WebSocket 连接对象 |
+
+## 其他资源
+
+- [事件概览](/zh-CN/api-reference/server/events/overview)——Pipecat 全部事件的概览
+- [序列化器](/zh-CN/api-reference/server/services/serializers/introduction)——电话服务商的帧序列化器

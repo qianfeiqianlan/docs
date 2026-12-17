@@ -1,0 +1,190 @@
+---
+title: "多个 LLM 智能体"
+sidebarTitle: "多 LLM 智能体"
+description: "用 LLMWorker 构建各自拥有独立 LLM、工具与上下文的多个智能体：@tool 装饰器注册工具，LLMWorkerActivationArgs 携带消息激活，LLMContextWorker 让每个智能体保留自己的对话历史。"
+---
+
+到目前为止，你构建的都是单个智能体：一个 LLM、一份上下文、一组工具。但很多问题更适合由**多个协同工作的智能体**来解决，每个智能体拥有自己的 LLM。迎宾智能体把用户交接给支持智能体；研究智能体在后台运行，主智能体继续交谈；驱动屏幕的智能体操作界面，语音智能体负责对话。
+
+让每个智能体拥有自己的 LLM，可以让每份上下文都保持小而专注。不必让一个模型兼顾所有指令和工具，每个智能体只需围绕自己的任务推理。这样更便宜、更快，也更不容易让模型迷失方向。
+
+有一种搭配是现成的：一个智能体与用户交谈，另一个在后台处理繁重工作。[`LLMWithBackend`](/zh-CN/pipecat/learn/llm-with-backend) 把对话式前端 LLM 与承担需要工具或细致推理工作的后端 LLM 配成一对：它放在管道中原本放 LLM 的位置，把后端作为一个独立智能体运行，并在两者之间传递消息，因此不需要编写任何总线或任务代码。本页其余部分介绍如何构建你自己的智能体。
+
+## LLMWorker 概览
+
+多智能体系统通常同时运行多个基于 LLM 的智能体——迎宾、支持、研究——每个都有自己的指令、工具，以及（可选的）自己的会话上下文。`LLMWorker` 是构成每一个的基础组件。它在 `PipelineWorker` 的基础上扩展了运行 LLM 智能体所需的一切：
+
+- 自动构建的、包含你的 LLM 服务的管道
+- 通过 `@tool` 装饰器注册工具
+- 激活处理：注入消息并运行 LLM
+
+要创建一个 LLM 智能体，先继承 `LLMWorker` 以便承载 `@tool` 方法，然后用它自己的 LLM 服务实例化。传入 `bridged=()`，让智能体从总线接收帧：
+
+```python
+import os
+
+from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.workers.llm import LLMWorker
+
+
+class MyAgent(LLMWorker):
+    """An LLM agent. ``@tool`` methods go here."""
+
+
+def build_agent() -> MyAgent:
+    llm = OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(
+            system_instruction="You are a helpful assistant.",
+        ),
+    )
+    return MyAgent("assistant", llm=llm, bridged=())
+```
+
+构造函数永远不需要传 `bus=` 参数——你用 `runner.add_workers(...)` 注册该 Worker 时，它会获得自己的总线。默认管道是 `Pipeline([llm])`，`build_tools()` 中的工具会自动注册。设置 `bridged=()` 后，框架会用边缘处理器包装这条管道，把它连接到总线。
+
+## @tool 装饰器
+
+`@tool` 装饰器把一个方法标记为 LLM 可调用的工具。框架会自动收集所有带 `@tool` 装饰的方法，并把它们注册到 LLM 服务。
+
+```python
+from pipecat.services.llm_service import FunctionCallParams
+from pipecat.workers.llm import tool
+
+
+class MyAgent(LLMWorker):
+    @tool
+    async def get_weather(self, params: FunctionCallParams, city: str):
+        """Get the current weather for a city.
+
+        Args:
+            city (str): The city name (e.g. 'San Francisco').
+        """
+        weather = await fetch_weather(city)
+        await params.result_callback(weather)
+```
+
+工具名取自方法名，docstring 成为工具描述；参数类型与描述则从类型注解和 docstring 中的 `Args` 部分提取。
+
+### 工具选项
+
+`@tool` 装饰器接受以下选项：
+
+```python
+@tool(cancel_on_interruption=False, timeout_secs=60)
+async def long_running_tool(self, params: FunctionCallParams, query: str):
+    """A tool that takes a while.
+
+    Args:
+        query (str): The search query.
+    """
+    result = await expensive_search(query)
+    await params.result_callback(result)
+```
+
+| 选项                     | 默认值 | 描述                 |
+| ------------------------ | ------ | -------------------- |
+| `cancel_on_interruption` | `True` | 用户打断时取消该工具 |
+| `timeout_secs`           | `None` | 最大执行时间（秒）   |
+
+### 工具参数
+
+每个工具方法的前两个参数都是 `self` 和 `params: FunctionCallParams`。其余参数是工具自己的参数，由 LLM 填入。
+
+通过 `params` 对象可以：
+
+- `params.result_callback(result)`——把结果返回给 LLM
+- `params.llm`——LLM 服务实例，可用于排队帧
+
+### 返回结果
+
+务必调用 `params.result_callback()` 把工具结果返回给 LLM：
+
+```python
+@tool
+async def lookup(self, params: FunctionCallParams, item: str):
+    """Look up an item.
+
+    Args:
+        item (str): The item to look up.
+    """
+    data = await database.get(item)
+    await params.result_callback({"found": True, "data": data})
+```
+
+## 携带消息激活
+
+激活 `LLMWorker` 时，可以向它的上下文注入消息。通过 `args` 参数传入 `LLMWorkerActivationArgs`：
+
+```python
+from pipecat.workers.llm import LLMWorkerActivationArgs
+
+await self.activate_worker(
+    "support",
+    args=LLMWorkerActivationArgs(
+        messages=[{"role": "developer", "content": "The user asked about pricing."}],
+        run_llm=True,  # Run the LLM immediately after injection
+    ),
+)
+```
+
+默认的 `on_activated()` 实现会：
+
+1. 通过 `build_tools()` 设置工具
+2. 把提供的消息注入 LLM 上下文
+3. 在 `run_llm` 为 `True` 时运行 LLM（设置了 `messages` 时默认为 `True`）
+
+## 用 LLMContextWorker 管理上下文
+
+普通的 `LLMWorker` 会运行 LLM，但不会自己管理会话上下文——它依赖来自别处的上下文（例如桥接进来的主智能体聚合器）。当智能体需要保留**自己的**历史记录时，请使用 `LLMContextWorker`。它在 `LLMWorker` 的基础上内置了 `LLMContext` 和 user/assistant 聚合器对，并替你把管道搭建为 `[user_aggregator, llm, assistant_aggregator]`。
+
+```python
+from pipecat.workers.llm import LLMContextWorker
+
+
+class AssistantAgent(LLMContextWorker):
+    """An LLM agent that keeps its own conversation context."""
+
+
+agent = AssistantAgent("assistant", llm=llm)  # gets its own context
+```
+
+每个 `LLMContextWorker` 默认拥有自己的上下文，因此各智能体看不到彼此的历史。要让多个智能体**共享**同一场对话，给每个智能体传入相同的 `context=`：
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+
+shared = LLMContext()
+agent_a = AssistantAgent("agent_a", llm=llm_a, context=shared)
+agent_b = AssistantAgent("agent_b", llm=llm_b, context=shared)
+```
+
+通过 `self.user_aggregator` 与 `self.assistant_aggregator` 访问托管聚合器。
+
+## 自定义管道
+
+如果需要更多控制，可以向 `LLMWorker` 构造函数传入自定义的 `pipeline=`。例如，给智能体自己的管道加上 TTS：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.services.cartesia.tts import CartesiaTTSService
+
+
+class AgentWithTTS(LLMWorker):
+    def __init__(self, name: str, *, llm, voice_id: str):
+        tts = CartesiaTTSService(
+            api_key=os.environ["CARTESIA_API_KEY"],
+            settings=CartesiaTTSService.Settings(voice=voice_id),
+        )
+        super().__init__(name, llm=llm, pipeline=Pipeline([llm, tts]), bridged=())
+```
+
+这就是让每个智能体拥有自己声音的方法——每个智能体在 LLM 之后接上自己的 TTS，交接听起来就像不同说话人之间的真实转接。
+
+## 下一步
+
+现在你的智能体已经能运行 LLM 并调用工具了，接下来是一个更强大的能力：一个能看见并操作用户屏幕的智能体。
+
+<Card title="控制用户界面" icon="window" href="/zh-CN/pipecat/learn/ui-worker">
+  一个通过 RTVI 双向接口读取屏幕并执行操作的 UIWorker
+</Card>

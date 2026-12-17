@@ -1,0 +1,240 @@
+---
+title: "Whisper 语音识别（STT）"
+sidebarTitle: "Whisper"
+description: "WhisperSTTService 与 WhisperSTTServiceMLX 离线语音识别（STT）：OpenAI Whisper 模型本地运行，多规格模型，支持 CPU、CUDA 与 Apple Silicon（MLX）加速。"
+---
+
+## 概述
+
+`WhisperSTTService` 使用本地运行的 OpenAI Whisper 模型提供离线语音识别。支持多种模型规格与硬件加速选项，包括 CPU、CUDA 和 Apple Silicon（MLX），无需调用外部 API，适合注重隐私的转写场景。
+
+<CardGroup cols={2}>
+  <Card
+    title="Whisper STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.whisper.stt.html"
+  >
+    Whisper STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="标准 Whisper 示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-whisper.py"
+  >
+    使用标准 Whisper 的完整示例
+  </Card>
+  <Card
+    title="Whisper 文档"
+    icon="book"
+    href="https://github.com/openai/whisper"
+  >
+    OpenAI 的 Whisper 研究论文与模型细节
+  </Card>
+  <Card
+    title="MLX Whisper 示例"
+    icon="microphone"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-whisper-mlx.py"
+  >
+    针对 Apple Silicon 优化的示例
+  </Card>
+</CardGroup>
+
+## 安装
+
+根据你的硬件选择安装方式：
+
+### 标准 Whisper（CPU/CUDA）
+
+```bash
+uv add "pipecat-ai[whisper]"
+```
+
+### MLX Whisper（Apple Silicon）
+
+```bash
+uv add "pipecat-ai[mlx-whisper]"
+```
+
+<Note>
+  MLX Whisper 需要 Apple Silicon（arm64）上的 macOS。在其他平台（包括 Intel
+  Mac）上无法工作。
+</Note>
+
+## 前置条件
+
+### 本地模型准备
+
+使用 Whisper STT 服务之前，需要：
+
+1. **模型选择**：选择合适的 Whisper 模型规格（tiny、base、small、medium、large）
+2. **硬件配置**：设置 CPU、CUDA 或 Apple Silicon 加速
+3. **存储空间**：确保有足够的磁盘空间下载模型
+
+### 配置选项
+
+- **模型规格**：在精度与性能之间按硬件权衡
+- **硬件加速**：NVIDIA GPU 配置 CUDA，Apple Silicon 配置 MLX
+- **语言支持**：Whisper 开箱即支持 99+ 种语言
+
+<Tip>无需任何 API 密钥——Whisper 完全本地运行，隐私无忧。</Tip>
+
+## 配置
+
+### WhisperSTTService
+
+使用 Faster Whisper 在 CPU 或 CUDA 设备上高效本地转写。
+
+<ParamField path="model" type="str | Model" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="device" type="str" default="auto">
+  推理设备。可选 `"cpu"`、`"cuda"` 或 `"auto"`（自动检测）。
+</ParamField>
+
+<ParamField path="compute_type" type="str" default="default">
+  推理计算类型。可选 `"default"`、`"int8"`、 `"int8_float16"`、`"float16"` 等。
+</ParamField>
+
+<ParamField path="no_speech_prob" type="float" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="language" type="Language" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="WhisperSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [WhisperSTTService
+  Settings](#whispersttservice-settings)。
+</ParamField>
+
+### WhisperSTTServiceMLX
+
+使用 MLX Whisper 针对 Apple Silicon 优化。模型按需加载。
+
+<ParamField path="model" type="str | MLXModel" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTServiceMLX.Settings(...)`。
+</ParamField>
+
+<ParamField path="no_speech_prob" type="float" default="None" deprecated>
+  过滤非语音片段的概率阈值。_自 v0.0.105 起弃用。改用
+  `settings=WhisperSTTServiceMLX.Settings(...)`。_
+</ParamField>
+
+<ParamField path="language" type="Language" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTServiceMLX.Settings(...)`。
+</ParamField>
+
+<ParamField path="temperature" type="float" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=WhisperSTTServiceMLX.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="WhisperSTTServiceMLX.Settings" default="None">
+  MLX STT 服务的运行时可配置设置。参见下文 [WhisperSTTServiceMLX
+  Settings](#whispersttservicemlx-settings)。
+</ParamField>
+
+### WhisperSTTService Settings
+
+通过 `WhisperSTTService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以用 `STTUpdateSettingsFrame`
+在对话中途更新，但 `model` 除外——它不在运行时生效：服务保留构造时加载的模型。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数             | 类型              | 默认值                   | 说明                                                   |
+| ---------------- | ----------------- | ------------------------ | ------------------------------------------------------ |
+| `model`          | `str`             | `Model.DISTIL_MEDIUM_EN` | 使用的 Whisper 模型。_（继承自基础 STT 设置。）_       |
+| `language`       | `Language \| str` | `Language.EN`            | 转写的默认语言。_（继承自基础 STT 设置。）_            |
+| `no_speech_prob` | `float`           | `0.4`                    | 过滤非语音片段的概率阈值。                             |
+| `hotwords`       | `str \| None`     | `None`                   | 让转写向其偏置的词语或短语（空格分隔）。               |
+| `initial_prompt` | `str \| None`     | `None`                   | 作为前导上下文拼在转写之前，用于引导风格、标点与拼写。 |
+
+### WhisperSTTServiceMLX Settings
+
+通过 `WhisperSTTServiceMLX.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数             | 类型              | 默认值          | 说明                                                 |
+| ---------------- | ----------------- | --------------- | ---------------------------------------------------- |
+| `model`          | `str`             | `MLXModel.TINY` | 使用的 MLX Whisper 模型。_（继承自基础 STT 设置。）_ |
+| `language`       | `Language \| str` | `Language.EN`   | 转写的默认语言。_（继承自基础 STT 设置。）_          |
+| `no_speech_prob` | `float`           | `0.6`           | 过滤非语音片段的概率阈值。                           |
+| `temperature`    | `float`           | `0.0`           | 采样温度。值越低越确定。                             |
+| `engine`         | `str`             | `"mlx"`         | Whisper 引擎标识。本服务不使用该项，因此没有效果。   |
+
+## Usage
+
+### Faster Whisper 基本设置
+
+```python
+from pipecat.services.whisper.stt import WhisperSTTService
+
+stt = WhisperSTTService(
+    settings=WhisperSTTService.Settings(
+        model="base",
+    ),
+)
+```
+
+### 使用 CUDA 加速
+
+```python
+from pipecat.services.whisper.stt import WhisperSTTService, Model
+
+stt = WhisperSTTService(
+    device="cuda",
+    compute_type="float16",
+    settings=WhisperSTTService.Settings(
+        model=Model.LARGE,
+    ),
+)
+```
+
+### 使用自定义语言
+
+```python
+from pipecat.services.whisper.stt import WhisperSTTService, Model
+from pipecat.transcriptions.language import Language
+
+stt = WhisperSTTService(
+    settings=WhisperSTTService.Settings(
+        model=Model.MEDIUM,
+        language=Language.FR,
+        no_speech_prob=0.5,
+    ),
+)
+```
+
+### Apple Silicon 上的 MLX Whisper
+
+```python
+from pipecat.services.whisper.stt import WhisperSTTServiceMLX, MLXModel
+from pipecat.transcriptions.language import Language
+
+stt = WhisperSTTServiceMLX(
+    settings=WhisperSTTServiceMLX.Settings(
+        model=MLXModel.LARGE_V3_TURBO,
+        language=Language.EN,
+        temperature=0.0,
+    ),
+)
+```
+
+## 注意事项
+
+- **首次运行下载**：如果所选模型此前未下载过，首次运行会从 Hugging Face 模型仓库下载。耗时长短取决于模型大小。
+- **分段转写**：`WhisperSTTService` 与 `WhisperSTTServiceMLX` 都继承自 `SegmentedSTTService`，即在 VAD 检测到用户停止说话后处理完整音频段。
+- **音频采样率**：Whisper 模型读取 16 kHz 音频。服务会把每段音频重采样为 16 kHz，因此任意管道输入采样率都可用（如 8 kHz 电话音频）。
+- **非语音过滤**：`no_speech_prob` 阈值有助于过滤幻觉。调高更宽容，调低过滤更严格。
+- **MLX 平台要求**：`WhisperSTTServiceMLX` 需要 Apple Silicon（arm64）上的 macOS。其他平台（包括 Intel Mac）请改用 `WhisperSTTService`。
+- **MLX 量化**：`LARGE_V3_TURBO_Q4` 模型在 Apple Silicon 上以极小的质量损失降低内存占用。
+- **模型枚举**：`Model` 与 `MLXModel` 是 `StrEnum` 类型，枚举成员可直接与字符串比较（如 `Model.TINY == "tiny"`）。设置模型时枚举成员与普通字符串都可以。
+- **语言支持**：Whisper 支持 99+ 种语言。用 `Language` 枚举做类型安全的语言选择。默认 `Language.EN`（英语）。在 settings 中设 `language=None` 可启用自动语言检测，用户说什么语言就转写什么语言。
+- **纯英语模型校验**：名称含 `.en` 的模型（包括默认的 `DISTIL_MEDIUM_EN`）只支持英语。用所加载模型不支持的语言构造 `WhisperSTTService` 会抛出 `ValueError`，指明该模型及其支持的语言；之后再切换到这类语言会推送 `ErrorFrame`。`WhisperSTTServiceMLX` 不做这项检查，并接受运行时语言变更。非英语转写请使用多语言模型（如 `LARGE_V3_TURBO`）。

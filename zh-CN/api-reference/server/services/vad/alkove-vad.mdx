@@ -1,0 +1,99 @@
+---
+title: "Alkove 语音活动检测（VAD）"
+sidebarTitle: "Alkove"
+description: "AlkoveVADAnalyzer 用 Alkove 的 Cue 模型在机器人 CPU 上实现 Pipecat 的 VADAnalyzer 接口，提供本地语音活动检测（VAD）。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="edbrdi"
+  maintainerUrl="https://github.com/edbrdi"
+  repo="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+/>
+
+## 概述
+
+`AlkoveVADAnalyzer` 是一个 Pipecat `VADAnalyzer` 实现，底层是
+[Alkove](https://alkove.ai) 开源（Apache-2.0）语音 SDK 的语音检测模型
+Cue。它以任意输入采样率每 30 ms 给出一次语音概率，可以直接替换 Pipecat 内置的
+`SileroVADAnalyzer`。它用 Alkove 自己的推理引擎在本地 CPU 上运行：模型下载之后
+无需 API 密钥、无需网络调用。
+
+在去除其他人声与噪声的
+[`AlkoveFilter`](/zh-CN/api-reference/server/services/audio-filters/alkove) 之后，
+它只会听到用户。同一个包里还有
+[`AlkoveTurnAnalyzer`](/zh-CN/api-reference/server/utilities/turn-detection/alkove-turn)，
+用于听出用户何时说完。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+  >
+    Pipecat 插件的代码、示例与 README
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="box"
+    href="https://pypi.org/project/pipecat-alkove/"
+  >
+    PyPI 上的 `pipecat-alkove` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-alkove
+```
+
+## 前置条件
+
+- **无需 API 密钥。** 模型（Focus 2.3 MB，连同随其加载的 Timbre 0.97 MB，以及 Cue
+  1.3 MB）在分析器创建时下载一次进入缓存，并用 sha256 校验。
+
+## 配置
+
+<ParamField
+  path="params"
+  type="VADParams | None"
+  default="VADParams(confidence=0.7)"
+>
+  Pipecat 的 VAD 参数。Cue 1 在 0.7 时判定语音开始，这正是 Pipecat 自己的
+  默认值，因此也是它的默认值；其余值沿用 Pipecat 的默认（对轮次分析器如 Smart
+  Turn 或 `AlkoveTurnAnalyzer` 而言 `stop_secs` 为 0.2 秒）。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  输入采样率。`None` 时取传输的采样率。
+</ParamField>
+
+<ParamField path="models" type="alkove.Models | None" default="None">
+  要使用的模型。`None` 时每个进程加载一次 Focus 与 Cue，由所有会话共享。
+</ParamField>
+
+## Usage
+
+像使用 Silero 那样，把分析器交给你的用户聚合器：
+
+```python
+from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+from pipecat.transports.base_transport import TransportParams
+from pipecat_alkove import AlkoveFilter, AlkoveVADAnalyzer
+
+transport_params = TransportParams(audio_in_enabled=True, audio_in_filter=AlkoveFilter())
+user_params = LLMUserAggregatorParams(vad_analyzer=AlkoveVADAnalyzer())
+```
+
+它也可以在 `VADProcessor` 中使用；
+[example.py](https://github.com/alkove-ai/alkove/blob/main/integrations/pipecat/example.py)
+在你的麦克风上运行它，并在你说话时打印提示。
+
+## 兼容性
+
+已在 Pipecat 1.17.0 上测试。最新版本见
+[changelog](https://github.com/alkove-ai/alkove/blob/main/CHANGELOG.md)。

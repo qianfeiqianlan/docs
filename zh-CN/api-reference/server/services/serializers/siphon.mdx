@@ -1,0 +1,197 @@
+---
+title: "Siphon 帧序列化器"
+sidebarTitle: "SIPhon"
+description: "SiphonFrameSerializer 在 Pipecat 帧与 SIPhon RTP 引擎的媒体 WebSocket 协议之间转换音频与控制消息。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="siphon-project"
+  maintainerUrl="https://github.com/siphon-project"
+  repo="https://github.com/siphon-project/pipecat-siphon"
+/>
+
+## 概述
+
+`SiphonFrameSerializer` 在 Pipecat 帧与 SIPhon RTP 引擎（siphon-rtp）的媒体 WebSocket 之间转换音频与控制消息，后者是一个开源、可自托管的 RTP 引擎。引擎锚定 SIP 通话的 RTP，并在每通通话时拨打一次你机器人的 WebSocket，因此机器人是一个构建在 `FastAPIWebsocketTransport` 上的服务器，本身从不处理 SIP 或 RTP。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/siphon-project/pipecat-siphon"
+  >
+    SIPhon 集成的源代码、README 与 issue
+  </Card>
+  <Card
+    title="示例"
+    icon="code"
+    href="https://github.com/siphon-project/pipecat-siphon/blob/main/examples/voice_bot.py"
+  >
+    单文件的完整电话机器人，附带一个能打入真实 SIP 通话的 compose 演示
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="cube"
+    href="https://pypi.org/project/pipecat-siphon/"
+  >
+    PyPI 上的 `pipecat-siphon` 包
+  </Card>
+  <Card
+    title="SIPhon RTP 引擎"
+    icon="book"
+    href="https://github.com/siphon-project/siphon-rtp"
+  >
+    引擎、其 offer profile 与桥接协议
+  </Card>
+  <Card
+    title="SIPhon SIP 引擎"
+    icon="phone"
+    href="https://github.com/siphon-project/siphon-sip"
+  >
+    把通话交给 RTP 引擎的 SIP 代理与 B2BUA，用 Python 编写
+  </Card>
+  <Card
+    title="SIPhon PBX"
+    icon="building"
+    href="https://github.com/siphon-project/siphon-pbx"
+  >
+    把通话交给你的机器人的分机、队列与呼叫流程
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-siphon
+```
+
+## 前置条件
+
+无需账号或 API 密钥。你自己运行 SIPhon RTP 引擎，旁边配一个把通话发给它的 SIP 服务器，例如 [SIPhon SIP 引擎](https://github.com/siphon-project/siphon-sip)（siphon-sip）。当通话的 offer profile 指定了 WebSocket URI 时，引擎把该通话桥接到你的机器人：
+
+```json
+{
+  "ws_uri": "ws://127.0.0.1:9001/stream",
+  "ws_sample_rate": 16000,
+  "ws_vad": true,
+  "ws_barge_in": true
+}
+```
+
+`ws_sample_rate` 是机器人接收和发送的采样率，取 8000 到 48000 之间任意 1000 Hz 的倍数，与通话使用的编解码器无关。`ws_vad` 让引擎报告来电者的说话状态，`ws_barge_in` 让引擎在来电者一插话时就丢弃已排队的机器人音频。
+
+## 配置
+
+```python
+from pipecat_siphon import SiphonFrameSerializer
+```
+
+### SiphonFrameSerializer
+
+<ParamField path="stream_id" type="str | None" default="None">
+  在引擎的 `start` 消息到达之前，控制消息发往的 Stream id。通常不需要：`start`
+  是 socket 上的第一条消息，自带引擎分配的 id。
+</ParamField>
+
+<ParamField path="call_id" type="str | None" default="None">
+  SIP 通话关联 id，用途与 `stream_id` 相同。
+</ParamField>
+
+<ParamField
+  path="params"
+  type="SiphonFrameSerializer.InputParams | None"
+  default="None"
+>
+  序列化器配置。`None` 使用 `SiphonFrameSerializer.InputParams()`。参见
+  [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                       | 类型                                                | 默认值             | 说明                                                                                                                                                                                               |
+| -------------------------- | --------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sample_rate`              | `int \| None`                                       | `None`             | 管道输入采样率。`None` 使用管道设置时所用的 `audio_in_sample_rate`。                                                                                                                               |
+| `wire_sample_rate`         | `int \| None`                                       | `None`             | 引擎的 `start` 消息到达之前假定的线路采样率。`None` 假定 8000。`start` 到达后改用其中的采样率。                                                                                                    |
+| `wire_ptime`               | `int \| None`                                       | `None`             | `start` 到达之前假定的打包时长（毫秒）。`None` 假定 20。                                                                                                                                           |
+| `speech_frames`            | `Literal["vad", "user", "none"]`                    | `"vad"`            | 引擎的语音报告转换成什么：`"vad"` 发出 `VADUserStartedSpeakingFrame` 与 `VADUserStoppedSpeakingFrame`，`"user"` 发出 `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame`，`"none"` 忽略它们。 |
+| `auto_interrupt`           | `bool`                                              | `True`             | `speech_frames="user"` 时，来电者开始说话也发出打断，因为 `ExternalUserTurnStartStrategy` 自己从不打断。                                                                                           |
+| `emit_bot_speaking_frames` | `bool`                                              | `True`             | 引擎报告播放边界时发出 `BotStoppedSpeakingFrame`。                                                                                                                                                 |
+| `stereo_input`             | `Literal["caller", "callee", "mix", "interleaved"]` | `"caller"`         | 双通路上行帧变成什么：来电者的通道、被叫方的通道、单声道混合，或立体声帧。                                                                                                                         |
+| `clear_reason`             | `str`                                               | `"barge_in"`       | 打断产生的 `clear` 消息所带的 `reason`。                                                                                                                                                           |
+| `stop_reason`              | `str`                                               | `"pipeline_ended"` | `EndFrame` 或 `CancelFrame` 产生的 `stop` 消息所带的 `reason`（帧本身未带时）。                                                                                                                    |
+| `event_name`               | `str`                                               | `"pipecat"`        | 由未自带名称的传输消息构造的 `event` 消息的 `name`。                                                                                                                                               |
+
+## Usage
+
+### 处理引擎接入的通话
+
+引擎打开的每个 WebSocket 是一通通话。按 offer profile 要求的线路采样率，为每个连接各建一个序列化器和传输：
+
+```python
+from fastapi import FastAPI, WebSocket
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+from pipecat_siphon import SiphonFrameSerializer
+
+SAMPLE_RATE = 16000
+
+app = FastAPI()
+
+
+@app.websocket("/{path:path}")
+async def media(websocket: WebSocket):
+    await websocket.accept()
+    serializer = SiphonFrameSerializer(
+        params=SiphonFrameSerializer.InputParams(
+            speech_frames="vad", wire_sample_rate=SAMPLE_RATE
+        ),
+    )
+    transport = FastAPIWebsocketTransport(
+        websocket=websocket,
+        params=FastAPIWebsocketParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            audio_in_sample_rate=SAMPLE_RATE,
+            audio_out_sample_rate=SAMPLE_RATE,
+            # One WebSocket frame per 20 ms RTP packet.
+            audio_out_10ms_chunks=2,
+            serializer=serializer,
+        ),
+    )
+    ...  # Build and run the pipeline for this call.
+```
+
+完整管道（Whisper、Ollama 模型与 Kokoro）参见[示例](https://github.com/siphon-project/pipecat-siphon/blob/main/examples/voice_bot.py)。
+
+### 挂断通话
+
+机器人完成后推送 `EndFrame`（或结束 worker）。序列化器发送 `stop`，引擎以 `server_stopped` 报告桥接已结束，你的 SIP 服务器的路由用 BYE 挂断通话。[README](https://github.com/siphon-project/pipecat-siphon#hanging-up) 给出了 SIPhon SIP 引擎的路由脚本。
+
+## 帧
+
+| 帧                                                                 | 发送给引擎的消息 | 效果                                           |
+| ------------------------------------------------------------------ | ---------------- | ---------------------------------------------- |
+| `AudioRawFrame`                                                    | 二进制音频       | 按线路采样率播放给来电者。                     |
+| `InterruptionFrame`                                                | `clear`          | 引擎丢弃其已排队的机器人音频。                 |
+| `EndFrame`、`CancelFrame`                                          | `stop`           | 结束桥接，SIP 侧随之挂断。                     |
+| `OutputTransportMessageFrame`、`OutputTransportMessageUrgentFrame` | `event`          | 一个不透明的应用事件，带 `name` 与 `payload`。 |
+
+来自引擎的方向上，来电者音频变成 `InputAudioRawFrame`，语音报告变成 `speech_frames` 所选的帧，DTMF 变成 `InputDTMFFrame`。
+
+## 注意事项
+
+- **线路采样率**：线路采样率由引擎的 `start` 消息决定，`wire_sample_rate` 只覆盖它到达之前的那一刻。通话中途的采样率变化在两个方向上都会跟随。
+- **无需本地 VAD**：开启 `ws_vad` 且 `speech_frames="vad"` 时，由引擎检测来电者的轮次，管道不需要 VAD 分析器。
+- **DTMF**：数字 `0` 到 `9`、`*` 与 `#` 会变成 `InputDTMFFrame`。`A` 到 `D` 没有 `KeypadEntry`，因此被记录并丢弃。
+- **SIPhon PBX**：PBX 流程把通话交给机器人时，包里的 `VoiceSession` 会获取该通话的简报（指令、来电者是谁、机器人可以把他们转接到哪里），并把结果回传。参见
+  [README](https://github.com/siphon-project/pipecat-siphon#briefed-per-call-siphon-pbx-or-your-own-session-service)。
+
+## 兼容性
+
+已用 `pipecat-ai` 1.17 测试，自 1.16 起受支持。最新测试版本见[变更日志](https://github.com/siphon-project/pipecat-siphon/blob/main/CHANGELOG.md)。

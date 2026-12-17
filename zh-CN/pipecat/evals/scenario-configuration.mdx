@@ -1,0 +1,405 @@
+---
+title: "场景配置"
+description: "脚本化与模拟场景共用的场景文件配置：scenarios 列表与文件级默认值、user 与 judge 块的文本/音频模态、factory 自定义服务，以及用 !include 共享配置。"
+---
+
+脚本化场景与模拟场景共享同一套文件格式和同一份配置。文件在 `scenarios:` 下列出自己的场景，任何键都可以放在文件顶部作为所有场景的默认值。`user:` 块设定用户一侧如何到达智能体；`judge:` 块设定评审模型听到什么、由什么决定它的裁定。`factory:` 与 `!include` 在两者中的用法也相同。本页覆盖文件格式与这些共享块。只属于某一类型的字段在[脚本化](/zh-CN/pipecat/evals/scripted-scenarios)和[模拟](/zh-CN/pipecat/evals/simulated-scenarios)页上。
+
+除 `name:` 和 `scenarios:` 列表外，这里的一切都是可选的。一个不带任何配置块的场景会完全以[文本模式](#文本与音频模式)用默认评审模型运行，这是最快的起步方式。
+
+## 场景文件
+
+场景文件有一个 `name:` 和一个 `scenarios:` 列表。每一项是一个场景，有自己的 `name:`，它的键说明它是哪一类：`turns:` 使它[脚本化](/zh-CN/pipecat/evals/scripted-scenarios)，`persona:` 使它成为一次[模拟](/zh-CN/pipecat/evals/simulated-scenarios)。带 `success:` 而两者皆无的是一张[评分卡](/zh-CN/pipecat/evals/simulated-scenarios)，只评审已保存的对话，`pipecat eval run` 和 `pipecat eval suite` 会跳过它。多数文件只有一个场景：
+
+```yaml capital_question.yaml
+name: capital_question
+
+scenarios:
+  - name: capital_question
+    turns:
+      - user: "What is the capital of Germany?"
+        expect:
+          - event: response
+            eval: "the response says the capital of Germany is Berlin"
+```
+
+当多个场景用许多短对话测试同一个行为时，一个文件会容纳多个。每个场景各自独立、面对自己的机器人运行，命名为 `<file>/<scenario>`，因此上面的文件运行作 `capital_question/capital_question`，下面的文件运行作 `turn_completion/short_answer` 和 `turn_completion/cutoff`。脚本化场景与模拟可以同处一个文件。
+
+```yaml turn_completion.yaml
+name: turn_completion
+judge: !include ../judge_text.yaml
+
+scenarios:
+  - name: short_answer
+    turns:
+      - user: "Japan."
+        expect:
+          - event: response
+  - name: cutoff
+    turns:
+      - user: "I'd go to Japan because"
+        expect:
+          - event: response
+            absent: true
+            within_ms: 3000
+```
+
+### 文件级默认值
+
+场景可以有的任何键，也都可以放在文件顶部。在那里它是文件中每个场景的默认值，正如上面 `judge:` 的作用。设置同一个键的场景会整体替换该值。没有任何合并发生，所以场景的 `context:` 必须完整写出，绝不会追加。
+
+这不是一份固定列表：每个场景键都以这种方式工作，并且它也决定类型，所以顶部有 `persona:` 的文件装载的是模拟，除非某个场景改设了 `turns:`。唯一的例外是 `name:`，它在文件顶部为文件命名。
+
+- **两种类型通用**：`user:`、`judge:`、`trigger_disconnect:`。
+- **脚本化**：`turns:`、`context:`、`stop_on_failure:`。
+- **模拟**：`persona:`、`goal:`、`success:`、`metrics:`、`simulator:`、`max_turns:`、`max_duration_s:`、`max_silence_s:`、`runs:`。
+
+当文件中的各场景包含同一段对话、只在一点上不同时，要共享的就是 `turns:` 和 `persona:`。`turns:` 放顶部、每个评审模型或模态各一个场景时，每个评审模型看到的对话逐字相同：
+
+```yaml interruption.yaml
+name: interruption
+
+turns:
+  - user: "Tell me a long, detailed story about the history of Paris."
+    expect:
+      - event: llm_started
+  - user: "Actually, never mind that. What's the capital of Japan?"
+    send_after: { event: llm_started, delay_ms: 2000 }
+    expect:
+      - event: response
+        eval: "says Tokyo instead of continuing the Paris story"
+
+scenarios:
+  - name: text
+    judge: !include ../judge_text.yaml
+  - name: audio
+    user: !include ../user_audio.yaml
+    judge: !include ../judge_audio.yaml
+```
+
+`persona:` 放顶部、每个场景各配一个 `goal:` 时，同一位来电者去办不同的事：
+
+```yaml diner.yaml
+name: diner
+persona: "Jamie, calling a restaurant. Friendly and to the point."
+success: "the bot did what the caller asked and confirmed it"
+
+scenarios:
+  - name: book
+    goal: "Book a table for two at 6 PM tonight, then end the call."
+  - name: cancel
+    goal: "Cancel tonight's booking under the name Jamie, then end the call."
+```
+
+<Note>
+  在 1.11.0 之前，一个文件只装一个场景，`turns:` 或 `persona:` 放在顶层，没有
+  `scenarios:` 列表。这样的文件仍会加载——作为文件 `name:` 下的一个场景，
+  并伴随一条 `DeprecationWarning`——并将在 2.0.0 停止加载。请把场景包进
+  一份带自己 `name:` 的 `scenarios:` 列表。
+</Note>
+
+## 文本与音频模式
+
+两个顶层块控制场景的模态，每个块都有自己的 `modality:` 字段：
+
+- `user:` 设定用户的轮次如何送达智能体：以文本发送、绕过其 STT（`modality: text`），或合成为真实语音（`modality: audio`）。脚本化场景中轮次是你写下的那些；模拟中轮次是人设的回复。
+- `judge:` 设定评审模型评审什么：智能体的 LLM 文本、跳过其 TTS（`modality: text`），或其真实语音的转写（`modality: audio`）。
+
+`modality:` 未指定或整个块省略时，默认为 `text`。两侧还相互独立：你可以用文本驱动智能体却评审它的真实语音，也可以对它说话却评审 LLM 文本。
+
+两个块都没有的场景完全以文本模式运行。两侧都没有音频流动，因此这是测试提示词、对话逻辑与函数调用最快最省的方式：没有音频服务成本，一个多轮场景几秒即可跑完。harness 自身需要的唯一服务是评审模型（默认 Ollama 上的 `gemma4:12b`）以及模拟时的人设 LLM。
+
+<Note>
+  顶层的 `user:` 块只配置送达方式。脚本化场景中，每一轮自己的 `user:`
+  字段（参见[用户轮次](/zh-CN/pipecat/evals/scripted-scenarios)）
+  是话术本身，在两种模式下的写法相同。
+</Note>
+
+## 用 `user:` 控制用户侧送达
+
+**文本（默认）。** 每个用户轮次以文本发送给智能体，绕过其 STT。这不需要任何配置；等价于：
+
+```yaml
+user:
+  modality: text
+```
+
+**音频。** 每个用户轮次由 harness 运行的一个 TTS 合成，并按实时节奏流进你智能体的管道，像一只真实麦克风那样考验它的 VAD、轮次检测与 STT。合成音频跨运行缓存，重复的轮次不会重新合成。`speech:` 块（TTS 服务与音色）是必需的，除非脚本化场景的每个发声轮次都指定了要播放的 [`audio:` 文件](/zh-CN/pipecat/evals/scripted-scenarios)：
+
+```yaml
+user:
+  modality: audio
+  speech:
+    service: kokoro # local TTS, no API key, no per-run cost
+    voice: af_heart
+    sample_rate: 16000
+    speed: 1.0 # optional: Kokoro's rate multiplier, 0.5 to 2.0
+```
+
+<Note>
+  内置语音服务是 `kokoro`，一个本地模型。要用云端语音，请指定
+  [`factory:`](#用-factory-自定义服务)。`service: cartesia` 自 1.9.0 起已
+  弃用，改用 factory，并将在 2.0.0 移除。
+</Note>
+
+`speech:` 与 `judge.transcription:` 两个块都接受可选的 `language`，让非英文智能体可以用它所说的语言来驱动和评审：
+
+```yaml
+user:
+  modality: audio
+  speech:
+    service: kokoro
+    voice: zf_xiaobei # voices are language-specific, so match the language
+    language: zh
+```
+
+它接受 `zh` 这样的代码或一个 `Language`，无法识别的代码会抛出指名该代码的 `ValueError`。省略它则使用服务自身的默认值，即英文。音色不会替你按语言挑选：无论 `language` 写什么，`af_heart` 说的都是美式英语。
+
+`speech.speed:` 让合成的用户说话更快或更慢。它是 Kokoro 的语速倍率，默认 `1.0`，停顿也随之缩放，因此更快的语速也会缩短逗号处的静音。缓存的用户音频也按语速建键，改动它会重新合成轮次。
+
+<Tip>
+  转写非英文智能体时，优先用 `whisper` 而不是 `moonshine`。Moonshine
+  的非英文模型会返回空或被截断的转写，而空转写与一个什么都没说的
+  机器人无法区分。
+</Tip>
+
+## 用 `judge:` 评审
+
+**文本（默认）。** 智能体的 TTS 被自动跳过，包括接通问候在内，评审模型评审 LLM 的文本输出。快速且无声；等价于：
+
+```yaml
+judge:
+  modality: text
+```
+
+**音频。** 智能体真实地说话。harness 采集它合成的音频，用配置的 STT 转写，`response` 事件成为该转写，评审模型评审的就是用户真正会听到的内容。这才是真正的端到端检查：STT 进、LLM 居中、TTS 出。`transcription:` 块是必需的：
+
+```yaml
+judge:
+  modality: audio
+  transcription:
+    service: moonshine # STT for the agent's audio (or: whisper)
+    model: small-streaming
+  eval:
+    service: ollama # the LLM that judges
+    model: gemma4:12b
+```
+
+<Note>
+  内置转写器是 `moonshine` 与 `whisper`，都是本地模型。省略
+  `transcription.service:` 时默认 `moonshine`。转写器必须是
+  `SegmentedSTTService`，例如 `moonshine`、`whisper` 或
+  `DeepgramSegmentedSTTService`。其他任何 STT 都会在连接前让运行以 `ValueError`
+  失败。
+</Note>
+
+无论哪种模态，`judge.eval:` 块决定由什么来裁定脚本化场景的 [`eval:`](/zh-CN/pipecat/evals/scripted-scenarios) 断言，以及模拟的 [`success:`](/zh-CN/pipecat/evals/simulated-scenarios) 与判定型指标。每个裁定都来自一个[分类器](/zh-CN/pipecat/learn/classifiers)，它从可能的答案中选一个，并为每个答案给出概率。默认是 Ollama 上的 `LLMClassifier`（`gemma4:12b`，可选 `endpoint:` 指向远程 Ollama），因此默认评审模型不需要 API key。[factory](#用-factory-自定义服务) 可以返回任何其他用于分类的 LLM，或它自己的分类器，例如 [Jev](#用分类器评审)。`service: openai` 自 1.9.0 起已弃用，改用 factory，并将在 2.0.0 移除。
+
+`extra:` 映射作为顶层请求参数转发给评审 LLM，服务商专属选项由此送达。默认模型具备思考能力，而我们只会读取它的 JSON 答案，所以默认的 `extra:` 把推理关掉：它毫无收益，徒增延迟，还挤占答案所需的 token 预算。
+
+<Note>
+  只写 `model:` 而不带 `extra:` 会丢弃默认值而不是与之合并，因为那些默认值
+  是为默认模型挑的。要固定使用一个较旧的评审模型，只设它需要的东西：
+
+```yaml
+judge:
+  eval:
+    service: ollama
+    model: gemma2:9b # no extra:, since gemma2 isn't thinking-capable
+```
+
+</Note>
+
+模拟的 `simulator:` 块——扮演来电者的 LLM——接受与 `judge.eval:` 相同的 `service`、`model`、`endpoint`、`extra` 和 `factory` 键，默认也是同一个本地模型。参见[人设 LLM](/zh-CN/pipecat/evals/simulated-scenarios)。
+
+### 用分类器评审
+
+LLM 可以当评审模型，但评审模型终究只是在选一个答案，而这正是专用分类器做得更快的事。[JevClassifier](/zh-CN/api-reference/server/classifiers/jev) 询问 Jev——TypeSafe 托管的分类模型，它在几百毫秒内回答每项检查。它的概率是校准过的，因此一次势均力敌的判定看起来就像一次势均力敌。Pipecat 自己的发布评估就用它评审。它需要 `typesafe` extra（`uv add "pipecat-ai[typesafe]"`）和一个 `TYPESAFE_API_KEY`，由一个 factory 构建：
+
+```yaml
+judge:
+  eval:
+    factory: my_evals.jev_judge # returns a BaseClassifier
+    explainer: # the LLM that gives the reasons, see below
+      service: ollama
+      model: gemma4:12b
+      extra:
+        reasoning_effort: none
+```
+
+```python my_evals.py
+import os
+
+from pipecat.classifiers.typesafe.jev.classifier import JevClassifier
+
+
+def jev_judge(config):
+    return JevClassifier(api_key=os.environ["TYPESAFE_API_KEY"])
+```
+
+factory 可以返回任何 `BaseClassifier`，因此你自己的分类器也以同样的方式评审。
+
+### 来自解释器的原因
+
+分类器回答的是概率，不是理由。所以评审模型会向一个 LLM——**解释器**（explainer）——询问每条 `no` 背后的原因，以及任何不如 `explain_below` 确定的判定（默认 `0.75`）。它从不问询 `continue`，那只是等更多回复内容的请求。解释器被告知分类器的裁定，并说出对话中什么支持它，因此它绝不会更改裁定、也绝不与裁定争辩。这为它解释的每个判定花一次 LLM 调用；对模拟而言，只要运行中有判定需要理由，每次运行就花一次。
+
+被解释的判定，其原因是解释器的那句话。未被解释、或解释失败的判定，以分类器的概率作为原因。概率与 `confidence` 也会以独立的字段报告：
+
+```
+judge said no: the reply says the capital is Berlin, not Madrid
+judge said yes: P(yes)=0.98, P(no)=0.01, P(continue)=0.01
+```
+
+由哪个 LLM 解释取决于块的配置：
+
+- 默认评审模型，或来自 factory 的 LLM：评审的 LLM 同时也解释。
+- 来自 factory 的分类器：由默认的 Ollama 模型解释，除非 `explainer:` 块指名另一个 LLM。该块接受与 LLM 型 `judge.eval:` 块相同的 `service`、`model`、`endpoint`、`extra` 和 `factory` 键。
+- `explainer: false` 关闭理由，每个裁定的原因只剩其概率，Jev 这类评审模型也就不需要旁边再配一个 LLM。
+
+`explain_below: 0` 把理由限定在 `no` 判定上；大于 `1` 的值会解释每个判定，这是把分类器的裁定与 LLM 的裁定相对比的方式。LLM 的概率是它自己的猜测而非校准值，很少落到 `0.75` 以下，所以用 LLM 评审时，实践中得到解释的基本就是 `no` 判定。
+
+### 用 `allow_continue:` 限定最终回答
+
+智能体仍在撰写中的回复不是 `no`：“让我查一下”出现在答案之前。所以评审模型裁定一条回复时有第三个答案 `continue`，此时 harness 等待更多回复内容并再次询问（参见[用 `eval:` 做语义评审](/zh-CN/pipecat/evals/scripted-scenarios)）。当你评审的每条回复都是最终回答、没有需要智能体先去取的东西时，设 `allow_continue: false`：
+
+```yaml
+judge:
+  eval:
+    allow_continue: false # every judged reply is a final answer
+```
+
+此时评审模型只答是或否，因此永远不会等一条已经完整的回复。允许 `continue` 时，评审模型错误地等待一条完整回复会让该轮耗尽时间预算，并以 `judge_continue` 而不是带理由的 `no` 失败。无论哪种方式，仍在到达中的回复都会随更多内容到来而被重新评审。期望也可以在自身上设 `allow_continue:`，对该条回复优先于评审模型的设定。`allow_continue:` 只影响对回复的 `eval:`：函数调用的 `eval:` 和模拟本来就没有 `continue`。
+
+## 用 `factory:` 自定义服务
+
+内置的 `service:` 名称都是本地、免密钥的服务：评审模型与人设用 Ollama，用户语音用 Kokoro，智能体音频用 Moonshine 与 Whisper。其他任何服务商都用 `factory:`——一个点分路径，指向一个接收该块映射、返回该服务或分类器的可调用对象。场景仍是对测试的描述，而服务商、它的设置与密钥都在代码里。块中放的任何额外键都会原样传给你的 factory：
+
+```yaml
+judge:
+  modality: audio
+  eval:
+    factory: my_evals.judge
+    model: gpt-4o-mini # available to your factory as config["model"]
+  transcription:
+    factory: my_evals.transcriber
+
+user:
+  modality: audio
+  speech:
+    factory: my_evals.voice
+    voice: 71a7ad14-091c-4e8e-a314-022ece01c121
+```
+
+```python my_evals.py
+import os
+
+from pipecat.services.cartesia.tts import CartesiaHttpTTSService
+from pipecat.services.fal.stt import FalSTTService
+from pipecat.services.openai.llm import OpenAILLMService
+
+
+def judge(config):
+    return OpenAILLMService(
+        api_key=os.environ["OPENAI_API_KEY"],
+        settings=OpenAILLMService.Settings(model=config["model"]),
+    )
+
+
+def transcriber(config):
+    return FalSTTService(api_key=os.environ["FAL_KEY"])
+
+
+def voice(config):
+    return CartesiaHttpTTSService(
+        api_key=os.environ["CARTESIA_API_KEY"],
+        settings=CartesiaHttpTTSService.Settings(voice=config["voice"]),
+    )
+```
+
+管道会设定每个服务的采样率，factory 不必操心。factory 必须返回什么取决于块：
+
+- `judge.eval:`：一个 `BaseClassifier`，例如 `JevClassifier`，或任何支持 `run_inference()` 的 LLM 服务（OpenAI 与 OpenAI 兼容、Anthropic、Google、AWS Bedrock 等），评审模型会经由一个 `LLMClassifier` 问询它。
+- `judge.eval.explainer:`：一个支持 `run_inference()` 的 LLM 服务。
+- `simulator:`：一个支持函数调用的 OpenAI 兼容 LLM 服务。
+- `user.speech:`：本地或基于 HTTP 的 TTS。包裹它的缓存会直接驱动合成，因此 WebSocket 流式 TTS 在那里产不出任何东西。
+- `judge.transcription:`：任何 `SegmentedSTTService`。
+
+`pipecat eval` 在运行前加载最近的 `.env`，因此 factory 能像你的智能体那样从环境中读取 API key。
+
+对完全自定义的搭建（自己的缓存、预先构建的服务实例），把服务通过 `judge=`、`persona_llm=`、`user_tts=` 和 `bot_stt=` 传给会话，走[评估库](/zh-CN/pipecat/evals/library)。
+
+## 用 `!include` 共享配置
+
+任何值都可以用 `!include` 从另一个文件取出，相对于引用它的文件解析，因此片段自身的 include 也按片段所在目录解析。直接或通过所含文件包含自身的文件是一个错误。当一整个目录的场景共享同一套音频配置、或同一个 `simulator:` 块时，这能把每个场景的噪声降到最低：
+
+```yaml
+name: capital_question
+
+user: !include user_audio.yaml
+judge: !include judge_audio.yaml
+
+scenarios:
+  - name: capital_question
+    turns:
+      - user: "What is the capital of Germany?"
+        expect:
+          - event: response
+            eval: "the response says the capital of Germany is Berlin"
+```
+
+场景文件有一个 `name:`；被包含的片段没有，目录运行就靠这一点区分两者。文件顶部的 `!include` 是一个[文件级默认值](#文件级默认值)，所以单个场景仍可覆盖它，正如上面 `interruption` 示例按模态所做的那样。
+
+## 背靠背运行场景
+
+每个场景都连接 dev runner 的 `/ws` 路由，获得一个全新的 `bot()` 和管道。一次运行结束时，无论机器人的 `on_client_disconnected` 处理函数做什么，harness 都会结束机器人的会话，因此 `pipecat eval run a.yaml b.yaml c.yaml` 可以对着一个运行中的机器人进程驱动一整串场景，脚本化与模拟混排。容纳多个场景的文件也以同样方式逐个运行。
+
+代价是机器人在一个场景中累积的任何东西，到下一个场景时仍在。要让结果相互独立，每个场景都必须从干净的状态开始，而清掉状态这件事由 harness 与你的机器人分工承担：
+
+- **对话上下文**：脚本化场景可以用 [`context:`](/zh-CN/pipecat/evals/scripted-scenarios) 预置或清空它，用你提供的消息整体替换机器人的 LLM 上下文。不写它，以及模拟的任何时候，上一段对话会延续下来，而独立场景之间这很少是你想要的。
+- **应用状态**：计数器、标志、缓存数据，你的机器人在 LLM 上下文之外持有的一切。harness 看不到这些，重置它们是你的机器人的职责。常见位置是机器人的连接处理函数，它会在每个场景的连接到来时重新执行。
+
+[套件](/zh-CN/pipecat/evals/suites)通过为每次运行启动一个全新机器人来规避这个问题。这也是为什么模拟的 `runs:` 由套件尊重、而 `pipecat eval run` 不尊重。
+
+## 触发断开路径
+
+有些机器人在 `on_client_disconnected` 里做有意义的事：一句告别、会话清理或资源回收。该处理函数在评估客户端断开时触发，因此断开路径在每个场景的结尾都会运行。`trigger_disconnect:` 与 `--trigger-disconnect` 已弃用，只影响以服务端 `EvalTransport` 方式服务的机器人，例如在较早的 Pipecat 版本上用 `-t eval` 启动的那些：
+
+```yaml
+name: test_goodbye_on_disconnect
+
+scenarios:
+  - name: goodbye
+    trigger_disconnect: true
+    turns:
+      - user: "Thanks for your help!"
+        expect:
+          - event: response
+            eval: "the agent acknowledges the thanks"
+      # on_client_disconnected fires after this turn, so the agent can
+      # send a goodbye message or clean up resources.
+```
+
+只有以服务端 `EvalTransport` 方式服务的机器人（例如在较早的 Pipecat 版本上用 `-t eval` 运行的）尊重该字段，且这样的机器人在它的第一个场景之后就退出。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="脚本化场景"
+    icon="file-pen"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/scripted-scenarios"
+  >
+    轮次、事件与断言，外加脚本化独有的 `context:` 与 `stop_on_failure:`
+    字段。
+  </Card>
+
+  <Card
+    title="模拟场景"
+    icon="user-headset"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/simulated-scenarios"
+  >
+    人设与目标、`simulator:` 块、成功标准，以及指标。
+  </Card>
+</CardGroup>

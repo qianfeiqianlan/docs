@@ -1,0 +1,78 @@
+---
+title: "智能体注册表与发现"
+sidebarTitle: "注册表与发现"
+description: "Pipecat 智能体如何互相发现并在其他智能体就绪时收到通知：WorkerRegistry 的运作方式，以及 @worker_ready 装饰器与 watch_workers() 两种监听方法。"
+---
+
+## 什么是智能体注册表？
+
+`WorkerRegistry` 追踪本地与远程 Runner 上的所有已知智能体。它由 Runner 持有，并与其所有智能体共享。当一个智能体就绪时，它会注册自己，而正在关注它的其他智能体会收到通知。
+
+大多数情况下，你不需要直接与注册表交互。只需用 `@worker_ready` 装饰器或 `watch_workers()` 表达对某个智能体的关注，其余工作由注册表完成。
+
+## 监听智能体
+
+### @worker_ready 装饰器
+
+这是监听智能体最常用的方式。用智能体名称装饰一个方法，当该智能体注册时它就会触发：
+
+```python
+from pipecat.workers.base_worker import BaseWorker
+from pipecat.pipeline.worker_ready_decorator import worker_ready
+from pipecat.registry.types import WorkerReadyData
+
+class MainAgent(BaseWorker):
+    @worker_ready(name="greeter")
+    async def on_greeter_ready(self, data: WorkerReadyData) -> None:
+        await self.activate_worker("greeter")
+```
+
+框架会在智能体启动时自动为每个 `@worker_ready` 处理函数调用 `watch_workers()`。如果被监听的智能体已经注册，处理函数会立即触发。
+
+### watch_workers()
+
+对于在类定义时还不知道智能体名称的动态场景，可以直接调用 `watch_workers()`。最佳位置是 `start()` 方法中、调用 `super().start()` 之后：
+
+```python
+class MainAgent(BaseWorker):
+    async def start(self) -> None:
+        await super().start()
+        for name in self._dynamic_worker_names:
+            await self.watch_workers(name)
+
+    async def on_worker_ready(self, data: WorkerReadyData) -> None:
+        await super().on_worker_ready(data)
+        await self.activate_worker(data.worker_name)
+```
+
+当智能体名称来自配置或在运行时才确定时，这种方式很有用。未被 `@worker_ready` 装饰器处理的被监听智能体，会分发到 `on_worker_ready` 钩子。
+
+## 发现的工作原理
+
+### 本地智能体
+
+当所有智能体运行在同一进程中时，发现过程很简单：智能体在自己的管道就绪时注册到共享注册表，监听者立即收到通知。
+
+### 分布式智能体
+
+在分布式部署中（智能体跨不同进程连接到同一条总线），Runner 之间会自动交换注册表快照。当远程智能体就绪时，它的 Runner 会通过总线广播一条注册表消息；其他 Runner 更新各自的本地注册表，所有匹配的监听者随之触发。
+
+<Note>
+  只有根智能体（通过 `runner.add_workers()` 添加）才能跨 Runner 被发现。子智能体
+  （通过 `parent.add_workers()` 添加）不会被广播，对其他 Runner 保持不可见。
+</Note>
+
+## 智能体就绪数据
+
+监听者触发时会收到一个 `WorkerReadyData` 对象：
+
+```python
+@worker_ready(name="greeter")
+async def on_greeter_ready(self, data: WorkerReadyData) -> None:
+    print(data.worker_name)  # "greeter"
+    print(data.runner)       # Name of the runner managing the agent
+```
+
+## 名称唯一性
+
+智能体名称在注册表内必须唯一。如果同一个名称从两个不同的 Runner 注册，注册表会记录一条警告。在分布式部署中，请确保名称在所有 Runner 之间唯一，以避免冲突。

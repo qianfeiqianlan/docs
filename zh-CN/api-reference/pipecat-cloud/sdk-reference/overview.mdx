@@ -1,0 +1,75 @@
+---
+title: "Pipecat Cloud SDK 概览"
+sidebarTitle: "Python SDK Overview"
+description: "Pipecat Cloud Python SDK（pipecatcloud）：用 Session 与 SessionParams 启动和管理智能体会话、bot() 入口接收的会话参数类型，以及 SDK 错误处理。"
+---
+
+Pipecat Cloud Python SDK 提供编程接口，用于管理你的智能体并与之交互。你可以用它启动和管理智能体会话、处理不同类型的会话，并应对各种错误情况。
+
+## 安装
+
+使用 uv 安装 SDK：
+
+```bash
+uv add pipecatcloud
+```
+
+`pipecatcloud.agent` 中的会话参数类型继承自 `pipecat-ai` 的 runner 类型，而
+`pipecat-ai` 是可选依赖。在智能体镜像之外使用它们时，请安装该 extra：
+
+```bash
+uv add "pipecatcloud[pipecat]"
+```
+
+## 核心组件
+
+SDK 包含几个主要组件：
+
+- [**会话管理**](./sessions) - 启动智能体会话并与之交互
+- [**会话参数**](./session-arguments) - `bot()` 入口接收的参数类型
+- [**错误处理**](./exceptions) - 处理不同错误场景的异常类
+- [**`SmallWebRTCSessionManager`**](./sessions) - 等待 SmallWebRTC 连接到达
+
+## 快速开始
+
+下面是一个简单的入门示例：
+
+```python
+import asyncio
+
+from pipecatcloud.exception import AgentStartError
+from pipecatcloud.session import Session, SessionParams
+
+
+async def main():
+    try:
+        # Create session object
+        session = Session(
+            agent_name="my-first-agent",
+            api_key=API_KEY,  # Replace with your actual API key
+            params=SessionParams(
+                use_daily=True,  # Optional: Creates a Daily room
+                daily_room_properties={"start_video_off": False},
+                data={"key": "value"},
+            ),
+        )
+
+        # Start the session
+        response = await session.start()
+
+        # Get Daily room URL
+        daily_url = f"{response['dailyRoom']}?t={response['dailyToken']}"
+        print(f"Join Daily room: {daily_url}")
+
+    except AgentStartError as e:
+        print(f"Error starting agent: {e}")
+    except Exception as e:
+        print(f"Unexpected error: {e}")
+
+
+# Run the async function
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+更多详细示例与用例参见[示例](./examples)部分。

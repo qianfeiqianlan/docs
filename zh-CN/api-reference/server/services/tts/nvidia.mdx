@@ -1,0 +1,359 @@
+---
+title: "NVIDIA Nemotron 语音合成（TTS）"
+sidebarTitle: "NVIDIA Nemotron Speech"
+description: "NvidiaTTSService 及其 SageMaker 变体的语音合成（TTS），运行 NVIDIA Nemotron Speech 模型实现实时合成。"
+---
+
+## 概述
+
+NVIDIA Nemotron Speech 提供三种 TTS 服务实现：
+
+- **`NvidiaTTSService`** —— 使用本地部署与云端 NVIDIA TTS
+  模型的高质量 TTS。支持多语言合成、可配置的质量设置、逐句与拼接合成模式，
+  以及零样本音色克隆。
+- **`NvidiaSageMakerHTTPTTSService`** —— 对 AWS SageMaker
+  端点的单次 HTTP 调用，每个文本段流式返回原始 PCM 音频。
+- **`NvidiaSageMakerTTSService`** —— 到 AWS SageMaker
+  端点的持久 HTTP/2 双向流，经 `InterruptibleTTSService` 提供完整打断支持。
+
+<CardGroup cols={2}>
+  <Card
+    title="NVIDIA Nemotron Speech TTS API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.nvidia.tts.html"
+  >
+    NVIDIA Nemotron Speech TTS 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-nvidia.py"
+  >
+    Nemotron Speech NIM 的完整示例
+  </Card>
+  <Card
+    title="NVIDIA TTS NIM 文档"
+    icon="book"
+    href="https://docs.nvidia.com/nim/speech/latest/tts/"
+  >
+    NVIDIA TTS NIM 官方文档
+  </Card>
+  <Card
+    title="NVIDIA 开发者门户"
+    icon="microphone"
+    href="https://developer.nvidia.com/"
+  >
+    获取 API 密钥并使用 Nemotron Speech 服务
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 NVIDIA Nemotron Speech 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[nvidia]"
+```
+
+## 前置条件
+
+### NVIDIA Nemotron Speech 设置
+
+使用 Nemotron Speech TTS 服务前，需要：
+
+1. **NVIDIA 开发者账号**：在 [NVIDIA 开发者门户](https://developer.nvidia.com/) 注册
+2. **API 密钥**：为 Nemotron Speech 服务生成 NVIDIA API 密钥（云端端点必需）
+3. **Nemotron Speech 访问权限**：确保能访问 NVIDIA Nemotron Speech TTS 服务
+
+本地部署参见 [NVIDIA TTS NIM 文档](https://docs.nvidia.com/nim/speech/latest/tts/)。
+
+### 必需的环境变量
+
+- `NVIDIA_API_KEY`：用于身份验证的 NVIDIA API
+  密钥（云端端点必需，本地部署不需要）
+
+## 配置
+
+### NvidiaTTSService
+
+<ParamField path="api_key" type="str" default="None">
+  用于身份验证的 NVIDIA API 密钥。使用云端端点时必需；本地部署不需要。
+</ParamField>
+
+<ParamField path="server" type="str" default="grpc.nvcf.nvidia.com:443">
+  gRPC 服务器端点。默认为 NVIDIA 云端端点。本地部署时传入本地地址（如
+  `localhost:50051`）。
+</ParamField>
+
+<ParamField path="voice_id" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NvidiaTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="model_function_map"
+  type="Mapping[str, str]"
+  default='{"function_id": "877104f7-e885-42b9-8de8-f6e4c6303969", "model_name": "magpie-tts-multilingual"}'
+>
+  包含 TTS 模型 `function_id` 与 `model_name` 的字典。
+</ParamField>
+
+<ParamField path="use_ssl" type="bool" default="True">
+  gRPC 连接是否使用 SSL。NVIDIA 云端端点默认为 True；本地部署设为 False。
+</ParamField>
+
+<ParamField path="custom_dictionary" type="dict" default="None">
+  自定义发音词典，把单词映射为 IPA 音标表示，例如
+  `{"NVIDIA": "ɛn.vɪ.diː.ʌ"}`。支持的 IPA 音素列表见 [NVIDIA TTS NIM
+  音素支持](https://docs.nvidia.com/nim/speech/latest/tts/phoneme-support.html)。
+  单词与读音中不能包含逗号，因为条目会作为一条逗号分隔的字符串发送。
+  如果达不到想要的效果，可改用 `text_transforms` 参数中的 `replace_text`
+  规则——Pipecat 会在文本送达服务商之前应用这些规则。
+</ParamField>
+
+<ParamField
+  path="zero_shot_audio_prompt_file"
+  type="str | os.PathLike[str]"
+  default="None"
+>
+  Magpie 零样本音色克隆的可选音频提示文件。NVIDIA 建议 16 位单声道 WAV
+  提示，采样率不低于 22.05 kHz，时长 3 到 10 秒。使用 NVIDIA
+  托管的零样本模型需经 [NVIDIA Riva TTS Zero-Shot
+  Models](https://developer.nvidia.com/riva-tts-zeroshot-models) 审批。
+</ParamField>
+
+<ParamField
+  path="audio_prompt_encoding"
+  type="AudioEncoding | None"
+  default="AudioEncoding.ENCODING_UNSPECIFIED"
+>
+  `zero_shot_audio_prompt_file` 的音频编码。当服务器对 Magpie
+  零样本音色克隆的提示编码有特定要求时使用。
+</ParamField>
+
+<ParamField
+  path="encoding"
+  type="AudioEncoding | None"
+  default="AudioEncoding.LINEAR_PCM"
+>
+  输出音频编码格式。默认为 `AudioEncoding.LINEAR_PCM`。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=NvidiaTTSService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="NvidiaTTSService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                   | 类型                     | 默认值                                | 说明                                                                                                                                                                                                                                                        |
+| ---------------------- | ------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                | `str`                    | `"magpie-tts-multilingual"`           | 模型标识符。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                     |
+| `voice`                | `str`                    | `"Magpie-Multilingual.EN-US.Aria"`    | 音色标识符。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                     |
+| `language`             | `Language \| str`        | `Language.EN_US`                      | 合成语言。_（继承自基础 TTS 设置。）_                                                                                                                                                                                                                       |
+| `quality`              | `int`                    | `20`                                  | Magpie 零样本音色克隆质量（NVIDIA 要求 1 到 40）。仅在设置了 `zero_shot_audio_prompt_file` 时发送，否则无效。                                                                                                                                               |
+| `synthesis_mode`       | `NvidiaTTSSynthesisMode` | `NvidiaTTSSynthesisMode.PER_SENTENCE` | 每个请求合成一个句子，还是在一条流中拼接多个句子。                                                                                                                                                                                                          |
+| `custom_configuration` | `dict[str, str] \| None` | `None`                                | 透传给合成器的模型专属键值参数，例如 Magpie 的 `flush`、`chunk_len_threshold` 与 `max_chunk_threshold` 流式控制项，或 Chatterbox 的 `exaggeration_factor`。参见 [NVIDIA TTS NIM 自定义](https://docs.nvidia.com/nim/speech/latest/tts/customization.html)。 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.nvidia.tts import NvidiaTTSService
+
+tts = NvidiaTTSService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+)
+```
+
+### 自定义音色与语言
+
+```python
+from pipecat.services.nvidia.tts import NvidiaTTSService
+from pipecat.transcriptions.language import Language
+
+tts = NvidiaTTSService(
+    api_key=os.getenv("NVIDIA_API_KEY"),
+    model_function_map={
+        "function_id": "877104f7-e885-42b9-8de8-f6e4c6303969",
+        "model_name": "magpie-tts-multilingual",
+    },
+    settings=NvidiaTTSService.Settings(
+        voice="Magpie-Multilingual.EN-US.Aria",
+        language=Language.EN_US,
+    ),
+)
+```
+
+## 注意事项
+
+- **基于 gRPC**：NVIDIA Nemotron Speech 使用 gRPC（而非 HTTP 或
+  WebSocket）与 TTS 服务通信。
+- **合成模式**：服务通过 `synthesis_mode` 设置支持两种合成模式：
+  - `PER_SENTENCE`（默认）：为每个句子单独开启一次 `SynthesizeOnline`
+    调用。兼容所有 NVIDIA TTS NIM，包括 Chatterbox、Magpie multilingual 与
+    Magpie zero-shot。
+  - `STITCHED`：在同一条 LLM 响应内跨多个句子复用一条 `SynthesizeOnline`
+    流，提升多句合成质量。仅用于支持跨句拼接的模型，如 Magpie multilingual
+    与 v1.7.0 及以上的 Magpie zero-shot。
+- **零样本音色克隆**：Magpie zero-shot 模型经 `zero_shot_audio_prompt_file`
+  参数支持音色克隆。NVIDIA 建议 16 位单声道 WAV 提示（22.05 kHz 或更高，
+  时长 3-10 秒）。使用托管零样本模型需要审批。
+- **自定义配置**：`custom_configuration`
+  把模型专属键值参数直接透传给 NVIDIA TTS。值以字符串发送。支持的键取决于模型。
+- **运行时设置更新**：音色、语言、质量、合成模式与自定义配置都可以在对话中途用
+  `TTSUpdateSettingsFrame`
+  更新。新值从下一个合成轮次起生效，不影响当前轮次已在途的请求。
+- **模型初始化后不可更改**：模型与 function ID 必须在构造时经
+  `model_function_map` 设置。用 `TTSUpdateSettingsFrame` 更改 `model` 无效。
+- **默认启用 SSL**：服务以 SSL 连接 NVIDIA
+  云端端点。仅在本地或自定义 Nemotron Speech 部署时设 `use_ssl=False`。
+- **指标生成**：服务经 `can_generate_metrics()`
+  支持指标生成。音频上下文被打断时会自动停止指标。
+
+## NvidiaSageMakerHTTPTTSService
+
+为每个文本段调用一次 SageMaker HTTP 端点的 NVIDIA Magpie TTS 服务。向端点的
+`/invocations` 路径发送 JSON，并流式返回原始 PCM 音频。
+
+### 配置
+
+<ParamField path="endpoint_name" type="str" required>
+  已部署 SageMaker 端点的名称。
+</ParamField>
+
+<ParamField path="region" type="str" default="us-west-2">
+  端点部署所在的 AWS 区域。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="NvidiaSageMakerHTTPTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-2)。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaSageMakerHTTPTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                           | 说明                                                                            |
+| ---------- | ----------------- | -------------------------------- | ------------------------------------------------------------------------------- |
+| `model`    | `str`             | `magpie`                         | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_ |
+| `voice`    | `str`             | `Magpie-Multilingual.EN-US.Aria` | 音色标识符。_（继承自基础 TTS 设置。）_                                         |
+| `language` | `Language \| str` | `en-US`                          | 合成语言的 BCP-47 语言代码。                                                    |
+
+### Usage
+
+```python
+from pipecat.services.nvidia.sagemaker.tts import NvidiaSageMakerHTTPTTSService
+
+tts = NvidiaSageMakerHTTPTTSService(
+    endpoint_name=os.getenv("SAGEMAKER_MAGPIE_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION", "us-west-2"),
+    settings=NvidiaSageMakerHTTPTTSService.Settings(
+        voice="Magpie-Multilingual.EN-US.Aria",
+        language="en-US",
+    ),
+)
+```
+
+### 注意事项
+
+- **需要 AWS SageMaker 部署**：本服务需要一个运行 NVIDIA Magpie TTS NIM
+  的已部署 SageMaker 端点。设置步骤见[部署示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-sagemaker-nvidia)。
+- **AWS 凭据**：需要 `AWS_ACCESS_KEY_ID` 与 `AWS_SECRET_ACCESS_KEY`
+  环境变量进行 SageMaker 身份验证。
+- **环境变量**：`SAGEMAKER_MAGPIE_ENDPOINT_NAME` 指定端点名称。
+- **基于 HTTP**：每个文本段都会触发一次新的 HTTP POST 请求到 SageMaker 端点。
+- **指标支持**：服务支持指标生成（`can_generate_metrics()` 返回 `True`）。
+
+## NvidiaSageMakerTTSService
+
+使用 SageMaker 双向流的 NVIDIA Magpie TTS 服务。在管道生命周期内维持一条持久的
+HTTP/2 双向流连接，并提供完整打断支持。
+
+### 配置
+
+<ParamField path="endpoint_name" type="str" required>
+  已部署 SageMaker 端点的名称。
+</ParamField>
+
+<ParamField path="region" type="str" default="us-west-2">
+  端点部署所在的 AWS 区域。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField
+  path="settings"
+  type="NvidiaSageMakerTTSService.Settings"
+  default="None"
+>
+  运行时可配置设置。参见下文 [Settings](#settings-3)。
+</ParamField>
+
+### Settings
+
+通过 `NvidiaSageMakerTTSService.Settings(...)` 经 `settings`
+构造参数传入的运行时可配置设置。可以在对话中途用 `TTSUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数       | 类型              | 默认值                           | 说明                                                                            |
+| ---------- | ----------------- | -------------------------------- | ------------------------------------------------------------------------------- |
+| `model`    | `str`             | `magpie`                         | 本服务不发送该字段，仅在指标与追踪中作为模型名上报。_（继承自基础 TTS 设置。）_ |
+| `voice`    | `str`             | `Magpie-Multilingual.EN-US.Aria` | 音色标识符。_（继承自基础 TTS 设置。）_                                         |
+| `language` | `Language \| str` | `en-US`                          | 合成语言的 BCP-47 语言代码。                                                    |
+
+### Usage
+
+```python
+from pipecat.services.nvidia.sagemaker.tts import NvidiaSageMakerTTSService
+
+tts = NvidiaSageMakerTTSService(
+    endpoint_name=os.getenv("SAGEMAKER_MAGPIE_ENDPOINT_NAME"),
+    region=os.getenv("AWS_REGION", "us-west-2"),
+    settings=NvidiaSageMakerTTSService.Settings(
+        voice="Magpie-Multilingual.EN-US.Aria",
+        language="en-US",
+    ),
+)
+```
+
+### 注意事项
+
+- **需要 AWS SageMaker 部署**：本服务需要一个运行 NVIDIA Magpie TTS NIM
+  的已部署 SageMaker 端点。设置步骤见[部署示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/aws-sagemaker-nvidia)。
+- **AWS 凭据**：需要 `AWS_ACCESS_KEY_ID` 与 `AWS_SECRET_ACCESS_KEY`
+  环境变量进行 SageMaker 身份验证。
+- **环境变量**：`SAGEMAKER_MAGPIE_ENDPOINT_NAME` 指定端点名称。
+- **持久连接**：在管道生命周期内维持单条 HTTP/2 双向流会话，出错时自动重连。
+- **会话启动失败**：SageMaker 会话启动失败时，服务会推送一个分类为
+  `RATE_LIMIT`、`SERVER`、`CONNECTIVITY` 或 `INVALID_REQUEST` 的
+  `ErrorFrame`，保持可用，并在下一轮开启新会话。
+- **打断支持**：继承 `InterruptibleTTSService`，正确处理用户打断。
+- **指标支持**：服务支持指标生成（`can_generate_metrics()` 返回 `True`）。

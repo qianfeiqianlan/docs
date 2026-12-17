@@ -1,0 +1,114 @@
+---
+title: "评估闭环"
+description: "评估闭环：Pipecat Evals 给 AI 编码助手一个可读取的通过/失败信号，让它编写智能体代码、运行评估并自动迭代，直到智能体变得更好。"
+---
+
+评估把智能体质量变成 AI 编码助手能够读取的信号。这就闭上了环：你不再让助手“改进一下提示词”再人工判断结果，而是把期望的行为描述成一个场景，让助手迭代到评估通过为止——智能体也随着每一轮迭代变得更好。
+
+可以把它想成智能体行为的 REPL：助手写一个改动、跑一遍评估、读一个通过/失败的结果，然后循环——只不过评估这一步本身就内置了判定，因此这个循环无需人工阅读输出就能闭合。
+
+## 闭环
+
+1. **把行为描述成一个场景。** 场景文件是一份可执行的规格。一个[脚本化场景](/zh-CN/pipecat/evals/scripted-scenarios)是那场对话、期望的事件，以及一条回复必须满足的标准；一次[模拟](/zh-CN/pipecat/evals/simulated-scenarios)是一位带着目标的来电者、什么算成功，以及每条回复必须保持的质量。
+2. **助手改动智能体。** 一次提示词编辑、一个新工具、一处管道变更。
+3. **助手运行评估。** 一条命令：要么对着一个正在运行的智能体（`pipecat eval run`），要么让套件自己拉起智能体（`pipecat eval suite`）。
+4. **助手读取结果。** 一个非零退出码、一条逐断言的失败消息（“turn 1 expectation 0 (llm_response): judge said no: ...”）或一次模拟的裁定（“goal not met: ...”，或不达标的那条指标，连同评审模型对每条判否回复的理由），外加 `<scenario>.eval.log` 里完整的判定轨迹。
+5. **重复，直到全绿。**
+
+第 2 到第 5 步不需要人在环上。最终 diff 连同“它能工作”的证据一起交给你评审。
+
+## 为什么这对编码助手很有效
+
+这个框架从设计上就能被工具驱动，而不只是被人驱动：
+
+- **一条命令，一个退出码。** `pipecat eval run scenarios/` 成功时退出 `0`、失败时退出 `1`，助手因此能机械地判断自己是否完成了。
+- **被管道化时输出纯文本。** 在终端之外，CLI 为每个场景流出一行结果，而不是渲染实时仪表盘——这恰好就是运行 shell 命令的助手所看到的东西。
+- **失败可行动。** 失败会指名轮次、期望和原因，包括评审模型说了什么。`.eval.log` 判定轨迹展示 harness 观察到的每个事件，因此“为什么失败”可以从文件中找到答案。
+- **套件自成一体。** `pipecat eval suite` 自己拉起智能体，因此自主循环不需要管理进程：改代码、跑一条命令、读结果。
+- **文本模式又快又省。** 迭代提示词与逻辑完全跳过 STT 和 TTS，助手每次改动之后都跑一遍评估也负担得起。
+- **两类场景回答两类问题。** 脚本化场景检查一次精确交互，当任务是“用户说这句话时调用这个工具”时，助手用它；模拟检查一个目标，当任务是“把这位来电者送完整个流程”时，助手用它。`-v` 会打印对话，让它看清哪里出了问题。
+
+## 在项目中配置
+
+把场景放在仓库里、与智能体挨在一起，并告诉你的助手怎么运行它们。比如，写进你项目的 `CLAUDE.md` 或 `AGENTS.md`：
+
+```markdown
+## Behavioral evals
+
+Evals live in `scenarios/`: scripted scenarios in `scenarios/scripted/`
+and simulations in `scenarios/simulated/`. To verify any change to the
+agent's behavior:
+
+1. Start the agent: `uv run bot.py` (the dev runner serves ws://localhost:7860/ws)
+2. Run the evals: `pipecat eval run scenarios/scripted/ scenarios/simulated/`
+
+The command exits non-zero on failure and prints each failed assertion,
+or for a simulation the judge's verdict. Pass `-v` to see a simulation's
+conversation. Each scenario writes a decision trace to
+`<scenario>.eval.log`; read it to understand a failure before changing code.
+
+When you add or change agent behavior, add or update a scenario to cover
+it: a scripted scenario for an exact exchange, a simulation for a goal.
+```
+
+有了这一段，下面这样的请求就变成完全可验证的：
+
+> 给智能体加一个 `get_order_status` 工具，确保用户问订单在哪时它会被调用。为它加一个场景，跑评估直到全部通过。
+
+助手写出工具、写出场景（一条 `function_call` 断言加一条受评审的回复）、运行 `pipecat eval run`、读取失败信息，然后修好自己的工作。
+
+## 评估作为验收标准
+
+你也可以反过来跑这个循环：先写场景、看它失败，再把失败交给助手。场景就是规格，“让它通过”就是任务。
+
+```yaml order_status.yaml
+name: order_status
+
+scenarios:
+  - name: order_status
+    turns:
+      - user: "Where's my order? The number is 12345."
+        expect:
+          - event: function_call
+            calls:
+              - name: get_order_status
+                args: { order_id: "12345" }
+          - event: response
+            eval: "tells the user the status of their order"
+```
+
+这就是面向智能体行为的测试驱动开发，评审模型吸收了那些让对话输出难以用字符串匹配断言的模糊性。
+
+模拟可以作为一整条流程的验收标准。“想订晚上 6 点两人桌的来电者成功订到、每条回复保持礼貌、且智能体调用了 `book_table`”就是一个带 `persona:`、`goal:`、`success:` 和两条 `metrics:` 的场景，而“让它连续三次运行都通过”就是任务。
+
+## 防护栏
+
+几条实践能让自主循环保持诚实：
+
+- **像审查代码一样审查场景改动。** 能改场景的助手也能削弱场景——放宽一条 `eval:` 标准、一个 `success:` 或指标的 `min_score`。评估失败通常应该修在智能体上，而不是修在场景上。
+- **保留一套回归集。** 行为在积累，场景也应当随之积累。合并之前跑全集（或一个套件），而不只是当前在改的那个场景。
+- **在 CI 里把关合并。** CI 中的 `pipecat eval suite manifest.yaml` 让“评估通过”成为分支本身的属性，无论它是谁（或什么）写的。参见[评估套件](/zh-CN/pipecat/evals/suites)。
+- **把模拟多跑几次。** 人设每次运行说的话都不同，所以设 `runs: 3`，让 `pipecat eval suite` 要求每次运行都通过，而不是只信一次。
+- **最终检查用音频模式。** 为了速度在文本模式里迭代，发布前再跑音频变体，覆盖完整的 STT、LLM、TTS 路径。
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="与编码智能体协同构建"
+    icon="robot"
+    iconType="duotone"
+    href="/zh-CN/pipecat/get-started/build-your-next-bot"
+  >
+    让你的编码助手访问 Pipecat 文档与源码上下文。
+  </Card>
+
+  <Card
+    title="生产环境评估"
+    icon="chart-line"
+    iconType="duotone"
+    href="/zh-CN/pipecat/evals/overview"
+  >
+    智能体部署之后，再叠加仿真平台与可观测性。
+  </Card>
+</CardGroup>

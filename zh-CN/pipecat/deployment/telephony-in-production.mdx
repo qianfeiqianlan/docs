@@ -1,0 +1,68 @@
+---
+title: "生产环境中的电话（Telephony）"
+description: "生产环境运行电话（Telephony）机器人：Webhook 驱动的调度链路、编解码与会话超时等运营商专属问题、Webhook 签名校验、拨出与转接，以及与 WebRTC 的关键差异。"
+---
+
+电话机器人的形态与 WebRTC 机器人不同。会话的启动，不是因为客户端向你的调度器发了 HTTP 请求——而是因为运营商（Twilio、Telnyx、Plivo、Exotel 或你的 SIP 服务商）正在调用你的 webhook，告诉你有一个来电。调度路径是*倒过来的*，还会冒出一批 WebRTC 里不存在的运营商专属问题。
+
+本页讲的是运维形态，而不是机器人代码本身。别处描述的那些调度*模式*——[每会话一虚拟机](./patterns/vm-per-session)、[热池与子进程 Worker](./patterns/warm-pool-subprocess)、[托管智能体运行时](./patterns/managed-runtime)——全都适用于电话。变化的是触发它们的机制，以及哪些模式真正可行：电话增加了严苛的延迟约束（呼叫者期望在接通后一两秒内听到声音），这常常把“原生每会话一虚拟机”这类重度依赖冷启动的模式排除在外。某种形式的热容量通常是必需品。
+
+## 与 WebRTC 的区别
+
+在 WebRTC 中，由你的客户端应用发起会话。你的调度器收到的是一个来自你认识、可认证、并能向其返回会话 ID 的客户端的请求。在电话中，运营商就是客户端。调度器收到的是来自第三方的 webhook，上面只带着一个电话号码，并且必须：
+
+1. 同步返回运营商专用的 XML（Twilio 的 TwiML，Telnyx/Plivo 的等价物），告诉运营商把双向媒体流发到哪里。
+2. 接受来自运营商的一条长连 WebSocket，其中承载双向音频。
+3. 拉起一个机器人，并以这条 WebSocket 作为它的传输（Transport）。
+
+开发 Runner 的电话模式在本地替你处理了这些：
+
+```bash
+python bot.py -t twilio -x your-name.ngrok.io
+python bot.py -t telnyx -x your-name.ngrok.io
+python bot.py -t plivo -x your-name.ngrok.io
+python bot.py -t exotel
+```
+
+省略 `-t` 时，Runner 会同时服务所有传输方式；但电话场景你仍要传 `-t <carrier>`，这样它才会基于 `--proxy` 主机名注册运营商专用的 XML webhook（`POST /`）。
+
+在生产环境中，无论由谁来承接运营商的 webhook，都要做同样三件事：返回正确的 XML、接受 WebSocket、把它交给机器人。
+
+电话机器人的实战示例：
+
+- [`twilio-chatbot`](https://github.com/pipecat-ai/pipecat-examples/tree/main/twilio-chatbot)——Twilio 呼入与呼出集成。
+- [`telnyx-chatbot`](https://github.com/pipecat-ai/pipecat-examples/tree/main/telnyx-chatbot)、[`plivo-chatbot`](https://github.com/pipecat-ai/pipecat-examples/tree/main/plivo-chatbot)、[`exotel-chatbot`](https://github.com/pipecat-ai/pipecat-examples/tree/main/exotel-chatbot)——其他运营商的等价示例。
+- [`phone-chatbot/`](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot)——基于 Daily PSTN 与 SIP 的拨入和拨出，包括转接场景。
+- [`pipecat-cloud-daily-pstn-server`](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/pipecat-cloud-daily-pstn-server)——面向 Pipecat Cloud 的 Daily 免 PIN 拨入流程的 webhook 服务器。
+
+## 运营商专属的坑
+
+以下是在生产环境运行电话的团队经常会撞上的问题：
+
+### 编解码与音频编码
+
+电话服务商以运营商特有的格式传输音频——通常是 8 kHz 的 μ-law（Twilio、Telnyx）或 a-law。Pipecat 的[电话序列化器](https://github.com/pipecat-ai/pipecat/tree/main/src/pipecat/serializers)会在传输层处理这些格式，但你应该知道：
+
+- 管道内部以 PCM 运作；序列化器在传输边界完成转换。
+- 8 kHz 频带很*窄*。对带宽假设更宽的本地 STT/TTS 模型来说，音质会比在 WebRTC 上听起来差。
+- Twilio、Telnyx、Plivo、Exotel、Vonage 和 Genesys 在线路上的帧格式与时序都略有差异。请使用匹配的序列化器。
+
+### 会话超时与重连
+
+运营商会强制最长通话时长，并可能挂断静默太久的呼叫。你需要决定机器人如何处理优雅的通话结束（这一般应当由运营商的通话状态事件驱动，而不只是断连事件）与意外挂断的区别。
+
+### Webhook 校验
+
+运营商会为 webhook 签名（Twilio 的 `X-Twilio-Signature`、Daily 免 PIN 流程的 HMAC 等）。开发阶段你可以跳过校验；生产环境则不应如此，因为 webhook URL 必然公开，伪造未签名的请求轻而易举。[PSTN 服务器示例](https://github.com/pipecat-ai/pipecat-examples/tree/main/deployment/pipecat-cloud-daily-pstn-server)展示了 Daily 免 PIN 流程的 HMAC 校验。
+
+### 拨出与通话转接
+
+如果你的产品需要*拨出*电话而不只是接听，调度形态还会再变一次——此时你要带着认证调用运营商的 API 来发起呼叫，而且在运营商接通人类一方之前，机器人就必须已经在运行。大多数运营商都能做到“创建呼叫 → 应答后连接媒体”，但编排比呼入复杂。[`phone-chatbot/daily-pstn-dial-out`](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-dial-out) 和 [`daily-twilio-sip-dial-out`](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-twilio-sip-dial-out) 示例覆盖了这一点。
+
+热转接与冷转接（在不挂断呼叫者的前提下，把通话从机器人转给人工坐席）又多出一层；参见 [`daily-pstn-cold-transfer`](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-cold-transfer) 与 [`daily-pstn-warm-transfer`](https://github.com/pipecat-ai/pipecat-examples/tree/main/phone-chatbot/daily-pstn-warm-transfer)。
+
+## 电话与调度模式的搭配
+
+电话在“为 WebRTC 要回答的那个调度问题”之上，又叠加了运营商专属的考量。你仍然要决定实际由谁运行机器人进程——直接用开发 Runner、每会话一虚拟机、热池调度器，还是托管运行时——这个答案与运营商的选择相互独立。
+
+一个常见的生产形态是：运营商 webhook → 你的调度器（校验 webhook 签名、决定运行哪个机器人）→ 你选定的调度模式拉起一个与运营商媒体 WebSocket 相连的机器人。

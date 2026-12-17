@@ -1,0 +1,747 @@
+---
+title: "回调与事件"
+"og:title": "回调与事件 - JavaScript SDK"
+description: "在 Pipecat JavaScript 客户端中通过 PipecatClient 回调与事件监听器处理机器人事件与状态变化。"
+---
+
+import { callbacks, TransportTable } from "/snippets/js-transport-support.jsx";
+
+Pipecat JavaScript 客户端通过传输层监听来自机器人的消息和事件，让你能够响应状态变化、错误以及其他事件。这些通信遵循 RTVI 标准。
+
+## 事件处理方式
+
+处理事件有两种方式：
+
+### 1. 回调
+
+在客户端构造函数中定义处理函数：
+
+```typescript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onBotReady: () => console.log("Bot ready via callback"),
+    // ... other callbacks
+  },
+});
+```
+
+### 2. 事件监听器
+
+使用事件发射器模式添加处理函数：
+
+```typescript
+pcClient.on(RTVIEvent.BotReady, () => console.log("Bot ready via event"));
+```
+
+<Note>事件与回调提供相同的功能。请选择最适合你应用架构的模式。</Note>
+
+## 回调
+
+### 状态与连接
+
+<ParamField path="onConnected">本地用户已成功与传输建立连接。</ParamField>
+
+<ParamField path="onDisconnected">
+  本地用户已与传输断开连接，可能是主动调用
+  `pcClient.disconnect()`，也可能因错误导致。
+</ParamField>
+
+<ParamField path="onTransportStateChanged" type="state:TransportState">
+  提供表示本地客户端连接状态的 `TransportState`
+  字符串。状态说明见[传输](./transports/transport)。
+</ParamField>
+
+<ParamField path="onBotStarted" type="botResponse: unknown">
+  对 [`startBot()`](./client-methods)（即连接前的 REST
+  端点）的调用已成功，机器人此时应已启动或正在启动。回调会收到你的端点返回的所有数据。
+</ParamField>
+
+<ParamField path="onBotReady" type="botReadyData:BotReadyData">
+  机器人已实例化，其管道已配置完成，正在接收用户媒体与交互。该方法会传入一个
+  `BotReadyData` 对象，其中包含 RTVI `version` 版本号。由于机器人运行在远端，其
+  RTVI 版本可能与客户端不同，你可以用传入的 `version` 字符串检查兼容性。RTVI
+  2.2.0 及以上的机器人还会发送 `capabilities`，见
+  [`botCapabilities`](/zh-CN/api-reference/client/js/client-methods#botcapabilities)
+  的说明。
+</ParamField>
+
+<ParamField path="onBotConnected" type="participant: Participant">
+  机器人已连接到传输，正在配置。注意：机器人已连接并不代表其管道已可运行。请改用
+  `onBotReady`。
+</ParamField>
+
+<ParamField path="onBotDisconnected" type="participant: Participant">
+  机器人已与传输断开连接。原因可能是会话过期、管道出错，或服务器判定会话结束。默认情况下，该事件触发时客户端也会断开。若想让客户端保持连接，可在构造函数中设置
+  `disconnectOnBotDisconnect: false`。
+</ParamField>
+
+<ParamField path="onParticipantJoined" type="participant: Participant">
+  有参与者加入了会话。对包括机器人和本地用户在内的所有参与者都会触发。
+</ParamField>
+
+<ParamField path="onParticipantLeft" type="participant: Participant">
+  有参与者离开了会话。对包括机器人和本地用户在内的所有参与者都会触发。
+</ParamField>
+
+### 消息与错误
+
+<ParamField path="onServerMessage" type="data:any">
+  接收服务器发送给客户端的自定义消息。它为服务器到客户端的通信提供了一条通用通道。数据结构灵活，由服务器端实现定义。
+</ParamField>
+
+<ParamField path="onSystemLog" type="data:SystemLogData">
+  机器人日志中的一行，以 `{text}` 形式提供，用于调试。仅当 Pipecat 的
+  `RTVIObserverParams` 设置 `system_logs_enabled` 开启时机器人才会发送。
+</ParamField>
+
+<ParamField path="onMessageError" type="message:RTVIMessage">
+  当某个操作失败或客户端发送了未知消息类型时返回的响应错误。
+</ParamField>
+
+<ParamField path="onUnsupportedFeature" type="error:UnsupportedFeatureError">
+  传输不支持通过 `enableCam()`、`enableScreenShare()` 或 `selectedCam`
+  请求的功能，例如在纯音频传输上启用摄像头。错误对象带有 `feature`
+  字段，指明不可用的功能。若没有这个回调，此类请求会看似成功实则什么都没做。`sendDTMF()`
+  和 `sendFile()` 则直接抛出 `UnsupportedFeatureError`，而不调用此回调。
+</ParamField>
+
+<ParamField path="onScreenShareError" type="errorMessage:string">
+  屏幕共享未能启动，最常见的原因是用户关闭了浏览器的选择器。
+</ParamField>
+
+<ParamField path="onError" type="message:RTVIMessage">
+  由机器人发出的错误，或在本地产生：消息过大或发送失败时由客户端产生，部分传输在连接失败时也会产生（Daily 致命错误、WebSocket 错误或关闭、无法连通的 MoQ relay）。消息参数的类型为 `error`，符合 [RTVI 标准](/api-reference/standards/rtvi/latest#error)。其 `data` 字段包含描述错误的 `error` 字符串，以及表示错误是否不可恢复并已导致机器人断开的 `fatal` 布尔值。`fatal` 为 true 时，客户端会自动断开。`message` 字段已弃用，请改用 `error`。当 `startBot()` 失败时，消息类型为 `error-response`，其 `data` 为 `{ message, fatal: true }`，没有 `error` 字段。
+</ParamField>
+
+### 媒体与设备
+
+<ParamField path="onAvailableMicsUpdated" type="mics:MediaDeviceInfo[]">
+  列出可用的本地媒体麦克风设备。当新设备可用、设备被移除，或响应
+  `pcClient.initDevices()` 时触发。
+</ParamField>
+
+<ParamField path="onAvailableCamsUpdated" type="cams:MediaDeviceInfo[]">
+  列出可用的本地媒体摄像头设备。当新设备可用、设备被移除，或响应
+  `pcClient.initDevices()` 时触发。
+</ParamField>
+
+<ParamField path="onAvailableSpeakersUpdated" type="speakers:MediaDeviceInfo[]">
+  列出可用的本地扬声器设备。当新设备可用、设备被移除，或响应
+  `pcClient.initDevices()` 时触发。
+</ParamField>
+
+<ParamField path="onMicUpdated" type="mic:MediaDeviceInfo">
+  用户选择了新的麦克风作为其选定/活动设备。
+</ParamField>
+
+<ParamField path="onCamUpdated" type="cam:MediaDeviceInfo">
+  用户选择了新的摄像头作为其选定/活动设备。
+</ParamField>
+
+<ParamField path="onMediaStateChanged" type="mediaState:MediaState">
+  麦克风/摄像头的逐设备状态发生变化：权限被授予或拒绝，或设备无法获取。结构及各状态含义见
+  [`mediaState`](/zh-CN/api-reference/client/js/client-methods#mediastate)。
+</ParamField>
+
+<ParamField path="onMediaSupportChanged" type="mediaSupport:MediaSupport">
+  会话中可流通的媒体类型发生了变化，例如机器人上报其能力时。结构见
+  [`mediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)。
+</ParamField>
+
+<ParamField path="onSpeakerUpdated" type="speaker:MediaDeviceInfo">
+  用户选择了新的扬声器作为其选定/活动设备。
+</ParamField>
+
+<ParamField path="onDeviceError" type="error:DeviceError">
+  与媒体设备相关的错误，例如摄像头或麦克风问题。原因可能是权限、设备不可用或其他相关问题。返回类型的更多细节见
+  [DeviceError](./errors) 一节。
+</ParamField>
+
+<ParamField
+  path="onTrackStarted"
+  type="track: MediaStreamTrack, participant?: Participant"
+>
+  来自本地或远端参与者/机器人的媒体轨道已启动且可播放。可以是音频或视频轨道。
+</ParamField>
+
+<ParamField
+  path="onTrackStopped"
+  type="track: MediaStreamTrack, participant?: Participant"
+>
+  来自本地或远端参与者/机器人的媒体轨道已停止，不再可播放。
+</ParamField>
+
+<ParamField
+  path="onScreenTrackStarted"
+  type="track: MediaStreamTrack, participant?: Participant"
+>
+  来自本地或远端参与者屏幕共享的媒体轨道已启动且可播放。可以是音频或视频轨道。
+</ParamField>
+
+<ParamField
+  path="onScreenTrackStopped"
+  type="track: MediaStreamTrack, participant?: Participant"
+>
+  来自本地或远端参与者屏幕共享的媒体轨道已停止，不再可播放。
+</ParamField>
+
+### 音频与语音活动
+
+<ParamField path="onClientUserAudioLevel" type="level:number">
+  用户麦克风音频的响度（0 到 1），由传输在设备上测量，定期上报。
+</ParamField>
+
+<ParamField path="onClientBotAudioLevel" type="level:number">
+  机器人音频的响度（0 到 1），由传输在设备上播放时测量，定期上报。
+</ParamField>
+
+<ParamField path="onLocalAudioLevel" type="level: number" deprecated>
+  已弃用。请改用 `onClientUserAudioLevel`。
+</ParamField>
+
+<ParamField
+  path="onRemoteAudioLevel"
+  type="level: number, participant: Participant"
+  deprecated
+>
+  已弃用。请改用 `onClientBotAudioLevel`。
+</ParamField>
+
+<ParamField path="onServerUserAudioLevel" type="data:AudioLevelData">
+  机器人接收到的用户音频响度，以 `{value}` 表示，取值 0 到
+  1。音频传入期间定期发送。仅当 Pipecat 的 `RTVIObserverParams` 设置
+  `user_audio_level_enabled` 开启时机器人才会发送。
+</ParamField>
+
+<ParamField path="onServerBotAudioLevel" type="data:AudioLevelData">
+  机器人产生的音频响度，以 `{value}` 表示，取值 0 到
+  1。机器人说话期间定期发送。仅当 Pipecat 的 `RTVIObserverParams` 设置
+  `bot_audio_level_enabled` 开启时机器人才会发送。
+</ParamField>
+
+<ParamField path="onBotStartedSpeaking">
+  机器人开始说话/发送语音音频。
+</ParamField>
+
+<ParamField path="onBotStoppedSpeaking">
+  机器人停止说话/发送语音音频。
+</ParamField>
+
+<ParamField path="onBotInterrupted">
+  机器人正在输出的内容被打断，原因是用户开口说话或通过 `run_immediately`
+  发送的文本。机器人原本要说的话将不再播出。由 RTVI 2.0.0 及以上的机器人发送。
+</ParamField>
+
+<ParamField path="onUserStartedSpeaking">
+  本地用户开始说话。这种方式比基于音频增益判断更可靠，来自机器人的语音活动检测（VAD）模型，在嘈杂环境中结果更准确。
+</ParamField>
+
+<ParamField path="onUserStoppedSpeaking">
+  本地用户停止说话，由 VAD 模型指示。
+</ParamField>
+
+<ParamField path="onVadUserStartedSpeaking">
+  机器人的语音活动检测听到用户开始说话。它对任何声音都会反应，早于
+  `onUserStartedSpeaking`（后者在机器人判定用户轮次开始时触发）。仅当 Pipecat 的
+  `RTVIObserverParams` 设置 `vad_user_speaking_enabled` 开启时机器人才会发送。
+</ParamField>
+
+<ParamField path="onVadUserStoppedSpeaking">
+  机器人的语音活动检测听到用户停止说话。它对任何停顿都会反应，早于
+  `onUserStoppedSpeaking`（后者在机器人判定用户轮次结束时触发）。仅当 Pipecat 的
+  `RTVIObserverParams` 设置 `vad_user_speaking_enabled` 开启时机器人才会发送。
+</ParamField>
+
+<ParamField path="onUserMuteStarted">
+  服务器已开始忽略客户端的音频（服务器端静音）。客户端应继续正常发送音频，但可以考虑向用户显示提示，表明其输入当前未被处理。更多细节见[用户输入静音](/zh-CN/pipecat/fundamentals/user-input-muting)。
+</ParamField>
+
+<ParamField path="onUserMuteStopped">
+  服务器已停止忽略客户端的音频（服务器端静音结束）。客户端可更新
+  UI，表明用户的输入重新开始被处理。
+</ParamField>
+
+### 转写
+
+<ParamField
+  path="onUserTranscript"
+  type="TranscriptData"
+  deprecated
+>
+  已弃用。展示用户所说的内容请用 `onUserInput`，查看 STT 产生的原始文本请用 `onSttRawText`。本地用户输入的转写文本（含中间结果与最终结果）。
+
+回调收到一个 `TranscriptData` 对象：
+
+  <Expandable title="TranscriptData">
+    <ParamField path="text" type="string">
+      转写出的文本。
+    </ParamField>
+    <ParamField path="final" type="boolean">
+      文本是最终结果（true）还是部分结果（false）。
+    </ParamField>
+    <ParamField path="timestamp" type="string">
+      转写的时间戳。
+    </ParamField>
+    <ParamField path="user_id" type="string">
+      该转写所属用户的 ID。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onUserInput" type="UserInputData">
+  用户说过或输入的内容：转写文本、通过 `sendText()` 发送的文本，以及附和语（backchannel）（RTVI 2.2.0+）。回调收到一个 `UserInputData` 对象：
+
+  <Expandable title="UserInputData">
+    <ParamField path="text" type="string">
+      输入的文本。
+    </ParamField>
+    <ParamField path="input_type" type="'transcription' | 'chat' | 'backchannel'">
+      `transcription` 是机器人转写出的语音，`chat` 是通过 `sendText()` 发送的文本，`backchannel` 是用户在机器人说话时说出的简短附和，例如 "mhm"。附和语不会打断机器人，也不会进入 LLM。
+    </ParamField>
+    <ParamField path="timestamp" type="string">
+      输入的时间戳。
+    </ParamField>
+    <ParamField path="final" type="boolean">
+      文本是否为最终结果。只有中间转写结果不是。
+    </ParamField>
+    <ParamField path="user_id" type="string" optional>
+      说话或输入内容的用户 ID。对 `chat` 而言，仅当传输能识别发送者时才有值，例如 Daily 和 LiveKit。
+    </ParamField>
+    <ParamField path="msg_id" type="string" optional>
+      对 `chat` 而言，即发送文本消息的 ID，由 `sendText()` 返回。
+    </ParamField>
+    <ParamField path="speaker" type="TranscriptionSpeaker" optional>
+      对 `transcription` 而言，指说话人是谁——当机器人的 STT 服务通过说话人分离（diarization）区分说话人时提供。
+      `user_id` 是传输层参与者，而此字段能区分共用同一个麦克风的多个说话人。中间转写结果也可能带有该字段。`{ label, number }`：`label` 是 STT
+      服务商给该说话人的标签，例如 "A" 或 "S1"，`number` 是按说话人首次开口顺序排列的序号，从 1 开始。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onBotOutput" type="BotOutputData">
+  以尽力而为（best-effort）方式流式提供机器人的输出文本，包括已播出和未播出的内容。当机器人把 LLM 的响应聚合为句子或其他逻辑文本块，以及在 TTS 合成期间逐词输出时，都会触发此回调。回调收到一个 `BotOutputData` 对象：
+
+<Expandable title="BotOutputData">
+  <ParamField path="text" type="string">
+    机器人聚合出的输出文本。
+  </ParamField>
+  <ParamField path="will_be_spoken" type="boolean">
+    该文本是否将送入 TTS。机器人产出但不会播出的内容为 `false`。
+  </ParamField>
+  <ParamField path="spoken_status" type="'new' | 'in-progress' | 'completed'">
+    该片段的合成进行到了什么阶段。
+  </ParamField>
+  <ParamField path="spoken_progress" type="SpokenProgressData">
+    `{ accumulated_text, remaining_text }`：已播出的内容和尚未播出的内容，用于让文本与音频同步渲染。
+  </ParamField>
+  <ParamField path="segment_id" type="number">
+    标识本输出所属的片段，使词级更新能对应到它所细化的句子。
+  </ParamField>
+  <ParamField path="spoken" type="boolean" deprecated>
+    _仅限 RTVI 协议 1.4.x。请改用 `will_be_spoken`。_
+  </ParamField>
+  <ParamField path="output_type" type="'backchannel' | 'sentence' | 'token' | 'word' | string">
+    本输出中文本的类型（例如 "sentence"、"code"）。"backchannel"、"sentence"、"token" 和 "word"
+    是 RTVI 标准定义的保留输出类型。"backchannel" 是机器人在用户说话时说出的简短附和，例如
+    "Mm-hmm."（RTVI 2.2.0+）。其他输出类型可由服务器使用的自定义文本聚合器定义。"word" 输出在 TTS
+    合成时发送，用于实时词级流式展示，需要时可代替 `onBotTtsText`。当机器人只发送 `text_type` 或
+    `aggregated_by` 时，本字段由它们填充。
+  </ParamField>
+  <ParamField path="text_type" type="'backchannel' | 'sentence' | 'token' | 'word' | string" deprecated>
+    已弃用。请改用 `output_type`，其取值相同。
+  </ParamField>
+  <ParamField path="aggregated_by" type="'backchannel' | 'sentence' | 'token' | 'word' | string" deprecated>
+    已弃用。请改用 `output_type`，其取值相同。
+  </ParamField>
+</Expandable>
+
+</ParamField>
+
+<ParamField path="onBotTranscript" type="text:BotLLMTextData" deprecated>
+  _自 client-js 1.5.0 起弃用。_请改用 `onBotOutput`。由 LLM
+  生成、已定稿的机器人输出文本，按句子聚合。
+</ParamField>
+
+### 服务专属事件
+
+<ParamField path="onBotLlmSearchResponse" type="BotLLMSearchResponseData">
+  LLM 服务生成的机器人 LLM 搜索响应文本。通常用于搜索或检索任务。
+  <Warning>
+    搜索能力目前仅 Google Gemini 支持。要使用此事件，你的管道必须包含
+    [`GoogleLLMService`](/zh-CN/api-reference/server/services/llm/google)，且管道
+    worker 应使用
+    [`GoogleRTVIObserver`](/zh-CN/api-reference/server/rtvi/google-rtvi-observer)
+    代替通常的 `RTVIObserver`。
+  </Warning>
+  <Expandable title="BotLLMSearchResponseData">
+    <ParamField path="search_result" type="string">
+      搜索结果文本。
+    </ParamField>
+    <ParamField path="rendered_content" type="string">
+      搜索结果的渲染内容。
+    </ParamField>
+    <ParamField path="origins" type="LLMSearchOrigin[]">
+      搜索结果的来源。
+      <Expandable title="LLMSearchOrigin">
+        <ParamField path="site_uri" type="string">
+          找到该搜索结果的网站 URI。
+        </ParamField>
+        <ParamField path="site_title" type="string">
+          找到该搜索结果的网站标题。
+        </ParamField>
+        <ParamField path="results" type="LLMSearchResult[]">
+          各条搜索结果。
+          <Expandable title="LLMSearchResult">
+            <ParamField path="text" type="string">
+              搜索结果的文本。
+            </ParamField>
+            <ParamField path="confidence" type="number[]">
+              搜索结果的置信度分数。
+            </ParamField>
+          </Expandable>
+        </ParamField>
+      </Expandable>
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onUserLlmText" type="UserLLMTextData">
+  机器人作为用户输入收到的文本，以 `{text}`
+  形式提供。适用于用户以打字而非说话方式输入的场景，或查看 LLM
+  实际处理的转写文本。
+</ParamField>
+
+<ParamField path="onBotLlmText" type="BotLLMTextData" deprecated>
+  已弃用。展示机器人文本请用 `onBotOutput`，查看 LLM 产生的原始文本请用
+  `onLlmRawText`。LLM 服务生成的流式 LLM Token 响应文本。
+  <Expandable title="BotLLMTextData">
+    <ParamField path="text" type="string">
+      LLM 响应的文本。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onBotLlmStarted">LLM 服务推理开始。</ParamField>
+
+<ParamField path="onBotLlmStopped">LLM 服务推理结束。</ParamField>
+
+<ParamField path="onBotLlmMarker" type="BotLLMMarkerData">
+  机器人 LLM
+  放在响应中、位于其播出文本之外的标记，例如说明用户轮次是否完整的标记。每个响应结束时发送一次。它携带响应的原始文本，因此用于评估和调试机器人，而不是展示给用户。仅当
+  Pipecat 的 `RTVIObserverParams` 设置 `bot_llm_marker_enabled`
+  开启时机器人才会发送。
+  <Expandable title="BotLLMMarkerData">
+    <ParamField path="text" type="string">
+      LLM 产生的原始标记；响应不含标记时为空。
+    </ParamField>
+    <ParamField path="kind" type="string" optional>
+      标记的含义，例如说明用户轮次是否完整的 `complete`、`short` 或
+      `long`，或表示回复被丢弃的 `silent`。
+    </ParamField>
+    <ParamField path="raw" type="string">
+      响应的原始文本，含标记，与 LLM 产出一致。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onBotTtsText" type="BotTTSTextData" deprecated>
+  已弃用。展示机器人文本请用 `onBotOutput`，查看 TTS 产生的原始文本请用
+  `onTtsRawText`。如果你的 TTS 服务支持基于 socket 的流式响应，`text` 参数包含
+  TTS 服务正在播出的词语。如果你使用基于 HTTP 的 TTS 服务，`text` 参数将包含 TTS
+  响应的完整文本。
+  <Expandable title="BotTTSTextData" defaultOpen="true">
+    <ParamField path="text" type="string">
+      LLM 响应的文本。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onBotTtsStarted">TTS 服务开始推理。</ParamField>
+
+<ParamField path="onBotTtsStopped">TTS 服务推理结束。</ParamField>
+
+### 原始文本事件
+
+原始文本事件用于调试 STT、LLM 和 TTS 服务各自产出的内容（RTVI 2.2.0+）。仅当对应的 `RTVIObserverParams` 选项 `stt_raw_text_enabled`、`llm_raw_text_enabled` 或 `tts_raw_text_enabled` 开启时，机器人才会发送。
+
+<ParamField path="onSttRawText" type="STTRawTextData">
+  STT 产出的每一条转写文本，含中间结果与最终结果。
+
+  <Expandable title="STTRawTextData">
+    <ParamField path="text" type="string">
+      转写出的文本。
+    </ParamField>
+    <ParamField path="final" type="boolean">
+      文本是最终结果（true）还是中间结果（false）。
+    </ParamField>
+    <ParamField path="timestamp" type="string">
+      转写的时间戳。
+    </ParamField>
+    <ParamField path="user_id" type="string">
+      该转写所属用户的 ID。
+    </ParamField>
+    <ParamField path="speaker" type="TranscriptionSpeaker" optional>
+      说话人是谁——当机器人的 STT 服务通过说话人分离（diarization）区分说话人时提供。
+      `user_id` 是传输层参与者，而此字段能区分共用同一个麦克风的多个说话人。`{ label, number }`：`label` 是 STT
+      服务商给该说话人的标签，例如 "A" 或 "S1"，`number` 是按说话人首次开口顺序排列的序号，从 1 开始。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onLlmRawText" type="LLMRawTextData">
+  LLM 流式产出的每一段文本。
+
+  <Expandable title="LLMRawTextData">
+    <ParamField path="text" type="string">
+      该段文本。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onTtsRawText" type="TTSRawTextData">
+  TTS 播出的文本，随播出实时提供。
+
+  <Expandable title="TTSRawTextData">
+    <ParamField path="text" type="string">
+      播出的文本。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### 函数调用
+
+<ParamField path="onLLMFunctionCallStarted" type="LLMFunctionCallStartedData">
+  LLM 已发起一次函数调用。包含哪些元数据取决于服务器的 [`function_call_report_level`](/zh-CN/api-reference/server/rtvi/rtvi-observer) 配置。
+
+  <Expandable title="LLMFunctionCallStartedData">
+    <ParamField path="function_name" type="string">
+      被调用函数的名称。仅当上报级别为 `NAME` 或 `FULL` 时包含。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onLLMFunctionCallInProgress" type="LLMFunctionCallInProgressData">
+  一次函数调用正在进行中。它取代已弃用的 `onLLMFunctionCall` 回调；当消息带有 `function_name` 时，该事件会触发已注册的
+  [`FunctionCallHandler`](/zh-CN/api-reference/client/js/client-methods#registerfunctioncallhandler)。
+
+  <Expandable title="LLMFunctionCallInProgressData">
+    <ParamField path="function_name" type="string">
+      被调用函数的名称。仅当上报级别为 `NAME` 或 `FULL` 时包含。
+    </ParamField>
+    <ParamField path="tool_call_id" type="string">
+      本次函数调用的唯一标识。
+    </ParamField>
+    <ParamField path="arguments" type="Record<string, unknown>">
+      传给函数的参数。仅当上报级别为 `FULL` 时包含。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onLLMFunctionCallStopped" type="LLMFunctionCallStoppedData">
+  一次函数调用已完成或被取消。
+
+  <Expandable title="LLMFunctionCallStoppedData">
+    <ParamField path="function_name" type="string">
+      被调用函数的名称。仅当上报级别为 `NAME` 或 `FULL` 时包含。
+    </ParamField>
+    <ParamField path="tool_call_id" type="string">
+      与原始函数调用匹配的标识。
+    </ParamField>
+    <ParamField path="cancelled" type="boolean">
+      函数调用是否在完成前被取消。
+    </ParamField>
+    <ParamField path="result" type="unknown">
+      函数调用的结果（如有）。仅当上报级别为 `FULL` 时包含。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="onLLMFunctionCall" type="LLMFunctionCallData" deprecated>
+  _自 client-js 1.6.0 起弃用。_请改用 `onLLMFunctionCallInProgress`。 来自 LLM
+  的函数调用请求。
+</ParamField>
+
+### 用户界面
+
+<ParamField path="onUICommand" type="data:UICommandData">
+  机器人发送了供你的应用执行的 UI 命令。`data` 为 `{ command, payload }`；标准命令有 `scroll_to`、`highlight`、`select_text`、`click`、`focus`、
+  `set_input_value`、`toast` 和 `navigate`（[React
+  SDK](/zh-CN/api-reference/client/react/hooks) 内置了默认处理函数）。
+  payload 结构见 [RTVI 标准](/api-reference/standards/rtvi/latest#user-interface)。
+</ParamField>
+
+<ParamField path="onUIJobGroup" type="data:UIJobGroupData">
+  机器人派发的后台任务的生命周期信封，用于渲染进度卡片。`data.kind` 为
+  `group_started`、`job_update`、 `job_completed` 或 `group_completed`。可用
+  [`cancelUIJobGroup()`](/zh-CN/api-reference/client/js/client-methods)
+  取消一个组。
+</ParamField>
+
+### 对话流
+
+<ParamField path="onFlowNodeEntered" type="data:FlowNodeEnteredData">
+  用 Pipecat Flows
+  构建的机器人对话流进入了某个节点，包括它的第一个节点以及再次进入的节点（RTVI
+  2.4.0+）。`FlowNodeEnteredData` 的字段见
+  [`flowNode`](/zh-CN/api-reference/client/js/client-methods#flownode)。
+</ParamField>
+
+### 其他
+
+<ParamField path="onMetrics" type="data:PipecatMetricsData">
+  Pipecat 提供的管道指标数据。[了解更多](/zh-CN/pipecat/fundamentals/metrics)。
+</ParamField>
+
+## 事件
+
+上述每个回调都有对应的事件，可用 `.on()` 方法监听。这样你可以根据偏好的架构，用回调或事件监听器处理相同的功能。
+
+下面是事件与对应回调的完整对照参考：
+
+### 状态与连接事件
+
+| 事件名                  | 回调名                    | 数据类型         |
+| ----------------------- | ------------------------- | ---------------- |
+| `Connected`             | `onConnected`             | -                |
+| `Disconnected`          | `onDisconnected`          | -                |
+| `TransportStateChanged` | `onTransportStateChanged` | `TransportState` |
+| `BotStarted`            | `onBotStarted`            | `unknown`        |
+| `BotReady`              | `onBotReady`              | `BotReadyData`   |
+| `BotConnected`          | `onBotConnected`          | `Participant`    |
+| `BotDisconnected`       | `onBotDisconnected`       | `Participant`    |
+| `ParticipantConnected`  | `onParticipantJoined`     | `Participant`    |
+| `ParticipantLeft`       | `onParticipantLeft`       | `Participant`    |
+
+### 消息与错误事件
+
+| 事件名               | 回调名                 | 数据类型                  |
+| -------------------- | ---------------------- | ------------------------- |
+| `ServerMessage`      | `onServerMessage`      | `any`                     |
+| `SystemLog`          | `onSystemLog`          | `SystemLogData`           |
+| `MessageError`       | `onMessageError`       | `RTVIMessage`             |
+| `Error`              | `onError`              | `RTVIMessage`             |
+| `UnsupportedFeature` | `onUnsupportedFeature` | `UnsupportedFeatureError` |
+
+### 媒体事件
+
+| 事件名                     | 回调名                       | 数据类型                        |
+| -------------------------- | ---------------------------- | ------------------------------- |
+| `TrackStarted`             | `onTrackStarted`             | `MediaStreamTrack, Participant` |
+| `TrackStopped`             | `onTrackStopped`             | `MediaStreamTrack, Participant` |
+| `AvailableMicsUpdated`     | `onAvailableMicsUpdated`     | `MediaDeviceInfo[]`             |
+| `AvailableCamsUpdated`     | `onAvailableCamsUpdated`     | `MediaDeviceInfo[]`             |
+| `MicUpdated`               | `onMicUpdated`               | `MediaDeviceInfo`               |
+| `CamUpdated`               | `onCamUpdated`               | `MediaDeviceInfo`               |
+| `SpeakerUpdated`           | `onSpeakerUpdated`           | `MediaDeviceInfo`               |
+| `AvailableSpeakersUpdated` | `onAvailableSpeakersUpdated` | `MediaDeviceInfo[]`             |
+| `ScreenTrackStarted`       | `onScreenTrackStarted`       | `MediaStreamTrack, Participant` |
+| `ScreenTrackStopped`       | `onScreenTrackStopped`       | `MediaStreamTrack, Participant` |
+| `ScreenShareError`         | `onScreenShareError`         | `string`                        |
+| `MediaStateUpdated`        | `onMediaStateChanged`        | `MediaState`                    |
+| `MediaSupportUpdated`      | `onMediaSupportChanged`      | `MediaSupport`                  |
+| `DeviceError`              | `onDeviceError`              | `DeviceError`                   |
+
+### 音频活动事件
+
+| 事件名                   | 回调名                     | 数据类型              |
+| ------------------------ | -------------------------- | --------------------- |
+| `ClientUserAudioLevel`   | `onClientUserAudioLevel`   | `number`              |
+| `ClientBotAudioLevel`    | `onClientBotAudioLevel`    | `number`              |
+| ~`LocalAudioLevel`~      | ~`onLocalAudioLevel`~      | `number`              |
+| ~`RemoteAudioLevel`~     | ~`onRemoteAudioLevel`~     | `number, Participant` |
+| `ServerUserAudioLevel`   | `onServerUserAudioLevel`   | `AudioLevelData`      |
+| `ServerBotAudioLevel`    | `onServerBotAudioLevel`    | `AudioLevelData`      |
+| `BotStartedSpeaking`     | `onBotStartedSpeaking`     | -                     |
+| `BotStoppedSpeaking`     | `onBotStoppedSpeaking`     | -                     |
+| `BotInterrupted`         | `onBotInterrupted`         | -                     |
+| `UserStartedSpeaking`    | `onUserStartedSpeaking`    | -                     |
+| `UserStoppedSpeaking`    | `onUserStoppedSpeaking`    | -                     |
+| `VadUserStartedSpeaking` | `onVadUserStartedSpeaking` | -                     |
+| `VadUserStoppedSpeaking` | `onVadUserStoppedSpeaking` | -                     |
+| `UserMuteStarted`        | `onUserMuteStarted`        | -                     |
+| `UserMuteStopped`        | `onUserMuteStopped`        | -                     |
+
+### 文本与转写事件
+
+| 事件名             | 回调名               | 数据类型          |
+| ------------------ | -------------------- | ----------------- |
+| ~`UserTranscript`~ | ~`onUserTranscript`~ | `TranscriptData`  |
+| `UserInput`        | `onUserInput`        | `UserInputData`   |
+| `UserLlmText`      | `onUserLlmText`      | `UserLLMTextData` |
+| `BotOutput`        | `onBotOutput`        | `BotOutputData`   |
+| ~`BotTranscript`~  | ~`onBotTranscript`~  | `BotLLMTextData`  |
+| ~`BotLlmText`~     | ~`onBotLlmText`~     | `BotLLMTextData`  |
+| ~`BotTtsText`~     | ~`onBotTtsText`~     | `BotTTSTextData`  |
+| `SttRawText`       | `onSttRawText`       | `STTRawTextData`  |
+| `LlmRawText`       | `onLlmRawText`       | `LLMRawTextData`  |
+| `TtsRawText`       | `onTtsRawText`       | `TTSRawTextData`  |
+
+### 服务状态事件
+
+| 事件名                 | 回调名                   | 数据类型                   |
+| ---------------------- | ------------------------ | -------------------------- |
+| `BotLlmSearchResponse` | `onBotLlmSearchResponse` | `BotLLMSearchResponseData` |
+| `BotLlmMarker`         | `onBotLlmMarker`         | `BotLLMMarkerData`         |
+| `BotLlmStarted`        | `onBotLlmStarted`        | -                          |
+| `BotLlmStopped`        | `onBotLlmStopped`        | -                          |
+| `BotTtsStarted`        | `onBotTtsStarted`        | -                          |
+| `BotTtsStopped`        | `onBotTtsStopped`        | -                          |
+
+### 函数调用事件
+
+| 事件名                      | 回调名                        | 数据类型                        |
+| --------------------------- | ----------------------------- | ------------------------------- |
+| `LLMFunctionCallStarted`    | `onLLMFunctionCallStarted`    | `LLMFunctionCallStartedData`    |
+| `LLMFunctionCallInProgress` | `onLLMFunctionCallInProgress` | `LLMFunctionCallInProgressData` |
+| `LLMFunctionCallStopped`    | `onLLMFunctionCallStopped`    | `LLMFunctionCallStoppedData`    |
+| ~`LLMFunctionCall`~         | ~`onLLMFunctionCall`~         | `LLMFunctionCallData`           |
+
+### 用户界面事件
+
+| 事件名       | 回调名         | 数据类型         |
+| ------------ | -------------- | ---------------- |
+| `UICommand`  | `onUICommand`  | `UICommandData`  |
+| `UIJobGroup` | `onUIJobGroup` | `UIJobGroupData` |
+
+流式快照与发送 UI 事件属于[客户端方法](/zh-CN/api-reference/client/js/client-methods)；payload 类型见 [RTVI 标准](/api-reference/standards/rtvi/latest#user-interface)。
+
+### 对话流事件
+
+| 事件名            | 回调名              | 数据类型              |
+| ----------------- | ------------------- | --------------------- |
+| `FlowNodeEntered` | `onFlowNodeEntered` | `FlowNodeEnteredData` |
+
+### 其他事件
+
+| 事件名    | 回调名      | 数据类型             |
+| --------- | ----------- | -------------------- |
+| `Metrics` | `onMetrics` | `PipecatMetricsData` |
+
+## 用法示例
+
+```typescript
+import { PipecatClient, RTVIEvent } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+// Using callbacks
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  callbacks: {
+    onBotReady: () => console.log("Bot ready via callback"),
+    onUserInput: (data) => console.log("User said:", data.text),
+  },
+});
+
+// Alternate approach: Using event listeners
+pcClient.on(RTVIEvent.BotReady, () => {
+  console.log("Bot ready via event");
+});
+```
+
+## 传输兼容性
+
+<TransportTable rows={callbacks()} />

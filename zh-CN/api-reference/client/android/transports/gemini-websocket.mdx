@@ -1,0 +1,128 @@
+---
+title: "Gemini Live WebSocket 传输"
+"og:title": "Gemini Live WebSocket 传输 - Android SDK"
+sidebarTitle: "Gemini Live"
+description: "Pipecat Android SDK 的 Gemini Live WebSocket 传输：让 Kotlin 应用直连 Google 的 Gemini Live 服务。"
+---
+
+Gemini Live WebSocket 传输实现通过直接的 WebSocket 连接，与 Gemini Live 服务进行实时音频通信。
+
+<Note>
+  这类传输主要为开发和测试而设计。生产应用需要构建一个使用服务器友好传输 （如
+  [DailyTransport](./daily)）的服务器组件，以安全地处理 API 密钥。
+</Note>
+
+## 安装
+
+把传输依赖加入 `app/build.gradle.kts`：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:gemini-live-websocket-transport:1.2.0")
+}
+```
+
+在 `AndroidManifest.xml` 中添加麦克风权限：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+```
+
+## Usage
+
+```kotlin
+import ai.pipecat.client.PipecatClientOptions
+import ai.pipecat.client.PipecatEventCallbacks
+import ai.pipecat.client.gemini_live_websocket.GeminiLiveWebsocketTransport
+import ai.pipecat.client.gemini_live_websocket.GeminiServiceOptions
+import ai.pipecat.client.gemini_live_websocket.PipecatClientGeminiLiveWebsocket
+import ai.pipecat.client.types.BotReadyData
+
+val callbacks = object : PipecatEventCallbacks() {
+    override fun onBackendError(message: String) {
+        Log.e(TAG, "Backend error: $message")
+    }
+
+    override fun onBotReady(data: BotReadyData) {
+        Log.d(TAG, "Bot is ready")
+    }
+}
+
+val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+val client = PipecatClientGeminiLiveWebsocket(GeminiLiveWebsocketTransport(context), options)
+
+client.connect(
+    GeminiServiceOptions.withDefaults(
+        apiKey = "your-gemini-api-key",
+        voice = "Puck",
+        initialUserMessage = "How tall is the Eiffel Tower?"
+    )
+).withCallback { result ->
+    result.errorOrNull?.let { Log.e(TAG, "Connection failed: $it") }
+}
+```
+
+## 配置
+
+### GeminiServiceOptions
+
+`connect()` 接受一个 `GeminiServiceOptions`：
+
+| 参数                 | 类型      | 说明                                                    |
+| -------------------- | --------- | ------------------------------------------------------- |
+| `apiKey`             | `String`  | 你的 Gemini API 密钥                                    |
+| `modelConfig`        | `Value`   | Live API 的模型设置（模型名、生成配置、系统指令、工具） |
+| `initialUserMessage` | `String?` | 会话开始时发送的可选消息                                |
+
+### GeminiServiceOptions.withDefaults
+
+常见场景下，`GeminiServiceOptions.withDefaults()` 会替你构建 `modelConfig`（以给定语音输出音频）：
+
+| 参数                 | 类型          | 说明                                                     |
+| -------------------- | ------------- | -------------------------------------------------------- |
+| `apiKey`             | `String`      | 你的 Gemini API 密钥                                     |
+| `model`              | `String`      | 模型名（默认：`"models/gemini-3.1-flash-live-preview"`） |
+| `initialUserMessage` | `String?`     | 会话开始时发送的可选消息                                 |
+| `voice`              | `String`      | 语音名称（默认：`"Puck"`）                               |
+| `systemInstruction`  | `Value?`      | 可选的系统指令                                           |
+| `tools`              | `Value.Array` | 可选的工具/函数定义                                      |
+
+### 音频设备
+
+该传输为音频路由提供静态常量：
+
+```kotlin
+// Route audio to speakerphone (default) or earpiece
+client.updateMic(GeminiLiveWebsocketTransport.AudioDevices.Speakerphone.id)
+client.updateMic(GeminiLiveWebsocketTransport.AudioDevices.Earpiece.id)
+```
+
+## 资源
+
+<CardGroup cols={2}>
+  <Card
+    horizontal
+    title="演示"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-client-android-gemini-live-websocket-demo"
+  >
+    简单聊天机器人演示
+  </Card>
+
+  <Card
+    horizontal
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-android-transports/"
+  >
+    客户端传输
+  </Card>
+</CardGroup>
+
+<Card
+  title="Pipecat Android 客户端参考"
+  icon="book-open"
+  href="https://docs-android.pipecat.ai/"
+>
+  Pipecat Android 客户端的完整 API 文档。
+</Card>

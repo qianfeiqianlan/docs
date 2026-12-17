@@ -1,0 +1,140 @@
+---
+title: "使用 OpenAI 音频模型与 API 构建"
+sidebarTitle: "OpenAI 音频模型与 API"
+description: "在 Pipecat 中使用 OpenAI 音频模型构建语音智能体：STT 转写、Chat Completions、TTS、Realtime API 与 Live API，以及级联与语音到语音两种架构如何选择。"
+---
+
+本指南概述 OpenAI 通过其 API 提供的音频能力，并附上 Pipecat 示例代码的链接。
+
+## 构建语音到语音应用的两种方式
+
+构建语音到语音（voice-to-voice）应用有两种方式：
+
+1. 级联模型（cascaded models）方式：转写、LLM 与语音生成分别使用独立的模型。
+
+<Frame>![OpenAI 级联管道](/images/openai-cascade.jpg)</Frame>
+
+级联管道用 Pipecat 代码写出来是这样的。这里有一个[使用级联管道的单文件示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-openai.py)。（Pipecat 核心概念概述见下文。）
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline(
+    [
+        transport.input(),
+        speech_to_text,
+        context_aggregator.user(),
+        llm,
+        text_to_speech,
+        context_aggregator.assistant(),
+        transport.output(),
+    ]
+)
+```
+
+2. 使用单一的语音到语音模型。这种方式在概念上简单得多。不过要注意，大多数应用还需要实现函数调用、检索增强搜索、上下文管理以及与现有系统的集成，因此核心管道只是应用复杂度的一部分。
+
+<Frame>![OpenAI 语音到语音管道](/images/openai-s2s.jpg)</Frame>
+
+语音到语音管道用 Pipecat 代码写出来是这样的。这里有一个[使用 OpenAI Realtime API 的单文件示例](https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-openai.py)。
+
+```python
+pipeline = Pipeline(
+    [
+        transport.input(),
+        context_aggregator.user(),
+        speech_to_speech_llm,
+        context_aggregator.assistant(),
+        transport.output(),
+    ]
+)
+```
+
+该如何选择？
+
+- 如果你要实现复杂的工作流，并需要尽可能好的指令遵循性能与函数调用可靠性，级联模型方式更合适。以文本到文本模式运行的 `gpt-4o` 模型在指令遵循与函数调用方面表现最强。
+- 语音到语音方式在音频理解和拟人化语音输出上更胜一筹。如果你的应用以自由、开放的对话为主，这些特性可能比指令遵循与函数调用性能更重要。另请注意，`gpt-4o-audio-preview` 与 OpenAI Realtime API 目前仍是 beta 产品。
+
+## OpenAI 音频模型与 API
+
+### Transcription API（转写）
+
+- 模型：`gpt-realtime-whisper`（流式默认）、`gpt-4o-transcribe`、`gpt-4o-mini-transcribe`
+- Pipecat 服务：`OpenAISTTService`、`OpenAIRealtimeSTTService`（[参考文档](/zh-CN/api-reference/server/services/stt/openai)）
+- OpenAI 端点：`/v1/audio/transcriptions`（[文档](https://platform.openai.com/docs/api-reference/audio/createTranscription)）
+
+### Chat Completions API
+
+- 模型：`gpt-4o`、`gpt-4o-mini`、`gpt-4o-audio-preview`
+- Pipecat 服务：`OpenAILLMService`（[参考文档](/zh-CN/api-reference/server/services/llm/openai)）
+- OpenAI 端点：`/v1/chat/completions`（[文档](https://platform.openai.com/docs/api-reference/chat)）
+
+### Realtime API
+
+- 模型：`gpt-realtime-2.1`、`gpt-realtime-2`、`gpt-realtime-1.5`、`gpt-realtime`
+- Pipecat 服务：`OpenAIRealtimeLLMService`（[参考文档](/zh-CN/api-reference/server/services/s2s/openai)）
+- OpenAI 文档（[概述](https://platform.openai.com/docs/guides/realtime)）
+
+### Live API
+
+- 模型：`gpt-live-1.1`
+- Pipecat 服务：`OpenAILiveLLMService`（[参考文档](/zh-CN/api-reference/server/services/s2s/openai-live)）
+- OpenAI 文档（[概述](https://developers.openai.com/api/docs/guides/live)）
+- 全双工语音到语音，可将工具与推理委托给后端模型
+
+### Speech API
+
+- 模型：`gpt-4o-mini-tts`
+- Pipecat 服务：`OpenAITTSService`，已弃用（[参考文档](/zh-CN/api-reference/server/services/tts/openai)）。请改用 `OpenAIRealtimeTTSService`。
+- OpenAI 端点：`/v1/audio/speech`（[文档](https://platform.openai.com/docs/api-reference/audio/createSpeech)）
+
+## 示例代码与起步套件
+
+_如果你有希望本文链接的代码示例或起步套件，请告诉我们。我们可以添加帮助大家上手 OpenAI 音频模型与 API 的示例。_
+
+### 单文件示例
+
+<CardGroup cols={2}>
+  <Card
+    title="OpenAI STT → LLM → TTS"
+    icon="code"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-openai.py"
+  >
+    完整实现，演示使用 OpenAI 服务的级联方式
+  </Card>
+
+<Card
+  title="OpenAI Realtime API"
+  icon="tower-broadcast"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-openai.py"
+>
+  使用 OpenAI Realtime API 的语音到语音实现
+</Card>
+
+<Card
+  title="OpenAI Live API（Responses 委托）"
+  icon="tower-broadcast"
+  href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-openai-live-responses-delegation.py"
+>
+  OpenAI Live，使用 OpenAI 托管的后端处理工具与推理
+</Card>
+
+  <Card
+    title="OpenAI Live API（客户端委托）"
+    icon="tower-broadcast"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/realtime/realtime-openai-live-client-delegation.py"
+  >
+    OpenAI Live，委托给运行任意 LLM 的 Pipecat 后端 Worker
+  </Card>
+</CardGroup>
+
+### OpenAI + Twilio + Pipecat Cloud
+
+[这个起步套件](https://github.com/daily-co/pcc-openai-twilio/)是一个完整的电话语音智能体，可以聊 NCAA March Madness 篮球锦标赛，并通过函数调用查询实时比赛信息。
+
+<Frame>
+![OpenAI Twilio](/images/openai-twilio.png)
+
+</Frame>
+
+该起步套件包含两种机器人配置：级联模型与语音到语音。代码可以打包部署到 Pipecat Cloud——一个用于托管 Pipecat 智能体的商业平台。

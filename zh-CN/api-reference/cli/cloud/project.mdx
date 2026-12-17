@@ -1,0 +1,958 @@
+---
+title: "pipecat cloud project（项目）"
+sidebarTitle: "project"
+description: "pipecat cloud project 子命令管理 Pipecat Cloud 项目：状态、日志、会话、环境、晋级、PR 预览与监视路径。"
+---
+
+import {
+  cliMinVersion,
+  SelfHostedCliNote,
+} from "/snippets/self-hosted-vars.mdx";
+
+`project` 命令管理你部署和运行的一切。项目是带环境的智能体，而每个环境本身就是一个智能体，因此一组命令同时覆盖两者：命令中写出项目名，`--env` 则指向它的某个环境。
+
+```shell
+pipecat cloud project status my-bot
+pipecat cloud project status my-bot --env staging
+pipecat cloud project logs my-bot --env pr-7
+```
+
+智能体自己的名字在任何能写项目名的地方都有效，因此 `project status my-bot-pr-7` 与 `--env pr-7` 指向同一个预览。项目就是它自己的 `production`
+环境，因此 `--env production` 指向项目本身，与不带 `--env` 直接写项目名完全一样。
+
+环境命令背后的概念，参见[项目与环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)。
+
+<Warning>
+  `pipecat cloud agent` 已弃用。下面每条命令仍以该名称工作，并在 stderr
+  打印一条提示。请使用 `project`，用 `--env` 指向某个环境。
+</Warning>
+
+## start
+
+启动一个已部署的智能体实例，创建一个活动会话。
+
+**用法：**
+
+```shell
+pipecat cloud project start [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string">
+  智能体部署的唯一字符串标识。不能包含空格。默认取 `pcc-deploy.toml` 中的
+  `agent_name`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--config-file" type="string">
+  备用部署配置文件的路径。默认为 `pcc-deploy.toml`。
+</ParamField>
+
+<ParamField path="--api-key / -k" type="string">
+  用于智能体部署身份验证的公共 API 密钥。默认使用配置中已设置的密钥。
+
+更多信息参见 [API 密钥](/zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations)。
+
+</ParamField>
+
+<ParamField path="--data / -d" type="string">
+  传给智能体部署的字符串化 JSON 对象。这些数据会作为 `data`
+  参数在你的 `bot()` 方法中对智能体可用。
+
+更多信息见[此处](/zh-CN/pipecat-cloud/fundamentals/active-sessions)。
+
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  在发出启动请求前跳过摘要确认。
+</ParamField>
+
+<ParamField path="--use-daily / -D" type="boolean" default="false">
+  为智能体创建一个 Daily WebRTC 会话。
+</ParamField>
+
+<ParamField path="--daily-properties / -p" type="string">
+字符串化 JSON 对象，携带用于定制 WebRTC 会话的 Daily
+房间属性。仅在 `--use-daily` 设为 true 时使用。
+
+可用属性参见 [Daily API
+文档](https://docs.daily.co/reference/rest-api/rooms/config)。
+
+</ParamField>
+
+<ParamField path="--organization / -o" type="str">
+  要为其启动智能体的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## stop
+
+停止一个活动智能体会话并清理其资源。
+
+**用法：**
+
+```shell
+pipecat cloud project stop [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string">
+  智能体名称。不能包含空格。默认取 `pcc-deploy.toml` 中的 `agent_name`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--config-file" type="string">
+  备用部署配置文件的路径。默认为 `pcc-deploy.toml`。
+</ParamField>
+
+<ParamField path="--session-id / -s" type="string" required>
+  要停止的会话 ID。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  在停止会话前跳过确认提示。
+</ParamField>
+
+## status
+
+显示智能体部署的当前状态，包括健康与状况、部署的 CPU 架构，以及其最终生效的资源（CPU 与内存）。对以显式资源而非算力规格部署的智能体，规格就显示在这里。
+
+**用法：**
+
+```shell
+pipecat cloud project status [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  智能体部署的唯一字符串标识。不能包含空格。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+对 [GitHub 关联的智能体](#link)，输出还会携带关联的仓库与分支、Dockerfile
+路径与构建子目录、推送是否自动部署、实际运行中的提交，以及最近一次部署尝试及其失败原因（如有）。
+
+运行中的提交与关联的分支可以合法地不同——刚关联仓库之后、重新指向智能体之后，或自动部署关闭且还有未发布提交的时候。当运行中的提交并非来自当前链接时，`status`
+会说明这一点，并指出它实际来自的仓库和分支。
+
+<Tip>
+  当前链接还没有任何运行中的内容时显示为 `— (nothing from this link is live
+  yet)`，这正是你在 `project link` 与第一次 [`project deploy --github`](#deploy)
+  之间会看到的状态。
+</Tip>
+
+对连接了仓库的项目，输出还会携带其[监视路径](/zh-CN/pipecat-cloud/guides/deploy-from-github)、[PR
+预览](/zh-CN/pipecat-cloud/guides/pr-previews)是否开启及预览挂载的密钥集，以及机器人发起的拉取请求是否也生成预览。
+
+对某个环境，输出改为携带它所属的项目及其环境名；对 PR 预览，则携带它所部署的拉取请求。
+
+各环境本身就是一份列表：参见 [`env list`](#env-list)。
+
+## deployments
+
+列出智能体的部署历史，包括镜像版本与时间戳。
+
+**用法：**
+
+```shell
+pipecat cloud project deployments [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  智能体部署的唯一字符串标识。不能包含空格。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## logs
+
+显示来自所有智能体实例的合并日志，便于调试问题。
+
+**用法：**
+
+```shell
+pipecat cloud project logs [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  智能体部署的唯一字符串标识。不能包含空格。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--level / -l" type="string">
+  按严重级别过滤日志：`DEBUG`、`INFO`、`WARNING`、`ERROR` 或
+  `CRITICAL`。省略则返回所有级别。
+</ParamField>
+
+<ParamField path="--format / -f" type="string" default="TEXT">
+  日志行的输出格式：`TEXT` 或 `JSON`。
+</ParamField>
+
+<ParamField path="--limit / -n" type="int" default="100">
+  限制显示的日志行数。
+</ParamField>
+
+<ParamField path="--deployment / -d" type="str">
+  按指定的智能体部署 ID 过滤结果（可从 `pipecat cloud project deployments
+  [project]` 获得）。
+</ParamField>
+
+<ParamField path="--session-id / -s" type="str">
+  按指定的会话 ID 过滤结果（可从 `pipecat cloud project sessions [project]`
+  获得）。
+</ParamField>
+
+## link
+
+把智能体关联到一个 GitHub 仓库和分支，或重新指向已有的关联。要求组织已[连接到 GitHub](/zh-CN/api-reference/cli/cloud/github#connect)。
+
+**用法：**
+
+```shell
+pipecat cloud project link [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  要关联的智能体名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--repo" type="string" required>
+  仓库，格式为 `owner/repo`。
+</ParamField>
+
+<ParamField path="--branch" type="string" required>
+  用于构建和部署的分支。
+</ParamField>
+
+<ParamField path="--dockerfile-path" type="string" default="Dockerfile">
+  Dockerfile 在仓库中的路径。
+</ParamField>
+
+<ParamField path="--subdirectory" type="string">
+  仓库中的构建上下文子目录。
+</ParamField>
+
+<ParamField
+  path="--auto-deploy / --no-auto-deploy"
+  type="boolean"
+  default="--auto-deploy"
+>
+  推送到该分支时是否部署智能体。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project link my-agent --repo my-org/my-bot --branch main
+```
+
+<Note>
+  关联从不改变正在运行的内容。它设定的是*下一次*部署的来源——要现在发布该分支，用
+  [`project deploy --github`](#deploy)。
+</Note>
+
+对已关联的智能体再次运行 `link` 会重新指向它。省略的选项保留已存储的值，因此只改分支不会重置你之前设置的 Dockerfile 路径。
+
+仓库与分支会按 API 适用的同一套规则在本地校验，因此拼写错误会立即失败，而不是等一次往返之后。
+
+## unlink
+
+移除智能体的 GitHub 仓库关联。
+
+**用法：**
+
+```shell
+pipecat cloud project unlink [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  要解除关联的智能体名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+推送不再触发该智能体的部署。正在运行的智能体不受影响，其当前部署保持在线。
+
+## deploy
+
+从 GitHub 关联分支的当前 HEAD 构建并部署智能体，不必等待推送。
+
+**用法：**
+
+```shell
+pipecat cloud project deploy [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  要部署的智能体名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--github" type="boolean" default="false">
+  部署智能体关联的 GitHub
+  分支。目前是本命令支持的唯一模式，因此必须传——不带它时命令以退出码 1
+  结束，并指向 `pipecat cloud deploy`。
+</ParamField>
+
+<ParamField path="--wait" type="boolean" default="false">
+  跟进这次部署，而不是入队即返回。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  智能体所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project deploy my-agent --github --wait
+```
+
+<Note>
+  `--github`
+  采用显式传参而非隐含默认，是为了让本命令日后加入基于镜像的部署时，不会改变现有脚本的行为。要部署镜像或云端构建，用
+  [`pipecat cloud deploy`](/zh-CN/api-reference/cli/cloud/deploy)。
+</Note>
+
+### `--wait` 报告什么
+
+不带 `--wait` 时，命令在部署入队后即返回，并打印将要构建的分支和提交。
+
+带 `--wait` 时，它会跟进部署并报告以下结果之一：
+
+| 结果       | 含义                                               | 退出码                      |
+| ---------- | -------------------------------------------------- | --------------------------- |
+| 成功       | 部署到达终态且成功。                               | 0                           |
+| 失败       | 部署到达终态但失败。会打印原因。                   | 1（`--output json` 时为 0） |
+| 被取代     | 更新的推送接管了最近一次尝试，因此这次不再被报告。 | 0                           |
+| 仍在构建   | 等待结束时仍在观测到且仍在推进。它会在服务端继续。 | 0                           |
+| 从未观测到 | 等待从未看到这次尝试。                             | 1                           |
+
+<Warning>
+  `--wait`
+  的零退出码只表示部署被观测到且未失败，不表示它已完成。仍在构建的部署，或被更新推送取代的部署，同样退出
+  0。使用 `--output json` 时，失败的部署也退出 0：`waitOutcome` 对成功与失败都是
+  `terminal`，因此请以 `latestDeploy.status` 为 `succeeded` 作为判定条件。
+</Warning>
+
+"从未观测到"刻意以非零退出：一次什么都没看到的等待，无法区分健康的构建和一直宕机的
+API，而把它当作成功正是会让 `--wait` 失去部署门槛安全性的原因。
+
+## list
+
+列出组织的项目：即不是其他智能体环境的那些智能体。每行携带项目的区域、命名的环境数量、PR
+预览是否开启及有多少个打开中，以及它的 GitHub 仓库和分支。
+
+**用法：**
+
+```shell
+pipecat cloud project list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--all" type="boolean" default="false">
+  包含环境与 PR 预览，而不只是项目。此时每行还会以 `my-bot > staging`
+  的形式指出环境所属的项目。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要列出项目的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--region / -r" type="string">
+  按区域筛选。未提供时列出所有区域的项目。必须是在用组织的区域之一。环境总是位于其项目的区域。
+</ParamField>
+
+## sessions
+
+列出指定智能体最近的会话，包括已结束的会话。没有会话时，它会建议如何启动新会话。
+
+Status 列区分各会话的结束方式：未到达智能体即结束的会话（"Ended before agent
+start"）、激活超时（"Timeout"）与智能体错误，会与正常完成的会话分开显示。
+
+配合 `--id` 选项使用时，显示某个会话的详细信息，包括带迷你图（sparkline）可视化和百分位摘要的
+CPU 与内存用量，以及生命周期事件：请求何时到达、智能体何时开始服务、会话何时结束。
+
+**用法：**
+
+```shell
+pipecat cloud project sessions [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string">
+  要列出会话的智能体名称。默认取 `pcc-deploy.toml` 中的 `agent_name`。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--config-file" type="string">
+  备用部署配置文件的路径。默认为 `pcc-deploy.toml`。
+</ParamField>
+
+<ParamField path="--id / -i" type="string">
+  显示某个会话的详情而不是列表。显示 CPU
+  与内存用量统计，包括迷你图（sparkline）可视化与百分位摘要（p50、p90、p99）。
+</ParamField>
+
+<ParamField path="--end-state" type="string">
+  按结束方式过滤会话。已知值：`active`、`completed`、
+  `ended_before_agent_start`、`agent_start_timeout`、`terminated`、
+  `agent_error`、`unknown`。其他值会原样传给 API，因此本 CLI
+  版本之后新增的状态仍然可以过滤。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要列出会话的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## delete
+
+删除一个智能体部署。这会阻止再启动新的智能体，并移除所有相关数据。
+
+<Warning>此操作不可逆。所有数据都将丢失。</Warning>
+
+**用法：**
+
+```shell
+pipecat cloud project delete [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="agent-name" type="string" required>
+  智能体部署的唯一字符串标识。不能包含空格。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--env" type="string">
+  对项目的这个环境而非项目本身执行操作。直接用智能体自己的名称同样有效。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要从中删除智能体的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  删除智能体前不请求确认。
+</ParamField>
+
+## env
+
+管理项目的环境。参见[项目与环境](/zh-CN/pipecat-cloud/fundamentals/projects-and-environments)。
+
+### env list
+
+列出项目的环境，`production` 在最前——它就是项目自己的智能体。之后是命名的环境，再之后是 PR
+预览，按拉取请求从新到旧排列。每行携带环境的智能体名、它部署的分支、它运行中的提交，以及它预览的拉取请求。
+
+**用法：**
+
+```shell
+pipecat cloud project env list [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+### env add
+
+把一个已有智能体关联为项目的环境。
+
+**用法：**
+
+```shell
+pipecat cloud project env add [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  环境所属的项目名称。
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  它在项目环境中的称呼。2 到 50
+  个小写字母、数字和连字符，以字母或数字开头和结尾。`production` 即项目本身，以
+  `pr-` 开头的名字保留给 PR 预览。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--agent" type="string" required>
+  要关联为该环境的已有智能体名称。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project env add my-bot staging --agent my-bot-staging
+```
+
+智能体必须已存在。先用 [`pipecat cloud
+deploy`](/zh-CN/api-reference/cli/cloud/deploy) 创建，然后再关联。
+
+关联不会改变智能体运行的内容：它保留自己的仓库关联、密钥集和扩缩容配置，并从此遵循项目的监视路径。用不同的名字再次运行
+`env add` 会重命名环境；用不同的项目再次运行则会移动它。
+
+名字会按 API 适用的同一套规则在本地校验，因此拼写错误会立即失败，而不是等一次往返之后。当智能体与项目不在同一区域、任一侧已有环境、项目开启了
+PR 预览、名字已被其他环境占用，或智能体本身是一个 PR 预览时，API 会拒绝关联。
+
+### env remove
+
+解除环境与其项目的关联。
+
+**用法：**
+
+```shell
+pipecat cloud project env remove [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  要解除关联的环境，按其环境名指定。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+智能体保留，照原样继续运行，并成为它自己的一个项目。它此前遵循的项目监视路径变为它自己的，因此它会像以前一样继续部署。要让它同时停止运行，用
+[`delete`](#delete) 删除它。
+
+PR 预览不能解除关联：它的关联属于它的拉取请求。
+
+### env promote
+
+把环境正在运行的代码部署到项目上。
+
+**用法：**
+
+```shell
+pipecat cloud project env promote [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  要部署到其上的项目名称。
+</ParamField>
+
+<ParamField path="name" type="string" required>
+  要晋级的环境，按其环境名指定。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project env promote my-bot staging
+```
+
+它部署的是环境当前部署背后的构建，或它部署时所用的镜像。不会重新构建任何东西。
+
+晋级只移动代码：项目保留自己的密钥、扩缩容配置和算力规格。没有任何部署的环境没有可晋级的内容，命令会说明这一点并以退出码 1 结束。
+
+命令在 API 接受部署后即返回；滚动发布随后进行。用 `pipecat cloud project status my-bot` 观察进度。
+
+## previews
+
+管理项目的 [PR 预览](/zh-CN/pipecat-cloud/guides/pr-previews)。
+
+### previews status
+
+显示项目的 PR 预览是否开启，以及打开中的预览。
+
+**用法：**
+
+```shell
+pipecat cloud project previews status [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+预览开启时会报告预览挂载的密钥集、是否包含机器人拉取请求，以及项目的监视路径，然后列出打开中的预览。
+
+### previews enable
+
+开启项目的 PR 预览，并指定预览挂载的密钥集。
+
+**用法：**
+
+```shell
+pipecat cloud project previews enable [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--secret-set" type="string" required>
+  每个预览替代项目自己的密钥集挂载的密钥集。它必须存在、是密钥集而非镜像拉取密钥，且位于项目的区域。
+</ParamField>
+
+<ParamField
+  path="--bot-pull-requests / --no-bot-pull-requests"
+  type="boolean"
+  default="--no-bot-pull-requests"
+>
+  机器人发起的拉取请求是否也生成预览。省略时保留已存储的设置。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project previews enable my-bot --secret-set preview-secrets
+```
+
+选定密钥集即是开启预览。项目需要连接一个 GitHub 仓库；本身是环境的智能体不能开启预览。
+
+### previews disable
+
+关闭项目的 PR 预览。
+
+**用法：**
+
+```shell
+pipecat cloud project previews disable [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+已存在的预览会在几分钟内删除。无论项目处于什么状态，关闭预览总是成功。
+
+## watch-paths
+
+管理项目的[监视路径](/zh-CN/pipecat-cloud/guides/deploy-from-github)。它们是一项项目设置：项目、它的环境与它的 PR
+预览都遵循同一份列表。
+
+### watch-paths show
+
+打印项目的监视路径。
+
+**用法：**
+
+```shell
+pipecat cloud project watch-paths show [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+没有监视路径的项目会部署每一次变更，命令会说明这一点。没有连接仓库的项目没有监视路径，命令以退出码 1 结束。
+
+### watch-paths set
+
+设置项目的监视路径，替换现有的。
+
+**用法：**
+
+```shell
+pipecat cloud project watch-paths set [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+<ParamField path="paths" type="string..." required>
+  一个或多个 glob 模式，变更必须匹配其一才会部署，相对于仓库根目录。前导 `!`
+  表示排除。文件夹写 `bot` 或
+  `bot/**`：带尾部斜杠会被拒绝。参见[编写模式](/zh-CN/pipecat-cloud/guides/deploy-from-github)。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+```shell
+pipecat cloud project watch-paths set my-bot 'bot/**' 'shared/**'
+```
+
+在环境上设置会被拒绝，并提示你去项目上设置。
+
+### watch-paths clear
+
+清空项目的监视路径，让每一次变更都部署。
+
+**用法：**
+
+```shell
+pipecat cloud project watch-paths clear [ARGS] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="project" type="string" required>
+  项目名称。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  项目所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## profiles
+
+<SelfHostedCliNote />
+
+`profiles` 子命令管理组织为[自托管区域](/zh-CN/pipecat-cloud/enterprise/sizing)定义的算力规格。算力规格是一个命名的 CPU
+与内存形态，部署时用 `--profile` 选择。规格的修改只作用于之后的部署：正在运行的智能体保留其部署当时捕获的资源。
+
+### profiles list
+
+列出平台的算力规格以及你的组织定义的规格，包括 CPU、内存、来源，以及各自是否启用。
+
+**用法：**
+
+```shell
+pipecat cloud project profiles list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要列出规格的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+### profiles create
+
+创建一个组织定义的算力规格。
+
+**用法：**
+
+```shell
+pipecat cloud project profiles create [NAME] --cpu [CPU] --memory [MEMORY] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="name" type="string" required>
+  规格名称，部署时与 `--profile`
+  搭配使用。小写字母、数字和连字符；不得与平台规格名冲突。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--cpu" type="string" required>
+  CPU 数量，如 `2` 或 `500m`。
+</ParamField>
+
+<ParamField path="--memory" type="string" required>
+  内存数量，如 `4Gi`。
+</ParamField>
+
+<ParamField path="--display-name" type="string">
+  控制台中显示的人类可读名称。默认为规格名。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  在哪个组织中创建规格。未提供时使用配置中的当前组织。
+</ParamField>
+
+### profiles update
+
+修改规格的规格值或显示名称。CPU 与内存一起更新。
+
+**用法：**
+
+```shell
+pipecat cloud project profiles update [NAME] [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--cpu" type="string">
+  新的 CPU 数量。需要 `--memory`。
+</ParamField>
+
+<ParamField path="--memory" type="string">
+  新的内存数量。需要 `--cpu`。
+</ParamField>
+
+<ParamField path="--display-name" type="string">
+  新的人类可读名称。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  规格所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+### profiles disable
+
+让一个规格退出新部署的可用范围。已有部署不受影响。禁用可以用 `enable` 恢复。
+
+**用法：**
+
+```shell
+pipecat cloud project profiles disable [NAME] [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  规格所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+### profiles enable
+
+重新启用一个已禁用的规格，用于新部署。
+
+**用法：**
+
+```shell
+pipecat cloud project profiles enable [NAME] [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  规格所属的组织。未提供时使用配置中的当前组织。
+</ParamField>

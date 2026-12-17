@@ -1,0 +1,117 @@
+---
+title: "floe-guard"
+sidebarTitle: "Floe"
+"og:title": "floe-guard - Pipecat 本地预算护栏"
+description: "面向 Pipecat 语音智能体的本地预算护栏：按环节（STT、LLM、TTS、电话）计价，在下一轮次越过支出上限前硬停止。无需账号，无需网络。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="Floe Labs"
+  maintainerUrl="https://github.com/Floe-Labs"
+  repo="https://github.com/Floe-Labs/floe-guard"
+/>
+
+## 概述
+
+`FloeBudgetGuardProcessor` 是 Pipecat 的 [floe-guard](https://github.com/Floe-Labs/floe-guard)
+预算处理器。把它放在 LLM 服务之后，它就**逐轮次**执行支出上限——轮次开始前预留额度，按管道报告的真实用量结算，并硬停止将要越过预算的轮次（失控的智能体会死在
+$0.10，而不是死在账单上）。它按包内自带的成本表对通话的每个环节计价——STT（$/秒）、LLM（$/token）、TTS（$/千字符）与电话（$/分钟）——**无需账号、无需 API
+密钥、无需网络调用**，就能得到每通电话的成本明细。
+
+想要**托管**版本——统一的服务端台账、强制支出上限、Floe 账号（BYOK 或免密钥）下每通电话的成本明细？那是
+`pipecat-floe` 服务，文档见
+[LLM](/zh-CN/api-reference/server/services/llm/floe)、
+[STT](/zh-CN/api-reference/server/services/stt/floe) 和
+[TTS](/zh-CN/api-reference/server/services/tts/floe)。这里的 `floe-guard`
+是免费、本地、无需账号的护栏；`pipecat-floe` 是它的计量托管版。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/Floe-Labs/floe-guard"
+  >
+    floe-guard 的源代码、示例与 issue
+  </Card>
+  <Card title="PyPI 包" icon="cube" href="https://pypi.org/project/floe-guard/">
+    PyPI 上的 `floe-guard` 包
+  </Card>
+  <Card
+    title="可运行示例"
+    icon="play"
+    href="https://github.com/Floe-Labs/floe-guard/blob/main/examples/voice_call_cost_pipecat.py"
+  >
+    无需网络、无需密钥的示例，打印分环节的通话成本明细
+  </Card>
+  <Card
+    title="文档"
+    icon="book"
+    href="https://github.com/Floe-Labs/floe-guard#pipecat-voice"
+  >
+    floe-guard 的 Pipecat 设置说明
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add "floe-guard[pipecat]"
+```
+
+## 前置条件
+
+**无。** floe-guard 完全在你的进程内运行——无需账号、无需 API 密钥、无需环境变量、无需网络调用。价格来自包内自带的成本表。
+
+## 配置
+
+`FloeBudgetGuardProcessor` 接受一个 `BudgetGuard`（你的上限），并可为每个环节传入
+voice-map 供应商键，让 STT / TTS / 电话自动计价：
+
+| 参数                 | 说明                                                                           |
+| -------------------- | ------------------------------------------------------------------------------ |
+| `guard`              | 要执行的 `BudgetGuard` 实例，例如 `BudgetGuard(limit_usd=1.00)`。              |
+| `stt_model`          | STT 环节的 voice-map 供应商键，例如 `"deepgram-nova-3"`（$/秒）。              |
+| `tts_model`          | TTS 环节的 voice-map 供应商键，例如 `"elevenlabs-flash-v2.5"`（$/千字符）。    |
+| `telephony`          | 电话环节的 voice-map 供应商键，例如 `"twilio-us-inbound-local"`（$/分钟）。    |
+| `on_budget_exceeded` | 可选的异步回调，在管道停止前播报一句得体的“收尾”话术。省略则使用默认的硬停止。 |
+
+没有供应商也没有每单位覆盖值的环节不计价；无法计价的供应商会**失败即关断**，而不是按 0 美元静默计量。谈定了费率就传入每单位覆盖值。
+
+## Usage
+
+把处理器**直接放在 LLM 服务之后**，并以启用用量指标的方式创建
+`PipelineWorker`（Pipecat 只在开启时才发出用量帧）：
+
+```python
+from floe_guard import BudgetGuard
+from floe_guard.integrations.pipecat import FloeBudgetGuardProcessor
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+
+guard = BudgetGuard(limit_usd=1.00)                  # your ceiling
+budget = FloeBudgetGuardProcessor(
+    guard,
+    stt_model="deepgram-nova-3",                     # $/sec
+    tts_model="elevenlabs-flash-v2.5",               # $/1k chars
+    telephony="twilio-us-inbound-local",             # $/min
+)
+
+pipeline = Pipeline([transport.input(), stt, llm, budget, tts, transport.output()])
+worker = PipelineWorker(
+    pipeline,
+    params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+)
+```
+
+LLM 与 TTS 依据 Pipecat 发出的帧自动计量。STT 与电话没有原生用量帧，需要显式计量（例如
+1.5 分钟的通话调用 `budget.meter_telephony(1.5)`）。被拦截的轮次默认推入一个致命的
+`ErrorFrame`，或调用你的 `on_budget_exceeded` 回调。参见[可运行示例](https://github.com/Floe-Labs/floe-guard/blob/main/examples/voice_call_cost_pipecat.py)
+——它无需 API 密钥、无需网络即可运行，并打印分环节的成本明细。
+
+## 兼容性
+
+已在 Pipecat 1.x 上测试。`floe-guard[pipecat]` 要求 `pipecat-ai>=1.0`。

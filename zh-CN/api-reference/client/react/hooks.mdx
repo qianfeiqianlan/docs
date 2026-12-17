@@ -1,0 +1,658 @@
+---
+title: "Hooks"
+"og:title": "Hooks（钩子）- React SDK"
+description: "Pipecat React SDK 的 React hooks：客户端访问、媒体设备管理与机器人事件处理，如 usePipecatClient。"
+---
+
+Pipecat React SDK 提供 hooks，用于访问客户端功能、管理媒体设备与处理事件。
+
+## usePipecatClient
+
+提供对最初传给 `PipecatClientProvider` 的 `PipecatClient`
+实例的访问。返回 `PipecatClient | undefined`，在 provider 之外为 `undefined`。
+
+```jsx
+import { usePipecatClient } from "@pipecat-ai/client-react";
+
+function StartButton() {
+  const pcClient = usePipecatClient();
+
+  const start = async () => {
+    await pcClient?.startBotAndConnect({
+      endpoint: "/api/start",
+      requestData: {
+        // Any custom data your /start endpoint requires
+      },
+    });
+  };
+
+  return <button onClick={start}>Start</button>;
+}
+```
+
+## useRTVIClientEvent
+
+用于订阅 RTVI 客户端事件。建议用 `useCallback` 包裹处理器。
+
+```jsx
+import { useCallback } from "react";
+import { RTVIEvent, TransportState } from "@pipecat-ai/client-js";
+import { useRTVIClientEvent } from "@pipecat-ai/client-react";
+
+function EventListener() {
+  useRTVIClientEvent(
+    RTVIEvent.TransportStateChanged,
+    useCallback((transportState: TransportState) => {
+      console.log("Transport state changed to", transportState);
+    }, [])
+  );
+}
+```
+
+**参数**
+
+<ParamField path="event" type="RTVIEvent" required />
+<ParamField path="handler" type="function" required />
+
+## usePipecatClientMediaDevices
+
+管理并列出可用的媒体设备。
+
+```jsx
+import { usePipecatClientMediaDevices } from "@pipecat-ai/client-react";
+
+function DeviceSelector() {
+  const {
+    availableCams,
+    availableMics,
+    availableSpeakers,
+    selectedCam,
+    selectedMic,
+    selectedSpeaker,
+    updateCam,
+    updateMic,
+    updateSpeaker,
+  } = usePipecatClientMediaDevices();
+
+  return (
+    <>
+      <select
+        name="cam"
+        onChange={(ev) => updateCam(ev.target.value)}
+        value={selectedCam?.deviceId}
+      >
+        {availableCams.map((cam) => (
+          <option key={cam.deviceId} value={cam.deviceId}>
+            {cam.label}
+          </option>
+        ))}
+      </select>
+      <select
+        name="mic"
+        onChange={(ev) => updateMic(ev.target.value)}
+        value={selectedMic?.deviceId}
+      >
+        {availableMics.map((mic) => (
+          <option key={mic.deviceId} value={mic.deviceId}>
+            {mic.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+```
+
+## useMediaState
+
+订阅各设备的麦克风与摄像头状态，任一状态变化时重新渲染。可用于驱动权限界面。
+
+```jsx
+import { useMediaState } from "@pipecat-ai/client-react";
+
+function MicStatus() {
+  const { mic } = useMediaState();
+
+  if (mic.state === "error") {
+    return <p>Microphone unavailable: {mic.reason}</p>;
+  }
+  return <p>Microphone {mic.state}</p>;
+}
+```
+
+返回 [`MediaState`](/zh-CN/api-reference/client/js/client-methods#mediastate)
+快照。可在 `PipecatClientProvider`
+内的任何组件中安全调用：订阅会自动挂载。
+
+## useMediaSupport
+
+订阅会话中可以传输哪些类型的媒体，变化时重新渲染。可用于隐藏传输或机器人不支持的媒体的控件。
+
+```jsx
+import { useMediaSupport } from "@pipecat-ai/client-react";
+
+function CamControl() {
+  const { cam } = useMediaSupport();
+
+  if (cam === false) return null;
+  return <CamToggle />;
+}
+```
+
+返回 [`MediaSupport`](/zh-CN/api-reference/client/js/client-methods#mediasupport)
+快照。可在 `PipecatClientProvider`
+内的任何组件中安全调用：订阅会自动挂载。
+
+## useBotCapabilities
+
+从机器人的 `bot-ready`
+消息返回其
+[`BotCapabilities`](/zh-CN/api-reference/client/js/client-methods#botcapabilities)；机器人就绪前、断开连接后，以及不发送能力的机器人均返回
+`undefined`。
+
+```jsx
+import { useBotCapabilities } from "@pipecat-ai/client-react";
+
+function MetricsPanel() {
+  const capabilities = useBotCapabilities();
+
+  if (capabilities?.metrics === false) return null;
+  return <Metrics />;
+}
+```
+
+可在 `PipecatClientProvider`
+内的任何组件中安全调用：订阅会自动挂载。
+
+## usePipecatFlowNode
+
+返回机器人（用 Pipecat Flows 构建的）会话流程当前所在的节点（RTVI
+2.4.0+）：即其最新 `flow-node-entered` 消息的
+[`FlowNodeEnteredData`](/zh-CN/api-reference/client/js/client-methods#flownode)；在流程首个节点之前、断开连接后，以及不运行流程的机器人上为
+`null`。需要 `@pipecat-ai/client-js` 1.17.0 或更高版本；更低版本下始终为
+`null`。
+
+```jsx
+import { usePipecatFlowNode } from "@pipecat-ai/client-react";
+
+function FlowProgress() {
+  const flowNode = usePipecatFlowNode();
+
+  if (!flowNode) return null;
+  return <p>Current step: {flowNode.node}</p>;
+}
+```
+
+可在 `PipecatClientProvider`
+内的任何组件中安全调用，包括在流程进入节点后才挂载的组件：订阅会自动挂载。
+
+## usePipecatClientMediaTrack
+
+访问音频与视频轨道。
+
+```jsx
+import { usePipecatClientMediaTrack } from "@pipecat-ai/client-react";
+
+function MyTracks() {
+  const localAudioTrack = usePipecatClientMediaTrack("audio", "local");
+  const botAudioTrack = usePipecatClientMediaTrack("audio", "bot");
+}
+```
+
+**参数**
+
+<ParamField
+  path="trackType"
+  type="'audio' | 'video' | 'screenAudio' | 'screenVideo'"
+  required
+/>
+<ParamField path="participantType" type="'bot' | 'local'" required />
+
+返回 `MediaStreamTrack`；轨道开始前为 `null`。
+
+## usePipecatClientAudioElement
+
+返回一个 `RefObject<HTMLAudioElement>`，可挂到你自己的 `<audio>`
+元素上，由它播放机器人的音频轨道。[`PipecatClientAudio`](/zh-CN/api-reference/client/react/components#pipecatclientaudio)
+渲染的正是它：当浏览器阻止自动播放时，会在用户第一次点击、触摸或按键时重试播放，并通过
+`setSinkId` 跟随扬声器切换。
+
+```jsx
+import { usePipecatClientAudioElement } from "@pipecat-ai/client-react";
+
+function BotAudio() {
+  const audioRef = usePipecatClientAudioElement();
+  return <audio ref={audioRef} autoPlay />;
+}
+```
+
+## usePipecatClientScreenShareControl
+
+控制本地参与者的屏幕共享状态。
+
+```jsx
+import { usePipecatClientScreenShareControl } from "@pipecat-ai/client-react";
+
+function ScreenShareToggle() {
+  const { enableScreenShare, isScreenShareEnabled } =
+    usePipecatClientScreenShareControl();
+
+  return (
+    <button onClick={() => enableScreenShare(!isScreenShareEnabled)}>
+      {isScreenShareEnabled ? "Stop Sharing" : "Share Screen"}
+    </button>
+  );
+}
+```
+
+启动共享会打开浏览器自带的选择器，因此要在用户手势中调用
+`enableScreenShare(true)`。用
+[`PipecatClientVideo`](/zh-CN/api-reference/client/react/components#pipecatclientvideo)
+以 `trackType="screenVideo"` 渲染结果，或通过
+[`tracks()`](/zh-CN/api-reference/client/js/client-methods#tracks)
+获取原始轨道。
+
+## usePipecatClientTransportState
+
+返回当前传输状态。
+
+```jsx
+import { usePipecatClientTransportState } from "@pipecat-ai/client-react";
+
+function ConnectionStatus() {
+  const transportState = usePipecatClientTransportState();
+}
+```
+
+## usePipecatClientCamControl
+
+控制本地参与者的摄像头状态。
+
+```jsx
+import { usePipecatClientCamControl } from "@pipecat-ai/client-react";
+function CamToggle() {
+  const { enableCam, isCamEnabled } = usePipecatClientCamControl();
+
+  return (
+    <button onClick={() => enableCam(!isCamEnabled)}>
+      {isCamEnabled ? "Disable Camera" : "Enable Camera"}
+    </button>
+  );
+}
+```
+
+## usePipecatClientMicControl
+
+控制本地参与者的麦克风状态。
+
+```jsx
+import { usePipecatClientMicControl } from "@pipecat-ai/client-react";
+function MicToggle() {
+  const { enableMic, isMicEnabled } = usePipecatClientMicControl();
+
+  return (
+    <button onClick={() => enableMic(!isMicEnabled)}>
+      {isMicEnabled ? "Disable Microphone" : "Enable Microphone"}
+    </button>
+  );
+}
+```
+
+## useDTMF
+
+向机器人发送 DTMF 按键：即来电者在电话键盘上按下的数字。
+
+```jsx
+import { useDTMF } from "@pipecat-ai/client-react";
+
+function Keypad() {
+  const { sendTone } = useDTMF();
+
+  return (
+    <div>
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map(
+        (key) => (
+          <button key={key} onClick={() => sendTone(key)}>
+            {key}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+```
+
+`sendTone` 接受单个按键或序列（`"123#"`），它封装了
+[`sendDTMF()`](/zh-CN/api-reference/client/js/client-methods#senddtmf)，因此适用相同的验证与协议要求。在
+`PipecatClientProvider` 提供客户端之前，调用它不会做任何事。
+
+## usePipecatConversation
+
+访问会话消息流的主要 hook。返回当前消息列表（按展示顺序排列）和一个以编程方式注入消息的函数。
+
+每条助手消息的文本部分会按实时语音进度切分为 `spoken` 与 `unspoken`
+两段，因此可以对它们做不同的样式处理（如调暗未说出的文本）。
+
+```tsx
+import { usePipecatConversation } from "@pipecat-ai/client-react";
+import type {
+  BotOutputText,
+  ConversationMessage,
+} from "@pipecat-ai/client-react";
+
+function Messages() {
+  const { messages } = usePipecatConversation({
+    onMessageCreated(message: ConversationMessage) {
+      console.log("New message:", message);
+    },
+    onMessageUpdated(message: ConversationMessage) {
+      if (message.final) {
+        console.log("Message finalized:", message);
+      }
+    },
+  });
+
+  return (
+    <ul>
+      {messages.map((msg, i) => (
+        <li key={`${msg.createdAt}-${i}`}>
+          <strong>{msg.role}:</strong>{" "}
+          {msg.parts?.map((part, j) => {
+            if (typeof part.text === "string") {
+              return <span key={j}>{part.text}</span>;
+            }
+            const { spoken, unspoken } = part.text as BotOutputText;
+            return (
+              <span key={j}>
+                <span>{spoken}</span>
+                <span style={{ opacity: 0.5 }}>{unspoken}</span>
+              </span>
+            );
+          })}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+**选项**
+
+<ParamField
+  path="onMessageCreated"
+  type="(message: ConversationMessage) => void"
+>
+  新消息首次进入会话时调用一次。此时消息可能尚未完整；请检查
+  `message.final`。
+</ParamField>
+<ParamField
+  path="onMessageUpdated"
+  type="(message: ConversationMessage) => void"
+>
+  已有消息内容变化时调用（如流式文本追加、函数调用状态变化、消息定稿）。检查
+  `message.final` 可判断是否定稿。
+</ParamField>
+<ParamField
+  path="outputTypeMetadata"
+  type="Record<string, OutputTypeMetadata>"
+>
+  输出类型的元数据，用于控制渲染与语音进度行为。用来决定哪些输出类型应排除在基于位置的语音切分之外。
+</ParamField>
+<ParamField
+  path="aggregationMetadata"
+  type="Record<string, OutputTypeMetadata>"
+  deprecated
+>
+  已弃用。改用 `outputTypeMetadata`。两者对同一输出类型都有条目时，使用
+  `outputTypeMetadata` 的条目。
+</ParamField>
+<ParamField path="botOutputFilter" type="BotOutputFilter">
+  限制哪些机器人输出进入 `messages`，形如
+  `{ spoken?: boolean; unspoken?: boolean }`。可用于只渲染机器人说出的内容，或只渲染它生成但未说出的文本。
+</ParamField>
+
+<ParamField path="includeBackchannel" type="boolean" default="false">
+  包含附和语（backchannel）：对方说话期间给出的简短应答，如用户的 "mhm"
+  或机器人的 "Mm-hmm."（RTVI 2.2.0+）。每条附和都是独立消息，带 `backchannel:
+  true`，按说话时间排序，也会上报给 `onMessageCreated`。
+</ParamField>
+<ParamField path="splitBySpeaker" type="boolean" default="false">
+  当机器人的 STT 服务通过说话人分离区分说话人时，在 `messages`
+  中为用户语音的每个说话人片段生成独立消息，该片段的 `speaker` 放在
+  `ConversationMessage.speaker`
+  上。除轮次最后一条外每条都已定稿，尚未确定说话人的中间片段留在其前一条消息中。`onMessageCreated`
+  与 `onMessageUpdated` 仍把用户的整个轮次作为一条消息上报。
+</ParamField>
+
+**返回值**
+
+<ParamField path="messages" type="ConversationMessage[]">
+当前会话消息列表，按展示顺序排列。助手消息的文本部分会按实时语音进度切分为
+`{ spoken, unspoken }`。机器人发送时，用户消息的每个部分会带有来自
+`user-input` 的 `speaker`（`TranscriptionSpeaker`）与
+`perception`（`UserPerceptionSignal[]`）。
+</ParamField>
+<ParamField path="injectMessage" type="(message: { role: 'user' | 'assistant' | 'system'; parts: ConversationMessagePart[] }) => void">
+以编程方式向会话注入一条消息（如系统提示词或用户键入的输入）。
+</ParamField>
+<ParamField path="sendText" type="(text: string, options?: SendTextOptions) => Promise<string>">
+向机器人发送文本，并作为用户消息加入会话。消息的 `status`
+先为 `sent`，机器人确认后变为 `received`，无法发送则为 `failed`。RTVI
+2.2.0 之前的机器人，或关闭了用户输入的机器人，永远不会确认文本，消息会停留在
+`sent`。用它替代 `injectMessage` 加 `client.sendText()`
+的组合，不要同时使用。Promise resolve 为该 send-text
+消息的 ID，也就是消息的 `msgId`。
+</ParamField>
+
+<ParamField path="botOutputEvents" type="BotOutputEvent[]">
+  `messages`
+  背后的原始机器人输出事件，按到达顺序排列。可用于调试或重放响应的组装过程。
+</ParamField>
+
+## useConversationContext
+
+更底层的 hook，提供对会话上下文的直接访问。当你只需要 `injectMessage`
+而不想订阅消息流，或要检查所连接的机器人是否支持 BotOutput 事件时，使用它。
+
+```tsx
+import { useConversationContext } from "@pipecat-ai/client-react";
+
+function TextInput() {
+  const { injectMessage, botOutputSupported } = useConversationContext();
+
+  const send = (text: string) => {
+    injectMessage({
+      role: "user",
+      parts: [{ text, final: true, createdAt: new Date().toISOString() }],
+    });
+  };
+
+  return (
+    <input
+      onKeyDown={(e) => e.key === "Enter" && send(e.currentTarget.value)}
+    />
+  );
+}
+```
+
+**返回值**
+
+<ParamField
+  path="injectMessage"
+  type="(message: { role: 'user' | 'assistant' | 'system'; parts: ConversationMessagePart[] }) => void"
+>
+  以编程方式向会话注入一条消息。
+</ParamField>
+<ParamField
+  path="sendText"
+  type="(text: string, options?: SendTextOptions) => Promise<string>"
+>
+  向机器人发送文本，并作为用户消息加入会话，`status` 为 `sent`、`received` 或
+  `failed`。
+</ParamField>
+<ParamField path="botOutputSupported" type="boolean | null">
+  所连接的机器人是否支持 BotOutput 事件（RTVI 1.1.0+）。`null`
+  表示检测尚未完成。
+</ParamField>
+
+## 会话工具函数
+
+会话存储所用的辅助函数，导出以便你从 `ConversationMessage[]`
+构建自己的消息列表：
+
+| 函数                       | 签名                                                               | 说明                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `sortByCreatedAt`          | `(a: ConversationMessage, b: ConversationMessage) => number`       | 按 `createdAt` 排序消息的比较函数。                                                                                          |
+| `isMessageEmpty`           | `(message: ConversationMessage) => boolean`                        | 消息是否不含文本。函数调用消息永远不算空。                                                                                   |
+| `filterEmptyMessages`      | `(messages: ConversationMessage[]) => ConversationMessage[]`       | 丢弃空消息，只有当后面没有相同角色的非空消息时才保留一条。                                                                   |
+| `mergeMessages`            | `(messages: ConversationMessage[]) => ConversationMessage[]`       | 把用户或助手消息合并到前一条同角色消息中，前提是前一条尚未定稿且早于它不到 30 秒。用 `sendText()` 发送的文本保留自己的消息。 |
+| `deduplicateFunctionCalls` | `(messages: ConversationMessage[]) => ConversationMessage[]`       | 每个 `tool_call_id` 只保留一条函数调用消息，即状态进展最深的那条。                                                           |
+| `filterBotOutputText`      | `(text: BotOutputText, filter?: BotOutputFilter) => BotOutputText` | 应用 `BotOutputFilter`，把标志为 `false` 的 `spoken` 或 `unspoken` 部分清空。                                                |
+
+## 用户界面
+
+这些 hooks 为 UI 提供语音操控能力：把页面流式传给服务端的
+[`UIWorker`](/zh-CN/api-reference/server/workers/ui-worker)、发送 UI
+事件、处理机器人的 UI 命令并跟踪后台任务。它们必须在
+[`PipecatClientProvider`](/zh-CN/api-reference/client/react/components#pipecatclientprovider)
+内使用。线上载荷见 [RTVI
+标准](/api-reference/standards/rtvi/latest#user-interface)，使用模式参见[控制
+UI](/zh-CN/pipecat/learn/ui-worker)。
+
+### useUISnapshot
+
+把页面的无障碍快照流式传给机器人。在应用根部附近调用一次。
+
+```jsx
+useUISnapshot({ enabled: true, debounceMs: 300, trackViewport: true });
+```
+
+**参数**：`options?: UseUISnapshotOptions`，含 `enabled`（默认
+`true`）、`debounceMs`（默认 `300`）、`trackViewport`（默认 `true`）与
+`logSnapshots`（默认 `false`）。
+
+### useUIEventSender
+
+返回 `(event: string, payload?) => void`，用于向机器人发送应用自定义的 UI
+事件（路由到 worker 的 `@ui_event` 处理器）。
+
+```jsx
+const sendUIEvent = useUIEventSender();
+sendUIEvent("note_click", { ref: "e8" });
+```
+
+### useUICommandHandler
+
+为具名 UI 命令注册处理器，在组件挂载期间生效。
+
+```jsx
+useUICommandHandler("add_note", (payload) => addNoteToPage(payload));
+```
+
+**参数**
+
+<ParamField path="command" type="string" required />
+<ParamField
+  path="handler"
+  type="(payload: T) => void | Promise<void>"
+  required
+/>
+
+### 默认命令处理器
+
+`useDefaultUICommandHandlers(options?)`
+一次性安装所有标准命令的 DOM 处理器（`scroll_to`、`focus`、`highlight`、`select_text`、`set_input_value`、`click`）。每个处理器先按快照
+`ref` 解析目标，再按 `target_id`，并拒绝不安全的目标。也可用
+`useDefaultScrollToHandler`、`useDefaultFocusHandler`、`useDefaultHighlightHandler`、`useDefaultSelectTextHandler`、`useDefaultSetInputValueHandler`
+和 `useDefaultClickHandler`
+单独安装。对于非 DOM 命令，`useToastHandler(handler)` 和
+`useNavigateHandler(handler)` 是带类型的便捷封装。
+
+```jsx
+useUISnapshot();
+useDefaultUICommandHandlers();
+```
+
+**选项**：`useDefaultUICommandHandlers` 为每个处理器接受一个选项对象，各单独
+hook 接受对应的对象。
+
+<ParamField path="scrollTo" type="DefaultScrollToOptions">
+  <Expandable title="DefaultScrollToOptions">
+    <ParamField path="block" type="ScrollLogicalPosition" default="'start'">
+      `scrollIntoView` 的 block 位置。
+    </ParamField>
+    <ParamField path="inline" type="ScrollLogicalPosition" default="'nearest'">
+      `scrollIntoView` 的 inline 位置。
+    </ParamField>
+    <ParamField path="defaultBehavior" type="ScrollBehavior" default="'smooth'">
+      命令未设置 `behavior` 时的滚动行为。
+    </ParamField>
+    <ParamField path="container" type="Element | null | (() => Element | null | undefined)">
+      在该元素内部滚动，而不是最近的可滚动祖先。函数形式会在每次滚动时求值。
+    </ParamField>
+    <ParamField path="offset" type="{ top?: number; left?: number }">
+      滚动后应用的像素偏移，例如避开吸顶头部。仅在设置了 `container` 时生效。
+    </ParamField>
+  </Expandable>
+</ParamField>
+<ParamField path="focus" type="DefaultFocusOptions">
+  <Expandable title="DefaultFocusOptions">
+    <ParamField path="preventScroll" type="boolean" default="false">
+      向 `element.focus()` 传入 `{ preventScroll: true }`，聚焦时不滚动页面。
+    </ParamField>
+  </Expandable>
+</ParamField>
+<ParamField path="highlight" type="DefaultHighlightOptions">
+  <Expandable title="DefaultHighlightOptions">
+    <ParamField path="className" type="string" default="'ui-highlight'">
+      高亮期间在目标上切换的 CSS 类。样式由你的应用定义。
+    </ParamField>
+    <ParamField path="defaultDurationMs" type="number" default="1500">
+      命令缺少 `duration_ms` 时的时长。
+    </ParamField>
+    <ParamField path="scrollIntoViewFirst" type="boolean" default="false">
+      高亮前先把目标滚动到可视区域。
+    </ParamField>
+  </Expandable>
+</ParamField>
+<ParamField path="selectText" type="DefaultSelectTextOptions">
+  <Expandable title="DefaultSelectTextOptions">
+    <ParamField path="scrollIntoViewFirst" type="boolean" default="true">
+      选择前先把目标滚动到可视区域。
+    </ParamField>
+    <ParamField path="block" type="ScrollLogicalPosition" default="'center'">
+      先滚动时 `scrollIntoView` 的 block 位置。
+    </ParamField>
+  </Expandable>
+</ParamField>
+<ParamField path="setInputValue" type="DefaultSetInputValueOptions">
+  <Expandable title="DefaultSetInputValueOptions">
+    <ParamField path="focusFirst" type="boolean" default="false">
+      写入前聚焦该字段，change 事件触发后再移除焦点。
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### useUIJobGroups
+
+从最近的
+[`UIJobGroupsProvider`](/zh-CN/api-reference/client/react/components#uijobgroupsprovider)
+读取累积的任务组（最旧在前）与控制方法。没有 provider
+时，返回空组且控制方法无效。用 provider 包裹应用来收集任务组：
+
+```jsx
+<UIJobGroupsProvider maxGroups={20}>
+  <App />
+</UIJobGroupsProvider>
+```
+
+```jsx
+const { groups, cancelJobGroup, dismissJobGroup, clearCompleted } =
+  useUIJobGroups();
+```
+
+**返回值**：`UIJobGroupsAPI`：`groups: JobGroup[]`、`cancelJobGroup(jobId,
+reason?)`、`dismissJobGroup(jobId)` 与 `clearCompleted()`。每个
+`JobGroup` 含 `jobId`、`label`、`cancellable`、`status`、`startedAt`、`completedAt`
+和 `jobs`（每个 worker 的
+`{ workerName, status, startedAt, completedAt, updates, response }`）。

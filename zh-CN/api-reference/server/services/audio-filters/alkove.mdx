@@ -1,0 +1,147 @@
+---
+title: "Alkove 音频滤镜"
+sidebarTitle: "Alkove"
+description: "AlkoveFilter 在 VAD 与语音识别之前保留用户人声、去除其他人声与噪声，全部在机器人自己的 CPU 上本地运行。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="edbrdi"
+  maintainerUrl="https://github.com/edbrdi"
+  repo="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+/>
+
+## 概述
+
+`AlkoveFilter` 是一个 `BaseAudioFilter` 实现，底层是
+Focus——[Alkove](https://alkove.ai) 开源（Apache-2.0）语音 SDK
+的声音隔离模型。把它挂到传输的 `audio_in_filter`
+上，它会保留用户的声音（离得最近的那个，或某条声纹对应的声音），去除其他说话的人与背景噪声，让
+VAD 和你的 STT 服务只听到用户。它用 Alkove 自己的推理引擎在本地 CPU
+上运行：模型下载之后无需 API 密钥、无需网络调用。
+
+同一个包里还有 [`AlkoveVADAnalyzer`](/zh-CN/api-reference/server/services/vad/alkove-vad)——位于该滤镜之后时只听用户声音的
+VAD，以及 [`AlkoveTurnAnalyzer`](/zh-CN/api-reference/server/utilities/turn-detection/alkove-turn)——一个轮次结束检测器。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/alkove-ai/alkove/tree/main/integrations/pipecat"
+  >
+    Pipecat 插件的代码、示例与 README
+  </Card>
+  <Card
+    title="PyPI 包"
+    icon="box"
+    href="https://pypi.org/project/pipecat-alkove/"
+  >
+    PyPI 上的 `pipecat-alkove` 包
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-alkove
+```
+
+## 前置条件
+
+- **无需 API 密钥。** 模型（Focus 2.3 MB，连同随其加载的 Timbre 0.97 MB，以及 Cue
+  1.3 MB）下载一次进入缓存，并用 sha256 校验。
+
+## 配置
+
+<ParamField
+  path="voiceprint"
+  type="alkove.Voiceprint | numpy.ndarray | None"
+  default="None"
+>
+  保留这个人的声音，而不是离得最近的那个，即使同时有别人说话：一个
+  `alkove.Voiceprint`，用 `alkove.Timbre` 从 1.5
+  秒以上的用户语音生成，或用用户单独说话的几秒钟 16 kHz 音频生成。Focus
+  会自行从录音或流中提取该声音的样本。
+</ParamField>
+
+<ParamField path="strength" type="float" default="1.0">
+  原始麦克风信号（0）与 Focus 输出（1）之间的混合比例。
+</ParamField>
+
+<ParamField path="normalize" type="bool" default="False">
+  把保留的声音拉到稳定的音量水平。
+</ParamField>
+
+<ParamField path="models" type="alkove.Models | None" default="None">
+  要使用的模型。`None` 时每个进程加载一次 Focus 与 Cue，由所有会话共享。传
+  `alkove.Models.load(["focus", "cue"], dir=...)`
+  可从你自己的文件夹读取，该文件夹随后也会包含 `alkove-timbre-1.alk`。
+</ParamField>
+
+## Usage
+
+为每次通话创建一个滤镜，作为 `audio_in_filter` 传给你的传输：
+
+```python
+from pipecat.transports.base_transport import TransportParams
+from pipecat_alkove import AlkoveFilter
+
+transport_params = TransportParams(
+    audio_in_enabled=True,
+    audio_in_filter=AlkoveFilter(),
+)
+```
+
+传输驱动滤镜的生命周期，因此无需额外接线。
+[example.py](https://github.com/alkove-ai/alkove/blob/main/integrations/pipecat/example.py)
+在你的麦克风上运行该滤镜与 VAD。
+
+### 使用声纹
+
+```python
+from alkove import Models, Timbre
+from pipecat_alkove import AlkoveFilter
+
+models = Models.load(["focus", "cue", "timbre"])
+me = Timbre(models).embed(pcm)  # 16 kHz mono, 1.5 s or more
+audio_filter = AlkoveFilter(models=models, voiceprint=me)  # voiceprint=pcm works too
+```
+
+## 输入帧
+
+<ParamField path="FilterEnableFrame" type="Frame">
+  在运行时开关滤镜。禁用时，它以同样的延迟返回原始麦克风信号。
+
+```python
+from pipecat.frames.frames import FilterEnableFrame
+
+await worker.queue_frame(FilterEnableFrame(enable=False))
+```
+
+</ParamField>
+
+<ParamField path="FilterUpdateSettingsFrame" type="Frame">
+  在运行中修改 `strength`（0 到 1）或
+  `voiceprint`（一条声纹、一段 16 kHz
+  的用户录音，或 `None`）。
+
+```python
+from pipecat.frames.frames import FilterUpdateSettingsFrame
+
+await worker.queue_frame(FilterUpdateSettingsFrame(settings={"strength": 0.5}))
+```
+
+</ParamField>
+
+## 音频要求
+
+- 输入是传输采样率下的 16 位单声道 PCM；滤镜在该采样率下工作。
+- Focus 引入 16 ms 延迟：最初几次 `filter()`
+  调用返回的音频比收到的略少，之后大小大致相同。
+
+## 兼容性
+
+已在 Pipecat 1.17.0 上测试。最新版本见[变更日志](https://github.com/alkove-ai/alkove/blob/main/CHANGELOG.md)。

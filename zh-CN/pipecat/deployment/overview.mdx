@@ -1,0 +1,86 @@
+---
+title: "Pipecat 部署概览"
+sidebarTitle: "概览"
+description: "在本地与生产环境运行 Pipecat 机器人：区分开发期运行与生产托管两类问题，梳理进程模型、典型托管模式与平台示例，以及如何选择合适的部署方案。"
+---
+
+Pipecat 机器人本质上就是一个 Python 进程。在本地跑起一个来并不难；难的是为真实用户按需运行数量合适的机器人——那是另一个问题。接下来的内容对两者都是一份导览。
+
+## 两个问题，而非一个
+
+把经常被搅在一起的两件事分开来看，会很有帮助：
+
+- **开发期间运行机器人**——让一个机器人文件启动起来、接受连接，让你能和它对话。Pipecat 自带了专门干这件事的服务器，你通常不必自己写。参见[在本地运行机器人](./running-bots-locally)。
+- **在生产环境托管机器人**——决定由什么来大规模响应会话启动请求、机器人进程如何被拉起，以及运维面（容量、生命周期、可观测性）如何打理。这实际上是几个彼此独立的问题，正确答案取决于你的机器人、你的流量，以及你的团队已经会运维什么。参见[在生产环境运行机器人](./running-bots-in-production)。
+
+## 你通常会搭建的组件
+
+大多数 Pipecat 部署最终都由下面这些部件的某种组合构成：
+
+- **一个机器人**——也就是你的 `bot.py`。一个 Python 函数（`async def bot(runner_args)`），负责加入媒体会话、运行你的管道（Pipeline），并在会话结束时退出。
+- **响应会话启动请求的东西**——一个 HTTP 服务，接收客户端发来的“启动会话”请求，设置好媒体传输（Transport），并让一个机器人进程应运而生、随时可以接入用户。开发阶段，这是[内置 Runner](./running-bots-locally)；生产环境则是手写的调度器、托管的智能体运行时，或 [Pipecat Cloud](/zh-CN/pipecat-cloud/introduction)——开发 Runner 只是本地工具，并非为生产环境而建。各种方案的取舍参见[在生产环境运行机器人](./running-bots-in-production)。
+- **一个媒体传输**——WebRTC、WebSockets、SIP，或用户接入所经由的任何通道。有时是你自己托管的服务，更多时候是第三方服务商（Daily、Twilio 等）。
+
+开发 Runner 有意模仿了 Pipecat Cloud 的会话启动 API（`POST /start`、`/sessions/{id}/...`），因此一个能在本地运行的机器人文件无需改代码，就能跑在其中任何一方之上——而生产环境中挡在你的机器人集群前面的那个 HTTP 服务，如果你希望客户端可以自由迁移，也可以提供同样的接口形状。
+
+## 接下来去哪里
+
+如果你是刚起步：
+
+<CardGroup cols={2}>
+  <Card title="在本地运行机器人" icon="terminal" href="./running-bots-locally">
+    机器人入口点、内置 Runner，以及支持的传输方式。
+  </Card>
+  <Card
+    title="在生产环境运行机器人"
+    icon="server"
+    href="./running-bots-in-production"
+  >
+    规模化之后谁来扮演 Runner 的角色，以及如何权衡这些选择。
+  </Card>
+</CardGroup>
+
+如果你已经掌握基础，想要具体的模式：
+
+<CardGroup cols={2}>
+  <Card title="每会话一虚拟机" icon="cube" href="./patterns/vm-per-session">
+    调度器调用云厂商的 machines API，为每个会话拉起一台全新虚拟机。
+  </Card>
+  <Card
+    title="热池与子进程 Worker"
+    icon="layer-group"
+    href="./patterns/warm-pool-subprocess"
+  >
+    在单台主机上预分配资源并维护一个 Worker 池，随用随补。
+  </Card>
+  <Card title="托管智能体运行时" icon="cloud" href="./patterns/managed-runtime">
+    把机器人生命周期交给一个负责扩缩容与调度的运行时来打理。
+  </Card>
+  <Card
+    title="生产环境中的电话（Telephony）"
+    icon="phone"
+    href="./telephony-in-production"
+  >
+    Webhook 驱动的调度、SIP 的常见坑，以及电话场景有何不同。
+  </Card>
+</CardGroup>
+
+如果你想看某个具体平台上的完整示例：
+
+<CardGroup cols={3}>
+  <Card title="Fly.io" icon="paper-plane" href="./platforms/fly">
+    一个“每会话一虚拟机”模式的完整部署示例。
+  </Card>
+  <Card title="Modal" icon="rocket" href="./platforms/modal">
+    容器化的 FastAPI + Pipecat，附带可选的 GPU 函数。
+  </Card>
+  <Card title="Cerebrium" icon="brain" href="./platforms/cerebrium">
+    面向 Pipecat 智能体的无服务器 CPU/GPU 基础设施。
+  </Card>
+</CardGroup>
+
+## 关于 Pipecat Cloud
+
+[Pipecat Cloud](/zh-CN/pipecat-cloud/introduction) 是 Daily 推出的、用于运行 Pipecat 机器人的托管服务。它之所以存在，是因为[在生产环境运行机器人](./running-bots-in-production)所涉及的运维面确实很大，很多团队不愿自己动手搭建——但它只是若干选项之一。无论你是自建基础设施、使用 Pipecat Cloud，还是最终采用混合方案，本节的页面都应当对你有用。
+
+这里描述的部分模式直接来自 Pipecat Cloud 的实际构建方式。遇到这种情况，页面会明确指出，并通常附上一条提醒：PCC 做出某个特定选择是有原因的（多租户隔离、计费、SLA），这些原因未必适用于单租户的自托管部署。

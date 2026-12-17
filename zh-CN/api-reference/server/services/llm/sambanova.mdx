@@ -1,0 +1,131 @@
+---
+title: "SambaNova 大语言模型（LLM）"
+sidebarTitle: "SambaNova"
+description: "SambaNovaLLMService 经由 OpenAI 兼容接口连接 SambaNova 语言模型（LLM），支持流式响应。"
+---
+
+## 概述
+
+`SambaNovaLLMService` 经由 OpenAI 兼容接口提供 SambaNova 语言模型的访问。它继
+承自 `OpenAILLMService`，依托 SambaNova 的高性能推理平台，支持流式响应、函数调
+用与上下文管理。
+
+<CardGroup cols={2}>
+  <Card
+    title="SambaNova LLM API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.sambanova.llm.html"
+  >
+    SambaNova 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/function-calling/function-calling-sambanova.py"
+  >
+    完整的函数调用示例
+  </Card>
+  <Card title="SambaNova 文档" icon="book" href="https://docs.sambanova.ai/">
+    SambaNova API 官方文档与功能说明
+  </Card>
+  <Card
+    title="SambaNova Cloud"
+    icon="microphone"
+    href="https://cloud.sambanova.ai/?utm_source=pipecat&utm_medium=external&utm_campaign=cloud_signup"
+  >
+    访问模型并管理 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+要使用 SambaNova 服务，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[sambanova]"
+```
+
+## 前置条件
+
+### SambaNova 账号设置
+
+使用 SambaNova LLM 服务之前，需要：
+
+1. **SambaNova 账号**：在 [SambaNova Cloud](https://cloud.sambanova.ai/?utm_source=pipecat&utm_medium=external&utm_campaign=cloud_signup) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型选择**：从可用的高性能模型中选择
+
+### 必需的环境变量
+
+- `SAMBANOVA_API_KEY`：用于身份验证的 SambaNova API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str" required>
+  用于身份验证的 SambaNova API 密钥。为空时抛出 `ValueError`。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SambaNovaLLMService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="settings" type="SambaNovaLLMService.Settings" default="None">
+  运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="https://api.sambanova.ai/v1">
+  SambaNova API 端点的 base URL。
+</ParamField>
+
+构造函数还接受 `default_headers`、`retry_on_timeout` 和 `retry_timeout_secs`，见
+[`OpenAILLMService`](/zh-CN/api-reference/server/services/llm/openai) 的说明。
+`service_tier` 会被接受但不发送，因此无效。
+
+### Settings
+
+通过 `SambaNovaLLMService.Settings(...)` 经 `settings` 构造参数传入的运行时可配
+置设置。可以在对话中途用 `LLMUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+该服务使用与 `OpenAILLMService` 相同的设置。完整参数参考参见 [OpenAI LLM 设置](/zh-CN/api-reference/server/services/llm/openai#settings)。
+
+默认模型为 `"gemma-4-31B-it"`。
+
+## Usage
+
+### 基本用法
+
+```python
+import os
+from pipecat.services.sambanova.llm import SambaNovaLLMService
+
+llm = SambaNovaLLMService(
+    api_key=os.getenv("SAMBANOVA_API_KEY"),
+    settings=SambaNovaLLMService.Settings(model="gemma-4-31B-it"),
+)
+```
+
+### 使用自定义设置
+
+```python
+from pipecat.services.sambanova.llm import SambaNovaLLMService
+
+llm = SambaNovaLLMService(
+    api_key=os.getenv("SAMBANOVA_API_KEY"),
+    settings=SambaNovaLLMService.Settings(
+        model="gemma-4-31B-it",
+        temperature=0.7,
+        top_p=0.9,
+        max_tokens=1024,
+    ),
+)
+```
+
+## 注意事项
+
+- SambaNova 不支持 `developer` 消息角色。带该角色的消息会作为 `user` 消息发送。
+- 到达时参数为空（而不是 `{}`）的工具调用会被跳过，其函数处理器不会运行。当该
+  调用是响应中的最后一个时，整个响应的工具调用都不会运行。
+- 服务商提供时，Token 用量上报包含 `cache_read_input_tokens` 和
+  `reasoning_tokens`。
+- SambaNova 以大语言模型上的高吞吐量推理著称。

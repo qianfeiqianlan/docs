@@ -1,0 +1,172 @@
+---
+title: "DTMF 聚合器"
+description: "DTMFAggregator 将电话键盘的 DTMF 按键聚合成 LLM 可理解的文本序列：终止键与超时刷新、自定义前缀、序列示例与管道最佳实践。"
+---
+
+## 概述
+
+`DTMFAggregator` 处理来自电话键盘输入的 DTMF（Dual-Tone Multi-Frequency）帧，把它们聚合为 LLM 服务能够理解的完整序列。它会缓冲单个按键，并在按下终止键、发生超时或管道结束时把它们刷新为转写帧。
+
+在用户通过电话键盘按键交互的电话应用中，这个聚合器至关重要：它把原始 DTMF 输入转换为结构化文本，让 LLM 能与语音转写一起处理。
+
+## 构造函数
+
+```python
+from pipecat.audio.dtmf.types import KeypadEntry
+from pipecat.processors.aggregators.dtmf_aggregator import DTMFAggregator
+
+aggregator = DTMFAggregator(
+    timeout=2.0,
+    termination_digit=KeypadEntry.POUND,
+    prefix="DTMF: "
+)
+```
+
+<ParamField path="timeout" type="float" default="2.0">
+  刷新聚合数字前的空闲超时时间（秒）
+</ParamField>
+
+<ParamField
+  path="termination_digit"
+  type="KeypadEntry"
+  default="KeypadEntry.POUND"
+>
+  触发立即刷新聚合结果的按键
+</ParamField>
+
+<ParamField path="prefix" type="str" default="DTMF: ">
+  输出转写中加在 DTMF 序列前的前缀
+</ParamField>
+
+## 输入帧
+
+<ParamField path="InputDTMFFrame" type="Frame">
+  包含一次按键，携带一个 KeypadEntry 值
+</ParamField>
+
+<ParamField path="EndFrame" type="Frame">
+  刷新未完成的聚合并停止聚合任务
+</ParamField>
+
+## 输出帧
+
+<ParamField path="TranscriptionFrame" type="Frame">
+  包含聚合后的 DTMF 序列文本，带有配置的前缀。该帧被标记为
+  `finalized=True`，以确保与用户轮次结束策略正确衔接。
+</ParamField>
+
+所有输入帧都会向下游透传，包括原始的 `InputDTMFFrame` 实例。
+
+## 按键条目
+
+聚合器处理以下标准电话按键条目：
+
+| KeypadEntry      | 值            | 说明   |
+| ---------------- | ------------- | ------ |
+| `ZERO` 到 `NINE` | `"0"` - `"9"` | 数字键 |
+| `STAR`           | `"*"`         | 星号键 |
+| `POUND`          | `"#"`         | 井号键 |
+
+## 聚合行为
+
+聚合器在以下情况下刷新（发出一个 TranscriptionFrame）：
+
+1. **终止键**：按下配置的终止键（默认：`#`）
+2. **超时**：在超时时间内没有收到新按键（默认 2 秒）
+3. **管道结束**：收到一个 `EndFrame`
+
+## 使用示例
+
+### 基本电话集成
+
+```python
+from pipecat.processors.aggregators.dtmf_aggregator import DTMFAggregator
+from pipecat.serializers.twilio import TwilioFrameSerializer
+
+# Create DTMF aggregator with default settings
+dtmf_aggregator = DTMFAggregator()
+
+# Set up Twilio serializer for phone integration
+serializer = TwilioFrameSerializer(
+    stream_sid=stream_sid,
+    call_sid=call_sid,
+    account_sid=os.getenv("TWILIO_ACCOUNT_SID"),
+    auth_token=os.getenv("TWILIO_AUTH_TOKEN")
+)
+
+# Create pipeline with DTMF processing
+pipeline = Pipeline([
+    transport.input(),      # Websocket input from Twilio
+    dtmf_aggregator,       # Process DTMF before STT
+    stt,                   # Speech-to-text service
+    context_aggregator.user(),
+    llm,                   # LLM processes both voice and DTMF
+    tts,                   # Text-to-speech
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+### 菜单系统的自定义配置
+
+```python
+# Configure for menu system with star termination
+menu_dtmf = DTMFAggregator(
+    timeout=5.0,                    # Longer timeout for menu selection
+    termination_digit=KeypadEntry.STAR,  # Use * to confirm selection
+    prefix="Menu selection: "       # Clear prefix for LLM
+)
+
+# Update system prompt to handle DTMF input
+messages = [
+    {
+        "role": "developer",
+        "content": """You are a phone menu assistant.
+
+When you receive input starting with "Menu selection:", this represents
+button presses on the phone keypad:
+- Single digits (1-9): Menu options
+- 0: Often "speak to operator"
+- *: Confirmation or "go back"
+- #: Usually "repeat menu"
+
+Respond appropriately to both voice and keypad input."""
+    }
+]
+```
+
+## 序列示例
+
+| 用户输入           | 聚合触发条件 | 输出的 TranscriptionFrame |
+| ------------------ | ------------ | ------------------------- |
+| `1`, `2`, `3`, `#` | 终止键       | `"DTMF: 123#"`            |
+| `*`, `0`           | 2 秒超时     | `"DTMF: *0"`              |
+| `9`, `9`, EndFrame | 管道关闭     | `"DTMF: 99"`              |
+
+## 帧流向
+
+```mermaid
+graph TD
+    A[Twilio WebSocket] --> B[TwilioFrameSerializer]
+    B --> C[DTMFAggregator]
+    C --> D[STT Service]
+    C --> E[TranscriptionFrame]
+    E --> F[LLM Context Aggregator]
+    D --> F
+    F --> G[LLM Service]
+```
+
+## 错误处理
+
+聚合器能妥善处理：
+
+- 无效的 DTMF 按键（记录日志并忽略）
+- 快速连续按键（高效缓冲）
+- 语音与 DTMF 混合输入（独立处理）
+
+## 最佳实践
+
+1. **系统提示词设计**：训练你的 LLM 识别并响应带 DTMF 前缀的输入
+2. **超时配置**：快速输入用较短超时（1-2 秒），菜单选择用较长超时（3-5 秒）
+3. **终止策略**：`#` 用于确认，`*` 用于取消/返回操作
+4. **管道位置**：始终放在用户上下文聚合器之前，以确保帧顺序正确

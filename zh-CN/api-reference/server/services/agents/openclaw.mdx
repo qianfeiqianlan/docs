@@ -1,0 +1,169 @@
+---
+title: "OpenClaw 网关"
+description: "用 OpenClawGatewayService 在管道中驱动 OpenClaw 编码智能体：启动一次运行、在中途改变方向并中止，不读写会话帧。"
+---
+
+## 概述
+
+`OpenClawGatewayService` 把 OpenClaw 网关流量变成帧，也把帧变成网关调用。网关（Gateway）是 OpenClaw 智能体发布的 WebSocket，供其他程序驱动它，因此管道可以启动一次运行、在运行中途改变它的方向，并把它停掉。
+
+一次智能体运行不是一个语音轮次。它可能持续数分钟，并以成段的文字作答，因此该服务刻意**不读写任何会话帧**——一次运行听起来该是什么样，由包装它的东西决定。常见形态是一个自己回答用户的语音循环，把真正的工作转发给智能体，这样请求一件要花十分钟的事，不会让你的对话卡上十分钟。
+
+<Card
+  title="示例实现"
+  icon="play"
+  href="https://github.com/pipecat-ai/pipecat/tree/main/examples/multi-worker/openclaw-agent"
+>
+  背后挂着 OpenClaw 智能体的语音循环
+</Card>
+
+## 安装
+
+无需额外依赖——该服务属于基础安装的一部分。
+
+```bash
+uv add pipecat-ai
+```
+
+## 前置条件
+
+一个已启用网关且正在运行的 OpenClaw 智能体。`openclaw gateway status` 会报告它在哪个端口、是否正在运行。
+
+```bash
+export OPENCLAW_TOKEN=your_gateway_token
+export OPENCLAW_GATEWAY_URL=ws://127.0.0.1:18789   # optional
+export OPENCLAW_SESSION_KEY=agent:main:main        # optional
+```
+
+token 是 `~/.openclaw/openclaw.json` 中的 `gateway.auth.token`。
+
+<Warning>
+  即使在回环地址上也需要 token。没有共享密钥时，网关会改为要求配对设备身份，并以
+  `NOT_PAIRED` 拒绝连接。
+</Warning>
+
+<Note>
+  NemoClaw 沙盒会用 `nemoclaw <sandbox> gateway-token
+  --quiet` 打印自己的 token，并把网关重新发布到 18790 端口，因此在沙盒外运行的机器人把
+  `OPENCLAW_GATEWAY_URL` 指向该端口即可。
+</Note>
+
+## 配置
+
+<ParamField path="url" type="str" default="ws://127.0.0.1:18789">
+  网关 WebSocket 地址，或 NemoClaw 沙盒重新发布它的端口。
+</ParamField>
+
+<ParamField path="token" type="str | None" default="None">
+  网关的共享 token。即使在回环地址上也必需。
+</ParamField>
+
+<ParamField path="password" type="str | None" default="None">
+  网关密码，供改用密码而非 token 的部署使用。
+</ParamField>
+
+<ParamField path="session_key" type="str" default="agent:main:main">
+  在哪个 OpenClaw 会话中运行。
+</ParamField>
+
+<ParamField path="connect_timeout" type="float" default="15.0">
+  等待握手完成的秒数。
+</ParamField>
+
+<ParamField path="request_timeout" type="float" default="30.0">
+  等待一个网关方法应答的秒数。
+</ParamField>
+
+<ParamField path="run_timeout" type="float" default="300.0">
+  允许智能体完成一次运行的秒数。
+</ParamField>
+
+<ParamField path="scopes" type="list[str] | None" default="None">
+  握手 scopes。
+</ParamField>
+
+<ParamField path="role" type="str" default="operator">
+  握手角色。
+</ParamField>
+
+<ParamField path="max_message_size" type="int" default="26214400">
+  接受的最大 WebSocket 帧大小（字节）。默认 25 MB。
+</ParamField>
+
+<ParamField path="reconnect_on_error" type="bool" default="True">
+  socket 失败后是否重连。
+</ParamField>
+
+<ParamField path="reconnect_backoff_min_wait" type="float" default="4.0">
+  两次重连尝试之间的最小等待时间（秒）。
+</ParamField>
+
+<ParamField path="reconnect_backoff_max_wait" type="float" default="10.0">
+  两次重连尝试之间的最大等待时间（秒）。
+</ParamField>
+
+<ParamField path="ws_close_timeout" type="float" default="2.0">
+  丢弃连接前，等待网关确认关闭握手的最长时间（秒）。
+</ParamField>
+
+<ParamField path="ws_send_timeout" type="float | None" default="5.0">
+  丢弃连接前，单次发送可等待一个已停止读取的网关的最长时间（秒）。`None`
+  表示无限等待。
+</ParamField>
+
+## 属性
+
+### client
+
+```python
+service.client -> OpenClawGatewayClient
+```
+
+底层网关客户端，也可以脱离管道单独使用。
+
+## 帧
+
+**发送给服务：**
+
+| 帧                   | 字段                             | 效果                     |
+| -------------------- | -------------------------------- | ------------------------ |
+| `OpenClawSendFrame`  | `message`、`session_key`（可选） | 启动一次运行             |
+| `OpenClawSteerFrame` | `message`                        | 改变正在进行的运行的方向 |
+| `OpenClawAbortFrame` | `reason`（可选）                 | 停止正在进行的运行       |
+
+**由服务推出：**
+
+| 帧                     | 字段                       | 含义                     |
+| ---------------------- | -------------------------- | ------------------------ |
+| `OpenClawStartedFrame` | `run_id`                   | 网关接受了一次运行       |
+| `OpenClawTextFrame`    | `text`、`run_id`           | 运行答案的一段文本       |
+| `OpenClawEndFrame`     | `run_id`、`status`、`text` | 运行已结束，以及如何结束 |
+
+`status` 为 `"completed"`、`"cancelled"` 或 `"failed"`。
+
+```python
+from pipecat.services.openclaw.frames import OpenClawSendFrame
+
+await worker.queue_frame(OpenClawSendFrame(message="Add a test for the parser"))
+```
+
+## Usage
+
+```python
+import os
+
+from pipecat.services.openclaw.gateway import OpenClawGatewayService
+
+openclaw = OpenClawGatewayService(token=os.getenv("OPENCLAW_TOKEN"))
+
+pipeline = Pipeline([
+    # ... the voice loop ...
+    openclaw,
+])
+```
+
+## 注意事项
+
+- **一次一个运行**：一个会话同一时间只运行一个轮次，因此运行进行中又到达一条 send 会先停掉该运行。
+- **成对的帧**：无论结果如何，每个 `OpenClawStartedFrame` 之后都恰好跟着一个 `OpenClawEndFrame`。
+- **在 setup 阶段连接**：网关连接在 `setup()` 中建立，即帧开始流动之前，而不是在 `StartFrame` 时。

@@ -1,0 +1,191 @@
+---
+title: "设置 Pipecat Enterprise 区域"
+sidebarTitle: "设置区域"
+description: "注册自托管区域、生成镜像仓库密钥与登记（enrollment）令牌、用 Helm 安装区域安装包并验证区域激活：从 region key 约定、values 文件编写到部署后检查的完整流程，CLI 与控制台两种操作方式均可。"
+---
+
+import {
+  productNameSingular,
+  hostedName,
+  cliMinVersion,
+  packageMinVersion,
+} from "/snippets/self-hosted-vars.mdx";
+
+本指南把一个满足[环境要求](/zh-CN/pipecat-cloud/enterprise/requirements)的集群，变成一个你的组织可以向其部署智能体的、处于活动状态的 {productNameSingular}。每个步骤都有 CLI 和控制台两种操作方式；集群侧的命令两者相同。
+
+<Info>
+  区域命令需要 `pipecatcloud` {cliMinVersion} 或更高版本。用 `pipecat cloud
+  --version` 检查，如有需要，用 `uv tool upgrade pipecat-ai --with pipecatcloud`
+  升级。
+</Info>
+
+## 开始之前
+
+选定一个**区域密钥（region key）**：一个以 `pce-`（Pipecat Enterprise 之意）开头、短且符合 DNS 规范的标识符，例如 `pce-acme-us-east`。该前缀把你的区域密钥与 {hostedName} 的区域密钥（如 `us-east`）区分开：`pce-us-east` 就可以是你的。区域密钥在你的组织内唯一。区域存续期间会一直使用同一个区域密钥，集群重建也不例外。
+
+确定智能体将运行的**工作负载命名空间**。默认值 `pipecat-agents` 即可，除非你有需要遵循的命名规范。该命名空间由安装过程创建并归你所有：卸载后依然存在；如果命名空间由 GitOps 流水线管理，你也可以自行预创建。
+
+<Steps>
+  <Step title="生成镜像仓库密钥">
+    镜像仓库密钥（registry key）是一个只读拉取凭据，让你工作站上的 `helm` 能拉取区域安装包。它只显示一次。
+
+    ```bash
+    pipecat cloud organizations registry-keys mint --name acme-us-east-workstation
+    ```
+
+    该命令会打印密钥以及对应的 `helm registry login` 命令，后者通过 stdin 把密钥传给 `helm`，因此它不会出现在进程列表中。请在 bash 或 zsh 等 POSIX shell 中运行打印出的命令，正是这一点保证密钥不出现在命令行上。其形式如下：
+
+    ```bash
+    printf '%s' '<registry-key>' | helm registry login registry.pipecat.daily.co -u pcc --password-stdin
+    ```
+
+    在控制台中，从组织设置下的 **Keys** 页面生成镜像仓库密钥。
+
+    <Note>
+      这只是一个工作站凭据。你的集群用于拉取平台镜像的凭据会在登记时自动下发——你永远不需要为平台组件创建镜像拉取密钥。
+    </Note>
+
+  </Step>
+
+  <Step title="注册区域">
+    注册会在你的组织中创建区域记录：区域密钥、显示名称、工作负载命名空间、其节点提供的 CPU 架构，以及——如果你打算运行 WebSocket 或电话智能体——你将暴露的公网 WebSocket 端点。
+
+    ```bash
+    pipecat cloud regions register pce-acme-us-east \
+      --display-name "Acme US East" \
+      --workloads-namespace pipecat-agents \
+      --architectures amd64,arm64 \
+      --default-architecture amd64 \
+      --ws-public-endpoint wss://ws.acme-us-east.example.com
+    ```
+
+    只声明你的集群真正能调度的架构；部署会对照这份列表校验。如果区域不会暴露 WebSocket 端点，就省略 `--ws-public-endpoint`——以后可以补加。
+
+    注册是 upsert（存在则更新）操作：用不同选项重新运行命令会更新记录，省略的选项保留已存储的值。区域的任何变化都可以用它来更新，例如新的 WebSocket 主机名。
+
+    在控制台中，打开 **Settings → Regions** 并选择 **Register Region**。
+
+  </Step>
+
+  <Step title="生成登记令牌并暂存到集群">
+    登记（enrollment）是你的集群证明自己就是你注册的那个区域并领取证书的过程。它由一个一次性令牌引导，该令牌必须在安装安装包之前就存在于集群中。
+
+    ```bash
+    pipecat cloud regions enroll-token pce-acme-us-east
+    ```
+
+    该命令会打印令牌以及暂存它的 `kubectl` 命令。先创建系统命名空间，再运行打印出的命令：
+
+    ```bash
+    kubectl create namespace pipecat-system
+    kubectl -n pipecat-system create secret generic pipecat-region-enroll-token \
+      --from-literal=token=<token>
+    ```
+
+    在控制台中，在 **Settings → Regions** 打开该区域并选择 **Mint Enrollment Token**。
+
+    <Warning>
+      令牌是一次性的，一小时后过期，且无法再次取回。如果它在安装之前过期，重新生成一个即可——其他什么都不用改。
+    </Warning>
+
+  </Step>
+
+  <Step title="编写你的 values 文件">
+    为该区域创建一个 values 文件。它应该只包含安装包无法得知的集群信息——你的 broker、你使用的日志存储（如果有）、你的 WebSocket 暴露方式——绝不要包含镜像引用或版本。参考文档见[配置](/zh-CN/pipecat-cloud/enterprise/configuration)；一个最小的生产文件如下所示：
+
+    ```yaml
+    valkey:
+      enabled: false
+    externalBroker:
+      host: my-broker.internal
+      port: 6379
+      tls: true
+      username: default
+      passwordSecret: broker-auth # a Secret in pipecat-system with key `password`
+
+    wsExposure:
+      mode: ingress
+      ingress:
+        host: ws.acme-us-east.example.com
+        className: alb
+        annotations:
+          alb.ingress.kubernetes.io/scheme: internet-facing
+          alb.ingress.kubernetes.io/target-type: ip
+          alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=4000
+    ```
+
+    values 中引用的任何 Secret（例如上文的 `broker-auth`）都必须在安装之前存在于 `pipecat-system` 中。
+
+  </Step>
+
+  <Step title="安装区域安装包">
+    ```bash
+    helm upgrade --install pipecat oci://registry.pipecat.daily.co/pcc/pcc-region \
+      --version <version> \
+      --namespace pipecat-system --create-namespace \
+      -f values-pce-acme-us-east.yaml \
+      --set global.regionKey=pce-acme-us-east \
+      --wait --timeout 10m
+    ```
+
+    使用最新发布的版本（{packageMinVersion} 或更高）。安装包自带其控制平面配置以及该版本的全部平台镜像，因此 `--set global.regionKey` 加上你的 values 文件就是全部配置。
+
+    安装期间会先运行一个登记作业：它用你的一次性令牌换取区域的证书，接收集群的镜像拉取凭据，并把两者写入集群。随后其余组件启动，region agent 打开与 Pipecat Cloud 的连接。
+
+    `--wait` 顺利返回就是验收标准：登记完成且每个组件就绪。如果超时，参见[诊断](/zh-CN/pipecat-cloud/enterprise/diagnostics)——新集群上最常见的原因是节点太小，满足不了平台组件的资源请求。
+
+  </Step>
+
+  <Step title="验证">
+    在你的工作站上：
+
+    ```bash
+    pipecat cloud regions show pce-acme-us-east
+    ```
+
+    登记状态应显示为 `active`，中间证书约一年后到期。在控制台中，区域会出现在 **Settings → Regions** 上，带状态与证书到期时间，并出现在所有区域选择器中。
+
+    在集群中，`pipecat-system` 中的所有 Pod 应为 `Running`，登记作业应为 `Completed`：
+
+    ```bash
+    kubectl -n pipecat-system get pods
+    ```
+
+    安装过程还会打印两条可直接运行的诊断命令；随时可以用 `helm get notes pipecat -n pipecat-system` 重新查看。
+
+  </Step>
+</Steps>
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="引用你的密钥"
+    icon="key"
+    href="/zh-CN/pipecat-cloud/enterprise/secrets"
+  >
+    在你的工作负载命名空间中创建 Secret，并把它们作为密钥集引用。
+  </Card>
+  <Card
+    title="部署一个智能体"
+    icon="rocket"
+    href="/zh-CN/pipecat-cloud/fundamentals/deploy"
+  >
+    `pipecat cloud deploy --region
+    pce-acme-us-east`，与部署到任何其他区域完全一样。
+  </Card>
+  <Card
+    title="为智能体设置规格"
+    icon="sliders"
+    href="/zh-CN/pipecat-cloud/enterprise/sizing"
+  >
+    显式指定 CPU 与内存、你自己的规格（profile），以及按架构定向调度。
+  </Card>
+  <Card
+    title="暴露 WebSocket"
+    icon="phone"
+    href="/zh-CN/pipecat-cloud/enterprise/websockets"
+  >
+    电话与 WebSocket 会话直接连接到你的区域。
+  </Card>
+</CardGroup>

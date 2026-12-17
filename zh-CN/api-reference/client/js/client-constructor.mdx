@@ -1,0 +1,121 @@
+---
+title: "PipecatClient 构造函数"
+"og:title": "PipecatClient 构造函数 - JavaScript SDK"
+description: "用 @pipecat-ai/client-js 构造 PipecatClient：传输选择、回调与配置选项。"
+---
+
+```javascript
+import { PipecatClient } from "@pipecat-ai/client-js";
+```
+
+`PipecatClient` 是构建客户端—机器人交互中客户端部分的核心组件。它设计为可与多种传输层协作，例如 WebRTC、WebSocket 或 HTTP，让你挑选最适合应用的通信层，同时保持一致的 API。
+
+<Note>
+  初始化 `PipecatClient` 时，必须为所选协议或服务商向构造函数提供一个传输实例。
+  详情见[传输](./transports/transport)。本指南以 [Daily WebRTC
+  传输](/zh-CN/api-reference/client/js/transports/daily)为例进行演示。
+</Note>
+
+## 示例
+
+```typescript
+import { RTVIEvent, RTVIMessage, PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+  enableMic: true,
+  enableCam: false,
+  enableScreenShare: false,
+  callbacks: {
+    onConnected: () => {
+      console.log("[CALLBACK] User connected");
+    },
+    onDisconnected: () => {
+      console.log("[CALLBACK] User disconnected");
+    },
+    onTransportStateChanged: (state: string) => {
+      console.log("[CALLBACK] State change:", state);
+    },
+    onBotConnected: () => {
+      console.log("[CALLBACK] Bot connected");
+    },
+    onBotDisconnected: () => {
+      console.log("[CALLBACK] Bot disconnected");
+    },
+    onBotReady: () => {
+      console.log("[CALLBACK] Bot ready to chat!");
+    },
+  },
+});
+```
+
+---
+
+## API 参考
+
+### transport
+
+<ParamField path="transport" type="Transport" required>
+用于连接机器人服务（`PipecatClient.connect()`）的 `Transport` 类型实例。传输实现了管理会话生命周期的底层设备管理、连接、媒体传输与状态逻辑。
+
+<Note>
+  作为最佳实践，我们建议在客户端构造函数中内联构造传输，而不是单独保存对它的引用。
+  通常无需直接访问传输。对于确实需要访问传输的高级用例，建议通过
+  `PipecatClient.transport` 属性访问，它提供了一些额外的保护。
+</Note>
+
+```typescript
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { DailyTransport } from "@pipecat-ai/daily-transport";
+
+const pcClient = new PipecatClient({
+  transport: new DailyTransport(),
+});
+```
+
+</ParamField>
+
+### callbacks
+
+<ParamField path="callbacks" type="RTVIEventCallbacks">
+  回调函数映射表。见[回调](./callbacks)。
+</ParamField>
+
+### 媒体初始化
+
+<ParamField path="enableMic" type="boolean" default="true">
+  启用用户的本地麦克风设备。
+</ParamField>
+
+<ParamField path="enableCam" type="boolean" default="false">
+  启用用户的本地摄像头设备。注意：并非所有传输都支持视频。此时设置该值不会有任何效果。
+</ParamField>
+
+<ParamField path="enableScreenShare" type="boolean" default="false">
+  启用用户的本地屏幕共享。注意：并非所有传输都支持屏幕共享。此时设置该值不会有任何效果。
+</ParamField>
+
+### 会话行为
+
+<ParamField path="disconnectOnBotDisconnect" type="boolean" default="true">
+  为 `true`（默认）时，机器人断开后客户端会自动断开。设为 `false`
+  可在机器人离开后让客户端传输保持连接，例如处理重连或显示等待状态而不拆除传输。需要
+  client-js 1.7.0 或更高版本。
+</ParamField>
+
+<ParamField path="connectionTimeoutMs" type="number" default="30000" optional>
+  [`connect()`](/zh-CN/api-reference/client/js/client-methods#connect)
+  等待机器人就绪的时长，单位为毫秒。计时从客户端发送 `client-ready`
+  之后开始。超时后 `connect()` 以 `ConnectionTimeoutError`
+  拒绝，客户端断开。设为 `0` 或 `Infinity` 表示无限期等待。
+</ParamField>
+
+### 文件上传
+
+<ParamField path="fileUploadEndpoint" type="string | URL" optional>
+  文件过大无法随
+  [`sendFile()`](/zh-CN/api-reference/client/js/client-methods#sendfile)
+  内联发送时，POST 该文件的端点。`startBot()` 响应返回的 `fileUploadUrl`
+  优先于此选项。相对 URL 会以 `startBot()` 端点为基准解析。
+</ParamField>

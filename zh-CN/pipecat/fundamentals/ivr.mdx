@@ -1,0 +1,230 @@
+---
+title: "IVR 语音菜单导航"
+sidebarTitle: "IVR 导航"
+description: "使用 IVRNavigator 让机器人自动导航 IVR（交互式语音应答）电话菜单：LLM 目标导向决策、DTMF 按键与自然语言应答、自动区分真人应答与 IVR 系统并跟踪导航状态。"
+---
+
+## 概述
+
+`IVRNavigator` 让你的机器人能够自动导航交互式语音应答（IVR，Interactive Voice Response）电话系统，达成特定目标。你无需手动编写导航路径，只需给出最终目标，机器人就会借助 DTMF 按键和对话式应答，完成穿越电话菜单所需的复杂决策。
+
+## IVR 导航的工作方式
+
+IVRNavigator 组合了多项智能能力：
+
+1. **目标导向的导航**：你只需指定想完成什么（例如“转接到账单支持”）
+2. **自动分类**：检测接入的音频是 IVR 系统还是真人对话
+3. **智能决策**：分析菜单选项，选择通往目标的最佳路径
+4. **多模态应答**：既用 DTMF 按键选择菜单，也用自然语言回应提示，在不适合输入时选择等待
+5. **状态跟踪**：监控进度，报告已完成、等待中或卡住等状态
+
+## 导航结果
+
+在导航过程中，`IVRNavigator` 可能到达以下几种结果：
+
+### 已完成 ✅
+
+导航器成功达成目标，可以进入下一步。常见操作：
+
+- 目标已达成时[终止管道](/zh-CN/pipecat/learn/pipeline-termination)
+- 把通话转接给人工客服
+- 让机器人开始与目标部门对话
+
+```python
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.extensions.ivr.ivr_navigator import IVRStatus
+from pipecat.frames.frames import LLMMessagesUpdateFrame, VADParamsUpdateFrame
+
+@ivr_navigator.event_handler("on_ivr_status_changed")
+async def handle_ivr_status(processor, status):
+    if status == IVRStatus.COMPLETED:
+        logger.info("Successfully navigated to target department")
+        # Start conversation
+        # Replace the context with new messages for the upcoming conversation
+        messages = [{"role": "developer", "content": "You are a helpful customer service assistant."}]
+        await worker.queue_frame(LLMMessagesUpdateFrame(messages))
+        # Adjust VAD stop_secs for conversation
+        vad_params = VADParams(stop_secs=0.8)
+        await worker.queue_frame(VADParamsUpdateFrame(vad_params))
+```
+
+### 卡住 ⚠️
+
+导航器在 IVR 系统中找不到继续前进的路径。可能的原因：
+
+- 所需信息（账号、PIN 码）无法获得
+- 菜单选项与既定目标不匹配
+- 系统遇到错误或无效选择
+
+```python
+@ivr_navigator.event_handler("on_ivr_status_changed")
+async def handle_ivr_status(processor, status):
+    if status == IVRStatus.STUCK:
+        logger.warning("IVR navigation stuck - terminating call")
+        # Log the issue and clean up
+        await log_navigation_failure()
+        await worker.queue_frame(EndFrame())
+```
+
+## 灵活的入口处理
+
+`IVRNavigator` 的一个关键特性是灵活处理接入入口。拨打一个电话号码时，你可能遇到以下两种情况之一：
+
+- 带菜单选项的 IVR 系统
+- 直接接通真人
+
+导航器会自动检测出现的是哪种情况，并发出相应的事件：
+
+### 检测到真人对话
+
+如果接电话的是真人而不是 IVR 系统，会发出 `on_conversation_detected` 事件。你可以处理该事件来切换到对话模式。
+
+```python
+@ivr_navigator.event_handler("on_conversation_detected")
+async def on_conversation_detected(processor, conversation_history):
+    # Set up conversation prompt and preserve conversation history
+    messages = [
+        {
+            "role": "developer",
+            "content": "You are an assistant calling to check on the prescription for John Smith, date of birth 01/01/1990.",
+        }
+    ]
+
+    # Add preserved conversation history if available
+    if conversation_history:
+        messages.extend(conversation_history)
+
+    await worker.queue_frame(LLMMessagesUpdateFrame(messages=messages, run_llm=True))
+```
+
+注意，`on_conversation_detected` 事件还会附带一个 `conversation_history` 参数，其中包含之前的对话历史。这样你就可以构建一个既包含对话系统提示词、又包含截至当时全部对话历史的提示词。
+
+### 检测到 IVR 系统
+
+检测到 IVR 系统时，IVR Navigator 会自动切换到导航模式：
+
+- **系统提示词**：更新为你指定的导航目标
+- **VAD 时机**：调整为 `stop_secs=2.0`（或你自定义的 `ivr_vad_params`），为完整的菜单播报留出时间
+- **导航逻辑**：开始分析菜单选项，并朝着目标做出决策
+
+无需额外代码，导航器会自动完成这一切换。
+
+**可选的事件处理**
+
+如果你需要记录检测事件或执行自定义操作，可以处理 `on_ivr_status_changed` 事件：
+
+```python
+@ivr_navigator.event_handler("on_ivr_status_changed")
+async def on_ivr_status_changed(processor, status):
+    if status == IVRStatus.DETECTED:
+        logger.info("IVR system detected - beginning navigation")
+        # Optional: Add analytics tracking, custom setup, etc.
+```
+
+## 基本实现
+
+### 第 1 步：创建 IVR 导航器
+
+```python
+from pipecat.extensions.ivr.ivr_navigator import IVRNavigator
+from pipecat.audio.vad.vad_analyzer import VADParams
+
+# Define your navigation goal
+ivr_goal = "Navigate to the billing department to discuss my account balance"
+
+# Create navigator with extended response time for IVR systems
+ivr_vad_params = VADParams(stop_secs=2.0)  # Longer wait for IVR menus
+
+ivr_navigator = IVRNavigator(
+    llm=your_llm_service,
+    ivr_prompt=ivr_goal,
+    ivr_vad_params=ivr_vad_params
+)
+```
+
+### 第 2 步：设置事件处理器
+
+```python
+from pipecat.frames.frames import LLMMessagesUpdateFrame
+from pipecat.extensions.ivr.ivr_navigator import IVRStatus
+
+@ivr_navigator.event_handler("on_conversation_detected")
+async def on_conversation_detected(processor, conversation_history):
+    """Handle when a human conversation is detected instead of IVR"""
+    logger.info("Human conversation detected")
+
+    # Set up conversation context
+    messages = [
+        {"role": "developer", "content": "You are a customer service representative."}
+    ]
+    if conversation_history:
+        messages.extend(conversation_history)
+
+    await worker.queue_frame(LLMMessagesUpdateFrame(messages=messages, run_llm=True))
+
+@ivr_navigator.event_handler("on_ivr_status_changed")
+async def on_ivr_status_changed(processor, status):
+    """Handle IVR navigation status changes"""
+    if status == IVRStatus.COMPLETED:
+        logger.info("IVR navigation completed successfully")
+        # Your success handling logic here
+
+    elif status == IVRStatus.STUCK:
+        logger.warning("IVR navigation got stuck")
+        # Your error handling logic here
+        await handle_navigation_failure()
+```
+
+### 第 3 步：加入管道
+
+把 IVR Navigator 添加到管道中你原本放置 LLM 的位置。IVR Navigator 内含你的 LLM，会承担 LLM 的全部职能，同时还能导航 IVR 系统。
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt_service,
+    ivr_navigator,  # Add the navigator to your pipeline
+    tts_service,
+    transport.output()
+])
+```
+
+## VAD 参数优化
+
+IVRNavigator 会针对不同场景自动优化语音活动检测（VAD）参数：
+
+### IVR 导航模式
+
+- **默认值**：`stop_secs=2.0`
+- **目的**：在应答前留出时间听完完整的菜单选项
+- **效果**：更高的导航成功率
+
+### 对话模式
+
+- **推荐值**：`stop_secs=0.8`
+- **目的**：支持快速响应，保持自然的对话节奏
+- **实现**：切换到对话模式时推入 `VADParamsUpdateFrame`
+
+## 后续步骤
+
+<CardGroup cols={2}>
+  <Card
+    title="管道终止"
+    icon="stop"
+    href="/zh-CN/pipecat/learn/pipeline-termination"
+  >
+    了解 IVR 导航完成后如何正确终止管道
+  </Card>
+
+  <Card
+    title="Pipecat Flows"
+    icon="flow"
+    href="/zh-CN/pipecat/flows/introduction"
+  >
+    IVR 导航成功后接入结构化对话流（Flows）
+  </Card>
+</CardGroup>
+
+IVRNavigator 为电话系统交互自动化提供了强大基础：让机器人处理菜单导航这类复杂任务，而你可以专注于核心对话逻辑。

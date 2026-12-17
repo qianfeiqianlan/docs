@@ -1,0 +1,284 @@
+---
+title: "Soniox 语音识别（STT）"
+sidebarTitle: "Soniox"
+description: "SonioxSTTService 通过 Soniox 的 WebSocket API 进行实时流式语音识别（STT）：60+ 种语言、自定义上下文与混合语言音频。"
+---
+
+## 概述
+
+`SonioxSTTService` 使用 Soniox 的 WebSocket API
+提供实时语音识别（STT），支持 60 多种语言、自定义上下文、同一对话内的多种语言，以及面向准确多语言转写的高级功能。
+
+默认情况下，Soniox 使用 `stt-rt-v6` 模型并设置 `vad_force_turn_endpoint=True`：由 Pipecat 的用户轮次策略决定轮次结束，本地 VAD 提前定稿转写。该配置显著缩短到最终片段的时间（中位数约
+250ms）。Pipecat 默认通过 `LocalSmartTurnAnalyzerV3`
+启用 smart-turn 检测。要改用 Soniox 原生轮次检测，设 `vad_force_turn_endpoint=False`。
+
+<CardGroup cols={2}>
+  <Card
+    title="Soniox STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.soniox.stt.html"
+  >
+    Soniox STT 集成的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-soniox.py"
+  >
+    含打断处理的完整示例
+  </Card>
+  <Card
+    title="内置轮次检测示例"
+    icon="bolt"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-soniox-turn-detection.py"
+  >
+    使用 Soniox 内置端点检测的示例
+  </Card>
+  <Card
+    title="Soniox 官方文档"
+    icon="book"
+    href="https://soniox.com/docs/speech-to-text/get-started"
+  >
+    Soniox 官方文档与功能说明
+  </Card>
+  <Card
+    title="Soniox 控制台"
+    icon="microphone"
+    href="https://console.soniox.com/"
+  >
+    获取多语言模型与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Soniox 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[soniox]"
+```
+
+## 前置条件
+
+### Soniox 账号设置
+
+使用 Soniox STT 服务之前，需要：
+
+1. **Soniox 账号**：在 [Soniox 控制台](https://console.soniox.com/) 注册
+2. **API 密钥**：在控制台面板生成 API 密钥
+3. **语言选择**：从 60 多种支持的语言与模型中选择
+
+### 必需的环境变量
+
+- `SONIOX_API_KEY`：用于认证的 Soniox API 密钥
+
+## 配置
+
+### SonioxSTTService
+
+<ParamField path="api_key" type="str" required>
+  用于认证的 Soniox API 密钥。
+</ParamField>
+
+<ParamField
+  path="url"
+  type="str"
+  default="wss://stt-rt.soniox.com/transcribe-websocket"
+>
+  Soniox WebSocket API URL。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="model" type="str" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SonioxSTTService.Settings(model=...)`。
+</ParamField>
+
+<ParamField path="audio_format" type="str" default="pcm_s16le">
+  转写的音频格式。仅初始化时可用——不属于运行时可更新设置。
+</ParamField>
+
+<ParamField path="num_channels" type="int" default="1">
+  音频通道数。仅初始化时可用——不属于运行时可更新设置。
+</ParamField>
+
+<ParamField path="params" type="SonioxInputParams" default="None" deprecated>
+  _自 0.0.105 起弃用，2.0.0 移除。_改用
+  `settings=SonioxSTTService.Settings(...)`。
+</ParamField>
+
+<ParamField path="settings" type="SonioxSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+<ParamField path="ttfs_p99_latency" type="float | None" default="0.35">
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。参见
+  [stt-benchmark](https://github.com/pipecat-ai/stt-benchmark)。
+</ParamField>
+
+<ParamField path="vad_force_turn_endpoint" type="bool" default="True">
+  控制轮次检测模式。`True` 时（Pipecat 模式，默认）：由 Pipecat
+  的用户轮次策略决定轮次结束，`VADUserStoppedSpeakingFrame` 会向 Soniox 发送
+  finalize 消息。VAD 漏检语音时，Soniox
+  端点检测仍会结束转写，但绝不会结束轮次。`False` 时（Soniox 轮次检测模式）：由
+  Soniox 端点检测控制轮次结束。配置了 VAD 分析器时，服务在本地 VAD
+  信号上提出轮次开始（响应最快），否则在首个转写 token
+  上提出；检测到端点时提出轮次结束。用户轮次策略把这些提案解析为
+  `UserStartedSpeakingFrame` 与 `UserStoppedSpeakingFrame`。
+</ParamField>
+
+<ParamField path="should_interrupt" type="bool" default="True">
+  Soniox
+  轮次检测模式（`vad_force_turn_endpoint=False`）下，用户开始说话时是否打断机器人。仅在使用
+  Soniox 内置端点检测时生效。如果你传入自己的
+  `user_turn_strategies`，参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies#externaluserturnstrategies)。
+</ParamField>
+
+### Settings
+
+通过 `settings` 构造参数以 `SonioxSTTService.Settings(...)`
+传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame`
+更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数                                | 类型                         | 默认值        | 说明                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ---------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`                             | `str`                        | `"stt-rt-v6"` | 用于转写的模型。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                 |
+| `language`                          | `Language \| str`            | `None`        | 语音识别语言。用它这一种语言替换 `language_hints`，除非同一个 `Settings` 或更新同时设置了 `language_hints`。_（继承自基础 STT 设置。）_                                                                                                                     |
+| `language_hints`                    | `list[Language]`             | `None`        | 转写的语言提示。帮助模型优先考虑预期语言。                                                                                                                                                                                                                  |
+| `language_hints_strict`             | `bool`                       | `None`        | 为 true 时严格执行语言提示（仅以提供的语言转写）。                                                                                                                                                                                                          |
+| `context`                           | `SonioxContextObject \| str` | `None`        | 转写的自定义内容。可以是 `SonioxContextObject`（用于引导转写与翻译的结构化上下文）或一段纯文本背景。Soniox 把上下文对象限制在 8k token。                                                                                                                    |
+| `enable_speaker_diarization`        | `bool`                       | `False`       | 启用说话人分离。最终转写的每段连续说话人片段作为独立帧推送，Soniox 的说话人标签放在 `speaker.label` 中。中间转写没有 `speaker`。                                                                                                                            |
+| `speaker_format`                    | `str \| None`                | `None`        | 说话人分离片段的格式串。`{speaker}` 为说话人标签，`{speaker_number}` 为按首次出现顺序的编号（`1`、`2`……），`{text}` 为转写文本，例如 `"{speaker}: {text}"`。为 `None` 时不修改文本。运行时更新该项不会触发重连。                                            |
+| `enable_language_identification`    | `bool`                       | `False`       | 启用语言识别。每个 token 都标注语言 ID，检测到的语言包含在最终 `TranscriptionFrame` 中。                                                                                                                                                                    |
+| `max_endpoint_delay_ms`             | `int`                        | `None`        | 语音结束后端点检测返回端点前的最大延迟（毫秒）。有效范围：500-3000。                                                                                                                                                                                        |
+| `endpoint_sensitivity`              | `float`                      | `None`        | 端点检测灵敏度（-1.0 到 1.0）；值越大越早定稿轮次，值越小定稿越迟。v5 模型引入。                                                                                                                                                                            |
+| `endpoint_latency_adjustment_level` | `int`                        | `None`        | 相对默认值降低端点延迟（0-3）；值越大越早定稿轮次，但可能降低准确率。                                                                                                                                                                                       |
+| `client_reference_id`               | `str`                        | `None`        | 用于转写追踪的客户端参考 ID。                                                                                                                                                                                                                               |
+| `enable_agent_text_input`           | `bool`                       | `True`        | 把每条已完成的机器人回复作为 agent 文本发给 Soniox，这样用户复述机器人说过的话时能被识别。仅 `stt-rt-v6` 及之后模型生效。agent 文本按输入文本 token 计费。                                                                                                  |
+| `enable_echo_cancellation`          | `bool`                       | `False`       | 在机器人回复播放的同时逐词发给 Soniox，让 Soniox 把这些词与音频对齐，不把机器人自己的声音当作用户转写。隐含开启 `enable_agent_text_input`，取代按回复发送。需要能上报词级时间戳的 TTS 服务（如 `SonioxTTSService`）；否则文本不带时间发送，回声消除不生效。 |
+| `agent_text_lead_ms`                | `int`                        | `700`         | 每个词比播放提前多少毫秒发送。Soniox 文档建议 500-1000；`0` 表示每个词一开始播放就发送。不能为负。仅与 `enable_echo_cancellation` 一起使用。                                                                                                                |
+| `enable_reconnect`                  | `bool`                       | `False`       | 断开的连接重连到同一个 Soniox 流，断连前后的音频与转写都不丢失。断开的流等待重连的至多 20 秒由 Soniox 计费。                                                                                                                                                |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+
+from pipecat.services.soniox.stt import SonioxSTTService
+
+stt = SonioxSTTService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+)
+```
+
+### 使用语言提示与上下文
+
+```python
+from pipecat.services.soniox.stt import SonioxSTTService
+from pipecat.transcriptions.language import Language
+
+stt = SonioxSTTService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxSTTService.Settings(
+        model="stt-rt-v6",
+        language_hints=[Language.EN, Language.ES],
+        language_hints_strict=True,
+        enable_language_identification=True,
+    ),
+)
+```
+
+### 使用上下文对象（v3+ 模型）
+
+```python
+from pipecat.services.soniox.stt import (
+    SonioxSTTService,
+    SonioxContextObject,
+    SonioxContextGeneralItem,
+)
+
+stt = SonioxSTTService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    settings=SonioxSTTService.Settings(
+        model="stt-rt-v6",
+        context=SonioxContextObject(
+            general=[
+                SonioxContextGeneralItem(key="domain", value="medical"),
+            ],
+            terms=["Pipecat", "transcription"],
+        ),
+    ),
+)
+```
+
+### 使用 Soniox 内置轮次检测
+
+Soniox 内置端点检测提供自然的轮次切换。为获得响应最快的打断，请配置本地 VAD
+分析器，让轮次在本地 VAD 信号上打开，而不是等待首个转写 token：
+
+```python
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.services.soniox.stt import SonioxSTTService
+from pipecat.transcriptions.language import Language
+
+stt = SonioxSTTService(
+    api_key=os.getenv("SONIOX_API_KEY"),
+    vad_force_turn_endpoint=False,  # Use Soniox's built-in endpoint detection
+    settings=SonioxSTTService.Settings(
+        language_hints=[Language.EN],
+        # Optional: Tune endpoint detection timing
+        # endpoint_sensitivity=0.3,
+        # endpoint_latency_adjustment_level=2,
+    ),
+)
+
+# Configure user aggregator with VAD for responsive turn opening
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),
+)
+```
+
+## 注意事项
+
+- **轮次检测模式**：
+  - **Pipecat 模式**（`vad_force_turn_endpoint=True`，默认）：`VADUserStoppedSpeakingFrame`
+    会向 Soniox 发送 finalize 消息，立即拿到最终转写。这显著降低延迟。VAD
+    漏检语音时，Soniox 端点检测仍会结束转写，但绝不会结束轮次。服务不发出轮次帧；由用户聚合器运行本地 VAD/smart-turn 分析。
+  - **Soniox 模式**（`vad_force_turn_endpoint=False`）：启用 Soniox
+    端点检测并由它控制轮次结束。服务根据 Soniox 的检测提出每个轮次边界。配置了 VAD
+    分析器时，轮次在本地 VAD 信号上打开（响应最快），否则在首个转写 token 上打开。`should_interrupt`（默认
+    `True`）控制打断：参见[用户轮次策略](/zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies)。
+- **端点检测设置**：`max_endpoint_delay_ms`、`endpoint_sensitivity` 与
+  `endpoint_latency_adjustment_level` 控制 Soniox
+  原生端点检测，两种模式下都运行。`vad_force_turn_endpoint=True`（默认）时，端点只会结束转写，因此
+  `max_endpoint_delay_ms` 限制了本地 VAD 漏检语音的转写最多等待多久。
+- **保活**：服务自动发送协议级保活消息以维持 WebSocket 连接。
+- **上下文**：`context` 设置接受 `SonioxContextObject`（引导转写与翻译的结构化上下文）或一段纯文本背景。适用于所有当前 Soniox 模型。Soniox
+  把上下文对象限制在 8k token。详见
+  [Soniox 上下文文档](https://soniox.com/docs/stt/concepts/context)。
+
+## Event Handlers
+
+Soniox STT 支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件              | 说明                       |
+| ----------------- | -------------------------- |
+| `on_connected`    | 已连接到 Soniox WebSocket  |
+| `on_disconnected` | 已从 Soniox WebSocket 断开 |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(service):
+    print("Connected to Soniox")
+```

@@ -1,0 +1,327 @@
+---
+title: "pipecat cloud organizations（组织）"
+sidebarTitle: "organizations"
+description: "pipecat cloud organizations 管理 Pipecat Cloud 组织与 API 密钥：列出并切换组织，创建、列出、吊销密钥，以及管理组织属性与默认区域。"
+---
+
+import {
+  cliMinVersion,
+  SelfHostedCliNote,
+} from "/snippets/self-hosted-vars.mdx";
+
+`organizations` 命令组帮助你管理 Pipecat Cloud 组织与 API 密钥。你可以列出和切换组织，也可以为平台创建、列出并管理 API 密钥。
+
+<Note>
+  组织与用户管理不支持通过 CLI 进行。请使用 [Pipecat Cloud
+  控制台](https://pipecat.daily.co)管理组织和用户。
+</Note>
+
+## list
+
+列出你的账号有权访问的所有组织，并高亮当前用于 CLI 操作的组织。
+
+**用法：**
+
+```shell
+pipecat cloud organizations list
+```
+
+## select
+
+更改用于 CLI 操作的当前组织。
+
+该命令会呈现一个交互式选择菜单，或直接把指定组织设为默认。所选组织存储在本地配置文件中（默认为
+`~/.config/pipecatcloud/pipecatcloud.toml`），之后的所有 CLI 命令都会使用它。
+
+**用法：**
+
+```shell
+pipecat cloud organizations select [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  直接指定命名空间/组织字符串，跳过交互提示。
+</ParamField>
+
+## keys
+
+`keys` 子命令管理用于向 Pipecat Cloud 服务进行身份验证的 API 密钥。
+
+### keys list
+
+列出当前组织的所有 API 密钥。
+
+**用法：**
+
+```shell
+pipecat cloud organizations keys list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要列出密钥的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+### keys create
+
+为账号/组织创建新的公共 API 密钥。命令会提示输入一个人类可读的密钥名称。
+
+**用法：**
+
+```shell
+pipecat cloud organizations keys create [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--name / -n" type="string">
+  新密钥的人类可读名称。不带它时命令会提示输入，因此 CI 需要传该选项。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要创建密钥的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+<ParamField path="--default / -d" type="boolean" default="false">
+  把新密钥设为本地配置中的当前密钥。
+</ParamField>
+
+### keys revoke
+
+吊销组织中的一个 API 密钥。命令会提示选择要吊销的密钥。
+
+**用法：**
+
+```shell
+pipecat cloud organizations keys revoke [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要吊销密钥的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+### keys use
+
+把某个 API 密钥设为 CLI 操作使用的默认密钥。
+
+所选密钥存储在本地配置文件中（默认为
+`~/.config/pipecatcloud/pipecatcloud.toml`），之后对 Pipecat Cloud API
+的所有请求都会使用它。
+
+注意：密钥必须与你发起请求所用的用户账号或组织相关联。
+
+如果公共密钥在控制台中被吊销或删除，你需要重新运行该命令来选择新密钥。
+
+**用法：**
+
+```shell
+pipecat cloud organizations keys use [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要从中选择默认密钥的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+## registry-keys
+
+<SelfHostedCliNote />
+
+`registry-keys` 子命令管理只读拉取（pull-only）的仓库凭据。仓库密钥让你工作站上的
+`helm` 能为[自托管区域](/zh-CN/pipecat-cloud/enterprise/setup)取回区域安装包。密钥按组织隔离、可吊销，且只在签发时显示一次。
+
+一个组织可以持有其成员签发的十个活跃密钥。已吊销或已过期的密钥不计入该上限，各自托管区域集群持有的密钥同样不计入。你的集群会在登记时收到自己的密钥；区域会续期该密钥，并在区域删除时将其停用。用 CLI
+签发的密钥不会过期，因此 `expired` 属于区域每次续期时留下的旧密钥。
+
+### registry-keys mint
+
+签发一个仓库密钥，并打印匹配的 `helm registry login` 命令。打印出的命令会登录你签发时所在环境的仓库，并通过 stdin 把密钥传给
+`helm`，因此密钥不会出现在进程列表中。需要 bash 或 zsh 之类的 POSIX shell。
+
+**用法：**
+
+```shell
+pipecat cloud organizations registry-keys mint --name [NAME] [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--name" type="string">
+  密钥的标签，如 `acme-us-east-workstation`，用于在 `list`
+  中区分密钥并吊销正确的那一个。交互式运行且不带该选项时，命令会要求输入名称；没有终端或使用
+  `--output json` 时以退出码 2 结束。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  在哪个组织中签发密钥。未提供时使用配置中的当前组织。
+</ParamField>
+
+<Tip>
+  使用 `--output json` 时，密钥、仓库用户名、仓库主机和登录命令会以
+  `key`、`username`、`registryHost` 和 `helmLoginCommand` 输出到
+  stdout，同时附带密钥的 `id` 与 `name`。
+</Tip>
+
+### registry-keys list
+
+列出仓库密钥及其生命周期元数据。密钥材料不会显示。**Region** 列指出持有密钥的自托管区域集群，**Status** 为
+`active`、`expired` 或 `revoked`。已吊销和已过期的密钥默认隐藏，除非传 `--all`。
+
+**用法：**
+
+```shell
+pipecat cloud organizations registry-keys list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--all" type="boolean" default="false">
+  包含已吊销和已过期的密钥。同样的过滤也作用于 `--output json`，它还会以
+  `hidden` 报告隐藏了多少个密钥。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  要列出密钥的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+### registry-keys revoke
+
+吊销一个仓库密钥。命令会提示确认；传 `--force` 跳过。
+
+区域持有的活跃密钥在区域存在期间无法单独吊销，因为它是集群拉取镜像的凭据：删除区域即吊销它。区域续期时留下的已过期密钥可以吊销。
+
+**用法：**
+
+```shell
+pipecat cloud organizations registry-keys revoke [KEY_ID] [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--force / -f" type="boolean" default="false">
+  跳过确认提示。
+</ParamField>
+
+<ParamField path="--organization / -o" type="string">
+  密钥所属的组织。未提供时使用配置中的当前组织。
+</ParamField>
+
+## properties
+
+`properties` 子命令管理组织属性，例如默认区域设置。
+
+### properties list
+
+列出组织的全部当前属性值。
+
+**用法：**
+
+```shell
+pipecat cloud organizations properties list [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要列出属性的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+### properties schema
+
+显示可用属性及其详细元数据，包括类型信息、当前值、默认值和可选值。
+
+**用法：**
+
+```shell
+pipecat cloud organizations properties schema [OPTIONS]
+```
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要显示属性 schema 的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+### properties set
+
+更新指定的组织属性。
+
+**用法：**
+
+```shell
+pipecat cloud organizations properties set PROPERTY_NAME VALUE [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="PROPERTY_NAME" type="string" required>
+  要设置的属性名（如 `defaultRegion`）
+</ParamField>
+
+<ParamField path="VALUE" type="string" required>
+  要设置的属性值
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要更新属性的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+**示例：**
+
+```shell
+pipecat cloud organizations properties set defaultRegion eu-central
+```
+
+## default-region
+
+获取或设置组织默认区域的便捷命令。
+
+**用法：**
+
+```shell
+pipecat cloud organizations default-region [REGION] [OPTIONS]
+```
+
+**参数：**
+
+<ParamField path="REGION" type="string">
+  要设为默认的区域。省略时显示当前默认区域与可用区域。
+</ParamField>
+
+**选项：**
+
+<ParamField path="--organization / -o" type="string">
+  要配置的组织 ID。未提供时使用默认组织。
+</ParamField>
+
+**示例：**
+
+查看当前默认区域：
+
+```shell
+pipecat cloud organizations default-region
+```
+
+设置默认区域：
+
+```shell
+pipecat cloud organizations default-region eu-central
+```
+
+---
+
+<Card
+  title="了解更多组织相关内容"
+  icon="people-group"
+  href="/zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations"
+>
+  管理你的账号，并作为团队一员协作开发智能体
+</Card>

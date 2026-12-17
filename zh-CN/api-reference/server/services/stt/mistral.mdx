@@ -1,0 +1,159 @@
+---
+title: "Mistral 语音识别（STT）"
+sidebarTitle: "Mistral"
+description: "MistralSTTService 经由 Mistral SDK 的 RealtimeConnection 通过 Voxtral Realtime API 流式实时语音识别（STT）。"
+---
+
+## 概述
+
+`MistralSTTService` 使用 Mistral 的 Voxtral Realtime API 提供实时语音识别。它借助 Mistral SDK 的
+`RealtimeConnection` 通过 WebSocket 流式发送音频并接收转写事件。
+
+主要特性包括：
+
+- 带中间结果的流式转写
+- 自动语言检测，可选语言提示
+- VAD 驱动的话语生命周期管理
+- 内置指标支持
+
+<CardGroup cols={2}>
+  <Card
+    title="Mistral STT API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.services.mistral.stt.html"
+  >
+    Mistral STT 的 Pipecat API 方法
+  </Card>
+  <Card
+    title="示例实现"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/voice/voice-mistral.py"
+  >
+    Mistral STT 与 TTS 的完整示例
+  </Card>
+  <Card
+    title="转写示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat/blob/main/examples/transcription/transcription-mistral.py"
+  >
+    仅转写示例
+  </Card>
+  <Card title="Mistral 文档" icon="book" href="https://docs.mistral.ai/">
+    Mistral API 官方文档
+  </Card>
+</CardGroup>
+
+## 安装
+
+使用 Mistral STT 服务前，安装所需依赖：
+
+```bash
+uv add "pipecat-ai[mistral]"
+```
+
+## 前置条件
+
+使用 `MistralSTTService` 之前，需要：
+
+1. **Mistral 账号**：在 [Mistral AI](https://mistral.ai/) 注册
+2. **API 密钥**：在账号控制面板生成 API 密钥
+3. **模型访问**：确保可以使用 Voxtral Realtime API
+
+### 必需的环境变量
+
+- `MISTRAL_API_KEY`：用于认证的 Mistral API 密钥
+
+## 配置
+
+<ParamField path="api_key" type="str | None" default="None">
+  用于认证的 Mistral API 密钥。为 `None` 时，Mistral SDK 会从环境读取
+  `MISTRAL_API_KEY`。
+</ParamField>
+
+<ParamField path="base_url" type="str" default="None">
+  自定义 API 端点 URL。留空使用默认 Mistral 端点。
+</ParamField>
+
+<ParamField path="sample_rate" type="int" default="None">
+  音频采样率（Hz）。为 `None` 时使用管道配置的采样率。
+</ParamField>
+
+<ParamField path="target_streaming_delay_ms" type="int" default="None">
+  在准确率与延迟之间权衡的流式延迟。值越高可能提升准确率，但增加延迟。
+</ParamField>
+
+<ParamField
+  path="ttfs_p99_latency"
+  type="float | None"
+  default="MISTRAL_TTFS_P99"
+>
+  从语音结束到最终转写的 P99 延迟（秒）。可按你的部署覆盖。
+</ParamField>
+
+<ParamField path="settings" type="MistralSTTService.Settings" default="None">
+  STT 服务的运行时可配置设置。参见下文 [Settings](#settings)。
+</ParamField>
+
+### Settings
+
+通过 `MistralSTTService.Settings(...)` 经 `settings` 构造参数传入的运行时可配置设置。可以在对话中途用 `STTUpdateSettingsFrame` 更新。详见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+| 参数           | 类型                | 默认值                                    | 说明                                                                                                                                                                                                                                                                     |
+| -------------- | ------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`        | `str`               | `"voxtral-mini-transcribe-realtime-2602"` | 使用的 Mistral STT 模型。_（继承自基础 STT 设置。）_                                                                                                                                                                                                                     |
+| `language`     | `Language \| str`   | `None`                                    | 转写的语言提示，以基础 ISO-639-1 代码发送（如 `fr-FR` 变为 `fr`）。需要支持语言提示的模型（如 `voxtral-mini-transcribe-realtime-3`）以及 `mistralai>=3.6.0`。在 `voxtral-mini-transcribe-realtime-2602` 或较旧的 SDK 版本上会忽略并记录警告。_（继承自基础 STT 设置。）_ |
+| `context_bias` | `list[str] \| None` | `None`                                    | 引导转写偏向预期名称、术语与缩写的关键短语。需要支持上下文偏置的模型（如 `voxtral-mini-transcribe-realtime-3`）以及 `mistralai>=3.6.0`。在 `voxtral-mini-transcribe-realtime-2602` 或较旧的 SDK 版本上会忽略并记录警告。                                                 |
+
+## Usage
+
+### 基本设置
+
+```python
+import os
+from pipecat.services.mistral.stt import MistralSTTService
+
+stt = MistralSTTService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+)
+```
+
+### 使用自定义设置
+
+```python
+import os
+from pipecat.services.mistral.stt import MistralSTTService
+
+stt = MistralSTTService(
+    api_key=os.getenv("MISTRAL_API_KEY"),
+    target_streaming_delay_ms=1000,
+    settings=MistralSTTService.Settings(
+        model="voxtral-mini-transcribe-realtime-2602",
+    ),
+)
+```
+
+## 注意事项
+
+- **SDK 托管 WebSocket**：该服务直接继承 `STTService`（而不是 `WebsocketSTTService`），因为 Mistral SDK 在内部管理 WebSocket 连接。
+- **语言检测**：每条最终 `TranscriptionFrame` 都携带 Mistral 检测到的语言。中间帧不带语言。
+- **VAD 集成**：该服务与 VAD（语音活动检测）配合管理话语生命周期。用户开始说话时，它开始累积中间转写；用户停止说话时，它会冲刷剩余音频以产出最终转写。
+
+## Event Handlers
+
+支持标准[服务连接事件](/zh-CN/api-reference/server/events/service-events)：
+
+| 事件                  | 说明           |
+| --------------------- | -------------- |
+| `on_connected`        | 转写会话已创建 |
+| `on_disconnected`     | 连接已关闭     |
+| `on_connection_error` | 发生转写错误   |
+
+```python
+@stt.event_handler("on_connected")
+async def on_connected(stt):
+    print("Mistral STT connected")
+
+@stt.event_handler("on_connection_error")
+async def on_connection_error(stt, error_msg):
+    print(f"Connection error: {error_msg}")
+```

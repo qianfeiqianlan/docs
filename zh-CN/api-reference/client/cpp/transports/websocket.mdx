@@ -1,0 +1,125 @@
+---
+title: "WebSocket 传输"
+"og:title": "WebSocket 传输 - C++ SDK"
+sidebarTitle: "WebSocket"
+description: "Pipecat C++ SDK 的 WebSocketTransport：使用 Pipecat 的 ProtobufFrameSerializer 把原生应用连接到机器人的 WebSocket。"
+---
+
+`pipecat::WebSocketTransport` 通过 WebSocket 把你的 C++ 应用连接到 Pipecat 机器人。机器人需要一个 WebSocket 传输（如 [FastAPI WebSocket 传输](/zh-CN/api-reference/server/services/transport/fastapi-websocket)），并使用 Pipecat 的 `ProtobufFrameSerializer`。
+
+它属于 [C++ SDK](/zh-CN/api-reference/client/cpp/overview)，支持 Linux（`x86_64` 与 `aarch64`）、macOS（`aarch64`）和 Windows（`x86_64`）。
+
+## Usage
+
+创建客户端时给它一个 `pipecat::WebSocketTransport`：
+
+```cpp
+#include <pipecat/pipecat.h>
+#include <pipecat/websocket/transport.h>
+
+int main() {
+    App app;  // Your pipecat::PipecatClientCallbacks.
+
+    pipecat::PipecatClientOptions options;
+    options.transport = std::make_unique<pipecat::WebSocketTransport>();
+    options.callbacks = &app;
+    pipecat::PipecatClient client(std::move(options));
+
+    // Start a bot with Pipecat's development runner, and connect to it.
+    pipecat::APIRequest request;
+    request.endpoint = "http://localhost:7860/start";
+    request.request_data = {{"transport", "websocket"}};
+    client.start_bot_and_connect(request);
+
+    ...
+
+    client.disconnect();
+}
+```
+
+之后照常使用客户端，见 [C++ SDK 概览](/zh-CN/api-reference/client/cpp/overview#usage)。
+
+- 该传输连接到机器人的 WebSocket。请求 `websocket` 传输时，Pipecat 的 [development runner](/zh-CN/api-reference/server/utilities/runner/guide)（`python bot.py -t websocket`）等启动端点会返回其 URL，需要时还会返回令牌。已有这些信息时，用 `client.connect({{"wsUrl", ws_url}, {"token", token}})` 直接连接。
+- 机器人用 `ProtobufFrameSerializer` 序列化帧，[websocket](https://github.com/pipecat-ai/pipecat-examples/tree/main/websocket) 示例中的机器人正是如此。
+- 音频默认为 16 位 PCM、16 kHz 单声道。可用 `pipecat::WebSocketTransportOptions` 更改。机器人音频会从其发送的格式转换而来。用户音频发出时不做回声消除，因此若通过扬声器播放机器人音频，请使用平台的回声消除或耳机。
+- 每个客户端需要自己的 `WebSocketTransport`，多个客户端可同时运行，例如与多个机器人对话。
+
+## 安装
+
+除了[客户端所需](/zh-CN/api-reference/client/cpp/overview)之外，该传输还使用：
+
+- [libdatachannel](https://github.com/paullouisageneau/libdatachannel) 0.24 或更新版本，用作其 WebSocket 客户端。未安装时 CMake 会下载并构建它，这需要 OpenSSL。
+- [speexdsp](https://github.com/xiph/speexdsp)，用于转换机器人音频。未安装时 CMake 会下载它，并把传输所需的部分构建进去。
+
+用 `FetchContent` 时，先打开该传输再使 SDK 可用，然后链接 `pipecat::websocket`（它同时链接客户端），见 [C++ SDK 概览](/zh-CN/api-reference/client/cpp/overview)。
+
+自行构建安装时，配置 SDK 时加 `-DPIPECAT_BUILD_WEBSOCKET=ON`：
+
+<Tabs>
+  <Tab title="Linux">
+
+```bash
+sudo apt-get install libssl-dev
+cmake . -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=Release -DPIPECAT_BUILD_WEBSOCKET=ON
+ninja -C build
+cmake --install build --prefix /path/to/pipecat
+```
+
+  </Tab>
+  <Tab title="macOS">
+
+Homebrew 没有 libdatachannel，因此 CMake 会下载它。它需要 Homebrew 的 OpenSSL，而那不是 CMake 查找的位置，所以要把 `OPENSSL_ROOT_DIR` 指向它：
+
+```bash
+brew install openssl@3
+export OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)
+cmake . -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=Release -DPIPECAT_BUILD_WEBSOCKET=ON
+ninja -C build
+cmake --install build --prefix /path/to/pipecat
+```
+
+  </Tab>
+  <Tab title="Windows">
+
+vcpkg 用 `websocket` feature 安装 libdatachannel 和 speexdsp：
+
+```bash
+cmake --preset vcpkg -DPIPECAT_BUILD_WEBSOCKET=ON -DVCPKG_MANIFEST_FEATURES=websocket
+cmake --build build --config Release
+cmake --install build --config Release --prefix C:/path/to/pipecat
+```
+
+  </Tab>
+</Tabs>
+
+然后将其作为包的组件使用：
+
+```cmake
+find_package(pipecat 1.0 REQUIRED COMPONENTS websocket)
+target_link_libraries(my_app PRIVATE pipecat::websocket)
+```
+
+如果 libdatachannel 是 CMake 下载的，它会随传输一起安装（静态库），且你的应用还需要 OpenSSL（macOS 上把 `OPENSSL_ROOT_DIR` 指向它）。
+
+## 示例
+
+SDK 的 [text](https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/text) 与 [voice](https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/examples/voice) 示例配合 `--transport websocket` 使用 WebSocket 传输。
+
+## 文档
+
+<CardGroup cols={2}>
+  <Card
+    title="API 参考"
+    icon="book"
+    href="/zh-CN/api-reference/client/cpp/api-reference"
+  >
+    包含 `WebSocketTransport` 及其选项
+  </Card>
+  <Card
+    title="源码"
+    icon="github"
+    href="https://github.com/pipecat-ai/pipecat-client-cxx/tree/main/transports/websocket"
+  >
+    GitHub 上的 WebSocket 传输
+  </Card>
+</CardGroup>

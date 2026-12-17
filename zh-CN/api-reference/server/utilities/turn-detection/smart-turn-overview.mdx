@@ -1,0 +1,197 @@
+---
+title: "Smart Turn 概述"
+description: "LocalSmartTurnAnalyzerV3 智能轮次检测参考：基于 smart-turn 模型判断用户何时说完，配置 TurnAnalyzerUserTurnStopStrategy 与 SmartTurnParams，获得快速 CPU 推理。"
+---
+
+## 概述
+
+智能轮次检测是 Pipecat 的一项高级功能，用于判断用户何时说完话、机器人何时应当回应。与只区分说话与静音的基础语音活动检测（VAD）不同，智能轮次检测使用机器学习模型来识别语调模式和语言信号等自然对话线索。
+
+<CardGroup cols={3}>
+  <Card
+    title="Smart Turn 模型"
+    icon="github"
+    href="https://github.com/pipecat-ai/smart-turn"
+  >
+    用于高级对话轮次检测的开源模型。欢迎参与模型的训练与开发。
+  </Card>
+  <Card
+    title="数据收集"
+    icon="microphone"
+    href="https://turn-training.pipecat.ai/"
+  >
+    贡献对话数据，帮助改进 smart-turn 模型
+  </Card>
+  <Card
+    title="数据分类器"
+    icon="check-circle"
+    href="https://smart-turn-dataset.pipecat.ai/"
+  >
+    协助标注对话中的轮次完成模式
+  </Card>
+</CardGroup>
+
+Pipecat 提供了通过 ONNX 在本地运行推理的 `LocalSmartTurnAnalyzerV3`。Smart Turn v3 的 CPU 推理耗时很短，因此这是推荐的方式。
+
+<Note>
+  自 v0.0.102 起，带 `LocalSmartTurnAnalyzerV3` 的
+  `TurnAnalyzerUserTurnStopStrategy` 是 Pipecat 中**默认**的用户轮次结束策略。
+  除非想自定义其参数，否则无需再显式配置。
+</Note>
+
+## 安装
+
+Smart Turn 的依赖包含在核心 `pipecat-ai` 包中，无需额外安装。
+
+```bash
+uv add pipecat-ai
+```
+
+Smart Turn 模型权重随 Pipecat 一起打包，无需单独下载。
+
+## 与用户轮次策略集成
+
+在上下文聚合器中配置带 `LocalSmartTurnAnalyzerV3` 的 `TurnAnalyzerUserTurnStopStrategy`，即可把智能轮次检测集成到你的应用中：
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+transport = SmallWebRTCTransport(
+    webrtc_connection=webrtc_connection,
+    params=TransportParams(
+        audio_in_enabled=True,
+    ),
+)
+
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(
+                turn_analyzer=LocalSmartTurnAnalyzerV3()
+            )]
+        ),
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+<Tip>
+  智能轮次检测要求启用 VAD，且 VAD 分析器设置为较短的 `stop_secs`
+  值时效果最佳。建议使用 0.2 秒，即默认值。
+</Tip>
+
+## 配置
+
+`SmartTurnParams` 类配置轮次检测行为：
+
+<ParamField path="stop_secs" type="float" default="3.0">
+触发基于静音的轮次结束前所需的静音时长（秒）。
+
+注意：该值与 VAD 的 `stop_secs` 参数不同。设置 `SmartTurnParams.stop_secs`
+可以指定轮次分析器在把轮次判定为完成之前等待多久。
+
+</ParamField>
+
+<ParamField path="pre_speech_ms" type="float" default="500.0">
+  检测到语音之前包含的音频量（毫秒）
+</ParamField>
+
+<ParamField path="max_duration_secs" type="float" default="8.0">
+  允许的最大片段时长（秒）。超过该值的片段会使用滚动窗口。
+</ParamField>
+
+## 本地 Smart Turn
+
+`LocalSmartTurnAnalyzerV3` 在本地运行推理。模型的第 3 版支持在普通云实例上进行快速 CPU 推理。
+
+### 构造函数参数
+
+<ParamField
+  path="smart_turn_model_path"
+  type="str | None"
+  default="None"
+>
+  包含模型权重的 Smart Turn v3 ONNX 文件路径。可从
+  https://huggingface.co/pipecat-ai/smart-turn-v3/tree/main 下载。
+
+该参数可选：Pipecat 内部自带一份模型，未设置路径时使用内置副本。
+
+</ParamField>
+
+<ParamField path="cpu_count" type="int" default="1">
+  用于推理的 CPU 线程数。
+</ParamField>
+
+<ParamField path="sample_rate" type="int | None" default="None">
+  音频采样率（未提供时由传输设置）
+</ParamField>
+
+<ParamField path="params" type="SmartTurnParams" default="SmartTurnParams()">
+  轮次检测的配置参数
+</ParamField>
+
+### 示例
+
+```python
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.transports.base_transport import TransportParams
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+# Create the transport
+transport = SmallWebRTCTransport(
+    webrtc_connection=webrtc_connection,
+    params=TransportParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+    ),
+)
+
+# Configure Smart Turn Detection via user turn strategies
+user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+    context,
+    user_params=LLMUserAggregatorParams(
+        user_turn_strategies=UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(
+                turn_analyzer=LocalSmartTurnAnalyzerV3()
+            )]
+        ),
+        vad_analyzer=SileroVADAnalyzer(),
+    ),
+)
+```
+
+## 工作原理
+
+智能轮次检测持续分析音频流，识别自然的轮次完成点：
+
+1. **音频缓冲**：系统持续缓存带时间戳的音频，并维护一个小的语音前音频缓冲。
+2. **VAD 处理**：语音活动检测（使用 Silero 模型）检测用户语音何时出现停顿。
+3. **Smart Turn 分析**：当 VAD 检测到语音停顿时，Smart Turn
+   模型会分析用户轮次最近 8 秒的音频，判断轮次是完整还是不完整。
+
+系统包含一个回退机制：如果轮次被判定为不完整，但静音持续时间超过 `stop_secs`，轮次会自动标记为完成。
+
+## 注意事项
+
+- 模型支持 23 种语言，详情参见[源代码仓库](https://github.com/pipecat-ai/smart-turn)
+- Smart Turn 通常带来更自然的对话体验，但计算开销比简单的 VAD 更大
+- `LocalSmartTurnAnalyzerV3` 设计为在 CPU 上运行，在低配云实例上的推理可在 100ms
+  内完成。安装 `onnxruntime-gpu` 依赖后，可以利用 GPU 推理获得更高性能。

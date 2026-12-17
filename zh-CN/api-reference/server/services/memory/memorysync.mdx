@@ -1,0 +1,150 @@
+---
+title: "MemorySync 记忆服务"
+sidebarTitle: "MemorySync"
+description: "pipecat-memorysync 集成为 Pipecat 语音智能体提供 MemorySync 支撑的长期跨会话记忆：限定预算的回忆，绝不拖延回复。"
+---
+
+import { CommunityMaintained } from "/snippets/community-maintained.mdx";
+
+<CommunityMaintained
+  maintainer="MemorySync"
+  maintainerUrl="https://github.com/memorysyncio"
+  repo="https://github.com/memorysyncio/memorysync-pipecat"
+/>
+
+## 概述
+
+`pipecat-memorysync` 集成把 [MemorySync](https://memorysync.io)（一个托管式
+长期记忆层）接入 Pipecat 语音管道。它提供一个 `FrameProcessor`：
+`MemorySyncMemoryService` 位于用户上下文聚合器与 LLM 服务之间，在硬性时间
+预算（默认 1.2 s）内用相关记忆丰富每个 `LLMContextFrame`，并从同一批帧中
+挖掘新的轮次以便在后台持久化——因此无论是否注入了记忆，帧都会按时向下游
+推送。捕获只记录增量，并使用确定性的幂等种子；注入的记忆块会被排除在捕获
+之外，因此回忆出的上下文不会重新进入存储。
+
+<CardGroup cols={2}>
+  <Card
+    title="源代码仓库"
+    icon="github"
+    href="https://github.com/memorysyncio/memorysync-pipecat"
+  >
+    Pipecat 集成的源代码、基础示例与 issue
+  </Card>
+  <Card
+    title="文档"
+    icon="book"
+    href="https://docs.memorysync.io/guides/pipecat"
+  >
+    面向 Pipecat 管道的完整 MemorySync 指南
+  </Card>
+  <Card title="网站" icon="globe" href="https://memorysync.io">
+    了解更多 MemorySync 相关信息
+  </Card>
+  <Card title="控制台" icon="key" href="https://app.memorysync.io">
+    管理你的 MemorySync 账号与 API 密钥
+  </Card>
+</CardGroup>
+
+## 安装
+
+这是一个独立于 `pipecat-ai` 分发的社区维护包：
+
+```bash
+uv add pipecat-memorysync
+```
+
+需要 `pipecat-ai>=1.0.0` 与 Python 3.10+。
+
+## 前置条件
+
+### MemorySync 账号设置
+
+使用 MemorySync 集成之前，需要：
+
+1. **MemorySync API 密钥**：在
+   [app.memorysync.io](https://app.memorysync.io) 获取
+2. 将其设置为 `MEMORYSYNC_API_KEY` 环境变量，或作为 `api_key` 构造参数传入。
+
+## 配置
+
+### `MemorySyncMemoryService`
+
+插入在用户上下文聚合器**之后**、LLM 服务**之前**。在每个 `LLMContextFrame`
+上，它在硬性预算内从 MemorySync 获取用户范围的记忆，并将其作为一条 system
+消息追加到上下文，然后在后台持久化新的轮次。
+
+<ParamField path="user_id" type="str" required>
+  必填——MemorySync 记忆按用户划分。请使用稳定的终端用户 ID。
+</ParamField>
+
+<ParamField path="api_key" type="str" default="None">
+  MemorySync API 密钥。未提供时回退到 `MEMORYSYNC_API_KEY` 环境变量。
+</ParamField>
+
+<ParamField path="session_id" type="str" default="None">
+  本次通话的稳定 ID，用于划分对话转写的范围。缺省时在每个服务生命周期内
+  自动生成。
+</ParamField>
+
+<ParamField path="params" type="InputParams" default="InputParams()">
+  运行时调优参数，见下文。
+</ParamField>
+
+### `InputParams`
+
+<ParamField path="top_k" type="int" default="5">
+  每轮注入的记忆条数。
+</ParamField>
+
+<ParamField path="recall_timeout" type="float" default="1.2">
+  回忆的硬性时间预算（秒）。超时时帧在未注入记忆的情况下继续——缓慢的
+  记忆后端绝不会拖住语音回复。
+</ParamField>
+
+<ParamField path="add_as_system_message" type="bool" default="True">
+  把记忆块作为 `system` 消息注入（否则追加到最近一条用户消息）。
+</ParamField>
+
+<ParamField path="position" type="str" default='"end"'>
+  记忆块在消息列表中的位置（`"start"` 或 `"end"`）。
+</ParamField>
+
+<ParamField path="min_prompt_chars" type="int" default="8">
+  短于该长度的用户提示跳过回忆。
+</ParamField>
+
+## Usage
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat_memorysync import MemorySyncMemoryService
+
+memory = MemorySyncMemoryService(
+    api_key="ms_...",       # or MEMORYSYNC_API_KEY env var
+    user_id="caller-42",    # stable end-user id
+    session_id="call-123",  # optional: scope to this call
+)
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,
+    context_aggregator.user(),
+    memory,   # enrich with memories + capture new turns, on budget
+    llm,
+    tts,
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+<Note>
+  读写都会优雅降级——HTTP 错误、配额限制与超时的结果都是“本轮没有记忆”，
+  任何错误都不会传播进管道。收到 `EndFrame` 时，排队中的写入会在一个有上限
+  的窗口内落盘，因此通话的最后一轮交流不会丢失。
+</Note>
+
+## 兼容性
+
+该集成需要 `pipecat-ai>=1.0.0`（已通过 `pipecat.tests.utils.run_test`——框架
+自带的测试工具——在 Pipecat v1.8.1 上测试）。最新测试版本与变更日志见
+[源代码仓库](https://github.com/memorysyncio/memorysync-pipecat)。

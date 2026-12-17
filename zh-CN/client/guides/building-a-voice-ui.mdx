@@ -1,0 +1,1047 @@
+---
+title: "从零构建 Voice UI"
+description: "不借助 UI 抽象、直接用 Pipecat 客户端 SDK 从零构建语音应用界面：覆盖客户端创建、事件订阅、音频输出与机器人交互，覆盖 React、JavaScript 及移动与原生平台。"
+---
+
+<View title="React" icon="react">
+  <Callout icon="react" color="#FFC107">
+    你当前查看的是本页面的 React 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="JavaScript" icon="js">
+  <Callout icon="js" color="#FFC107">
+    你当前查看的是本页面的 JavaScript 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="React Native" icon="mobile">
+  <Callout icon="mobile" color="#FFC107">
+    你当前查看的是本页面的 React Native 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+<View title="iOS" icon="apple">
+  <Callout icon="apple" color="#FFC107">
+    你当前查看的是本页面的 iOS 版本。使用右侧的下拉菜单，可以按你的客户端
+    框架定制本页内容。
+  </Callout>
+</View>
+<View title="Android" icon="android">
+  <Callout icon="android" color="#FFC107">
+    你当前查看的是本页面的 Android 版本。使用右侧的下拉菜单，可以按你的
+    客户端框架定制本页内容。
+  </Callout>
+</View>
+
+<View title="React" icon="react">
+  本指南演示如何在不用任何 UI 抽象的情况下构建 React 语音应用——直接使用 Pipecat
+  React SDK。你会清楚地看到客户端、provider、Hooks 与音频输出是如何
+  协同工作的。无论你要构建完全定制的 UI，还是想弄明白 [CLI
+  生成的应用](/zh-CN/client/get-started/quickstart)在底层做了什么，这都很有用。
+</View>
+
+<View title="JavaScript" icon="js">
+  本指南演示如何用原生 TypeScript 构建语音应用——直接使用 Pipecat JavaScript
+  SDK，不依赖任何框架。你会看到如何初始化客户端、处理事件，以及手动接好音频
+  输出。
+</View>
+
+<View title="React Native" icon="mobile">
+  本指南演示如何用 Pipecat JavaScript SDK 构建 React Native 语音应用。你会
+  看到如何初始化客户端、用 `useEffect` 订阅事件，以及从移动应用连接你的
+  机器人——音频由平台自动处理。
+</View>
+
+<View title="iOS" icon="apple">
+  本指南演示如何用 Pipecat iOS SDK 构建 SwiftUI 语音应用。你会看到如何创建
+  客户端、实现委托（delegate），以及连接你的机器人——音频由 SDK 自动处理。
+</View>
+<View title="Android" icon="android">
+  本指南演示如何用 Pipecat Android SDK 构建 Android 语音应用。你会看到如何
+  搭建客户端管理类、用 Kotlin 实现事件回调，并构建 Jetpack Compose UI——
+  音频由传输自动处理。
+</View>
+
+## 前置条件
+
+<View title="React" icon="react">
+  - Node.js 18+ - 一个已在运行的 Pipecat 机器人
+</View>
+<View title="JavaScript" icon="js">
+  - Node.js 18+ - 一个已在运行的 Pipecat 机器人
+</View>
+<View title="React Native" icon="mobile">
+  - Node.js 18+ - Xcode 15+（用于 iOS）或 Android Studio（用于 Android） -
+  一个已在运行的 Pipecat 机器人
+</View>
+<View title="iOS" icon="apple">
+  - Xcode 15+ - 一个已在运行的 Pipecat 机器人
+</View>
+<View title="Android" icon="android">
+  - Android Studio - 一个已在运行的 Pipecat 机器人
+</View>
+
+<Card
+  title="还没有机器人？"
+  icon="server"
+  href="/zh-CN/pipecat/get-started/quickstart"
+>
+  按照 Pipecat 服务端快速开始操作，让机器人在本地 `http://localhost:7860`
+  跑起来。
+</Card>
+
+## 安装
+
+<View title="React" icon="react">
+
+创建一个新的 React 项目，安装 SDK、React 绑定与 SmallWebRTC 传输：
+
+```bash
+npm create vite@latest my-voice-app -- --template react-ts
+cd my-voice-app
+npm install @pipecat-ai/client-js @pipecat-ai/client-react @pipecat-ai/small-webrtc-transport
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+创建一个新的 TypeScript 项目，安装 SDK 与 SmallWebRTC 传输：
+
+```bash
+npm create vite@latest my-voice-app -- --template vanilla-ts
+cd my-voice-app
+npm install @pipecat-ai/client-js @pipecat-ai/small-webrtc-transport
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+创建一个新的 Expo 项目，安装 SDK、SmallWebRTC 传输与媒体管理器（最新的安装说明参见 [React Native Transport 仓库的 README](https://github.com/pipecat-ai/pipecat-client-react-native-transports/tree/main/libs/daily-media-manager#installation)）：
+
+```bash
+npx create-expo-app MyVoiceApp
+cd MyVoiceApp
+npx expo install @pipecat-ai/client-js @pipecat-ai/react-native-daily-media-manager @daily-co/react-native-daily-js@^0.82.0 @daily-co/react-native-webrtc@^124.0.6-daily.1 @react-native-async-storage/async-storage@^1.24.0 react-native-background-timer@^2.4.1 react-native-get-random-values@^1.11.0 @daily-co/config-plugin-rn-daily-js@0.0.11 expo-dev-client
+```
+
+<Note>
+  这些包使用原生模块，无法在 Expo Go 中运行。你需要一个[开发构建（development
+  build）](https://docs.expo.dev/develop/development-builds/introduction/)。
+</Note>
+
+由于这是语音应用，`app.json` 需要配置麦克风权限、Daily config 插件以及最低平台 SDK 版本：
+
+```json
+{
+  "expo": {
+    "ios": {
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "This app uses the microphone to talk to your voice AI assistant.",
+        "UIBackgroundModes": ["voip"]
+      },
+      "bundleIdentifier": "co.daily.expo.SmallWebRTCDemo"
+    },
+    "android": {
+      "package": "co.daily.expo.SmallWebRTCDemo"
+    },
+    "plugins": [
+      [
+        "@daily-co/config-plugin-rn-daily-js",
+        {
+          "enableCamera": true,
+          "enableMicrophone": true,
+          "enableScreenShare": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24
+          },
+          "ios": {
+            "deploymentTarget": "13.0"
+          }
+        }
+      ]
+    ]
+  }
+}
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+在 Xcode 中，通过 **File → Add Package Dependencies** 添加以下 Swift 包：
+
+| 包               | URL                                                                 |
+| ---------------- | ------------------------------------------------------------------- |
+| 核心 SDK         | `https://github.com/pipecat-ai/pipecat-client-ios.git`              |
+| SmallWebRTC 传输 | `https://github.com/pipecat-ai/pipecat-client-ios-small-webrtc.git` |
+
+然后在 `Info.plist` 中添加 `NSMicrophoneUsageDescription`：
+
+```xml
+<key>NSMicrophoneUsageDescription</key>
+<string>This app uses the microphone to talk to your voice AI assistant.</string>
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+在 Android Studio 中，用 **Empty Activity** 模板（Kotlin、Jetpack Compose）创建新项目。然后把 SmallWebRTC 传输加入你的 `app/build.gradle.kts`：
+
+```kotlin
+dependencies {
+    implementation("ai.pipecat:small-webrtc-transport:1.2.0")
+}
+```
+
+在 `AndroidManifest.xml` 中添加麦克风权限：
+
+```xml
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+```
+
+连接前还需要在运行时请求该权限。最简单的方式是使用 [Accompanist Permissions](https://google.github.io/accompanist/permissions/) 库或标准的 `ActivityResultContracts.RequestPermission` API。
+
+</View>
+
+<Note>
+  SmallWebRTC 非常适合开发——无需第三方账号。生产环境请换用 [Daily
+  传输](/zh-CN/api-reference/client/js/transports/daily)，它提供全球基础设施、
+  回声消除等能力。
+</Note>
+
+## 第 1 步：创建客户端
+
+<View title="React" icon="react">
+
+在模块层级创建一次 `PipecatClient`，以 SmallWebRTC 作为传输。把它传给 `PipecatClientProvider`，让应用中的每个组件都能访问它。`PipecatClientAudio` 会挂载一个隐藏的 `<audio>` 元素，用于播放机器人的语音输出。
+
+把 `src/main.tsx` 替换为：
+
+```tsx
+import React from "react";
+import ReactDOM from "react-dom/client";
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
+import {
+  PipecatClientAudio,
+  PipecatClientProvider,
+} from "@pipecat-ai/client-react";
+import App from "./App";
+
+const client = new PipecatClient({
+  transport: new SmallWebRTCTransport(),
+  enableMic: true,
+});
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <PipecatClientProvider client={client}>
+    <App />
+    <PipecatClientAudio />
+  </PipecatClientProvider>,
+);
+```
+
+这里有两点需要注意：
+
+- **`PipecatClientProvider`** 通过 Hooks 让所有子组件都能访问客户端。
+- **`PipecatClientAudio`** 是一个挂载机器人音频输出的无 UI 组件。它需要放在 provider 内部，但没有可见界面。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+创建 `PipecatClient`，并手动接好机器人的音频输出。把 `src/main.ts` 替换为：
+
+```ts
+import { PipecatClient, RTVIEvent } from "@pipecat-ai/client-js";
+import { SmallWebRTCTransport } from "@pipecat-ai/small-webrtc-transport";
+
+export const client = new PipecatClient({
+  transport: new SmallWebRTCTransport(),
+  enableMic: true,
+});
+
+// Mount a hidden <audio> element for bot voice output
+const audioEl = document.createElement("audio");
+audioEl.autoplay = true;
+document.body.appendChild(audioEl);
+
+client.on(RTVIEvent.TrackStarted, (track, participant) => {
+  if (!participant?.local && track.kind === "audio") {
+    audioEl.srcObject = new MediaStream([track]);
+  }
+});
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+使用 React Native SmallWebRTC 传输与 `DailyMediaManager` 创建 `PipecatClient`。在项目根目录创建 `lib/client.ts`：
+
+```ts
+import { PipecatClient } from "@pipecat-ai/client-js";
+import { RNSmallWebRTCTransport } from "@pipecat-ai/react-native-small-webrtc-transport";
+import { DailyMediaManager } from "@pipecat-ai/react-native-daily-media-manager";
+
+export const client = new PipecatClient({
+  transport: new RNSmallWebRTCTransport({
+    mediaManager: new DailyMediaManager(),
+  }),
+  enableMic: true,
+});
+```
+
+音频输出会自动处理——不需要 `<audio>` 元素或 `PipecatClientAudio`。
+
+</View>
+
+<View title="iOS" icon="apple">
+
+创建一个持有 `PipecatClient` 并遵循 `PipecatClientDelegate` 的模型类。创建 `VoiceClientModel.swift`：
+
+```swift
+import Foundation
+import PipecatClientIOS
+import PipecatClientIOSSmallWebrtc
+
+class VoiceClientModel: ObservableObject {
+  @Published var transportState: TransportState = .disconnected
+  private var client: PipecatClient?
+
+  init() {
+    PipecatClientIOS.setLogLevel(.warn)
+  }
+}
+extension CallContainerModel:PipecatClientDelegate {
+}
+```
+
+音频输出会自动处理——无需额外设置。
+
+</View>
+
+<View title="Android" icon="android">
+
+创建一个持有 Compose 可观察状态的 `VoiceClientManager.kt` 类。它类似于 SwiftUI 的 `ObservableObject`：
+
+```kotlin
+import ai.pipecat.client.PipecatClientOptions
+import ai.pipecat.client.PipecatEventCallbacks
+import ai.pipecat.client.small_webrtc_transport.PipecatClientSmallWebRTC
+import ai.pipecat.client.small_webrtc_transport.SmallWebRTCTransport
+import ai.pipecat.client.types.APIRequest
+import ai.pipecat.client.types.BotOutputData
+import ai.pipecat.client.types.Transcript
+import ai.pipecat.client.types.TransportState
+import ai.pipecat.client.types.Value
+import android.content.Context
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+
+data class Message(val role: String, val text: String)
+
+@Stable
+class VoiceClientManager(private val context: Context) {
+    private var client: PipecatClientSmallWebRTC? = null
+    val state = mutableStateOf<TransportState?>(null)
+    val messages = mutableStateListOf<Message>()
+}
+```
+
+音频输出会自动处理——无需额外设置。
+
+</View>
+
+## 第 2 步：构建应用
+
+<View title="React" icon="react">
+
+把 `src/App.tsx` 替换为：
+
+```tsx
+import { useCallback } from "react";
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import {
+  usePipecatClient,
+  usePipecatClientTransportState,
+  usePipecatConversation,
+  useRTVIClientEvent,
+} from "@pipecat-ai/client-react";
+
+export default function App() {
+  const client = usePipecatClient();
+  const transportState = usePipecatClientTransportState();
+  const { messages } = usePipecatConversation();
+
+  const isConnected = transportState === "ready";
+  const isConnecting = ["authenticating", "connecting", "connected"].includes(
+    transportState,
+  );
+
+  useRTVIClientEvent(
+    RTVIEvent.Error,
+    useCallback((error) => console.error("Bot error:", error), []),
+  );
+
+  const handleConnect = async () => {
+    await client.connect({
+      webrtcRequestParams: { endpoint: "http://localhost:7860/api/offer" },
+    });
+  };
+
+  return (
+    <div
+      style={{ maxWidth: 600, margin: "40px auto", fontFamily: "sans-serif" }}
+    >
+      <h1>Pipecat Voice App</h1>
+
+      <div style={{ marginBottom: 16 }}>
+        <button
+          onClick={isConnected ? () => client.disconnect() : handleConnect}
+          disabled={isConnecting}
+        >
+          {isConnected
+            ? "Disconnect"
+            : isConnecting
+              ? "Connecting…"
+              : "Connect"}
+        </button>
+        <span style={{ marginLeft: 12, color: "#666" }}>{transportState}</span>
+      </div>
+
+      <ul style={{ listStyle: "none", padding: 0 }}>
+        {messages.map((msg, i) => (
+          <li key={i} style={{ marginBottom: 8 }}>
+            <strong>{msg.role === "user" ? "You" : "Bot"}:</strong>{" "}
+            {msg.parts?.map((part, j) => (
+              <span key={j}>
+                {typeof part.text === "string"
+                  ? part.text
+                  : part.text.spoken + part.text.unspoken}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+```
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+把 `src/app.ts` 替换为：
+
+```ts
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { client } from "./main";
+
+const button = document.getElementById("connect-btn") as HTMLButtonElement;
+const statusEl = document.getElementById("status") as HTMLSpanElement;
+const messageList = document.getElementById("messages") as HTMLUListElement;
+
+client.on(RTVIEvent.TransportStateChanged, (state) => {
+  const isConnected = state === "ready";
+  const isConnecting = ["authenticating", "connecting", "connected"].includes(
+    state,
+  );
+
+  statusEl.textContent = state;
+  button.textContent = isConnected
+    ? "Disconnect"
+    : isConnecting
+      ? "Connecting…"
+      : "Connect";
+  button.disabled = isConnecting;
+});
+
+client.on(RTVIEvent.BotOutput, (data) => {
+  if (data.output_type === "sentence") {
+    appendMessage("Bot", data.text);
+  }
+});
+
+client.on(RTVIEvent.UserTranscript, (data) => {
+  if (data.final) appendMessage("You", data.text);
+});
+
+client.on(RTVIEvent.Error, (error) => console.error("Bot error:", error));
+
+button.addEventListener("click", async () => {
+  if (client.state === "ready") {
+    await client.disconnect();
+  } else {
+    await client.connect({
+      webrtcRequestParams: { endpoint: "http://localhost:7860/api/offer" },
+    });
+  }
+});
+
+function appendMessage(role: string, text: string) {
+  const li = document.createElement("li");
+  li.style.marginBottom = "8px";
+  li.innerHTML = `<strong>${role}:</strong> ${text}`;
+  messageList.appendChild(li);
+}
+```
+
+并更新 `index.html`，加入脚本所引用的元素：
+
+```html
+<div style="max-width: 600px; margin: 40px auto; font-family: sans-serif;">
+  <h1>Pipecat Voice App</h1>
+  <div style="margin-bottom: 16px;">
+    <button id="connect-btn">Connect</button>
+    <span id="status" style="margin-left: 12px; color: #666;"></span>
+  </div>
+  <ul id="messages" style="list-style: none; padding: 0;"></ul>
+</div>
+<script type="module" src="/src/app.ts"></script>
+```
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+把 `app/(tabs)/index.tsx` 替换为：
+
+```tsx
+import React, { useState, useEffect } from "react";
+import {
+  View,
+  Text,
+  Button,
+  ScrollView,
+  StyleSheet,
+  Platform,
+} from "react-native";
+import { RTVIEvent } from "@pipecat-ai/client-js";
+import { client } from "@/lib/client";
+
+// Android emulators can't reach the host via `localhost` — use 10.0.2.2 instead.
+// On a physical device, replace this with your machine's local network IP.
+const BOT_URL =
+  Platform.OS === "android"
+    ? "http://10.0.2.2:7860/api/offer"
+    : "http://localhost:7860/api/offer";
+
+interface Message {
+  role: "user" | "bot";
+  text: string;
+}
+
+export default function App() {
+  const [transportState, setTransportState] = useState(client.state);
+  const [messages, setMessages] = useState<Message[]>([]);
+
+  useEffect(() => {
+    const onStateChange = (state: string) => setTransportState(state);
+    const onBotOutput = (data: any) => {
+      if (data.output_type === "sentence") {
+        setMessages((prev) => [...prev, { role: "bot", text: data.text }]);
+      }
+    };
+    const onUserTranscript = (data: any) => {
+      if (data.final) {
+        setMessages((prev) => [...prev, { role: "user", text: data.text }]);
+      }
+    };
+    const onError = (error: any) => console.error("Bot error:", error);
+
+    client.on(RTVIEvent.TransportStateChanged, onStateChange);
+    client.on(RTVIEvent.BotOutput, onBotOutput);
+    client.on(RTVIEvent.UserTranscript, onUserTranscript);
+    client.on(RTVIEvent.Error, onError);
+
+    return () => {
+      client.off(RTVIEvent.TransportStateChanged, onStateChange);
+      client.off(RTVIEvent.BotOutput, onBotOutput);
+      client.off(RTVIEvent.UserTranscript, onUserTranscript);
+      client.off(RTVIEvent.Error, onError);
+    };
+  }, []);
+
+  const isConnected = transportState === "ready";
+  const isConnecting = ["authenticating", "connecting", "connected"].includes(
+    transportState,
+  );
+
+  const handlePress = async () => {
+    if (isConnected) {
+      await client.disconnect();
+    } else {
+      await client.connect({ webrtcRequestParams: { endpoint: BOT_URL } });
+    }
+  };
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.title}>Pipecat Voice App</Text>
+      <View style={styles.controls}>
+        <Button
+          title={
+            isConnected
+              ? "Disconnect"
+              : isConnecting
+                ? "Connecting…"
+                : "Connect"
+          }
+          onPress={handlePress}
+          disabled={isConnecting}
+        />
+        <Text style={styles.status}>{transportState}</Text>
+      </View>
+      <ScrollView style={styles.messages}>
+        {messages.map((msg, i) => (
+          <Text key={i} style={styles.message}>
+            <Text style={styles.role}>
+              {msg.role === "user" ? "You" : "Bot"}:{" "}
+            </Text>
+            {msg.text}
+          </Text>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, padding: 40, paddingTop: 60 },
+  title: { fontSize: 24, marginBottom: 16 },
+  controls: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 16,
+    gap: 12,
+  },
+  status: { color: "#666" },
+  messages: { flex: 1 },
+  message: { marginBottom: 8 },
+  role: { fontWeight: "bold" },
+});
+```
+
+</View>
+
+<View title="iOS" icon="apple">
+
+在 `VoiceClientModel.swift` 中添加连接/断开逻辑与委托实现：
+
+```swift
+extension VoiceClientModel {
+  @MainActor
+  func connect() {
+    let options = PipecatClientOptions(
+      transport: SmallWebRTCTransport(),
+      enableMic: true
+    )
+    client = PipecatClient(options: options)
+    client?.delegate = self
+
+    let startParams = APIRequest.init(
+      endpoint: URL(string: "http://localhost:7860/api/start")!
+    )
+    client?.startBotAndConnect(startBotParams: startParams) { [weak self] (result: Result<SmallWebRTCStartBotResult, AsyncExecutionError>) in
+      switch result {
+      case .failure(let error):
+        print("Connection failed: \(error)")
+        self?.client = nil
+      case .success:
+        break
+      }
+    }
+  }
+
+  @MainActor
+  func disconnect() {
+    client?.disconnect(completion: nil)
+    client?.release()
+    client = nil
+  }
+}
+
+extension VoiceClientModel: PipecatClientDelegate {
+  func onTransportStateChanged(state: TransportState) {
+    Task { @MainActor in self.transportState = state }
+  }
+
+  func onUserTranscript(data: Transcript) {
+    Task { @MainActor in
+      if data.final ?? false {
+        self.messages.append(Message(role: "user", text: data.text))
+      }
+    }
+  }
+
+  func onBotOutput(data: BotOutputData) {
+    Task { @MainActor in
+      self.messages.append(Message(role: "bot", text: data.text))
+    }
+  }
+
+  func onError(message: RTVIMessageInbound) {
+    print("Bot error: \(message.data ?? "Unknown")")
+  }
+}
+```
+
+然后创建 `ContentView.swift`：
+
+```swift
+import SwiftUI
+
+struct ContentView: View {
+  @StateObject private var model = VoiceClientModel()
+
+  var isConnected: Bool { model.transportState == .ready }
+  var isConnecting: Bool {
+    [.authenticating, .connecting, .connected].contains(model.transportState)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text("Pipecat Voice App").font(.title)
+
+      HStack {
+        Button(isConnected ? "Disconnect" : "Connect") {
+          isConnected ? model.disconnect() : model.connect()
+        }
+        .disabled(isConnecting)
+
+        Text(model.transportState.description).foregroundColor(.secondary)
+      }
+
+      ScrollView {
+        LazyVStack(alignment: .leading) {
+          ForEach(model.messages) { msg in
+            HStack(alignment: .top) {
+              Text(msg.role == "user" ? "You:" : "Bot:").fontWeight(.bold)
+              Text(msg.text)
+            }
+            .padding(.bottom, 4)
+          }
+        }
+      }
+
+      Spacer()
+    }
+    .padding(40)
+  }
+}
+```
+
+</View>
+
+<View title="Android" icon="android">
+
+在 `VoiceClientManager.kt` 中添加连接/断开逻辑与事件回调，然后创建带 Compose UI 的 `MainActivity.kt`。
+
+在 `VoiceClientManager` 中添加这些方法：
+
+```kotlin
+// Android emulators can't reach the host via `localhost` — use 10.0.2.2 instead.
+// On a physical device, replace this with your machine's local network IP.
+private val BOT_URL = "http://10.0.2.2:7860/start"
+
+fun connect() {
+    val callbacks = object : PipecatEventCallbacks() {
+        override fun onTransportStateChanged(state: TransportState) {
+            this@VoiceClientManager.state.value = state
+        }
+        override fun onUserTranscript(data: Transcript) {
+            if (data.final) messages.add(Message("user", data.text))
+        }
+        override fun onBotOutput(data: BotOutputData) {
+            messages.add(Message("bot", data.text))
+        }
+        override fun onDisconnected() {
+            client?.release()
+            client = null
+            state.value = null
+        }
+        override fun onBackendError(message: String) {
+            // log or show the error
+        }
+    }
+
+    val options = PipecatClientOptions(callbacks = callbacks, enableMic = true)
+
+    client = PipecatClientSmallWebRTC(SmallWebRTCTransport(context), options)
+    client?.startBotAndConnect(
+        APIRequest(
+            endpoint = BOT_URL,
+            // Tells the /start endpoint how to run the bot
+            requestData = Value.Object(
+                "transport" to Value.Str("webrtc"),
+                "enableDefaultIceServers" to Value.Bool(true),
+            )
+        )
+    )
+}
+
+fun disconnect() {
+    client?.disconnect()
+}
+```
+
+创建 `MainActivity.kt`：
+
+```kotlin
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val manager = VoiceClientManager(this)
+        setContent {
+            MaterialTheme {
+                VoiceScreen(manager)
+            }
+        }
+    }
+}
+
+@Composable
+fun VoiceScreen(manager: VoiceClientManager) {
+    val state = manager.state.value
+    val stateStr = state?.toString()?.lowercase() ?: "disconnected"
+    val isConnected = stateStr == "ready"
+    val isConnecting = state != null && !isConnected
+
+    Column(Modifier.fillMaxSize().padding(40.dp)) {
+        Text("Pipecat Voice App", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(16.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = { if (isConnected) manager.disconnect() else manager.connect() },
+                enabled = !isConnecting
+            ) {
+                Text(when { isConnected -> "Disconnect"; isConnecting -> "Connecting…"; else -> "Connect" })
+            }
+            Text(stateStr, color = MaterialTheme.colorScheme.outline)
+        }
+        Spacer(Modifier.height(16.dp))
+        LazyColumn {
+            items(manager.messages) { msg ->
+                Row(Modifier.padding(bottom = 8.dp)) {
+                    Text(
+                        if (msg.role == "user") "You: " else "Bot: ",
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(msg.text)
+                }
+            }
+        }
+    }
+}
+```
+
+</View>
+
+## 第 3 步：运行
+
+启动你的 Pipecat 机器人（如果还没在运行），然后启动应用：
+
+<View title="React" icon="react">
+
+```bash
+npm run dev
+```
+
+打开 `http://localhost:5173`，点击 **Connect**，允许麦克风访问，然后开始对话。
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+```bash
+npm run dev
+```
+
+打开 `http://localhost:5173`，点击 **Connect**，允许麦克风访问，然后开始对话。
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+```bash
+npx expo prebuild --clean
+npm run ios -- --device
+# or
+npm run android -- --device
+```
+
+`--device` 标志会让你在已连接的物理设备与模拟器之间选择，并自动启动 Metro。直接从 Xcode 运行是不行的——它只构建应用而不启动 Metro，应用会显示 "No development servers found"。
+
+**网络提示：**机器人 URL 因运行目标而异：
+
+| 目标                 | URL                                                                      |
+| -------------------- | ------------------------------------------------------------------------ |
+| iOS 模拟器           | `http://localhost:7860/api/offer`                                        |
+| Android 模拟器       | `http://10.0.2.2:7860/api/offer`                                         |
+| 物理设备（两者皆可） | `http://<your-mac-ip>:7860/api/offer` ——用 `ipconfig getifaddr en0` 查询 |
+
+上文代码中的 `BOT_URL` 常量会自动处理模拟器的两种情况。
+
+点击 **Connect**，允许麦克风访问，然后开始对话。
+
+</View>
+
+<View title="iOS" icon="apple">
+
+在 Xcode 中选择目标设备或模拟器，按 **Run**（⌘R）。应用会连接运行在 `http://localhost:7860/api/start` 的机器人——请先确保机器人服务器已在运行。
+
+<Note>
+  在物理设备上，`localhost` 不会解析到你的 Mac。请把 `connect()` 中的 URL 替换为
+  Mac 的局域网 IP：`ipconfig getifaddr en0`。
+</Note>
+
+点击 **Connect**，允许麦克风访问，然后开始对话。
+
+</View>
+
+<View title="Android" icon="android">
+
+在 Android Studio 中按 **Run**（▶），选择你的模拟器或已连接设备。
+
+`VoiceClientManager` 中的 `BOT_URL` 设为 `http://10.0.2.2:7860/start`，这对 Android 模拟器是正确的（它是模拟器指向宿主机的别名）。物理设备请替换为 Mac 的局域网 IP：
+
+```bash
+ipconfig getifaddr en0
+```
+
+点击 **Connect**，在提示时授予麦克风访问权限，然后开始对话。
+
+</View>
+
+## 各部分的作用
+
+<View title="React" icon="react">
+
+| 组成部分                         | 作用                                      |
+| -------------------------------- | ----------------------------------------- |
+| `PipecatClient`                  | 管理连接与会话生命周期                    |
+| `SmallWebRTCTransport`           | 处理与机器人之间的 WebRTC 点对点连接      |
+| `PipecatClientProvider`          | 通过 React context 共享客户端实例         |
+| `PipecatClientAudio`             | 挂载隐藏的 `<audio>` 元素，播放机器人语音 |
+| `usePipecatClientTransportState` | 跟踪连接状态，驱动按钮与状态显示          |
+| `usePipecatConversation`         | 流式提供对话的实时转写                    |
+| `useRTVIClientEvent`             | 订阅特定事件——这里是错误                  |
+
+</View>
+
+<View title="JavaScript" icon="js">
+
+| 组成部分                     | 作用                                 |
+| ---------------------------- | ------------------------------------ |
+| `PipecatClient`              | 管理连接与会话生命周期               |
+| `SmallWebRTCTransport`       | 处理与机器人之间的 WebRTC 点对点连接 |
+| `TrackStarted` 事件          | 在机器人音频轨道可以播放时通知       |
+| `TransportStateChanged` 事件 | 驱动按钮状态与状态显示               |
+| `BotOutput` 事件             | 逐句流式送达机器人的回复文本         |
+| `UserTranscript` 事件        | 接收用户已确定的语音转写（STT）结果  |
+
+</View>
+
+<View title="React Native" icon="mobile">
+
+| 组成部分                         | 作用                                 |
+| -------------------------------- | ------------------------------------ |
+| `PipecatClient`                  | 管理连接与会话生命周期               |
+| `RNSmallWebRTCTransport`         | 处理与机器人之间的 WebRTC 点对点连接 |
+| `DailyMediaManager`              | 管理设备上的音频路由与媒体权限       |
+| `useEffect` + `.on()` / `.off()` | 订阅事件，并在组件卸载时清理         |
+| `TransportStateChanged` 事件     | 驱动按钮状态与状态显示               |
+| `BotOutput` 事件                 | 逐句流式送达机器人的回复文本         |
+| `UserTranscript` 事件            | 接收用户已确定的语音转写（STT）结果  |
+
+</View>
+
+<View title="iOS" icon="apple">
+
+| 组成部分                  | 作用                                 |
+| ------------------------- | ------------------------------------ |
+| `PipecatClient`           | 管理连接与会话生命周期               |
+| `SmallWebRTCTransport`    | 处理与机器人之间的 WebRTC 点对点连接 |
+| `PipecatClientDelegate`   | 接收客户端全部事件的协议             |
+| `Task { @MainActor in }`  | 把委托回调派发到主线程，以便更新 UI  |
+| `onTransportStateChanged` | 驱动按钮状态与状态显示               |
+| `onBotOutput`             | 接收机器人的文本输出                 |
+| `onUserTranscript`        | 接收用户已确定的语音转写（STT）结果  |
+
+</View>
+
+<View title="Android" icon="android">
+
+| 组成部分                                | 作用                                 |
+| --------------------------------------- | ------------------------------------ |
+| `PipecatClientSmallWebRTC`              | 管理连接与会话生命周期               |
+| `SmallWebRTCTransport`                  | 处理与机器人之间的 WebRTC 点对点连接 |
+| `PipecatEventCallbacks`                 | 抽象类——只重写你关心的方法           |
+| `mutableStateOf` / `mutableStateListOf` | Compose 可观察状态，驱动 UI 响应     |
+| `onTransportStateChanged`               | 驱动按钮状态与状态显示               |
+| `onBotOutput`                           | 接收机器人的文本输出                 |
+| `onUserTranscript`                      | 接收用户已确定的语音转写（STT）结果  |
+| `onDisconnected`                        | 清理钩子——在这里调用 `release()`     |
+
+</View>
+
+## 下一步
+
+<CardGroup cols={2}>
+  <Card
+    title="会话生命周期"
+    icon="arrows-rotate"
+    href="/zh-CN/client/concepts/session-lifecycle"
+  >
+    理解连接状态、重连与资源释放
+  </Card>
+  <Card
+    title="事件与回调"
+    icon="bell"
+    href="/zh-CN/client/concepts/events-and-callbacks"
+  >
+    完整的事件系统——什么触发、何时触发、如何处理
+  </Card>
+  <Card
+    title="自定义消息"
+    icon="comments"
+    href="/zh-CN/client/guides/custom-messaging"
+  >
+    在客户端与机器人之间收发自定义消息
+  </Card>
+  <Card
+    title="React SDK 参考"
+    icon="react"
+    href="/zh-CN/api-reference/client/react/overview"
+  >
+    全部 Hooks、组件与类型
+  </Card>
+</CardGroup>

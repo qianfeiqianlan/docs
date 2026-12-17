@@ -1,0 +1,136 @@
+---
+title: "Vonage 帧序列化器"
+sidebarTitle: "Vonage"
+description: "VonageFrameSerializer 让 Pipecat 接入 Vonage Video API Audio Connector 的 WebSocket 协议，处理来自 Vonage 视频会话的实时音频流。"
+---
+
+## 概述
+
+`VonageFrameSerializer` 支持与 Vonage Video API Audio Connector 的 WebSocket 协议集成，让 Pipecat 应用处理来自活跃 Vonage 视频会话的实时音频流。
+
+<CardGroup cols={2}>
+  <Card
+    title="Vonage 序列化器 API 参考"
+    icon="code"
+    href="https://reference-server.pipecat.ai/en/latest/api/pipecat.serializers.vonage.html"
+  >
+    Pipecat 的 Vonage Audio Connector 流集成 API 方法
+  </Card>
+  <Card
+    title="完整示例"
+    icon="play"
+    href="https://github.com/pipecat-ai/pipecat-examples/tree/main/vonage-audio-bot"
+  >
+    使用 Vonage Audio Connector 的端到端 Pipecat 示例
+  </Card>
+  <Card
+    title="Vonage Audio Connector 文档"
+    icon="book"
+    href="https://developer.vonage.com/en/video/guides/audio-connector"
+  >
+    Vonage Video API Audio Connector 官方文档
+  </Card>
+  <Card
+    title="Vonage Video API 控制台"
+    icon="microphone"
+    href="https://tokbox.com/account/"
+  >
+    管理 Vonage Video API 项目
+  </Card>
+</CardGroup>
+
+## 安装
+
+`VonageFrameSerializer` 不需要 Pipecat 核心库之外的任何额外依赖：
+
+```bash
+uv add "pipecat-ai"
+```
+
+## 前置条件
+
+### Vonage Video API 账号设置
+
+使用 VonageFrameSerializer 前，需要：
+
+1. **Vonage (TokBox) 账号**：在 [Vonage Video API 控制台](https://tokbox.com/account/) 注册
+2. **Vonage Video API 项目**：创建一个项目以获取 Project API Key 与 Project Secret
+3. **已有的 Vonage Video 会话**：必须已存在一个 Vonage 会话。可用 TokBox Playground 或 Vonage Video API SDK 创建
+
+### 必需的环境变量
+
+- `VONAGE_API_KEY`：你的 Vonage Video API 项目密钥
+- `VONAGE_API_SECRET`：你的 Vonage Video API 项目 secret
+- `VONAGE_SESSION_ID`：已存在的 routed 会话 ID
+- `WS_URI`：运行 Pipecat 的服务器应用的公网 WebSocket 端点 URI（例如通过 ngrok）
+
+### 必需的配置
+
+- **WebSocket 端点（/ws）**：一个运行 Pipecat、接受原始 PCM 音频帧的 WebSocket 服务器应用（例如 FastAPI）。
+- **Audio Connector /connect 请求**：触发 Vonage 打开到你的服务器的 WebSocket 连接，并开始从活跃会话流式传输音频。
+
+### 核心特性
+
+- **双向音频**：在 Pipecat 与 Vonage Audio Connector 格式之间转换
+- **实时 AI 管道**：把实时音频流入 Pipecat，并通过框架支持的任意实时管道配置处理
+- **会话控制事件**：处理 Vonage Audio Connector 的 JSON 事件
+- **线性 PCM 音频**：处理 Vonage Video API Audio Connector 使用的原始 16 位线性 PCM 音频流
+
+## 配置
+
+<ParamField path="params" type="InputParams" default="None">
+  音频设置的配置参数。参见下文 [InputParams](#inputparams)。
+</ParamField>
+
+### InputParams
+
+| 参数                         | 类型            | 默认值  | 说明                                                                                             |
+| ---------------------------- | --------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `audio_in_sample_rate`       | `int`           | `16000` | Vonage 发来的音频采样率（Hz）。入站音频会转换为管道的输入采样率。                                |
+| `audio_out_sample_rate`      | `int`           | `16000` | 发送给 Vonage 的音频采样率（Hz）。                                                               |
+| `vonage_sample_rate`         | `int \| None`   | `None`  | *自 1.16.0 起弃用，2.0.0 移除。*改用 `audio_in_sample_rate` 与 `audio_out_sample_rate`。         |
+| `sample_rate`                | `int \| None`   | `None`  | *自 1.16.0 起弃用，2.0.0 移除。*无效果：入站音频会转换为 `PipelineParams.audio_in_sample_rate`。 |
+| `ignore_rtvi_messages`       | `bool`          | `True`  | 序列化期间是否忽略 RTVI 协议消息。                                                               |
+| `resampler_clear_after_secs` | `float \| None` | `0.2`   | *自 1.16.0 起弃用，2.0.0 移除。*无效果。无替代项。                                               |
+
+## Usage
+
+### 基本用法
+
+```python
+from pipecat.serializers.vonage import VonageFrameSerializer
+from pipecat.transports.websocket.fastapi import (
+    FastAPIWebsocketParams,
+    FastAPIWebsocketTransport,
+)
+
+serializer = VonageFrameSerializer()
+
+transport = FastAPIWebsocketTransport(
+    websocket=websocket,
+    params=FastAPIWebsocketParams(
+        audio_in_enabled=True,
+        audio_out_enabled=True,
+        add_wav_header=False,
+        serializer=serializer,
+    )
+)
+```
+
+### 自定义采样率
+
+```python
+serializer = VonageFrameSerializer(
+    params=VonageFrameSerializer.InputParams(
+        audio_in_sample_rate=8000,
+        audio_out_sample_rate=8000,
+    ),
+)
+```
+
+## 注意事项
+
+- **线性 PCM 音频**：与 Twilio 和 Plivo 不同，Vonage 使用原始 16 位线性 PCM 音频（不是 mu-law 编码）。音频数据以二进制 WebSocket 消息发送，而不是 base64 编码的 JSON。
+- **无自动挂断**：Vonage 序列化器不包含自动通话终止。会话生命周期通过 Vonage Video API 管理。
+- **事件处理**：序列化器处理 Vonage 特有的 WebSocket 事件，包括 `websocket:connected`、`websocket:cleared`、`websocket:notify` 与 `websocket:dtmf`。
+- **DTMF 支持**：按键数字事件被转换为 `InputDTMFFrame` 对象。

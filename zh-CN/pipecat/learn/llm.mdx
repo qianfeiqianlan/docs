@@ -1,0 +1,280 @@
+---
+title: "LLM 推理"
+description: "了解如何在语音 AI 管道中配置 LLM 服务：管道位置、OpenAI 兼容架构、system_instruction 与 run_inference 设置，以及函数调用、结构化输出与事件处理。"
+---
+
+**LLM 服务**负责基于所提供的上下文（对话历史）执行聊天补全（chat completion）和工具调用。LLM 通过流式输出 `LLMTextFrame` 来做出响应，下游处理器再用这些帧为机器人生成音频输出。
+
+## 管道中的位置
+
+LLM 实例应放在用户上下文聚合器之后、任何依赖 LLM 输出流的下游服务之前：
+
+```python
+from pipecat.pipeline.pipeline import Pipeline
+
+pipeline = Pipeline([
+    transport.input(),
+    stt,                           # Creates TranscriptionFrames
+    context_aggregator.user(),     # Processes user context → creates LLMContextFrame
+    llm,                           # Processes context → streams LLMTextFrames
+    tts,                           # Processes LLMTextFrames → creates TTSAudioRawFrames
+    transport.output(),
+    context_aggregator.assistant(),
+])
+```
+
+**帧流转：**
+
+- **输入**：接收包含对话历史的 `LLMContextFrame`
+- **处理**：
+  - 分析上下文并生成流式回复
+  - 在有可用工具时处理函数调用
+  - 跟踪 token 用量以生成指标
+- **输出**：
+  - 推送 `LLMFullResponseStartFrame` 标记流式回复的开始
+  - 向下游处理器流式输出包含回复 token 的 `LLMTextFrame`（实现实时的 TTS 处理）
+  - 以 `LLMFullResponseEndFrame` 结束，标记回复完成
+  - 输出帧可通过 `LLMConfigureOutputFrame(skip_tts=True)` 配置为[跳过 TTS](/zh-CN/pipecat/learn/text-to-speech)，让文本流经管道而不被朗读
+- **函数调用：**
+  - `FunctionCallsStartedFrame`：表示函数执行开始
+  - `FunctionCallInProgressFrame`：表示某个函数正在执行
+  - `FunctionCallResultFrame`：包含已执行函数的结果
+
+## 支持的 LLM 服务
+
+Pipecat 支持众多 LLM 服务商，以满足不同的需求、性能要求和预算：
+
+### 文本型 LLM
+
+大多数 LLM 服务为保持兼容性都基于 OpenAI 聊天补全规范构建：
+
+<CardGroup cols={2}>
+  <Card title="OpenAI" icon="openai">
+    使用原始聊天补全 API 的 GPT 模型
+  </Card>
+  <Card title="Anthropic" icon="anthropic">
+    具备高级推理能力的 Claude 模型
+  </Card>
+  <Card title="Google Gemini" icon="google">
+    多模态能力与有竞争力的性能
+  </Card>
+  <Card title="AWS Bedrock" icon="aws">
+    面向各类基础模型的企业级托管
+  </Card>
+</CardGroup>
+
+**兼容 API**：任何 OpenAI 规范兼容的服务都可以通过 `base_url` 参数接入。
+
+### 语音到语音（Speech-to-Speech）模型
+
+为获得更低延迟，一些服务商提供直接的语音到语音模型：
+
+- **OpenAI Realtime**：使用 GPT 模型直接进行语音输入/输出
+- **Gemini Live**：与 Gemini 进行实时语音对话
+- **AWS Nova Sonic**：Bedrock 上针对语音优化的模型
+
+完整的受支持 LLM 服务列表请查看"支持的服务"页面：
+
+<Card
+  title="支持的 LLM 服务"
+  icon="list"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  查看支持的语言模型服务商完整列表
+</Card>
+
+## LLM 服务架构
+
+### BaseOpenAILLMService
+
+许多 LLM 服务都采用 OpenAI 聊天补全规范。Pipecat 提供了 `BaseOpenAILLMService`，大多数服务商都继承自它，从而可以在兼容服务之间轻松切换：
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+
+# Native OpenAI
+llm = OpenAILLMService(api_key=os.getenv("OPENAI_API_KEY"))
+
+# OpenAI-compatible service via base_url
+llm = OpenAILLMService(
+    api_key=os.getenv("OTHER_API_KEY"),
+    base_url="https://api.other-provider.com/v1"  # Custom endpoint
+)
+```
+
+这种架构让你无需修改管道代码即可快速接入不同的 LLM 服务。
+
+## LLM 配置
+
+### 服务专属配置
+
+每个 LLM 服务都有自己的配置选项。例如，为 OpenAI 配置多种参数：
+
+```python
+from pipecat.services.openai.llm import OpenAILLMService
+
+llm = OpenAILLMService(
+    api_key=os.getenv("OPENAI_API_KEY"),
+    settings=OpenAILLMService.Settings(
+        model="gpt-4.1",
+        system_instruction="You are a helpful voice assistant.",
+        temperature=0.7,            # Response creativity (0.0-2.0)
+        max_completion_tokens=150,  # Maximum response length
+        frequency_penalty=0.5,      # Reduce repetition (0.0-2.0)
+        presence_penalty=0.5,       # Encourage topic diversity (0.0-2.0)
+    ),
+)
+```
+
+`system_instruction` 定义机器人的个性与核心行为。任务特定的指令（回复格式约束、领域规则、工作流步骤）请改用上下文中的 Developer 消息。两者如何配合，参见[上下文管理](/zh-CN/pipecat/learn/context-management)。
+
+要了解每个服务商的详细配置选项：
+
+<Card
+  title="各个 LLM 服务"
+  icon="settings"
+  href="/zh-CN/api-reference/server/services/supported-services"
+>
+  浏览每个受支持的 LLM 服务商的配置选项
+</Card>
+
+### 基类配置
+
+所有 LLM 服务都继承自 `LLMService` 基类，共享以下配置选项：
+
+```python
+llm = YourLLMService(
+    # Service-specific options...
+    run_in_parallel=True,             # Whether function calls run in parallel (default: True)
+    function_call_timeout_secs=None,  # Deadline for a function call
+)
+```
+
+**关键选项：**
+
+- **`run_in_parallel`**：控制函数调用是同时执行还是顺序执行
+  - `True`（默认）：多个函数被调用时执行更快
+  - `False`：存在依赖关系的函数调用按顺序执行
+- **`group_parallel_tools`**（默认 `True`）：在同一次 LLM 响应中的每个调用都完成之后，只触发 LLM 一次——无论这些调用是同时执行还是先后执行。设为 `False` 则每个结果在到达时独立触发 LLM。
+- **`function_call_timeout_secs`**（默认 `None`）：函数调用的截止时间（秒），可按工具用 `timeout_secs` 覆盖。超过截止时间的调用会被取消——其处理器会收到 `asyncio.CancelledError`，该调用以取消状态收尾，并且会运行推理以便 LLM 报告任务未完成。截止时间覆盖处理器执行的整体，因此报告中间结果既不会清除也不会重启它。处理器自行派生为独立 task 的工作不会随之被取消。
+- **`file_resolver`**（默认 `None`）：一个 [`FileResolver`](/zh-CN/api-reference/server/utilities/file-handling)，用于抓取上下文中（来自 RTVI `send-file` 消息的）服务商自己无法读取的文件 URL。服务商能直接获取的 URL，例如公开的 `http(s)` URL、AWS Bedrock 上的 `s3://` 或 Google Vertex 上的 `gs://`，会原样传递；其余 URL 会被下载一次、按 URL 缓存并内联。`http(s)` 下载仅限公网可达地址以及 `allowed_url_networks` 中的 CIDR 范围（默认取 `PIPECAT_ALLOWED_FILE_URL_NETWORKS` 环境变量），拒绝重定向，并有 50 MB 上限。其他 URL 协议（例如 runner 上传生成的 `pipecat:<id>` URL）则通过解析器的 `file_storage` 解析。可能消费相同文件的多个服务应共享同一个实例。未提供时，服务会创建一个默认解析器。
+
+```python
+from pipecat.utils.file_resolver import FileResolver
+
+llm = YourLLMService(
+    file_resolver=FileResolver(file_storage=runner_args.file_storage),
+)
+```
+
+设置 `PIPECAT_LOG_LLM_CONTEXT` 环境变量可以控制 LLM 服务在 DEBUG 日志中记录多少上下文内容。`full`（默认）记录每条消息；`off` 只记录每次响应而不含上下文。该值只读取一次，出现未知取值时会在创建 LLM 服务时抛出 `InvalidEnvVarValueError`。
+
+```bash
+PIPECAT_LOG_LLM_CONTEXT=off python bot.py
+```
+
+运行时设置见[服务设置](/zh-CN/pipecat/fundamentals/service-settings)。
+
+## 事件处理器
+
+LLM 服务提供用于监控补全生命周期的事件处理器：
+
+```python
+@llm.event_handler("on_completion_timeout")
+async def on_completion_timeout(service):
+    logger.warning("LLM completion timed out")
+    # Handle timeout (retry, fallback, etc.)
+
+@llm.event_handler("on_function_calls_started")
+async def on_function_calls_started(service, function_calls):
+    logger.info(f"Starting {len(function_calls)} function calls")
+    # Optionally notify user that bot is "thinking"
+    await tts.queue_frame(TTSSpeakFrame("Let me check on that."))
+```
+
+**可用事件：**
+
+- **`on_completion_timeout`**：LLM 请求超时时触发
+- **`on_function_calls_started`**：函数调用发起时触发
+- **`on_function_calls_cancelled`**：一个或多个进行中的函数调用被取消后触发
+
+这些处理器让你能够向用户提供反馈，并实现错误恢复策略。
+
+## 管道外推理
+
+使用 `run_inference()` 在管道之外运行一次性的 LLM 推理：
+
+```python
+from pipecat.processors.aggregators.llm_context import LLMContext
+
+context = LLMContext()
+context.add_message({"role": "user", "content": "What is 2+2?"})
+
+response = await llm.run_inference(
+    context=context,
+    max_tokens=100,
+    system_instruction="You are a math tutor.",
+)
+print(response)  # "2 + 2 equals 4."
+```
+
+### 使用 Response Schema 的结构化输出
+
+传入 `response_schema` 以强制 JSON 结构：
+
+```python
+schema = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+
+response = await llm.run_inference(context, response_schema=schema)
+# Returns JSON text matching the schema
+```
+
+能够强制响应 schema 的服务商（OpenAI、Anthropic、Google）会返回符合该 schema 的 JSON 文本。无法做到的服务商或模型（AWS Bedrock、DeepSeek、较旧的 OpenAI 模型）会忽略它并给出警告。
+
+## 函数调用
+
+LLM 可以调用外部函数来获取实时数据，并执行其训练数据之外的操作。这让它具备查询天气、查询数据库或调用外部 API 等能力。
+
+函数调用及其结果由上下文聚合器自动存入对话上下文。
+
+<Card title="函数调用" icon="code" href="/zh-CN/pipecat/learn/function-calling">
+  了解如何让 LLM 与外部服务和 API 交互
+</Card>
+
+## 委托给后端 LLM
+
+可以让一个 LLM 与用户对话，另一个在后台处理繁重工作。[`LLMWithBackend`](/zh-CN/pipecat/learn/llm-with-backend) 把一个对话式前端 LLM 与一个后端 LLM 配成一对，后者负责需要工具或细致推理的工作：它放在管道中原本放 LLM 的位置，把后端作为一个独立智能体运行，并在两者之间传递消息，因此不需要编写任何总线或任务代码。
+
+<Card
+  title="带后端的 LLM"
+  icon="code"
+  href="/zh-CN/pipecat/learn/llm-with-backend"
+>
+  将对话式前端 LLM 与承担繁重工作的后端 LLM 配对
+</Card>
+
+## 核心要点
+
+- **管道位置很重要**——LLM 放在用户上下文之后、TTS 之前
+- **token 流式输出实现实时响应**——无需等待完整生成
+- **OpenAI 兼容性**让切换服务商变得轻松
+- **函数调用把能力扩展到训练数据之外**
+- **配置影响行为**——调节 temperature、penalty 与上限
+- **服务是模块化的**——无需修改管道代码即可更换服务商
+
+## 下一步
+
+理解了 LLM 配置之后，接下来看看函数调用如何让你的机器人与外部服务和实时数据交互。
+
+<Card
+  title="函数调用"
+  icon="arrow-right"
+  href="/zh-CN/pipecat/learn/function-calling"
+>
+  了解如何让 LLM 与外部服务和 API 交互
+</Card>
