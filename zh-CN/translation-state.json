@@ -1,0 +1,820 @@
+{
+  "version": 1,
+  "pages": {
+    "overview/introduction": {
+      "hash": "9170e63b27aee9f2c446d17869d6717d78431d98817e3dc53be6c222f2791893",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "overview/pipecat": {
+      "hash": "2f1bef483f45f5f81ef80f9943768e0839693d0b25564380be7c9cc0f1e2c448",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "overview/clients": {
+      "hash": "e075ec999f3aad216b6b923285b5b3505176563382f29dbae3d711651d78d502",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "overview/cloud": {
+      "hash": "9a39f8c8c746ab5e881c176be4b59be7d8f0d3c4768d6f5483e6c6606d5bf7e7",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/get-started/introduction": {
+      "hash": "fed1c532b5706aa8f9bb8731ffcf458f3d782cd24e6d7f5936d269086b51331b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/get-started/quickstart": {
+      "hash": "494c5abc0eaf4c1643660d7d7d82e20402e4244fd293b8fee179634c59a78aff",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/get-started/build-your-next-bot": {
+      "hash": "b78ea19990915c39db8c3d314ec3f1aefa739b6007b1f26c41df63df3553957b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/get-started/next-steps": {
+      "hash": "58ff9ab37e43fe2affb187a4ceafa9d5a251c433c5a9307611ad36554e31355f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/migration/migration-1.0": {
+      "hash": "08f76e164139e989231513fe0aea4edf8b51bbbbf0ee2871f4c8aa1cab9d6e32",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/migration/flows": {
+      "hash": "732fca6a584d73638bac67d6a1cb6d48d6d210641a4ae7caf7e23126b60f53d8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/overview": {
+      "hash": "d1b7dca052245c1c62168dc2dc850b340bd0b49cca2bb05cdad53a5d32937d8c",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/your-first-agent": {
+      "hash": "f6ce3ab9c8793c45168b1b62256e1b51abc27496bf0b2dcbbdcea48aed0cb618",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/session-initialization": {
+      "hash": "7d6b620c12ea323ad22f7fb9e9ff4ab013eaccaf5f5a433012a664b20c95bf11",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/pipeline": {
+      "hash": "8d2915e79215ccb32a66ce28960e544b911dcee550f6dc55b2eb761c5f180ba8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/transports": {
+      "hash": "5a182c75c481ad2d73af5fea95181a3a709a7927015d8247c4d5879d50701d6e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/speech-input": {
+      "hash": "c54c1160837c93b1e6a4fbfa8736174d13eeb83c68f6b566cc52b0f9cb26a427",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/speech-to-text": {
+      "hash": "0c22eb1a788fe48e96a75234086ab42253b0d47060fc85a798053a1f44b2e0c4",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/context-management": {
+      "hash": "58e0fd81c41e5629e19a26bbd516c8b1b1ce3090cba24373e17c6674bc396cb8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/llm": {
+      "hash": "2b9ac961380ba125dcfe93dff805e8cb7a54690800b548fad8e2861cd1cf51da",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/function-calling": {
+      "hash": "cd8ee5609230f60739d85a918c4d073a4b007281f6a9a4b459d5f9f36e4cc474",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/text-to-speech": {
+      "hash": "6c56697e04159203958ac451865f32e2ea0c9d3df10ee0c13d1e862a27cf7e69",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/pipeline-termination": {
+      "hash": "f65cb9d841d76339eb5fc7a8fa6f67fcc6980a6a7b10f50407bcd042a6c5e3e3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/classifiers": {
+      "hash": "d5a5ad7f0cf73e013d4cdb836d06ba785ed30af4bd59c82a929dbf9db6854f52",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/multiple-llm-agents": {
+      "hash": "57518a6ca7fa61c5cde631d06395cf61e5031fa0549beda6dd31592fd89303b4",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/ui-worker": {
+      "hash": "2d55dd59894b8336944f70f2d3aff4845a3f89643c8ba1acc4263dd332f211ee",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/agent-handoff": {
+      "hash": "93d7c16f0e506461f76961975c044607ae5926a08f380fec242769c311edbc61",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/job-coordination": {
+      "hash": "0110bef83adf7779e18926abfeda1eb2a05ebb214ab64fa0d8c927dd678c7ce3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/distributed-agents": {
+      "hash": "2d5f89b68c82fdb19c7dd5834a14d620338c27c0226a6bfc94fa0e5b8e99314b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/proxy-agents": {
+      "hash": "2399522d4ea426d10efbf8415dc448c63d934b1d18e140534c9b89300519d458",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/llm-with-backend": {
+      "hash": "b4c21cbacc18e5d46eff2065f9e2c59ea1967e31eb08eaf40c2c2b69bbe5a02e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/learn/whats-next": {
+      "hash": "973c250d03991edab55389bf7dde734b7fa5766413b0de10f2040699ed3b8be0",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/service-settings": {
+      "hash": "cd1cfa8e240d29e38232d8e71c65a5062e800eb66ed62b2bbf078a76c0557a64",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/interruptions": {
+      "hash": "225c767203f43a43ce5a157dee1b4b2bbf99e9b87c6117ef78fd296115569c8c",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/user-input-muting": {
+      "hash": "d1a89e5a707a6f065f8ad33ea34d12c7dfdf3c11f3a28c2bcf56bb4e123de389",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/detecting-user-idle": {
+      "hash": "1f8e1f9cd2fc747f6f04eb14f5b3c92f641e8786c86ed7bceb22fef23a1518f6",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/stt-latency-tuning": {
+      "hash": "d7f1c1d953d51b14511a0724bcd45720303526403e6858193077e54d535e388e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/context-summarization": {
+      "hash": "9f4339aa44615a949608a9bcf6269c78abc07f91c8ef0d9ceb05a9797dadecad",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/saving-transcripts": {
+      "hash": "d31be70ce02e515b836218d99b9e827c502b0d8ee067c91d3aa006fb3ed6b053",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/recording-audio": {
+      "hash": "e8e045aa454da59eb96908185a66e7c948aaf43a43e394bab1cfc9b3c4872759",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/metrics": {
+      "hash": "a4abfdd9a882f7e88cef77c8687e3d8e5d8d575ae47b49cb6a7d0c0ceaad1a2c",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/voicemail": {
+      "hash": "aadcdf8080a83423ddccc1ef568ee3cc56dec900c5240bf5f8e34478c30478bf",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/ivr": {
+      "hash": "974ba188ad022c4132279a329f7f0eb36b9c68577eac5e8c2445dbc73962c6b8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/error-handling": {
+      "hash": "c1a17f796193b1a45ce10bfb89b69ce69daea263ff0bd81d017c7d2d85bca2b5",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/custom-frame-processor": {
+      "hash": "3984ccda699607c8df07f81ef45bf8614c16900ed6a2896a16b22406dcfc98e7",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/agent-bus": {
+      "hash": "2f3a1cd03d5ea7e8b33cb4eab2a9afec4d3a89c1fbd25c874db1062200aba0bc",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/agent-registry-and-discovery": {
+      "hash": "d0455cebdd21d3fa5e08b25f561e96ad9e33ec7a8e86d7c70711ff7cddc3d6d2",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/fundamentals/understanding-the-bus-bridge": {
+      "hash": "6811b113e91af3274c55140d5d4c17b1d53b41390a80335aa4473436e764afdf",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/introduction": {
+      "hash": "82f2fdbfa4b671af23cfbbad940a3103fdf9117762c9ec7921dd6b1c985e7185",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/quickstart": {
+      "hash": "00336580c9532c2ba1223ec5775ef51db39343b3294aa9feadbac3daa31d2547",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/flow-configs": {
+      "hash": "50c1ea02ff9e79588b9e55259416b8fbd490eb0738abc5c3dc12d9db9d379125",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/nodes-and-messages": {
+      "hash": "5659657fbedbdc2e97c1f5919dbc00fba3c1e2ac9568870bc97c94671ed8de6b",
+      "commit": "935f02b20cb3588434ebe92ffca50d1358de2cd1",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/functions": {
+      "hash": "4a9f5f10ee250628c9c1334de33ed71632bc6bb7a7b878649848b33de85a8ca5",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/actions": {
+      "hash": "d754667761ea393c0a39a87f0ed66b8cdca2d2783eba157198c4af97762101a0",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/context-strategies": {
+      "hash": "4d1086bc2ef6f2495f86f45f1175a4ec7a077c5ef092083c236ee4e93d257132",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/state-management": {
+      "hash": "fa066d0414a2821b4cdbfa11913f673d976122cf25e1f6b4c7ec18f5287de5c4",
+      "commit": "935f02b20cb3588434ebe92ffca50d1358de2cd1",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/flows/examples": {
+      "hash": "190aa99405fc46ed3cc07f79a35eb5d7d6a3b1f8e4e2c752274688fae10ba3d0",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/overview": {
+      "hash": "ed06a853abaf3e6ba0c88b90711ceff99792c2f76f6b16af3b84a1316c44ae10",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/lifecycle": {
+      "hash": "1b01aa9c375d04239ee51364b9dfc50e25559d6ac0ec43b6df37eba0864026c8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/quickstart": {
+      "hash": "f3cef2b717b0671681b336483aee021bb98bd50c39ff12ca7b336e663ab4922e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/scripted-scenarios": {
+      "hash": "2f4eaebdb5281edfd869526497887fd13606b6dff09e59fde51742745c3f493a",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/simulated-scenarios": {
+      "hash": "d11e0ccdb1392bb5b3183d8f15cd1da68466c91d2d0bf3db4577154d5cf65382",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/scenario-configuration": {
+      "hash": "a4cf169cfee763f1c74962916e944289454beacae3675b958758d9d3caa0d09f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/suites": {
+      "hash": "3c34f3785eebf30bb3a1b5aabdb281bb9e3854b8a9695c2f2655e0e6817a515d",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/library": {
+      "hash": "e1a278a6909cf84db37023b3abb8b74406217d0642d58c576b14367f9d2ee0ac",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/the-eval-loop": {
+      "hash": "cfabbd95aa93f11a869ccd81bf96fe84334cf255384204d1d309032d4ee38548",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/agnost": {
+      "hash": "35e85c8b1f9d98c663667891fc43f111048baf27711cb9a2b146e89a0acd0fa9",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/arize": {
+      "hash": "dee68cf311c515cb6eb0049d407de2bbc96c32ca37c1aea4282b70cf555b1f1d",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/bluejay": {
+      "hash": "105767a2b319c5afeb46476d516b8555ede8ffde8f5e35b2f29aae5e38b8aaab",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/cekura": {
+      "hash": "4cee0626439347c5cfa40a655d3058f9c6adab7f9b2cf8c12819c06933e9b6a3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/coval": {
+      "hash": "ddc338464d79b7cba52fa52ea50e06af5c5c5f38fda16318d1a450d8be0fb0d0",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/evals/platforms/roark": {
+      "hash": "c79e3705dcf135ed711520a2e058e2d5e7c2518f3e70f397bf11fc51d5424a13",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/features/expressive-conversation": {
+      "hash": "9e2d849289abb7261a4be627b0b5f72cf5245f068d9307d9148216740d11cf95",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/features/krisp-viva": {
+      "hash": "0638cce915eaa4b8bcf4ed4a283456cda470a0c2f31de5709fed93a5daa3e673",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/features/whatsapp": {
+      "hash": "5df168b09ed1164bb319c49de99c62a8c1df58d773a0c71a11d7c57d5a20154e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/features/gemini-live": {
+      "hash": "bad2ca66a54e90a9de086f67e6c7dedfc43087190ac87c43e791b8e55b80b8c8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/features/openai-audio-models-and-apis": {
+      "hash": "786ab4a9d01393a686015f9940b9839377c82e0d21c6df6c2216bf008410401a",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/overview": {
+      "hash": "08f814d77a53a1bdfd0a2ab5117564f94bee59e0ca63bbc9d4338fbfc1ff9cda",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/daily-phone-numbers": {
+      "hash": "95577745daa049850b72a461989ff38111acef8ea51afce6f4b23f667debd497",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/daily-pstn": {
+      "hash": "474ad7325ee891bd554021a3dbd40d0a468ac20aa8df34fd3166f8b5616c8f28",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/daily-sip": {
+      "hash": "c3e9bf3c6b568b25b91f40f4d1659db8c6dbfeeb50ef1f53bd095ae84ce6a0d1",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/twilio-daily-sip": {
+      "hash": "af6cfc40a1189fbc78fa5b797620d729385641cba9aa2f0ee20eecce034d7594",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/twilio-websockets": {
+      "hash": "b1331dff2f69e60eaaed0abd1fb23685b6780140f71146f4e1c26545df9f64f5",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/telnyx-websockets": {
+      "hash": "feec08c99b6e60377841329c904552dcd19880cbb53f560bf2a255730a40b047",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/plivo-websockets": {
+      "hash": "fee3860a8f425015a929394834c885c5ea35faba3969912ce70ee229e83dfbdb",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/telephony/exotel-websockets": {
+      "hash": "0a87c39188ebcfd660aba2d66041ebacb4d35a95cf1108be028f842e4eb4b1b6",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/overview": {
+      "hash": "36b10baa71de069affb498664315b04249fb057fa771a420ba73857f80ed961b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/running-bots-locally": {
+      "hash": "93ebac493f5147398ab39495121629c7237c1ae8a4599d074e07ead8d84ab255",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/running-bots-in-production": {
+      "hash": "b050596786c2abb4c1a459b28da7eb3e2594517a1cfbe82e3a97d88288ca56b9",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/patterns/vm-per-session": {
+      "hash": "38dd4f45db0d861c54cd960d431267a9ae86bb0bb612ac6399ee6de78d2b6931",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/patterns/warm-pool-subprocess": {
+      "hash": "148615b40f6057dbd5f29919f7b3b22410259af0929b1ce9f26a319393ab3611",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/patterns/managed-runtime": {
+      "hash": "ddeb44114eb040008ebe76d768eadf634c36233aeb4b867b4abf0f70b063f901",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/telephony-in-production": {
+      "hash": "569107fbbdb00c12916a5872f80d9760450f650f321546af87b3bd7d5f740d28",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/platforms/fly": {
+      "hash": "1a7c93f30e01792941f793845edd7ca534395fd0df69dd92a7882b8972071412",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/platforms/cerebrium": {
+      "hash": "f371bf7f1077b7da8f91a70c9e4084d2d881bc3f54479181d46cfce9d8afd2e4",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/deployment/platforms/modal": {
+      "hash": "4e68ef0de82ccb99b486a8aeab4c5a82f03d57e2845cfa325b0f2f2ca0ef45c2",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/examples/overview": {
+      "hash": "0e3f02d62b77da94097a5891119e2a81a1b150dccd05a26047c281a6178e9a2c",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat/examples/recipes": {
+      "hash": "9d3f42a2e784369d63ec5cdaed9b30f9cbdf5d0f02aaf320b8a10f13637d54a2",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/introduction": {
+      "hash": "f4085bf766e9492dc130f16655e2bfaac93f9a60c12b3486f02eee254bc0513f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/get-started/quickstart": {
+      "hash": "711e42f4a2e4d6edfb81b640fe9a3bc512601c73a0d499f5e424882d3260c670",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/concepts/choosing-a-transport": {
+      "hash": "cc0cb5d71b2bc87c1bee6217000c85c6ee9c588e09ea72f5ffadca5ded183993",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/concepts/session-lifecycle": {
+      "hash": "98578922e262e539ab9e67769831bb9b185bd4886759aabf8fd47db024cd6a95",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/concepts/events-and-callbacks": {
+      "hash": "e4261ad09886b448466bc38471d645c06f2ed6e167528b3a899edefc8c99d66d",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/concepts/media-management": {
+      "hash": "6e6e15e8ecc510f6230b8839cb6541bea91f50934ab3f2e2331993d520d0b78e",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/guides/building-a-voice-ui": {
+      "hash": "f1a685bf70fd14a528eab1b7f19d7a615a75d4f931fb668f4b618f0ac80f50e2",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/guides/custom-messaging": {
+      "hash": "29f8120ee608406c8457a693ac2a61adcd753d04914f5913be512c981f626ee3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "client/pipecat-ui": {
+      "hash": "072f6eab2a9baef46b014cd1e48684ea6fc10c5cc1357299f6d5b4253a4afa85",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/introduction": {
+      "hash": "6ab54c3f7d68421c5e1b88af531d85ede60b3c3b0d9461b2a3fba54a3c1b7f28",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/accounts-and-organizations": {
+      "hash": "e79d1b1226bcf486ec8561777d0489757daabe34e3bf26bed7e4f75073a153d1",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/projects-and-environments": {
+      "hash": "11d9193ec654f998a89d03e0148905b74d2168660ef87ffa51e30cf672ceaa41",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/agent-images": {
+      "hash": "b3084d1cb19d6baa5f75c376438d185ed840487aa81e76b57709c81404365f32",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/deploy": {
+      "hash": "abbae7f21d31261e5de9b22df581e316612697359f7e42bbe499b8664f25e8f3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/regions": {
+      "hash": "6bed62288475403c22ddaf57ac94be62bd7c95e00099c0d4f9bcf2fc2dd12364",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/active-sessions": {
+      "hash": "09395b5298f06480c5876a89f229abbce8386e1b5450f3d955c726f9e99fcecc",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/secrets": {
+      "hash": "c0c42f5bee3cb58bd6f8e80e46c9930c07e22510e67a3def91a3808794cf9b99",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/scaling": {
+      "hash": "117dd1fc3288add72daed676f66fd416ca6660d06a0266ff126e4178e1bfde9b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/health-checks": {
+      "hash": "948a0349e5afc5eee2cb890ae3e0d2f4cee9214b13ccf01329d41b6b87611414",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/logging": {
+      "hash": "0f30aca3a8ba56cb2fe5562f8deaf1fe25deffb642ee84e0212ee4b7bd09aeb6",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/fundamentals/error-codes": {
+      "hash": "f04aa5b159b7e84d743d0f0b7603aa5b599ed56290fb381e9f22edbb8cf89311",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/cloud-builds": {
+      "hash": "d177ee64e0c8cb76514cc821d9972b1703ede060c73ec0d699b5b72e9e52313b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/deploy-from-github": {
+      "hash": "61337330ee93fbcd1f6383581364964e64bbee49e489f538f662d95aae74ee84",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/pr-previews": {
+      "hash": "8be1c65aba5d2c920407ec33270168f3a40d85091c2ff1fa2e791bc7b88c7459",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/ci-with-github-actions": {
+      "hash": "44ae9534448798890448a330bb629f47e4435a81c432560f47b3af2dc3ff0a52",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/container-registries/overview": {
+      "hash": "088198d586bff0ff80389010329c8a83c20f0396ded77c0d49733901b5134481",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/container-registries/docker-hub": {
+      "hash": "d6ead58915c6a1c41c961ebdcb2944d441b7a886c2f6c7d0be581fca0de71061",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/container-registries/aws-ecr": {
+      "hash": "259b70109313b98529a9efc828dadb4e22ab9bb62622368f938298987f179fd5",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/container-registries/gcp-artifact-registry": {
+      "hash": "b662df464f674484ab1d467c4c3a7f5dfdb3c95e8aff91f4c752502cdf2defa8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/capacity-planning": {
+      "hash": "048bee51fb4f619166ff341bfda54a212586763c270ce4db2347fe79f9b4735f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/personal-access-tokens": {
+      "hash": "77eb537d01303439b331e4b6e1905f5ff8ebb3e4847264a83df03c9537ee3aa9",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/daily-webrtc": {
+      "hash": "aaa92a7318b182253f43e163df9c6b24a79a897ab37065e514cbabc8100841bf",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/moq": {
+      "hash": "8acb273e71b452da7cf41d956a1a12c78f50952c3140bae13b53d787828941ed",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/krisp-viva": {
+      "hash": "3121a15f8269a718b1131b73bff6ad54722a47dd11ab86275d3cf777d653d417",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/using-datadog": {
+      "hash": "03f79a62dc22999b3b60cd460f3f955bd5ad5e14db1fdb6be9667d21a0bc9c84",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/session-api": {
+      "hash": "bea2a09f715885159277864dbeb949d39eebaeae2a82e6df4ceb32419f6407fa",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/smart-turn": {
+      "hash": "ddf8525587f00ff10bd97b9c9753d9b83643bf10c14ab802c5a50d9b5d13dc50",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/webhooks": {
+      "hash": "600cd9781d99513bb89965fedff7b3d9ae04329d2faadc7b261d826254304d2a",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/webhook-events": {
+      "hash": "c6e8bbc296637695ff75d498a12d9243adbd5f4fd19531f4e75c0db004f3b2c7",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/generic-websocket": {
+      "hash": "88a767ed7cf6b61d5f76cffc4b2ffcd58c1b947fde5c11ca83ba53df6fa8c68f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/websocket-authentication": {
+      "hash": "e7b8818a1bc52d01f8836c539469310953ff93b99cbc18f12ee482ed860a549b",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/whatsapp": {
+      "hash": "5d008802daf456d88dff1a77944de65621eb1dfa68238949319229b0ca4f61d6",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/overview": {
+      "hash": "5e725c366bd18f0c4045c0afb34d6adef224d04564a806210db37ac6d6cba952",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/twilio-websocket": {
+      "hash": "e6aa817fb79c2378a41e882ad82f327974fc36253ae788d9d7fc987dd4785eef",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/telnyx-websocket": {
+      "hash": "fbefc4dc79c7b7cf1859eefcaac81c9224dd28b726619f1b2465e76566bb66a3",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/plivo-websocket": {
+      "hash": "b74876408f496192acea79ae8e1468bb342a19339935de73f662a7f8728cd845",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/exotel-websocket": {
+      "hash": "a058c1cc27ceece903435990db84a229fcdd43cbb42bd0b3f9f205291e2d53d0",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/daily-dial-in": {
+      "hash": "b434dbd6ff39ba1f1833bc0a6accdf2a7f9e4321601d122e6a8f13ddd2e57a74",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/guides/telephony/daily-dial-out": {
+      "hash": "b6afb9dfe8a511c32a69038af4ef2a2c25e769e0acf34d3b84d483f7d9000348",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/overview": {
+      "hash": "ca5a543206c8125195bd846ec4c58ba2904bbb1a9cc72d3a464ee39e4ffed93f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/architecture": {
+      "hash": "1ae4176388b5172874947a1afd829591115bbc50ba0370e69e500ee28cd697f8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/what-daily-can-see": {
+      "hash": "50003289494069be73320853b4452e7d25dd8ef26bcfef5bd6aa27c64086bf22",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/requirements": {
+      "hash": "3f57c5b3cd7ae1cabacf2a231160a121f14470a48e37bda15c6d2a0aa1590e9f",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/setup": {
+      "hash": "0e3b5bdc802b5cbbf989cc0131d06dc19d2172341fdaf171419767682d764901",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/configuration": {
+      "hash": "798e1b7969a8c6eda2ec19cdca1a6277a8bc0a67a4cdb739078de72d49424043",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/secrets": {
+      "hash": "1016724d577dd06dc6ca9a9667feeb8e3586264ed328e819cd6e6de800b91329",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/sizing": {
+      "hash": "e66f4f5b3f78588afb998c95fe87d2561b7477f6b9ea2715f01d0905fc065037",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/websockets": {
+      "hash": "39d734c1de5033349193a2e2bb7202c4bd519b60e5cd7c2f9302d2b15be4cc69",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/logs": {
+      "hash": "99f82e5960407806467029c9e24367a42e20735a85b0407ee42f18f64ce47d01",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/operations": {
+      "hash": "f0704881b5062497b974b8262a89c7b8bdca729666a2226b962b9e66dcfd078a",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/diagnostics": {
+      "hash": "873b452d68f01bfd49545ccfe8623df1c99b5c172d1f46bca2a01b17b5bd1da8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/reference/aws-eks": {
+      "hash": "cd4a261f0b37714677cf7502e244009507dfefb1a1200cb8b4255e8accae8387",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/enterprise/reference/oci-oke": {
+      "hash": "c2b9b6f0c715ff1feadbbce9f8c054caab03dd505fd7a3d1b5da33e63f65d2e7",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/security/security-and-compliance": {
+      "hash": "dd764244ce3dbb02110e5a394dbb97edbc8382e9258c8b91691c745f0e1080f8",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/security/hipaa": {
+      "hash": "463ae6223c9649f81411ddf79ba6fe477789203cfd64ac0d860fd9cf65f88ea4",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    },
+    "pipecat-cloud/support": {
+      "hash": "3b35f0afabba8f714aa6fd0e28c06b7e9ce0fbdb755d901b3e59903429aa7141",
+      "commit": "c93d57482c6dfc0b8df289c4d33a6c35ff60f5ac",
+      "translatedAt": "2026-12-15"
+    }
+  }
+}

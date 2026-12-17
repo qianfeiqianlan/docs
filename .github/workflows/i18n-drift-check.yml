@@ -1,0 +1,119 @@
+name: i18n Drift Check
+
+# Monthly drift detection for the zh locale (TRANSLATION.md step 3).
+# Detects English pages that changed since their Chinese translation was
+# recorded, untranslated in-scope pages, and orphaned zh pages. Posts the
+# report to a single rolling issue; closes it when everything is clean.
+# Re-translation itself stays a human + AI-assisted step, not a CI job.
+
+on:
+  schedule:
+    - cron: "0 3 1 * *" # 03:00 UTC on the 1st
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Run drift check
+        run: node scripts/drift-check.mjs --json > drift-report.json || true
+
+      - name: Report drift as a rolling issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("fs");
+            if (!fs.existsSync("drift-report.json")) {
+              core.notice("No drift report produced - nothing to do.");
+              return;
+            }
+            const report = JSON.parse(fs.readFileSync("drift-report.json", "utf-8"));
+            const s = report.summary;
+            const total = s.drifted + s.new + s.orphaned;
+            const month = new Date().toISOString().slice(0, 7);
+            const label = "i18n-drift";
+            const opts = { owner: context.repo.owner, repo: context.repo.repo };
+
+            const lines = [
+              `## i18n 漂移报告 - ${month}`,
+              "",
+              "| 类别 | 数量 |",
+              "| --- | --- |",
+              `| 翻译保持最新 | ${s.ok} |`,
+              `| 漂移（英文已变更，需增量重译） | ${s.drifted} |`,
+              `| 新页面（范围内未翻译） | ${s.new} |`,
+              `| 孤儿页（英文源已删除） | ${s.orphaned} |`,
+              "",
+            ];
+            const list = (arr) => arr.map((x) => `- \`${x.slug}\``).join("\n");
+            if (report.drifted.length)
+              lines.push("### 漂移页面（对比旧版英文做增量重译）", "", list(report.drifted), "");
+            if (report.new.length)
+              lines.push("### 新页面（全新翻译）", "", list(report.new), "");
+            if (report.orphaned.length)
+              lines.push(
+                "### 孤儿页（英文源已删除/移动）",
+                "",
+                report.orphaned
+                  .map((x) => `- \`${x.slug}\`${x.suggestion ? ` → 英文重定向：${x.suggestion}` : ""}`)
+                  .join("\n"),
+                "",
+              );
+            lines.push(
+              "---",
+              "处理流程见 [TRANSLATION.md](../../blob/main/TRANSLATION.md) 第 3 步；",
+              "重译后运行 `node scripts/drift-check.mjs --record <slug>...` 更新水印。",
+            );
+            const body = lines.join("\n");
+
+            const issues = await github.rest.issues.listForRepo({
+              ...opts,
+              state: "open",
+              labels: label,
+            });
+            const existing = issues.data[0];
+
+            if (total > 0) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  ...opts,
+                  issue_number: existing.number,
+                  body,
+                });
+                core.notice(`Drift report appended to issue #${existing.number}`);
+              } else {
+                const created = await github.rest.issues.create({
+                  ...opts,
+                  title: "i18n drift tracking",
+                  body,
+                  labels: [label],
+                });
+                core.notice(`Drift report posted as issue #${created.data.number}`);
+              }
+            } else if (existing) {
+              await github.rest.issues.createComment({
+                ...opts,
+                issue_number: existing.number,
+                body: `${body}\n\n✅ 本月无漂移，自动关闭本跟踪 issue。`,
+              });
+              await github.rest.issues.update({
+                ...opts,
+                issue_number: existing.number,
+                state: "closed",
+              });
+              core.notice(`No drift; closed issue #${existing.number}`);
+            } else {
+              core.notice("No drift and no open tracking issue - nothing to do.");
+            }
