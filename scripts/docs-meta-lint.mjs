@@ -87,6 +87,13 @@ const LLMS_ENTRY_RE = /^- \[(.*?)\]\((.*?)\)(?:: (.*))?$/;
 /** Length in Unicode code points (matches how sizes were calibrated). */
 const cplen = (s) => [...s].length;
 
+/** File text with CRLF normalized to LF, so a local run on Windows
+ * (core.autocrlf=true checkout) parses pages exactly like CI does.
+ * @param {string} path */
+function readPage(path) {
+  return readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
+}
+
 /** @param {string} text */
 function parseFrontmatter(text) {
   const m = text.match(/^---\n([\s\S]*?)\n---/);
@@ -108,27 +115,49 @@ function parseFrontmatter(text) {
 
 /**
  * @param {any} docsJson
- * @returns {Array<{slug: string, tab: string, chain: string[]}>}
+ * @returns {Array<{slug: string, tab: string, chain: string[], lang: string}>}
  */
 function walkNav(docsJson) {
-  /** @type {Array<{slug: string, tab: string, chain: string[]}>} */
+  /** @type {Array<{slug: string, tab: string, chain: string[], lang: string}>} */
   const out = [];
-  /** @param {any[]} pages @param {string} tab @param {string[]} chain */
-  const walk = (pages, tab, chain) => {
+  /**
+   * @param {any[]} pages @param {string} tab @param {string[]} chain
+   * @param {string} lang
+   */
+  const walk = (pages, tab, chain, lang) => {
     for (const p of pages) {
-      if (typeof p === "string") out.push({ slug: p, tab, chain });
+      if (typeof p === "string") out.push({ slug: p, tab, chain, lang });
       else {
-        if (p.root) out.push({ slug: p.root, tab, chain: [...chain, p.group] });
-        walk(p.pages, tab, [...chain, p.group]);
+        if (p.root)
+          out.push({ slug: p.root, tab, chain: [...chain, p.group], lang });
+        walk(p.pages, tab, [...chain, p.group], lang);
       }
     }
   };
-  for (const tab of docsJson.navigation.tabs) {
-    if (tab.pages) walk(tab.pages, tab.tab, []);
-    for (const group of tab.groups) {
-      if (group.root)
-        out.push({ slug: group.root, tab: tab.tab, chain: [group.group] });
-      walk(group.pages, tab.tab, [group.group]);
+  // Supports both the legacy `navigation.tabs` shape and the
+  // `navigation.languages` shape used by the zh locale (TRANSLATION.md).
+  const nav = docsJson.navigation;
+  const langs = nav.languages
+    ? nav.languages.map((l) => ({
+        lang: /** @type {string} */ (l.language),
+        default: Boolean(l.default),
+        tabs:
+          l.tabs ?? (l.groups ? [{ tab: l.language, groups: l.groups }] : []),
+      }))
+    : [{ lang: "en", default: true, tabs: nav.tabs }];
+  for (const { lang, tabs } of langs) {
+    for (const tab of tabs) {
+      if (tab.pages) walk(tab.pages, tab.tab, [], lang);
+      for (const group of tab.groups) {
+        if (group.root)
+          out.push({
+            slug: group.root,
+            tab: tab.tab,
+            chain: [group.group],
+            lang,
+          });
+        walk(group.pages, tab.tab, [group.group], lang);
+      }
     }
   }
   return out;
@@ -156,21 +185,27 @@ function findMdx(dir) {
 /**
  * @typedef {{slug: string, tab: string, division: string, title: string,
  *   ogTitle: string | null, description: string, sidebarTitle: string | null,
- *   openapi: boolean, url: string | null}} Page
+ *   openapi: boolean, url: string | null, lang: string}} Page
  */
 
 /** @param {string} root */
 function loadPages(root) {
   const docsJson = JSON.parse(readFileSync(join(root, "docs.json"), "utf-8"));
+  const defaultLang = /** @type {string} */ (
+    docsJson.navigation.languages
+      ? (
+          docsJson.navigation.languages.find((l) => l.default) ??
+          docsJson.navigation.languages[0]
+        ).language
+      : "en"
+  );
   /** @type {Page[]} */
   const pages = [];
   /** @type {string[]} */
   const missing = [];
-  for (const { slug, tab, chain } of walkNav(docsJson)) {
+  for (const { slug, tab, chain, lang } of walkNav(docsJson)) {
     const path = join(root, `${slug}.mdx`);
-    const fm = existsSync(path)
-      ? parseFrontmatter(readFileSync(path, "utf-8"))
-      : null;
+    const fm = existsSync(path) ? parseFrontmatter(readPage(path)) : null;
     if (fm === null) {
       missing.push(slug);
       continue;
@@ -185,14 +220,19 @@ function loadPages(root) {
       sidebarTitle: fm.sidebarTitle ?? null,
       openapi: "openapi" in fm,
       url: fm.url ?? null,
+      lang,
     });
   }
   const navSlugs = new Set(pages.map((p) => p.slug));
   const orphans = findMdx(root)
-    .map((f) => relative(root, f).replace(/\.mdx$/, ""))
+    .map((f) =>
+      relative(root, f)
+        .replace(/\\/g, "/")
+        .replace(/\.mdx$/, ""),
+    )
     .filter((rel) => !navSlugs.has(rel))
     .sort();
-  return { docsJson, pages, orphans, missing };
+  return { docsJson, pages, orphans, missing, defaultLang };
 }
 
 /** @param {Page[]} pages */
@@ -234,9 +274,10 @@ function git(root, ...args) {
 /**
  * @param {string} root @param {Page[]} pages @param {string[]} orphans
  * @param {string[]} missing @param {string} gitBase
+ * @param {string} defaultLang
  * @returns {{findings: Finding[], projected: number}}
  */
-function runChecks(root, pages, orphans, missing, gitBase) {
+function runChecks(root, pages, orphans, missing, gitBase, defaultLang) {
   /** @type {Finding[]} */
   const findings = [];
   /** @param {number} no @param {string | null} slug @param {string} msg */
@@ -391,7 +432,11 @@ function runChecks(root, pages, orphans, missing, gitBase) {
   // place this is fallback-safety only (Mintlify auto-generation resumes if
   // the custom file is deleted), so only warn once the fallback would
   // actually truncate; without a custom file, warn early at AUTOGEN_WARN.
-  const projected = projectedAutogenSize(pages);
+  // The projection models the en-only custom llms.txt generator, so count
+  // default-language pages only (translated locales ship their own content).
+  const projected = projectedAutogenSize(
+    pages.filter((p) => p.lang === defaultLang),
+  );
   const projectionThreshold = existsSync(join(root, "llms.txt"))
     ? AUTOGEN_CAP
     : AUTOGEN_WARN;
@@ -422,8 +467,10 @@ function runChecks(root, pages, orphans, missing, gitBase) {
             timeout: 30_000,
             maxBuffer: 64 * 1024 * 1024, // llms-full.txt is several MB
           });
+          // normalize CRLF so an autocrlf checkout compares equal to the
+          // LF files CI checks in
           const onDisk = existsSync(join(root, file))
-            ? readFileSync(join(root, file), "utf-8")
+            ? readFileSync(join(root, file), "utf-8").replace(/\r\n/g, "\n")
             : null;
           if (generated !== onDisk) {
             add(
@@ -454,7 +501,10 @@ function runChecks(root, pages, orphans, missing, gitBase) {
   }
 
   // 15: openapi page count + url-stub values pinned
-  const nOpenapi = pages.filter((p) => p.openapi).length;
+  // calibrated against the en site - translated locales don't count
+  const nOpenapi = pages.filter(
+    (p) => p.openapi && p.lang === defaultLang,
+  ).length;
   if (nOpenapi !== EXPECTED_OPENAPI_PAGES) {
     add(
       15,
@@ -463,7 +513,9 @@ function runChecks(root, pages, orphans, missing, gitBase) {
     );
   }
   const stubValues = new Map(
-    pages.filter((p) => p.url).map((p) => [p.slug, p.url]),
+    pages
+      .filter((p) => p.url && p.lang === defaultLang)
+      .map((p) => [p.slug, p.url]),
   );
   const orphanSet = new Set(orphans);
   for (const [slug, expected] of Object.entries(EXPECTED_URL_STUBS)) {
@@ -472,7 +524,7 @@ function runChecks(root, pages, orphans, missing, gitBase) {
     if (orphanSet.has(slug)) {
       // orphan stub is outside nav; check on disk
       const fm = existsSync(join(root, `${slug}.mdx`))
-        ? parseFrontmatter(readFileSync(join(root, `${slug}.mdx`), "utf-8"))
+        ? parseFrontmatter(readPage(join(root, `${slug}.mdx`)))
         : null;
       actual = fm?.url ?? null;
     } else {
@@ -507,7 +559,13 @@ function runChecks(root, pages, orphans, missing, gitBase) {
   };
   /** does an internal destination land on a real page? @param {string} dest */
   const destResolves = (dest) => {
-    if (!dest.startsWith("/")) return true; // external or templated
+    if (!dest.startsWith("/")) return true; // external
+    if (dest.includes(":")) {
+      // templated destination (e.g. "/i18n/zh-cn/:path*"): the variable tail
+      // is filled at serve time, so verify the static directory prefix
+      const stem = dest.slice(1).split(":")[0].replace(/\/+$/, "");
+      return stem === "" || existsSync(join(root, stem));
+    }
     const slug = dest.split(/[#?]/)[0].replace(/\/+$/, "").slice(1);
     if (!slug) return true; // site root
     return (
@@ -528,9 +586,26 @@ function runChecks(root, pages, orphans, missing, gitBase) {
 
   // 17: a renamed or deleted page must leave a redirect from its old URL
   const sources = new Set(redirects.map((r) => r.source));
+  // wildcard sources (Mintlify ":param" params, ":param*" catch-alls) cover a
+  // whole URL subtree, e.g. the zh locale move's "/zh/:path*"
+  const wildcardRe = redirects
+    .filter((r) => r.source.includes(":"))
+    .map(
+      (r) =>
+        new RegExp(
+          "^" +
+            r.source
+              .replace(/[.*+?^${}()|[\]\\]/g, "\\$&") // escape; "*" becomes "\*"
+              .replace(/:(\w+)\\\*/g, "(.*)") // ":param*"  -> catch-all
+              .replace(/:(\w+)/g, "([^/]+)") + // ":param"  -> one segment
+            "$",
+        ),
+    );
   for (const m of moved) {
     const urls = urlsFor(m.old);
-    if (!urls.some((u) => sources.has(u))) {
+    if (
+      !urls.some((u) => sources.has(u) || wildcardRe.some((re) => re.test(u)))
+    ) {
       add(
         17,
         null,
@@ -800,13 +875,14 @@ async function main() {
     return;
   }
 
-  const { pages, orphans, missing } = loadPages(root);
+  const { pages, orphans, missing, defaultLang } = loadPages(root);
   const { findings, projected } = runChecks(
     root,
     pages,
     orphans,
     missing,
     gitBase,
+    defaultLang,
   );
   const m = metricsOf(pages, orphans, projected);
   const hasErrors = findings.some(([no]) => ENFORCED.has(no));
