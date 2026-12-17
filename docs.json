@@ -21,1152 +21,6 @@
   },
   "favicon": "/favicon.svg",
   "navigation": {
-    "tabs": [
-      {
-        "tab": "Overview",
-        "groups": [
-          {
-            "group": "Overview",
-            "pages": [
-              "overview/introduction",
-              "overview/pipecat",
-              "overview/clients",
-              "overview/cloud"
-            ]
-          }
-        ]
-      },
-      {
-        "tab": "Pipecat",
-        "groups": [
-          {
-            "group": "Get Started",
-            "pages": [
-              "pipecat/get-started/introduction",
-              "pipecat/get-started/quickstart",
-              "pipecat/get-started/build-your-next-bot",
-              "pipecat/get-started/next-steps"
-            ]
-          },
-          {
-            "group": "Migration",
-            "pages": [
-              "pipecat/migration/migration-1.0",
-              "pipecat/migration/flows"
-            ]
-          },
-          {
-            "group": "Learning Pipecat",
-            "pages": [
-              "pipecat/learn/overview",
-              "pipecat/learn/your-first-agent",
-              "pipecat/learn/session-initialization",
-              "pipecat/learn/pipeline",
-              "pipecat/learn/transports",
-              "pipecat/learn/speech-input",
-              "pipecat/learn/speech-to-text",
-              "pipecat/learn/context-management",
-              "pipecat/learn/llm",
-              "pipecat/learn/function-calling",
-              "pipecat/learn/text-to-speech",
-              "pipecat/learn/pipeline-termination",
-              "pipecat/learn/classifiers",
-              "pipecat/learn/multiple-llm-agents",
-              "pipecat/learn/ui-worker",
-              "pipecat/learn/agent-handoff",
-              "pipecat/learn/job-coordination",
-              "pipecat/learn/distributed-agents",
-              "pipecat/learn/proxy-agents",
-              "pipecat/learn/llm-with-backend",
-              "pipecat/learn/whats-next"
-            ]
-          },
-          {
-            "group": "Fundamentals",
-            "pages": [
-              "pipecat/fundamentals/service-settings",
-              "pipecat/fundamentals/interruptions",
-              "pipecat/fundamentals/user-input-muting",
-              "pipecat/fundamentals/detecting-user-idle",
-              "pipecat/fundamentals/stt-latency-tuning",
-              "pipecat/fundamentals/context-summarization",
-              "pipecat/fundamentals/saving-transcripts",
-              "pipecat/fundamentals/recording-audio",
-              "pipecat/fundamentals/metrics",
-              "pipecat/fundamentals/voicemail",
-              "pipecat/fundamentals/ivr",
-              "pipecat/fundamentals/error-handling",
-              "pipecat/fundamentals/custom-frame-processor",
-              {
-                "group": "Multi-Agent Architecture",
-                "pages": [
-                  "pipecat/fundamentals/agent-bus",
-                  "pipecat/fundamentals/agent-registry-and-discovery",
-                  "pipecat/fundamentals/understanding-the-bus-bridge"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Flows",
-            "pages": [
-              "pipecat/flows/introduction",
-              "pipecat/flows/quickstart",
-              "pipecat/flows/flow-configs",
-              "pipecat/flows/nodes-and-messages",
-              "pipecat/flows/functions",
-              "pipecat/flows/actions",
-              "pipecat/flows/context-strategies",
-              "pipecat/flows/state-management",
-              "pipecat/flows/examples"
-            ]
-          },
-          {
-            "group": "Evals",
-            "pages": [
-              "pipecat/evals/overview",
-              "pipecat/evals/lifecycle",
-              "pipecat/evals/quickstart",
-              "pipecat/evals/scripted-scenarios",
-              "pipecat/evals/simulated-scenarios",
-              "pipecat/evals/scenario-configuration",
-              "pipecat/evals/suites",
-              "pipecat/evals/library",
-              "pipecat/evals/the-eval-loop",
-              {
-                "group": "Third-party Platforms",
-                "pages": [
-                  "pipecat/evals/platforms/agnost",
-                  "pipecat/evals/platforms/arize",
-                  "pipecat/evals/platforms/bluejay",
-                  "pipecat/evals/platforms/cekura",
-                  "pipecat/evals/platforms/coval",
-                  "pipecat/evals/platforms/roark"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Features",
-            "pages": [
-              "pipecat/features/expressive-conversation",
-              "pipecat/features/krisp-viva",
-              "pipecat/features/whatsapp",
-              "pipecat/features/gemini-live",
-              "pipecat/features/openai-audio-models-and-apis"
-            ]
-          },
-          {
-            "group": "Telephony",
-            "pages": [
-              "pipecat/telephony/overview",
-              "pipecat/telephony/daily-phone-numbers",
-              "pipecat/telephony/daily-pstn",
-              "pipecat/telephony/daily-sip",
-              "pipecat/telephony/twilio-daily-sip",
-              "pipecat/telephony/twilio-websockets",
-              "pipecat/telephony/telnyx-websockets",
-              "pipecat/telephony/plivo-websockets",
-              "pipecat/telephony/exotel-websockets"
-            ]
-          },
-          {
-            "group": "Deployment",
-            "pages": [
-              "pipecat/deployment/overview",
-              "pipecat/deployment/running-bots-locally",
-              "pipecat/deployment/running-bots-in-production",
-              {
-                "group": "Production Hosting Patterns",
-                "pages": [
-                  "pipecat/deployment/patterns/vm-per-session",
-                  "pipecat/deployment/patterns/warm-pool-subprocess",
-                  "pipecat/deployment/patterns/managed-runtime"
-                ]
-              },
-              "pipecat/deployment/telephony-in-production",
-              {
-                "group": "Hosting Platforms",
-                "pages": [
-                  "pipecat/deployment/platforms/fly",
-                  "pipecat/deployment/platforms/cerebrium",
-                  "pipecat/deployment/platforms/modal"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Examples & Recipes",
-            "pages": ["pipecat/examples/overview", "pipecat/examples/recipes"]
-          }
-        ]
-      },
-      {
-        "tab": "Pipecat Clients",
-        "groups": [
-          {
-            "group": "Get Started",
-            "pages": ["client/introduction", "client/get-started/quickstart"]
-          },
-          {
-            "group": "Core Concepts",
-            "pages": [
-              "client/concepts/choosing-a-transport",
-              "client/concepts/session-lifecycle",
-              "client/concepts/events-and-callbacks",
-              "client/concepts/media-management"
-            ]
-          },
-          {
-            "group": "Guides",
-            "pages": [
-              "client/guides/building-a-voice-ui",
-              "client/guides/custom-messaging"
-            ]
-          },
-          {
-            "group": "Pipecat UI",
-            "pages": ["client/pipecat-ui"]
-          }
-        ]
-      },
-      {
-        "tab": "Pipecat Cloud & Enterprise",
-        "groups": [
-          {
-            "group": "Get Started",
-            "pages": ["pipecat-cloud/introduction"]
-          },
-          {
-            "group": "Fundamentals",
-            "pages": [
-              "pipecat-cloud/fundamentals/accounts-and-organizations",
-              "pipecat-cloud/fundamentals/projects-and-environments",
-              "pipecat-cloud/fundamentals/agent-images",
-              "pipecat-cloud/fundamentals/deploy",
-              "pipecat-cloud/guides/regions",
-              "pipecat-cloud/fundamentals/active-sessions",
-              "pipecat-cloud/fundamentals/secrets",
-              "pipecat-cloud/fundamentals/scaling",
-              "pipecat-cloud/fundamentals/health-checks",
-              "pipecat-cloud/fundamentals/logging",
-              "pipecat-cloud/fundamentals/error-codes"
-            ]
-          },
-          {
-            "group": "Guides",
-            "pages": [
-              {
-                "group": "Building & Deploying",
-                "pages": [
-                  "pipecat-cloud/guides/cloud-builds",
-                  "pipecat-cloud/guides/deploy-from-github",
-                  "pipecat-cloud/guides/pr-previews",
-                  "pipecat-cloud/guides/ci-with-github-actions",
-                  {
-                    "group": "Container Registries",
-                    "pages": [
-                      "pipecat-cloud/guides/container-registries/overview",
-                      "pipecat-cloud/guides/container-registries/docker-hub",
-                      "pipecat-cloud/guides/container-registries/aws-ecr",
-                      "pipecat-cloud/guides/container-registries/gcp-artifact-registry"
-                    ]
-                  }
-                ]
-              },
-              "pipecat-cloud/guides/capacity-planning",
-              "pipecat-cloud/guides/personal-access-tokens",
-              "pipecat-cloud/guides/daily-webrtc",
-              "pipecat-cloud/guides/moq",
-              "pipecat-cloud/guides/krisp-viva",
-              {
-                "group": "Logging & Observability",
-                "pages": ["pipecat-cloud/guides/using-datadog"]
-              },
-              "pipecat-cloud/guides/session-api",
-              "pipecat-cloud/guides/smart-turn",
-              {
-                "group": "Webhooks",
-                "pages": [
-                  "pipecat-cloud/guides/webhooks",
-                  "pipecat-cloud/guides/webhook-events"
-                ]
-              },
-              {
-                "group": "WebSockets",
-                "pages": [
-                  "pipecat-cloud/guides/generic-websocket",
-                  "pipecat-cloud/guides/websocket-authentication"
-                ]
-              },
-              "pipecat-cloud/guides/whatsapp",
-              {
-                "group": "Telephony",
-                "pages": [
-                  "pipecat-cloud/guides/telephony/overview",
-                  "pipecat-cloud/guides/telephony/twilio-websocket",
-                  "pipecat-cloud/guides/telephony/telnyx-websocket",
-                  "pipecat-cloud/guides/telephony/plivo-websocket",
-                  "pipecat-cloud/guides/telephony/exotel-websocket",
-                  "pipecat-cloud/guides/telephony/daily-dial-in",
-                  "pipecat-cloud/guides/telephony/daily-dial-out"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Pipecat Enterprise",
-            "pages": [
-              "pipecat-cloud/enterprise/overview",
-              "pipecat-cloud/enterprise/architecture",
-              "pipecat-cloud/enterprise/what-daily-can-see",
-              {
-                "group": "Set up a region",
-                "pages": [
-                  "pipecat-cloud/enterprise/requirements",
-                  "pipecat-cloud/enterprise/setup",
-                  "pipecat-cloud/enterprise/configuration",
-                  "pipecat-cloud/enterprise/secrets",
-                  "pipecat-cloud/enterprise/sizing",
-                  "pipecat-cloud/enterprise/websockets"
-                ]
-              },
-              {
-                "group": "Operate",
-                "pages": [
-                  "pipecat-cloud/enterprise/logs",
-                  "pipecat-cloud/enterprise/operations",
-                  "pipecat-cloud/enterprise/diagnostics"
-                ]
-              },
-              {
-                "group": "Reference architectures",
-                "pages": [
-                  "pipecat-cloud/enterprise/reference/aws-eks",
-                  "pipecat-cloud/enterprise/reference/oci-oke"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Security & Compliance",
-            "pages": [
-              "pipecat-cloud/security/security-and-compliance",
-              "pipecat-cloud/security/hipaa"
-            ]
-          },
-          {
-            "group": "Support",
-            "pages": ["pipecat-cloud/support"]
-          }
-        ]
-      },
-      {
-        "tab": "API Reference",
-        "groups": [
-          {
-            "group": "Get Started",
-            "pages": ["api-reference/index"]
-          },
-          {
-            "group": "Standards",
-            "pages": [
-              "api-reference/standards/real-time-context-standard",
-              {
-                "group": "RTVI",
-                "root": "api-reference/standards/rtvi-standard",
-                "pages": [
-                  "api-reference/standards/rtvi/2.4.0",
-                  "api-reference/standards/rtvi/2.3.0"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Pipecat Server",
-            "pages": [
-              "api-reference/server/introduction",
-              {
-                "group": "Services",
-                "pages": [
-                  "api-reference/server/services/supported-services",
-                  "api-reference/server/services/community-integrations",
-                  {
-                    "group": "Transport",
-                    "pages": [
-                      "api-reference/server/services/transport/beyond-presence",
-                      "api-reference/server/services/transport/daily",
-                      "api-reference/server/services/transport/fastapi-websocket",
-                      "api-reference/server/services/transport/heygen",
-                      "api-reference/server/services/transport/lemonslice",
-                      "api-reference/server/services/transport/livekit",
-                      "api-reference/server/services/transport/mcp",
-                      "api-reference/server/services/transport/moq",
-                      "api-reference/server/services/transport/sip",
-                      "api-reference/server/services/transport/small-webrtc",
-                      "api-reference/server/services/transport/tavus",
-                      "api-reference/server/services/transport/vonage",
-                      "api-reference/server/services/transport/websocket-server",
-                      "api-reference/server/services/transport/whatsapp",
-                      "api-reference/server/services/transport/transport-params"
-                    ]
-                  },
-                  {
-                    "group": "Serializers",
-                    "pages": [
-                      "api-reference/server/services/serializers/introduction",
-                      "api-reference/server/services/serializers/acefone",
-                      "api-reference/server/services/serializers/amazon-connect",
-                      "api-reference/server/services/serializers/asterisk",
-                      "api-reference/server/services/serializers/awaazai",
-                      "api-reference/server/services/serializers/bandwidth",
-                      "api-reference/server/services/serializers/didlogic",
-                      "api-reference/server/services/serializers/exotel",
-                      "api-reference/server/services/serializers/freeswitch",
-                      "api-reference/server/services/serializers/genesys",
-                      "api-reference/server/services/serializers/jambonz",
-                      "api-reference/server/services/serializers/plivo",
-                      "api-reference/server/services/serializers/siphon",
-                      "api-reference/server/services/serializers/twilio",
-                      "api-reference/server/services/serializers/telnyx",
-                      "api-reference/server/services/serializers/vobiz",
-                      "api-reference/server/services/serializers/vonage",
-                      "api-reference/server/services/serializers/wavix"
-                    ]
-                  },
-                  {
-                    "group": "Speech-to-Text",
-                    "pages": [
-                      "api-reference/server/services/stt/aircaps",
-                      "api-reference/server/services/stt/assemblyai",
-                      "api-reference/server/services/stt/aws",
-                      "api-reference/server/services/stt/azure",
-                      "api-reference/server/services/stt/bodhan",
-                      "api-reference/server/services/stt/cartesia",
-                      "api-reference/server/services/stt/chariot",
-                      "api-reference/server/services/stt/convozen",
-                      "api-reference/server/services/stt/deepdub",
-                      "api-reference/server/services/stt/deapi",
-                      "api-reference/server/services/stt/deepgram",
-                      "api-reference/server/services/stt/dotwave",
-                      "api-reference/server/services/stt/elevenlabs",
-                      "api-reference/server/services/stt/fal",
-                      "api-reference/server/services/stt/floe",
-                      "api-reference/server/services/stt/funasr",
-                      "api-reference/server/services/stt/giggy",
-                      "api-reference/server/services/stt/gladia",
-                      "api-reference/server/services/stt/gnani",
-                      "api-reference/server/services/stt/google",
-                      "api-reference/server/services/stt/gradium",
-                      "api-reference/server/services/stt/groq",
-                      "api-reference/server/services/stt/hakim",
-                      "api-reference/server/services/stt/lokutor",
-                      "api-reference/server/services/stt/meta",
-                      "api-reference/server/services/stt/mistral",
-                      "api-reference/server/services/stt/moonshine",
-                      "api-reference/server/services/stt/nvidia",
-                      "api-reference/server/services/stt/openai",
-                      "api-reference/server/services/stt/oruk",
-                      "api-reference/server/services/stt/p99lab",
-                      "api-reference/server/services/stt/quickdial",
-                      "api-reference/server/services/stt/pyai",
-                      "api-reference/server/services/stt/rime",
-                      "api-reference/server/services/stt/ringg",
-                      "api-reference/server/services/stt/rtzr",
-                      "api-reference/server/services/stt/saidwire",
-                      "api-reference/server/services/stt/sarvam",
-                      "api-reference/server/services/stt/simplismart",
-                      "api-reference/server/services/stt/slng",
-                      "api-reference/server/services/stt/smallest",
-                      "api-reference/server/services/stt/soniox",
-                      "api-reference/server/services/stt/speechmatics",
-                      "api-reference/server/services/stt/sprag",
-                      "api-reference/server/services/stt/together",
-                      "api-reference/server/services/stt/upliftai",
-                      "api-reference/server/services/stt/whisper",
-                      "api-reference/server/services/stt/xai",
-                      "api-reference/server/services/stt/zoom-ai"
-                    ]
-                  },
-                  {
-                    "group": "LLM",
-                    "pages": [
-                      "api-reference/server/services/llm/anannas",
-                      "api-reference/server/services/llm/anthropic",
-                      "api-reference/server/services/llm/aws",
-                      "api-reference/server/services/llm/azure",
-                      "api-reference/server/services/llm/baseten",
-                      "api-reference/server/services/llm/cerebras",
-                      "api-reference/server/services/llm/crusoe",
-                      "api-reference/server/services/llm/deapi",
-                      "api-reference/server/services/llm/deepgram",
-                      "api-reference/server/services/llm/deepseek",
-                      "api-reference/server/services/llm/fireworks",
-                      "api-reference/server/services/llm/floe",
-                      "api-reference/server/services/llm/google",
-                      "api-reference/server/services/llm/google-interactions",
-                      "api-reference/server/services/llm/google-vertex",
-                      "api-reference/server/services/llm/gmicloud",
-                      "api-reference/server/services/llm/grok",
-                      "api-reference/server/services/llm/groq",
-                      "api-reference/server/services/llm/inception",
-                      "api-reference/server/services/llm/mistral",
-                      "api-reference/server/services/llm/nebius",
-                      "api-reference/server/services/llm/novita",
-                      "api-reference/server/services/llm/nvidia",
-                      "api-reference/server/services/llm/nvidia-omni",
-                      "api-reference/server/services/llm/ollama",
-                      "api-reference/server/services/llm/openai",
-                      "api-reference/server/services/llm/openai-responses",
-                      "api-reference/server/services/llm/openrouter",
-                      "api-reference/server/services/llm/perplexity",
-                      "api-reference/server/services/llm/qwen",
-                      "api-reference/server/services/llm/sambanova",
-                      "api-reference/server/services/llm/sarvam",
-                      "api-reference/server/services/llm/simplismart",
-                      "api-reference/server/services/llm/smallest",
-                      "api-reference/server/services/llm/sprag",
-                      "api-reference/server/services/llm/together"
-                    ]
-                  },
-                  {
-                    "group": "Text-to-Speech",
-                    "pages": [
-                      "api-reference/server/services/tts/assemblyai",
-                      "api-reference/server/services/tts/asyncai",
-                      "api-reference/server/services/tts/aws",
-                      "api-reference/server/services/tts/azure",
-                      "api-reference/server/services/tts/bland",
-                      "api-reference/server/services/tts/bodhan",
-                      "api-reference/server/services/tts/camb",
-                      "api-reference/server/services/tts/cartesia",
-                      "api-reference/server/services/tts/chariot",
-                      "api-reference/server/services/tts/convozen",
-                      "api-reference/server/services/tts/deepdub",
-                      "api-reference/server/services/tts/deapi",
-                      "api-reference/server/services/tts/deepgram",
-                      "api-reference/server/services/tts/elevenlabs",
-                      "api-reference/server/services/tts/fish",
-                      "api-reference/server/services/tts/floe",
-                      "api-reference/server/services/tts/gandr",
-                      "api-reference/server/services/tts/gnani",
-                      "api-reference/server/services/tts/giggy",
-                      "api-reference/server/services/tts/gmicloud",
-                      "api-reference/server/services/tts/google",
-                      "api-reference/server/services/tts/gradium",
-                      "api-reference/server/services/tts/groq",
-                      "api-reference/server/services/tts/hakim",
-                      "api-reference/server/services/tts/heygen",
-                      "api-reference/server/services/tts/inworld",
-                      "api-reference/server/services/tts/kalpa",
-                      "api-reference/server/services/tts/kokoro",
-                      "api-reference/server/services/tts/lokutor",
-                      "api-reference/server/services/tts/maya",
-                      "api-reference/server/services/tts/minimax",
-                      "api-reference/server/services/tts/mirai",
-                      "api-reference/server/services/tts/mistral",
-                      "api-reference/server/services/tts/murf",
-                      "api-reference/server/services/tts/neuphonic",
-                      "api-reference/server/services/tts/nvidia",
-                      "api-reference/server/services/tts/openai",
-                      "api-reference/server/services/tts/piper",
-                      "api-reference/server/services/tts/plivo",
-                      "api-reference/server/services/tts/pocket-tts",
-                      "api-reference/server/services/tts/readaloud",
-                      "api-reference/server/services/tts/resembleai",
-                      "api-reference/server/services/tts/respeecher",
-                      "api-reference/server/services/tts/quickdial",
-                      "api-reference/server/services/tts/pyai",
-                      "api-reference/server/services/tts/rime",
-                      "api-reference/server/services/tts/rumik",
-                      "api-reference/server/services/tts/sarvam",
-                      "api-reference/server/services/tts/silma",
-                      "api-reference/server/services/tts/simplismart",
-                      "api-reference/server/services/tts/slng",
-                      "api-reference/server/services/tts/smallest",
-                      "api-reference/server/services/tts/sonex",
-                      "api-reference/server/services/tts/soniox",
-                      "api-reference/server/services/tts/speechify",
-                      "api-reference/server/services/tts/speechmatics",
-                      "api-reference/server/services/tts/sprag",
-                      "api-reference/server/services/tts/supertonic",
-                      "api-reference/server/services/tts/together",
-                      "api-reference/server/services/tts/tts-cache",
-                      "api-reference/server/services/tts/typecast",
-                      "api-reference/server/services/tts/upliftai",
-                      "api-reference/server/services/tts/vakyam",
-                      "api-reference/server/services/tts/vartaloop",
-                      "api-reference/server/services/tts/voiceai",
-                      "api-reference/server/services/tts/xai",
-                      "api-reference/server/services/tts/xtts",
-                      "api-reference/server/services/tts/xtts-vllm",
-                      "api-reference/server/services/tts/zoom-ai"
-                    ]
-                  },
-                  {
-                    "group": "Realtime LLM",
-                    "pages": [
-                      "api-reference/server/services/s2s/agione-realtime",
-                      "api-reference/server/services/s2s/aws",
-                      "api-reference/server/services/s2s/azure-voice-live",
-                      "api-reference/server/services/s2s/boson",
-                      "api-reference/server/services/s2s/familiar",
-                      "api-reference/server/services/s2s/gemini-live",
-                      "api-reference/server/services/s2s/gemini-live-vertex",
-                      "api-reference/server/services/s2s/grok",
-                      "api-reference/server/services/s2s/inworld",
-                      "api-reference/server/services/s2s/openai-live",
-                      "api-reference/server/services/s2s/openai",
-                      "api-reference/server/services/s2s/polyai",
-                      "api-reference/server/services/s2s/rime",
-                      "api-reference/server/services/s2s/sophon-realtime",
-                      "api-reference/server/services/s2s/thunderphone",
-                      "api-reference/server/services/s2s/ultravox",
-                      "api-reference/server/services/s2s/zoom-ai"
-                    ]
-                  },
-                  {
-                    "group": "Image Generation",
-                    "pages": [
-                      "api-reference/server/services/image-generation/azure",
-                      "api-reference/server/services/image-generation/fal",
-                      "api-reference/server/services/image-generation/google",
-                      "api-reference/server/services/image-generation/openai",
-                      "api-reference/server/services/image-generation/replicate"
-                    ]
-                  },
-                  {
-                    "group": "Video",
-                    "pages": [
-                      "api-reference/server/services/video/akapulu",
-                      "api-reference/server/services/video/anam",
-                      "api-reference/server/services/video/bithuman",
-                      "api-reference/server/services/video/chatfx",
-                      "api-reference/server/services/video/heygen",
-                      "api-reference/server/services/video/meshlite",
-                      "api-reference/server/services/video/ojin",
-                      "api-reference/server/services/video/protoface",
-                      "api-reference/server/services/video/simli",
-                      "api-reference/server/services/video/spatialreal",
-                      "api-reference/server/services/video/stork",
-                      "api-reference/server/services/video/talksign",
-                      "api-reference/server/services/video/tavus"
-                    ]
-                  },
-                  {
-                    "group": "Memory",
-                    "pages": [
-                      "api-reference/server/services/memory/harny",
-                      "api-reference/server/services/memory/mem0",
-                      "api-reference/server/services/memory/memcode",
-                      "api-reference/server/services/memory/memorysync",
-                      "api-reference/server/services/memory/ormem",
-                      "api-reference/server/services/memory/synap"
-                    ]
-                  },
-                  {
-                    "group": "Vision",
-                    "pages": [
-                      "api-reference/server/services/vision/emotisense",
-                      "api-reference/server/services/vision/moondream",
-                      "api-reference/server/services/vision/smolvlm"
-                    ]
-                  },
-                  {
-                    "group": "Agents",
-                    "pages": ["api-reference/server/services/agents/openclaw"]
-                  },
-                  {
-                    "group": "Analytics & Monitoring",
-                    "pages": [
-                      "api-reference/server/services/analytics/finchvox",
-                      "api-reference/server/services/analytics/floe",
-                      "api-reference/server/services/analytics/future-agi",
-                      "api-reference/server/services/analytics/mlflow",
-                      "api-reference/server/services/analytics/noveum-trace",
-                      "api-reference/server/services/analytics/openinference",
-                      "api-reference/server/services/analytics/roark",
-                      "api-reference/server/services/analytics/sentry"
-                    ]
-                  },
-                  {
-                    "group": "Knowledge Retrieval",
-                    "pages": [
-                      "api-reference/server/services/knowledge-retrieval/keenable",
-                      "api-reference/server/services/knowledge-retrieval/moss"
-                    ]
-                  },
-                  {
-                    "group": "Translation",
-                    "pages": ["api-reference/server/services/translation/pinch"]
-                  },
-                  {
-                    "group": "Audio Filters",
-                    "pages": [
-                      "api-reference/server/services/audio-filters/aic-filter",
-                      "api-reference/server/services/audio-filters/alkove",
-                      "api-reference/server/services/audio-filters/arctan",
-                      "api-reference/server/services/audio-filters/hecttor",
-                      "api-reference/server/services/audio-filters/koala-filter",
-                      "api-reference/server/services/audio-filters/krisp-viva-filter",
-                      "api-reference/server/services/audio-filters/pipecat-effects",
-                      "api-reference/server/services/audio-filters/rnnoise-filter",
-                      "api-reference/server/services/audio-filters/voxlock"
-                    ]
-                  },
-                  {
-                    "group": "VAD",
-                    "pages": [
-                      "api-reference/server/services/vad/aic-quail-vad-analyzer",
-                      "api-reference/server/services/vad/alkove-vad",
-                      "api-reference/server/services/vad/fire-vad",
-                      "api-reference/server/services/vad/krisp-viva-vad-analyzer",
-                      "api-reference/server/services/vad/silero-vad-analyzer",
-                      "api-reference/server/services/vad/ten-vad"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Composite Services",
-                "pages": [
-                  "api-reference/server/composite-services/service-switcher",
-                  "api-reference/server/composite-services/llm-switcher",
-                  "api-reference/server/composite-services/llm-with-backend"
-                ]
-              },
-              {
-                "group": "Classifiers",
-                "pages": [
-                  "api-reference/server/classifiers/overview",
-                  "api-reference/server/classifiers/clef",
-                  "api-reference/server/classifiers/google",
-                  "api-reference/server/classifiers/hume-audio",
-                  "api-reference/server/classifiers/jev",
-                  "api-reference/server/classifiers/openai-decisions",
-                  "api-reference/server/classifiers/zoom-decisions",
-                  "api-reference/server/classifiers/llm"
-                ]
-              },
-              {
-                "group": "Expressive Conversation",
-                "pages": [
-                  "api-reference/server/expressive/overview",
-                  "api-reference/server/expressive/tts-services",
-                  "api-reference/server/expressive/pipecat-tone",
-                  "api-reference/server/expressive/pipecat-voice",
-                  "api-reference/server/expressive/behavioral-signals"
-                ]
-              },
-              {
-                "group": "Extensions",
-                "pages": [
-                  "api-reference/server/extensions/ivr",
-                  "api-reference/server/extensions/pipecat-backchannel",
-                  "api-reference/server/extensions/pipecat-duplexjev",
-                  "api-reference/server/extensions/pipecat-guardrails",
-                  "api-reference/server/extensions/pipecat-rabel",
-                  "api-reference/server/extensions/pipecat-turn-blend",
-                  "api-reference/server/extensions/voicemail"
-                ]
-              },
-              {
-                "group": "Utilities",
-                "pages": [
-                  {
-                    "group": "Advanced Frame Processors",
-                    "pages": [
-                      "api-reference/server/utilities/frame/llm-text-processor",
-                      "api-reference/server/utilities/frame/producer-consumer"
-                    ]
-                  },
-                  {
-                    "group": "Audio Processing",
-                    "pages": [
-                      "api-reference/server/utilities/audio/audio-buffer-processor",
-                      "api-reference/server/utilities/audio/soundfile-mixer"
-                    ]
-                  },
-                  {
-                    "group": "Context",
-                    "pages": [
-                      "api-reference/server/utilities/context-summarization"
-                    ]
-                  },
-                  {
-                    "group": "File Handling",
-                    "pages": ["api-reference/server/utilities/file-handling"]
-                  },
-                  {
-                    "group": "Frame Filters",
-                    "pages": [
-                      "api-reference/server/utilities/filters/frame-filter",
-                      "api-reference/server/utilities/filters/function-filter",
-                      "api-reference/server/utilities/filters/identify-filter",
-                      "api-reference/server/utilities/filters/null-filter",
-                      "api-reference/server/utilities/filters/wake-check-filter",
-                      "api-reference/server/utilities/filters/wake-notifier-filter"
-                    ]
-                  },
-                  {
-                    "group": "Metrics and Telemetry",
-                    "pages": ["api-reference/server/utilities/opentelemetry"]
-                  },
-                  {
-                    "group": "MCP",
-                    "pages": ["api-reference/server/utilities/mcp/mcp"]
-                  },
-                  {
-                    "group": "Observers",
-                    "pages": [
-                      "api-reference/server/utilities/observers/observer-pattern",
-                      "api-reference/server/utilities/observers/aic-tyto-observer",
-                      "api-reference/server/utilities/observers/bot-speech-observer",
-                      "api-reference/server/utilities/observers/debug-observer",
-                      "api-reference/server/utilities/observers/error-observer",
-                      "api-reference/server/utilities/observers/eval-conversation-observer",
-                      "api-reference/server/utilities/observers/function-call-observer",
-                      "api-reference/server/utilities/observers/llm-observer",
-                      "api-reference/server/utilities/observers/service-metrics-observer",
-                      "api-reference/server/utilities/observers/speaking-observer",
-                      "api-reference/server/utilities/observers/transcription-observer",
-                      "api-reference/server/utilities/observers/startup-timing-observer",
-                      "api-reference/server/utilities/observers/turn-tracking-observer",
-                      "api-reference/server/utilities/observers/user-bot-latency-observer"
-                    ]
-                  },
-                  {
-                    "group": "Runner",
-                    "pages": [
-                      "api-reference/server/utilities/runner/guide",
-                      "api-reference/server/utilities/runner/transport-utils"
-                    ]
-                  },
-                  {
-                    "group": "Service Utilities",
-                    "pages": [
-                      "api-reference/server/utilities/daily/rest-helper"
-                    ]
-                  },
-                  {
-                    "group": "Smart Turn Detection",
-                    "pages": [
-                      "api-reference/server/utilities/turn-detection/smart-turn-overview",
-                      "api-reference/server/utilities/turn-detection/krisp-viva-turn",
-                      "api-reference/server/utilities/turn-detection/turn-1-mini",
-                      "api-reference/server/utilities/turn-detection/alkove-turn",
-                      "api-reference/server/utilities/turn-detection/marimba-turn"
-                    ]
-                  },
-                  {
-                    "group": "Telephony",
-                    "pages": ["api-reference/server/utilities/dtmf-aggregator"]
-                  },
-                  {
-                    "group": "Text Aggregators and Filters",
-                    "pages": [
-                      "api-reference/server/utilities/text/overview",
-                      "api-reference/server/utilities/text/markdown-text-filter",
-                      "api-reference/server/utilities/text/pattern-pair-aggregator",
-                      "api-reference/server/utilities/text/voice-formatter"
-                    ]
-                  },
-                  {
-                    "group": "User and Assistant Turn Management",
-                    "pages": [
-                      "api-reference/server/utilities/turn-management/user-turn-strategies",
-                      "api-reference/server/utilities/turn-management/user-mute-strategies",
-                      "api-reference/server/utilities/turn-management/filter-incomplete-turns",
-                      "api-reference/server/utilities/turn-management/wait-reassurance",
-                      "api-reference/server/utilities/turn-management/turn-events",
-                      "api-reference/server/utilities/turn-management/transcriptions",
-                      "api-reference/server/utilities/turn-management/external-turn-management"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Events",
-                "pages": [
-                  "api-reference/server/events/overview",
-                  "api-reference/server/events/frame-processor-events",
-                  "api-reference/server/events/service-events"
-                ]
-              },
-              {
-                "group": "RTVI",
-                "pages": [
-                  "api-reference/server/rtvi/introduction",
-                  "api-reference/server/rtvi/rtvi-processor",
-                  "api-reference/server/rtvi/rtvi-observer",
-                  "api-reference/server/rtvi/google-rtvi-observer"
-                ]
-              },
-              {
-                "group": "Frames",
-                "pages": [
-                  "api-reference/server/frames/overview",
-                  "api-reference/server/frames/data-frames",
-                  "api-reference/server/frames/control-frames",
-                  "api-reference/server/frames/system-frames",
-                  "api-reference/server/frames/llm-frames"
-                ]
-              },
-              {
-                "group": "Workers",
-                "pages": [
-                  "api-reference/server/workers/base-worker",
-                  "api-reference/server/workers/base-ui-worker",
-                  "api-reference/server/workers/llm-worker",
-                  "api-reference/server/workers/llm-context-worker",
-                  "api-reference/server/workers/backend-llm-worker",
-                  "api-reference/server/workers/ui-worker",
-                  "api-reference/server/workers/runner",
-                  "api-reference/server/workers/types",
-                  "api-reference/server/workers/exceptions"
-                ]
-              },
-              {
-                "group": "Pipeline",
-                "pages": [
-                  "api-reference/server/pipeline/pipeline-params",
-                  "api-reference/server/pipeline/pipeline-worker",
-                  "api-reference/server/pipeline/pipeline-idle-detection",
-                  "api-reference/server/pipeline/heartbeats",
-                  "api-reference/server/pipeline/parallel-pipeline"
-                ]
-              },
-              {
-                "group": "Bus",
-                "pages": [
-                  "api-reference/server/bus/bus",
-                  "api-reference/server/bus/messages",
-                  "api-reference/server/bus/serializers",
-                  "api-reference/server/bus/proxy"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Client SDKs",
-            "pages": [
-              {
-                "group": "JavaScript SDK",
-                "pages": [
-                  "api-reference/client/js/overview",
-                  "api-reference/client/js/client-constructor",
-                  "api-reference/client/js/client-methods",
-                  "api-reference/client/js/callbacks",
-                  "api-reference/client/js/errors",
-                  {
-                    "group": "Transports",
-                    "pages": [
-                      "api-reference/client/js/transports/transport",
-                      "api-reference/client/js/transports/daily",
-                      "api-reference/client/js/transports/livekit",
-                      "api-reference/client/js/transports/moq",
-                      "api-reference/client/js/transports/small-webrtc",
-                      "api-reference/client/js/transports/websocket"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "React SDK",
-                "pages": [
-                  "api-reference/client/react/overview",
-                  "api-reference/client/react/components",
-                  "api-reference/client/react/hooks"
-                ]
-              },
-              {
-                "group": "React Native SDK",
-                "pages": [
-                  "api-reference/client/react-native/overview",
-                  "api-reference/client/react-native/api-reference",
-                  {
-                    "group": "Transports",
-                    "pages": [
-                      "api-reference/client/react-native/transports/daily",
-                      "api-reference/client/react-native/transports/small-webrtc"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "iOS SDK",
-                "pages": [
-                  "api-reference/client/ios/overview",
-                  "api-reference/client/ios/api-reference",
-                  {
-                    "group": "Transports",
-                    "pages": [
-                      "api-reference/client/ios/transports/daily",
-                      "api-reference/client/ios/transports/gemini-websocket",
-                      "api-reference/client/ios/transports/openai-webrtc",
-                      "api-reference/client/ios/transports/small-webrtc"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "Android SDK",
-                "pages": [
-                  "api-reference/client/android/overview",
-                  "api-reference/client/android/api-reference",
-                  {
-                    "group": "Transports",
-                    "pages": [
-                      "api-reference/client/android/transports/daily",
-                      "api-reference/client/android/transports/gemini-websocket",
-                      "api-reference/client/android/transports/openai-webrtc",
-                      "api-reference/client/android/transports/small-webrtc"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "C++ SDK",
-                "pages": [
-                  "api-reference/client/cpp/overview",
-                  "api-reference/client/cpp/api-reference",
-                  {
-                    "group": "Transports",
-                    "pages": [
-                      "api-reference/client/cpp/transports/daily",
-                      "api-reference/client/cpp/transports/websocket"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Pipecat Flows",
-            "pages": [
-              "api-reference/pipecat-flows/overview",
-              "api-reference/pipecat-flows/flow-config",
-              "api-reference/pipecat-flows/flow",
-              "api-reference/pipecat-flows/flow-manager",
-              "api-reference/pipecat-flows/types",
-              "api-reference/pipecat-flows/exceptions"
-            ]
-          },
-          {
-            "group": "Pipecat Cloud",
-            "pages": [
-              {
-                "group": "REST Reference",
-                "pages": [
-                  "api-reference/pipecat-cloud/rest-reference/overview",
-                  {
-                    "group": "Agents",
-                    "pages": [
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-create",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-update",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/start",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/stop",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/session-proxy",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-logs",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-sessions",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-session",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-list-all",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-list-one",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-delete",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-link-environment",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-unlink-environment",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-previews",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/agent-watch-paths"
-                    ]
-                  },
-                  {
-                    "group": "Secrets",
-                    "pages": [
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/secret-create-update",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/secret-list-all",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/secret-list-one",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/secret-delete-secret-set",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/secret-delete-specific-secret"
-                    ]
-                  },
-                  {
-                    "group": "Builds",
-                    "pages": [
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/build-upload-url",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/build-create",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/build-list",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/build-get",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/build-get-logs"
-                    ]
-                  },
-                  {
-                    "group": "Regions",
-                    "pages": [
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/regions-list"
-                    ]
-                  },
-                  {
-                    "group": "Organization",
-                    "pages": [
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/properties-get",
-                      "api-reference/pipecat-cloud/rest-reference/endpoint/properties-update"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "SDK Reference",
-                "pages": [
-                  "api-reference/pipecat-cloud/sdk-reference/overview",
-                  "api-reference/pipecat-cloud/sdk-reference/sessions",
-                  "api-reference/pipecat-cloud/sdk-reference/session-arguments",
-                  "api-reference/pipecat-cloud/sdk-reference/exceptions",
-                  "api-reference/pipecat-cloud/sdk-reference/examples"
-                ]
-              }
-            ]
-          },
-          {
-            "group": "CLI",
-            "pages": [
-              "api-reference/cli/overview",
-              {
-                "group": "Commands",
-                "pages": [
-                  "api-reference/cli/init",
-                  "api-reference/cli/eval",
-                  "api-reference/cli/context-hub",
-                  {
-                    "group": "cloud",
-                    "pages": [
-                      "api-reference/cli/cloud/output",
-                      "api-reference/cli/cloud/project",
-                      "api-reference/cli/cloud/auth",
-                      "api-reference/cli/cloud/build",
-                      "api-reference/cli/cloud/docker",
-                      "api-reference/cli/cloud/github",
-                      "api-reference/cli/cloud/deploy",
-                      "api-reference/cli/cloud/organizations",
-                      "api-reference/cli/cloud/secrets",
-                      "api-reference/cli/cloud/telephony",
-                      "api-reference/cli/cloud/spend-limit",
-                      "api-reference/cli/cloud/regions"
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "group": "Pipecat Context Hub",
-            "pages": [
-              "api-reference/context-hub/overview",
-              "api-reference/context-hub/chatgpt-plugin"
-            ]
-          }
-        ]
-      }
-    ],
     "global": {
       "anchors": [
         {
@@ -1190,7 +44,2289 @@
           "icon": "file"
         }
       ]
-    }
+    },
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "tabs": [
+          {
+            "tab": "Overview",
+            "groups": [
+              {
+                "group": "Overview",
+                "pages": [
+                  "overview/introduction",
+                  "overview/pipecat",
+                  "overview/clients",
+                  "overview/cloud"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat",
+            "groups": [
+              {
+                "group": "Get Started",
+                "pages": [
+                  "pipecat/get-started/introduction",
+                  "pipecat/get-started/quickstart",
+                  "pipecat/get-started/build-your-next-bot",
+                  "pipecat/get-started/next-steps"
+                ]
+              },
+              {
+                "group": "Migration",
+                "pages": [
+                  "pipecat/migration/migration-1.0",
+                  "pipecat/migration/flows"
+                ]
+              },
+              {
+                "group": "Learning Pipecat",
+                "pages": [
+                  "pipecat/learn/overview",
+                  "pipecat/learn/your-first-agent",
+                  "pipecat/learn/session-initialization",
+                  "pipecat/learn/pipeline",
+                  "pipecat/learn/transports",
+                  "pipecat/learn/speech-input",
+                  "pipecat/learn/speech-to-text",
+                  "pipecat/learn/context-management",
+                  "pipecat/learn/llm",
+                  "pipecat/learn/function-calling",
+                  "pipecat/learn/text-to-speech",
+                  "pipecat/learn/pipeline-termination",
+                  "pipecat/learn/classifiers",
+                  "pipecat/learn/multiple-llm-agents",
+                  "pipecat/learn/ui-worker",
+                  "pipecat/learn/agent-handoff",
+                  "pipecat/learn/job-coordination",
+                  "pipecat/learn/distributed-agents",
+                  "pipecat/learn/proxy-agents",
+                  "pipecat/learn/llm-with-backend",
+                  "pipecat/learn/whats-next"
+                ]
+              },
+              {
+                "group": "Fundamentals",
+                "pages": [
+                  "pipecat/fundamentals/service-settings",
+                  "pipecat/fundamentals/interruptions",
+                  "pipecat/fundamentals/user-input-muting",
+                  "pipecat/fundamentals/detecting-user-idle",
+                  "pipecat/fundamentals/stt-latency-tuning",
+                  "pipecat/fundamentals/context-summarization",
+                  "pipecat/fundamentals/saving-transcripts",
+                  "pipecat/fundamentals/recording-audio",
+                  "pipecat/fundamentals/metrics",
+                  "pipecat/fundamentals/voicemail",
+                  "pipecat/fundamentals/ivr",
+                  "pipecat/fundamentals/error-handling",
+                  "pipecat/fundamentals/custom-frame-processor",
+                  {
+                    "group": "Multi-Agent Architecture",
+                    "pages": [
+                      "pipecat/fundamentals/agent-bus",
+                      "pipecat/fundamentals/agent-registry-and-discovery",
+                      "pipecat/fundamentals/understanding-the-bus-bridge"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Flows",
+                "pages": [
+                  "pipecat/flows/introduction",
+                  "pipecat/flows/quickstart",
+                  "pipecat/flows/flow-configs",
+                  "pipecat/flows/nodes-and-messages",
+                  "pipecat/flows/functions",
+                  "pipecat/flows/actions",
+                  "pipecat/flows/context-strategies",
+                  "pipecat/flows/state-management",
+                  "pipecat/flows/examples"
+                ]
+              },
+              {
+                "group": "Evals",
+                "pages": [
+                  "pipecat/evals/overview",
+                  "pipecat/evals/lifecycle",
+                  "pipecat/evals/quickstart",
+                  "pipecat/evals/scripted-scenarios",
+                  "pipecat/evals/simulated-scenarios",
+                  "pipecat/evals/scenario-configuration",
+                  "pipecat/evals/suites",
+                  "pipecat/evals/library",
+                  "pipecat/evals/the-eval-loop",
+                  {
+                    "group": "Third-party Platforms",
+                    "pages": [
+                      "pipecat/evals/platforms/agnost",
+                      "pipecat/evals/platforms/arize",
+                      "pipecat/evals/platforms/bluejay",
+                      "pipecat/evals/platforms/cekura",
+                      "pipecat/evals/platforms/coval",
+                      "pipecat/evals/platforms/roark"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Features",
+                "pages": [
+                  "pipecat/features/expressive-conversation",
+                  "pipecat/features/krisp-viva",
+                  "pipecat/features/whatsapp",
+                  "pipecat/features/gemini-live",
+                  "pipecat/features/openai-audio-models-and-apis"
+                ]
+              },
+              {
+                "group": "Telephony",
+                "pages": [
+                  "pipecat/telephony/overview",
+                  "pipecat/telephony/daily-phone-numbers",
+                  "pipecat/telephony/daily-pstn",
+                  "pipecat/telephony/daily-sip",
+                  "pipecat/telephony/twilio-daily-sip",
+                  "pipecat/telephony/twilio-websockets",
+                  "pipecat/telephony/telnyx-websockets",
+                  "pipecat/telephony/plivo-websockets",
+                  "pipecat/telephony/exotel-websockets"
+                ]
+              },
+              {
+                "group": "Deployment",
+                "pages": [
+                  "pipecat/deployment/overview",
+                  "pipecat/deployment/running-bots-locally",
+                  "pipecat/deployment/running-bots-in-production",
+                  {
+                    "group": "Production Hosting Patterns",
+                    "pages": [
+                      "pipecat/deployment/patterns/vm-per-session",
+                      "pipecat/deployment/patterns/warm-pool-subprocess",
+                      "pipecat/deployment/patterns/managed-runtime"
+                    ]
+                  },
+                  "pipecat/deployment/telephony-in-production",
+                  {
+                    "group": "Hosting Platforms",
+                    "pages": [
+                      "pipecat/deployment/platforms/fly",
+                      "pipecat/deployment/platforms/cerebrium",
+                      "pipecat/deployment/platforms/modal"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Examples & Recipes",
+                "pages": [
+                  "pipecat/examples/overview",
+                  "pipecat/examples/recipes"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat Clients",
+            "groups": [
+              {
+                "group": "Get Started",
+                "pages": [
+                  "client/introduction",
+                  "client/get-started/quickstart"
+                ]
+              },
+              {
+                "group": "Core Concepts",
+                "pages": [
+                  "client/concepts/choosing-a-transport",
+                  "client/concepts/session-lifecycle",
+                  "client/concepts/events-and-callbacks",
+                  "client/concepts/media-management"
+                ]
+              },
+              {
+                "group": "Guides",
+                "pages": [
+                  "client/guides/building-a-voice-ui",
+                  "client/guides/custom-messaging"
+                ]
+              },
+              {
+                "group": "Pipecat UI",
+                "pages": ["client/pipecat-ui"]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat Cloud & Enterprise",
+            "groups": [
+              {
+                "group": "Get Started",
+                "pages": ["pipecat-cloud/introduction"]
+              },
+              {
+                "group": "Fundamentals",
+                "pages": [
+                  "pipecat-cloud/fundamentals/accounts-and-organizations",
+                  "pipecat-cloud/fundamentals/projects-and-environments",
+                  "pipecat-cloud/fundamentals/agent-images",
+                  "pipecat-cloud/fundamentals/deploy",
+                  "pipecat-cloud/guides/regions",
+                  "pipecat-cloud/fundamentals/active-sessions",
+                  "pipecat-cloud/fundamentals/secrets",
+                  "pipecat-cloud/fundamentals/scaling",
+                  "pipecat-cloud/fundamentals/health-checks",
+                  "pipecat-cloud/fundamentals/logging",
+                  "pipecat-cloud/fundamentals/error-codes"
+                ]
+              },
+              {
+                "group": "Guides",
+                "pages": [
+                  {
+                    "group": "Building & Deploying",
+                    "pages": [
+                      "pipecat-cloud/guides/cloud-builds",
+                      "pipecat-cloud/guides/deploy-from-github",
+                      "pipecat-cloud/guides/pr-previews",
+                      "pipecat-cloud/guides/ci-with-github-actions",
+                      {
+                        "group": "Container Registries",
+                        "pages": [
+                          "pipecat-cloud/guides/container-registries/overview",
+                          "pipecat-cloud/guides/container-registries/docker-hub",
+                          "pipecat-cloud/guides/container-registries/aws-ecr",
+                          "pipecat-cloud/guides/container-registries/gcp-artifact-registry"
+                        ]
+                      }
+                    ]
+                  },
+                  "pipecat-cloud/guides/capacity-planning",
+                  "pipecat-cloud/guides/personal-access-tokens",
+                  "pipecat-cloud/guides/daily-webrtc",
+                  "pipecat-cloud/guides/moq",
+                  "pipecat-cloud/guides/krisp-viva",
+                  {
+                    "group": "Logging & Observability",
+                    "pages": ["pipecat-cloud/guides/using-datadog"]
+                  },
+                  "pipecat-cloud/guides/session-api",
+                  "pipecat-cloud/guides/smart-turn",
+                  {
+                    "group": "Webhooks",
+                    "pages": [
+                      "pipecat-cloud/guides/webhooks",
+                      "pipecat-cloud/guides/webhook-events"
+                    ]
+                  },
+                  {
+                    "group": "WebSockets",
+                    "pages": [
+                      "pipecat-cloud/guides/generic-websocket",
+                      "pipecat-cloud/guides/websocket-authentication"
+                    ]
+                  },
+                  "pipecat-cloud/guides/whatsapp",
+                  {
+                    "group": "Telephony",
+                    "pages": [
+                      "pipecat-cloud/guides/telephony/overview",
+                      "pipecat-cloud/guides/telephony/twilio-websocket",
+                      "pipecat-cloud/guides/telephony/telnyx-websocket",
+                      "pipecat-cloud/guides/telephony/plivo-websocket",
+                      "pipecat-cloud/guides/telephony/exotel-websocket",
+                      "pipecat-cloud/guides/telephony/daily-dial-in",
+                      "pipecat-cloud/guides/telephony/daily-dial-out"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Enterprise",
+                "pages": [
+                  "pipecat-cloud/enterprise/overview",
+                  "pipecat-cloud/enterprise/architecture",
+                  "pipecat-cloud/enterprise/what-daily-can-see",
+                  {
+                    "group": "Set up a region",
+                    "pages": [
+                      "pipecat-cloud/enterprise/requirements",
+                      "pipecat-cloud/enterprise/setup",
+                      "pipecat-cloud/enterprise/configuration",
+                      "pipecat-cloud/enterprise/secrets",
+                      "pipecat-cloud/enterprise/sizing",
+                      "pipecat-cloud/enterprise/websockets"
+                    ]
+                  },
+                  {
+                    "group": "Operate",
+                    "pages": [
+                      "pipecat-cloud/enterprise/logs",
+                      "pipecat-cloud/enterprise/operations",
+                      "pipecat-cloud/enterprise/diagnostics"
+                    ]
+                  },
+                  {
+                    "group": "Reference architectures",
+                    "pages": [
+                      "pipecat-cloud/enterprise/reference/aws-eks",
+                      "pipecat-cloud/enterprise/reference/oci-oke"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Security & Compliance",
+                "pages": [
+                  "pipecat-cloud/security/security-and-compliance",
+                  "pipecat-cloud/security/hipaa"
+                ]
+              },
+              {
+                "group": "Support",
+                "pages": ["pipecat-cloud/support"]
+              }
+            ]
+          },
+          {
+            "tab": "API Reference",
+            "groups": [
+              {
+                "group": "Get Started",
+                "pages": ["api-reference/index"]
+              },
+              {
+                "group": "Standards",
+                "pages": [
+                  "api-reference/standards/real-time-context-standard",
+                  {
+                    "group": "RTVI",
+                    "root": "api-reference/standards/rtvi-standard",
+                    "pages": [
+                      "api-reference/standards/rtvi/2.4.0",
+                      "api-reference/standards/rtvi/2.3.0"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Server",
+                "pages": [
+                  "api-reference/server/introduction",
+                  {
+                    "group": "Services",
+                    "pages": [
+                      "api-reference/server/services/supported-services",
+                      "api-reference/server/services/community-integrations",
+                      {
+                        "group": "Transport",
+                        "pages": [
+                          "api-reference/server/services/transport/beyond-presence",
+                          "api-reference/server/services/transport/daily",
+                          "api-reference/server/services/transport/fastapi-websocket",
+                          "api-reference/server/services/transport/heygen",
+                          "api-reference/server/services/transport/lemonslice",
+                          "api-reference/server/services/transport/livekit",
+                          "api-reference/server/services/transport/mcp",
+                          "api-reference/server/services/transport/moq",
+                          "api-reference/server/services/transport/sip",
+                          "api-reference/server/services/transport/small-webrtc",
+                          "api-reference/server/services/transport/tavus",
+                          "api-reference/server/services/transport/vonage",
+                          "api-reference/server/services/transport/websocket-server",
+                          "api-reference/server/services/transport/whatsapp",
+                          "api-reference/server/services/transport/transport-params"
+                        ]
+                      },
+                      {
+                        "group": "Serializers",
+                        "pages": [
+                          "api-reference/server/services/serializers/introduction",
+                          "api-reference/server/services/serializers/acefone",
+                          "api-reference/server/services/serializers/amazon-connect",
+                          "api-reference/server/services/serializers/asterisk",
+                          "api-reference/server/services/serializers/awaazai",
+                          "api-reference/server/services/serializers/bandwidth",
+                          "api-reference/server/services/serializers/didlogic",
+                          "api-reference/server/services/serializers/exotel",
+                          "api-reference/server/services/serializers/freeswitch",
+                          "api-reference/server/services/serializers/genesys",
+                          "api-reference/server/services/serializers/jambonz",
+                          "api-reference/server/services/serializers/plivo",
+                          "api-reference/server/services/serializers/siphon",
+                          "api-reference/server/services/serializers/twilio",
+                          "api-reference/server/services/serializers/telnyx",
+                          "api-reference/server/services/serializers/vobiz",
+                          "api-reference/server/services/serializers/vonage",
+                          "api-reference/server/services/serializers/wavix"
+                        ]
+                      },
+                      {
+                        "group": "Speech-to-Text",
+                        "pages": [
+                          "api-reference/server/services/stt/aircaps",
+                          "api-reference/server/services/stt/assemblyai",
+                          "api-reference/server/services/stt/aws",
+                          "api-reference/server/services/stt/azure",
+                          "api-reference/server/services/stt/bodhan",
+                          "api-reference/server/services/stt/cartesia",
+                          "api-reference/server/services/stt/chariot",
+                          "api-reference/server/services/stt/convozen",
+                          "api-reference/server/services/stt/deepdub",
+                          "api-reference/server/services/stt/deapi",
+                          "api-reference/server/services/stt/deepgram",
+                          "api-reference/server/services/stt/dotwave",
+                          "api-reference/server/services/stt/elevenlabs",
+                          "api-reference/server/services/stt/fal",
+                          "api-reference/server/services/stt/floe",
+                          "api-reference/server/services/stt/funasr",
+                          "api-reference/server/services/stt/giggy",
+                          "api-reference/server/services/stt/gladia",
+                          "api-reference/server/services/stt/gnani",
+                          "api-reference/server/services/stt/google",
+                          "api-reference/server/services/stt/gradium",
+                          "api-reference/server/services/stt/groq",
+                          "api-reference/server/services/stt/hakim",
+                          "api-reference/server/services/stt/lokutor",
+                          "api-reference/server/services/stt/meta",
+                          "api-reference/server/services/stt/mistral",
+                          "api-reference/server/services/stt/moonshine",
+                          "api-reference/server/services/stt/nvidia",
+                          "api-reference/server/services/stt/openai",
+                          "api-reference/server/services/stt/oruk",
+                          "api-reference/server/services/stt/p99lab",
+                          "api-reference/server/services/stt/quickdial",
+                          "api-reference/server/services/stt/pyai",
+                          "api-reference/server/services/stt/rime",
+                          "api-reference/server/services/stt/ringg",
+                          "api-reference/server/services/stt/rtzr",
+                          "api-reference/server/services/stt/saidwire",
+                          "api-reference/server/services/stt/sarvam",
+                          "api-reference/server/services/stt/simplismart",
+                          "api-reference/server/services/stt/slng",
+                          "api-reference/server/services/stt/smallest",
+                          "api-reference/server/services/stt/soniox",
+                          "api-reference/server/services/stt/speechmatics",
+                          "api-reference/server/services/stt/sprag",
+                          "api-reference/server/services/stt/together",
+                          "api-reference/server/services/stt/upliftai",
+                          "api-reference/server/services/stt/whisper",
+                          "api-reference/server/services/stt/xai",
+                          "api-reference/server/services/stt/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "LLM",
+                        "pages": [
+                          "api-reference/server/services/llm/anannas",
+                          "api-reference/server/services/llm/anthropic",
+                          "api-reference/server/services/llm/aws",
+                          "api-reference/server/services/llm/azure",
+                          "api-reference/server/services/llm/baseten",
+                          "api-reference/server/services/llm/cerebras",
+                          "api-reference/server/services/llm/crusoe",
+                          "api-reference/server/services/llm/deapi",
+                          "api-reference/server/services/llm/deepgram",
+                          "api-reference/server/services/llm/deepseek",
+                          "api-reference/server/services/llm/fireworks",
+                          "api-reference/server/services/llm/floe",
+                          "api-reference/server/services/llm/google",
+                          "api-reference/server/services/llm/google-interactions",
+                          "api-reference/server/services/llm/google-vertex",
+                          "api-reference/server/services/llm/gmicloud",
+                          "api-reference/server/services/llm/grok",
+                          "api-reference/server/services/llm/groq",
+                          "api-reference/server/services/llm/inception",
+                          "api-reference/server/services/llm/mistral",
+                          "api-reference/server/services/llm/nebius",
+                          "api-reference/server/services/llm/novita",
+                          "api-reference/server/services/llm/nvidia",
+                          "api-reference/server/services/llm/nvidia-omni",
+                          "api-reference/server/services/llm/ollama",
+                          "api-reference/server/services/llm/openai",
+                          "api-reference/server/services/llm/openai-responses",
+                          "api-reference/server/services/llm/openrouter",
+                          "api-reference/server/services/llm/perplexity",
+                          "api-reference/server/services/llm/qwen",
+                          "api-reference/server/services/llm/sambanova",
+                          "api-reference/server/services/llm/sarvam",
+                          "api-reference/server/services/llm/simplismart",
+                          "api-reference/server/services/llm/smallest",
+                          "api-reference/server/services/llm/sprag",
+                          "api-reference/server/services/llm/together"
+                        ]
+                      },
+                      {
+                        "group": "Text-to-Speech",
+                        "pages": [
+                          "api-reference/server/services/tts/assemblyai",
+                          "api-reference/server/services/tts/asyncai",
+                          "api-reference/server/services/tts/aws",
+                          "api-reference/server/services/tts/azure",
+                          "api-reference/server/services/tts/bland",
+                          "api-reference/server/services/tts/bodhan",
+                          "api-reference/server/services/tts/camb",
+                          "api-reference/server/services/tts/cartesia",
+                          "api-reference/server/services/tts/chariot",
+                          "api-reference/server/services/tts/convozen",
+                          "api-reference/server/services/tts/deepdub",
+                          "api-reference/server/services/tts/deapi",
+                          "api-reference/server/services/tts/deepgram",
+                          "api-reference/server/services/tts/elevenlabs",
+                          "api-reference/server/services/tts/fish",
+                          "api-reference/server/services/tts/floe",
+                          "api-reference/server/services/tts/gandr",
+                          "api-reference/server/services/tts/gnani",
+                          "api-reference/server/services/tts/giggy",
+                          "api-reference/server/services/tts/gmicloud",
+                          "api-reference/server/services/tts/google",
+                          "api-reference/server/services/tts/gradium",
+                          "api-reference/server/services/tts/groq",
+                          "api-reference/server/services/tts/hakim",
+                          "api-reference/server/services/tts/heygen",
+                          "api-reference/server/services/tts/inworld",
+                          "api-reference/server/services/tts/kalpa",
+                          "api-reference/server/services/tts/kokoro",
+                          "api-reference/server/services/tts/lokutor",
+                          "api-reference/server/services/tts/maya",
+                          "api-reference/server/services/tts/minimax",
+                          "api-reference/server/services/tts/mirai",
+                          "api-reference/server/services/tts/mistral",
+                          "api-reference/server/services/tts/murf",
+                          "api-reference/server/services/tts/neuphonic",
+                          "api-reference/server/services/tts/nvidia",
+                          "api-reference/server/services/tts/openai",
+                          "api-reference/server/services/tts/piper",
+                          "api-reference/server/services/tts/plivo",
+                          "api-reference/server/services/tts/pocket-tts",
+                          "api-reference/server/services/tts/readaloud",
+                          "api-reference/server/services/tts/resembleai",
+                          "api-reference/server/services/tts/respeecher",
+                          "api-reference/server/services/tts/quickdial",
+                          "api-reference/server/services/tts/pyai",
+                          "api-reference/server/services/tts/rime",
+                          "api-reference/server/services/tts/rumik",
+                          "api-reference/server/services/tts/sarvam",
+                          "api-reference/server/services/tts/silma",
+                          "api-reference/server/services/tts/simplismart",
+                          "api-reference/server/services/tts/slng",
+                          "api-reference/server/services/tts/smallest",
+                          "api-reference/server/services/tts/sonex",
+                          "api-reference/server/services/tts/soniox",
+                          "api-reference/server/services/tts/speechify",
+                          "api-reference/server/services/tts/speechmatics",
+                          "api-reference/server/services/tts/sprag",
+                          "api-reference/server/services/tts/supertonic",
+                          "api-reference/server/services/tts/together",
+                          "api-reference/server/services/tts/tts-cache",
+                          "api-reference/server/services/tts/typecast",
+                          "api-reference/server/services/tts/upliftai",
+                          "api-reference/server/services/tts/vakyam",
+                          "api-reference/server/services/tts/vartaloop",
+                          "api-reference/server/services/tts/voiceai",
+                          "api-reference/server/services/tts/xai",
+                          "api-reference/server/services/tts/xtts",
+                          "api-reference/server/services/tts/xtts-vllm",
+                          "api-reference/server/services/tts/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "Realtime LLM",
+                        "pages": [
+                          "api-reference/server/services/s2s/agione-realtime",
+                          "api-reference/server/services/s2s/aws",
+                          "api-reference/server/services/s2s/azure-voice-live",
+                          "api-reference/server/services/s2s/boson",
+                          "api-reference/server/services/s2s/familiar",
+                          "api-reference/server/services/s2s/gemini-live",
+                          "api-reference/server/services/s2s/gemini-live-vertex",
+                          "api-reference/server/services/s2s/grok",
+                          "api-reference/server/services/s2s/inworld",
+                          "api-reference/server/services/s2s/openai-live",
+                          "api-reference/server/services/s2s/openai",
+                          "api-reference/server/services/s2s/polyai",
+                          "api-reference/server/services/s2s/rime",
+                          "api-reference/server/services/s2s/sophon-realtime",
+                          "api-reference/server/services/s2s/thunderphone",
+                          "api-reference/server/services/s2s/ultravox",
+                          "api-reference/server/services/s2s/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "Image Generation",
+                        "pages": [
+                          "api-reference/server/services/image-generation/azure",
+                          "api-reference/server/services/image-generation/fal",
+                          "api-reference/server/services/image-generation/google",
+                          "api-reference/server/services/image-generation/openai",
+                          "api-reference/server/services/image-generation/replicate"
+                        ]
+                      },
+                      {
+                        "group": "Video",
+                        "pages": [
+                          "api-reference/server/services/video/akapulu",
+                          "api-reference/server/services/video/anam",
+                          "api-reference/server/services/video/bithuman",
+                          "api-reference/server/services/video/chatfx",
+                          "api-reference/server/services/video/heygen",
+                          "api-reference/server/services/video/meshlite",
+                          "api-reference/server/services/video/ojin",
+                          "api-reference/server/services/video/protoface",
+                          "api-reference/server/services/video/simli",
+                          "api-reference/server/services/video/spatialreal",
+                          "api-reference/server/services/video/stork",
+                          "api-reference/server/services/video/talksign",
+                          "api-reference/server/services/video/tavus"
+                        ]
+                      },
+                      {
+                        "group": "Memory",
+                        "pages": [
+                          "api-reference/server/services/memory/harny",
+                          "api-reference/server/services/memory/mem0",
+                          "api-reference/server/services/memory/memcode",
+                          "api-reference/server/services/memory/memorysync",
+                          "api-reference/server/services/memory/ormem",
+                          "api-reference/server/services/memory/synap"
+                        ]
+                      },
+                      {
+                        "group": "Vision",
+                        "pages": [
+                          "api-reference/server/services/vision/emotisense",
+                          "api-reference/server/services/vision/moondream",
+                          "api-reference/server/services/vision/smolvlm"
+                        ]
+                      },
+                      {
+                        "group": "Agents",
+                        "pages": [
+                          "api-reference/server/services/agents/openclaw"
+                        ]
+                      },
+                      {
+                        "group": "Analytics & Monitoring",
+                        "pages": [
+                          "api-reference/server/services/analytics/finchvox",
+                          "api-reference/server/services/analytics/floe",
+                          "api-reference/server/services/analytics/future-agi",
+                          "api-reference/server/services/analytics/mlflow",
+                          "api-reference/server/services/analytics/noveum-trace",
+                          "api-reference/server/services/analytics/openinference",
+                          "api-reference/server/services/analytics/roark",
+                          "api-reference/server/services/analytics/sentry"
+                        ]
+                      },
+                      {
+                        "group": "Knowledge Retrieval",
+                        "pages": [
+                          "api-reference/server/services/knowledge-retrieval/keenable",
+                          "api-reference/server/services/knowledge-retrieval/moss"
+                        ]
+                      },
+                      {
+                        "group": "Translation",
+                        "pages": [
+                          "api-reference/server/services/translation/pinch"
+                        ]
+                      },
+                      {
+                        "group": "Audio Filters",
+                        "pages": [
+                          "api-reference/server/services/audio-filters/aic-filter",
+                          "api-reference/server/services/audio-filters/alkove",
+                          "api-reference/server/services/audio-filters/arctan",
+                          "api-reference/server/services/audio-filters/hecttor",
+                          "api-reference/server/services/audio-filters/koala-filter",
+                          "api-reference/server/services/audio-filters/krisp-viva-filter",
+                          "api-reference/server/services/audio-filters/pipecat-effects",
+                          "api-reference/server/services/audio-filters/rnnoise-filter",
+                          "api-reference/server/services/audio-filters/voxlock"
+                        ]
+                      },
+                      {
+                        "group": "VAD",
+                        "pages": [
+                          "api-reference/server/services/vad/aic-quail-vad-analyzer",
+                          "api-reference/server/services/vad/alkove-vad",
+                          "api-reference/server/services/vad/fire-vad",
+                          "api-reference/server/services/vad/krisp-viva-vad-analyzer",
+                          "api-reference/server/services/vad/silero-vad-analyzer",
+                          "api-reference/server/services/vad/ten-vad"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "Composite Services",
+                    "pages": [
+                      "api-reference/server/composite-services/service-switcher",
+                      "api-reference/server/composite-services/llm-switcher",
+                      "api-reference/server/composite-services/llm-with-backend"
+                    ]
+                  },
+                  {
+                    "group": "Classifiers",
+                    "pages": [
+                      "api-reference/server/classifiers/overview",
+                      "api-reference/server/classifiers/clef",
+                      "api-reference/server/classifiers/google",
+                      "api-reference/server/classifiers/hume-audio",
+                      "api-reference/server/classifiers/jev",
+                      "api-reference/server/classifiers/openai-decisions",
+                      "api-reference/server/classifiers/zoom-decisions",
+                      "api-reference/server/classifiers/llm"
+                    ]
+                  },
+                  {
+                    "group": "Expressive Conversation",
+                    "pages": [
+                      "api-reference/server/expressive/overview",
+                      "api-reference/server/expressive/tts-services",
+                      "api-reference/server/expressive/pipecat-tone",
+                      "api-reference/server/expressive/pipecat-voice",
+                      "api-reference/server/expressive/behavioral-signals"
+                    ]
+                  },
+                  {
+                    "group": "Extensions",
+                    "pages": [
+                      "api-reference/server/extensions/ivr",
+                      "api-reference/server/extensions/pipecat-backchannel",
+                      "api-reference/server/extensions/pipecat-duplexjev",
+                      "api-reference/server/extensions/pipecat-guardrails",
+                      "api-reference/server/extensions/pipecat-rabel",
+                      "api-reference/server/extensions/pipecat-turn-blend",
+                      "api-reference/server/extensions/voicemail"
+                    ]
+                  },
+                  {
+                    "group": "Utilities",
+                    "pages": [
+                      {
+                        "group": "Advanced Frame Processors",
+                        "pages": [
+                          "api-reference/server/utilities/frame/llm-text-processor",
+                          "api-reference/server/utilities/frame/producer-consumer"
+                        ]
+                      },
+                      {
+                        "group": "Audio Processing",
+                        "pages": [
+                          "api-reference/server/utilities/audio/audio-buffer-processor",
+                          "api-reference/server/utilities/audio/soundfile-mixer"
+                        ]
+                      },
+                      {
+                        "group": "Context",
+                        "pages": [
+                          "api-reference/server/utilities/context-summarization"
+                        ]
+                      },
+                      {
+                        "group": "File Handling",
+                        "pages": [
+                          "api-reference/server/utilities/file-handling"
+                        ]
+                      },
+                      {
+                        "group": "Frame Filters",
+                        "pages": [
+                          "api-reference/server/utilities/filters/frame-filter",
+                          "api-reference/server/utilities/filters/function-filter",
+                          "api-reference/server/utilities/filters/identify-filter",
+                          "api-reference/server/utilities/filters/null-filter",
+                          "api-reference/server/utilities/filters/wake-check-filter",
+                          "api-reference/server/utilities/filters/wake-notifier-filter"
+                        ]
+                      },
+                      {
+                        "group": "Metrics and Telemetry",
+                        "pages": [
+                          "api-reference/server/utilities/opentelemetry"
+                        ]
+                      },
+                      {
+                        "group": "MCP",
+                        "pages": ["api-reference/server/utilities/mcp/mcp"]
+                      },
+                      {
+                        "group": "Observers",
+                        "pages": [
+                          "api-reference/server/utilities/observers/observer-pattern",
+                          "api-reference/server/utilities/observers/aic-tyto-observer",
+                          "api-reference/server/utilities/observers/bot-speech-observer",
+                          "api-reference/server/utilities/observers/debug-observer",
+                          "api-reference/server/utilities/observers/error-observer",
+                          "api-reference/server/utilities/observers/eval-conversation-observer",
+                          "api-reference/server/utilities/observers/function-call-observer",
+                          "api-reference/server/utilities/observers/llm-observer",
+                          "api-reference/server/utilities/observers/service-metrics-observer",
+                          "api-reference/server/utilities/observers/speaking-observer",
+                          "api-reference/server/utilities/observers/transcription-observer",
+                          "api-reference/server/utilities/observers/startup-timing-observer",
+                          "api-reference/server/utilities/observers/turn-tracking-observer",
+                          "api-reference/server/utilities/observers/user-bot-latency-observer"
+                        ]
+                      },
+                      {
+                        "group": "Runner",
+                        "pages": [
+                          "api-reference/server/utilities/runner/guide",
+                          "api-reference/server/utilities/runner/transport-utils"
+                        ]
+                      },
+                      {
+                        "group": "Service Utilities",
+                        "pages": [
+                          "api-reference/server/utilities/daily/rest-helper"
+                        ]
+                      },
+                      {
+                        "group": "Smart Turn Detection",
+                        "pages": [
+                          "api-reference/server/utilities/turn-detection/smart-turn-overview",
+                          "api-reference/server/utilities/turn-detection/krisp-viva-turn",
+                          "api-reference/server/utilities/turn-detection/turn-1-mini",
+                          "api-reference/server/utilities/turn-detection/alkove-turn",
+                          "api-reference/server/utilities/turn-detection/marimba-turn"
+                        ]
+                      },
+                      {
+                        "group": "Telephony",
+                        "pages": [
+                          "api-reference/server/utilities/dtmf-aggregator"
+                        ]
+                      },
+                      {
+                        "group": "Text Aggregators and Filters",
+                        "pages": [
+                          "api-reference/server/utilities/text/overview",
+                          "api-reference/server/utilities/text/markdown-text-filter",
+                          "api-reference/server/utilities/text/pattern-pair-aggregator",
+                          "api-reference/server/utilities/text/voice-formatter"
+                        ]
+                      },
+                      {
+                        "group": "User and Assistant Turn Management",
+                        "pages": [
+                          "api-reference/server/utilities/turn-management/user-turn-strategies",
+                          "api-reference/server/utilities/turn-management/user-mute-strategies",
+                          "api-reference/server/utilities/turn-management/filter-incomplete-turns",
+                          "api-reference/server/utilities/turn-management/wait-reassurance",
+                          "api-reference/server/utilities/turn-management/turn-events",
+                          "api-reference/server/utilities/turn-management/transcriptions",
+                          "api-reference/server/utilities/turn-management/external-turn-management"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "Events",
+                    "pages": [
+                      "api-reference/server/events/overview",
+                      "api-reference/server/events/frame-processor-events",
+                      "api-reference/server/events/service-events"
+                    ]
+                  },
+                  {
+                    "group": "RTVI",
+                    "pages": [
+                      "api-reference/server/rtvi/introduction",
+                      "api-reference/server/rtvi/rtvi-processor",
+                      "api-reference/server/rtvi/rtvi-observer",
+                      "api-reference/server/rtvi/google-rtvi-observer"
+                    ]
+                  },
+                  {
+                    "group": "Frames",
+                    "pages": [
+                      "api-reference/server/frames/overview",
+                      "api-reference/server/frames/data-frames",
+                      "api-reference/server/frames/control-frames",
+                      "api-reference/server/frames/system-frames",
+                      "api-reference/server/frames/llm-frames"
+                    ]
+                  },
+                  {
+                    "group": "Workers",
+                    "pages": [
+                      "api-reference/server/workers/base-worker",
+                      "api-reference/server/workers/base-ui-worker",
+                      "api-reference/server/workers/llm-worker",
+                      "api-reference/server/workers/llm-context-worker",
+                      "api-reference/server/workers/backend-llm-worker",
+                      "api-reference/server/workers/ui-worker",
+                      "api-reference/server/workers/runner",
+                      "api-reference/server/workers/types",
+                      "api-reference/server/workers/exceptions"
+                    ]
+                  },
+                  {
+                    "group": "Pipeline",
+                    "pages": [
+                      "api-reference/server/pipeline/pipeline-params",
+                      "api-reference/server/pipeline/pipeline-worker",
+                      "api-reference/server/pipeline/pipeline-idle-detection",
+                      "api-reference/server/pipeline/heartbeats",
+                      "api-reference/server/pipeline/parallel-pipeline"
+                    ]
+                  },
+                  {
+                    "group": "Bus",
+                    "pages": [
+                      "api-reference/server/bus/bus",
+                      "api-reference/server/bus/messages",
+                      "api-reference/server/bus/serializers",
+                      "api-reference/server/bus/proxy"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Client SDKs",
+                "pages": [
+                  {
+                    "group": "JavaScript SDK",
+                    "pages": [
+                      "api-reference/client/js/overview",
+                      "api-reference/client/js/client-constructor",
+                      "api-reference/client/js/client-methods",
+                      "api-reference/client/js/callbacks",
+                      "api-reference/client/js/errors",
+                      {
+                        "group": "Transports",
+                        "pages": [
+                          "api-reference/client/js/transports/transport",
+                          "api-reference/client/js/transports/daily",
+                          "api-reference/client/js/transports/livekit",
+                          "api-reference/client/js/transports/moq",
+                          "api-reference/client/js/transports/small-webrtc",
+                          "api-reference/client/js/transports/websocket"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "React SDK",
+                    "pages": [
+                      "api-reference/client/react/overview",
+                      "api-reference/client/react/components",
+                      "api-reference/client/react/hooks"
+                    ]
+                  },
+                  {
+                    "group": "React Native SDK",
+                    "pages": [
+                      "api-reference/client/react-native/overview",
+                      "api-reference/client/react-native/api-reference",
+                      {
+                        "group": "Transports",
+                        "pages": [
+                          "api-reference/client/react-native/transports/daily",
+                          "api-reference/client/react-native/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "iOS SDK",
+                    "pages": [
+                      "api-reference/client/ios/overview",
+                      "api-reference/client/ios/api-reference",
+                      {
+                        "group": "Transports",
+                        "pages": [
+                          "api-reference/client/ios/transports/daily",
+                          "api-reference/client/ios/transports/gemini-websocket",
+                          "api-reference/client/ios/transports/openai-webrtc",
+                          "api-reference/client/ios/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "Android SDK",
+                    "pages": [
+                      "api-reference/client/android/overview",
+                      "api-reference/client/android/api-reference",
+                      {
+                        "group": "Transports",
+                        "pages": [
+                          "api-reference/client/android/transports/daily",
+                          "api-reference/client/android/transports/gemini-websocket",
+                          "api-reference/client/android/transports/openai-webrtc",
+                          "api-reference/client/android/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "C++ SDK",
+                    "pages": [
+                      "api-reference/client/cpp/overview",
+                      "api-reference/client/cpp/api-reference",
+                      {
+                        "group": "Transports",
+                        "pages": [
+                          "api-reference/client/cpp/transports/daily",
+                          "api-reference/client/cpp/transports/websocket"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Flows",
+                "pages": [
+                  "api-reference/pipecat-flows/overview",
+                  "api-reference/pipecat-flows/flow-config",
+                  "api-reference/pipecat-flows/flow",
+                  "api-reference/pipecat-flows/flow-manager",
+                  "api-reference/pipecat-flows/types",
+                  "api-reference/pipecat-flows/exceptions"
+                ]
+              },
+              {
+                "group": "Pipecat Cloud",
+                "pages": [
+                  {
+                    "group": "REST Reference",
+                    "pages": [
+                      "api-reference/pipecat-cloud/rest-reference/overview",
+                      {
+                        "group": "Agents",
+                        "pages": [
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-create",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-update",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/start",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/stop",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/session-proxy",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-logs",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-sessions",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-get-session",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-list-all",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-list-one",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-delete",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-link-environment",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-unlink-environment",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-previews",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/agent-watch-paths"
+                        ]
+                      },
+                      {
+                        "group": "Secrets",
+                        "pages": [
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/secret-create-update",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/secret-list-all",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/secret-list-one",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/secret-delete-secret-set",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/secret-delete-specific-secret"
+                        ]
+                      },
+                      {
+                        "group": "Builds",
+                        "pages": [
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/build-upload-url",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/build-create",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/build-list",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/build-get",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/build-get-logs"
+                        ]
+                      },
+                      {
+                        "group": "Regions",
+                        "pages": [
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/regions-list"
+                        ]
+                      },
+                      {
+                        "group": "Organization",
+                        "pages": [
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/properties-get",
+                          "api-reference/pipecat-cloud/rest-reference/endpoint/properties-update"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "SDK Reference",
+                    "pages": [
+                      "api-reference/pipecat-cloud/sdk-reference/overview",
+                      "api-reference/pipecat-cloud/sdk-reference/sessions",
+                      "api-reference/pipecat-cloud/sdk-reference/session-arguments",
+                      "api-reference/pipecat-cloud/sdk-reference/exceptions",
+                      "api-reference/pipecat-cloud/sdk-reference/examples"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "CLI",
+                "pages": [
+                  "api-reference/cli/overview",
+                  {
+                    "group": "Commands",
+                    "pages": [
+                      "api-reference/cli/init",
+                      "api-reference/cli/eval",
+                      "api-reference/cli/context-hub",
+                      {
+                        "group": "cloud",
+                        "pages": [
+                          "api-reference/cli/cloud/output",
+                          "api-reference/cli/cloud/project",
+                          "api-reference/cli/cloud/auth",
+                          "api-reference/cli/cloud/build",
+                          "api-reference/cli/cloud/docker",
+                          "api-reference/cli/cloud/github",
+                          "api-reference/cli/cloud/deploy",
+                          "api-reference/cli/cloud/organizations",
+                          "api-reference/cli/cloud/secrets",
+                          "api-reference/cli/cloud/telephony",
+                          "api-reference/cli/cloud/spend-limit",
+                          "api-reference/cli/cloud/regions"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Context Hub",
+                "pages": [
+                  "api-reference/context-hub/overview",
+                  "api-reference/context-hub/chatgpt-plugin"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "zh-CN",
+        "tabs": [
+          {
+            "tab": "Overview",
+            "groups": [
+              {
+                "group": "概览",
+                "pages": [
+                  "zh-CN/overview/introduction",
+                  "zh-CN/overview/pipecat",
+                  "zh-CN/overview/clients",
+                  "zh-CN/overview/cloud"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat",
+            "groups": [
+              {
+                "group": "快速开始",
+                "pages": [
+                  "zh-CN/pipecat/get-started/introduction",
+                  "zh-CN/pipecat/get-started/quickstart",
+                  "zh-CN/pipecat/get-started/build-your-next-bot",
+                  "zh-CN/pipecat/get-started/next-steps"
+                ]
+              },
+              {
+                "group": "迁移指南",
+                "pages": [
+                  "zh-CN/pipecat/migration/migration-1.0",
+                  "zh-CN/pipecat/migration/flows"
+                ]
+              },
+              {
+                "group": "学习 Pipecat",
+                "pages": [
+                  "zh-CN/pipecat/learn/overview",
+                  "zh-CN/pipecat/learn/your-first-agent",
+                  "zh-CN/pipecat/learn/session-initialization",
+                  "zh-CN/pipecat/learn/pipeline",
+                  "zh-CN/pipecat/learn/transports",
+                  "zh-CN/pipecat/learn/speech-input",
+                  "zh-CN/pipecat/learn/speech-to-text",
+                  "zh-CN/pipecat/learn/context-management",
+                  "zh-CN/pipecat/learn/llm",
+                  "zh-CN/pipecat/learn/function-calling",
+                  "zh-CN/pipecat/learn/text-to-speech",
+                  "zh-CN/pipecat/learn/pipeline-termination",
+                  "zh-CN/pipecat/learn/classifiers",
+                  "zh-CN/pipecat/learn/multiple-llm-agents",
+                  "zh-CN/pipecat/learn/ui-worker",
+                  "zh-CN/pipecat/learn/agent-handoff",
+                  "zh-CN/pipecat/learn/job-coordination",
+                  "zh-CN/pipecat/learn/distributed-agents",
+                  "zh-CN/pipecat/learn/proxy-agents",
+                  "zh-CN/pipecat/learn/llm-with-backend",
+                  "zh-CN/pipecat/learn/whats-next"
+                ]
+              },
+              {
+                "group": "核心概念",
+                "pages": [
+                  "zh-CN/pipecat/fundamentals/service-settings",
+                  "zh-CN/pipecat/fundamentals/interruptions",
+                  "zh-CN/pipecat/fundamentals/user-input-muting",
+                  "zh-CN/pipecat/fundamentals/detecting-user-idle",
+                  "zh-CN/pipecat/fundamentals/stt-latency-tuning",
+                  "zh-CN/pipecat/fundamentals/context-summarization",
+                  "zh-CN/pipecat/fundamentals/saving-transcripts",
+                  "zh-CN/pipecat/fundamentals/recording-audio",
+                  "zh-CN/pipecat/fundamentals/metrics",
+                  "zh-CN/pipecat/fundamentals/voicemail",
+                  "zh-CN/pipecat/fundamentals/ivr",
+                  "zh-CN/pipecat/fundamentals/error-handling",
+                  "zh-CN/pipecat/fundamentals/custom-frame-processor",
+                  {
+                    "group": "多智能体架构",
+                    "pages": [
+                      "zh-CN/pipecat/fundamentals/agent-bus",
+                      "zh-CN/pipecat/fundamentals/agent-registry-and-discovery",
+                      "zh-CN/pipecat/fundamentals/understanding-the-bus-bridge"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Flows 对话流",
+                "pages": [
+                  "zh-CN/pipecat/flows/introduction",
+                  "zh-CN/pipecat/flows/quickstart",
+                  "zh-CN/pipecat/flows/flow-configs",
+                  "zh-CN/pipecat/flows/nodes-and-messages",
+                  "zh-CN/pipecat/flows/functions",
+                  "zh-CN/pipecat/flows/actions",
+                  "zh-CN/pipecat/flows/context-strategies",
+                  "zh-CN/pipecat/flows/state-management",
+                  "zh-CN/pipecat/flows/examples"
+                ]
+              },
+              {
+                "group": "效果评估",
+                "pages": [
+                  "zh-CN/pipecat/evals/overview",
+                  "zh-CN/pipecat/evals/lifecycle",
+                  "zh-CN/pipecat/evals/quickstart",
+                  "zh-CN/pipecat/evals/scripted-scenarios",
+                  "zh-CN/pipecat/evals/simulated-scenarios",
+                  "zh-CN/pipecat/evals/scenario-configuration",
+                  "zh-CN/pipecat/evals/suites",
+                  "zh-CN/pipecat/evals/library",
+                  "zh-CN/pipecat/evals/the-eval-loop",
+                  {
+                    "group": "第三方平台",
+                    "pages": [
+                      "zh-CN/pipecat/evals/platforms/agnost",
+                      "zh-CN/pipecat/evals/platforms/arize",
+                      "zh-CN/pipecat/evals/platforms/bluejay",
+                      "zh-CN/pipecat/evals/platforms/cekura",
+                      "zh-CN/pipecat/evals/platforms/coval",
+                      "zh-CN/pipecat/evals/platforms/roark"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "功能特性",
+                "pages": [
+                  "zh-CN/pipecat/features/expressive-conversation",
+                  "zh-CN/pipecat/features/krisp-viva",
+                  "zh-CN/pipecat/features/whatsapp",
+                  "zh-CN/pipecat/features/gemini-live",
+                  "zh-CN/pipecat/features/openai-audio-models-and-apis"
+                ]
+              },
+              {
+                "group": "电话语音",
+                "pages": [
+                  "zh-CN/pipecat/telephony/overview",
+                  "zh-CN/pipecat/telephony/daily-phone-numbers",
+                  "zh-CN/pipecat/telephony/daily-pstn",
+                  "zh-CN/pipecat/telephony/daily-sip",
+                  "zh-CN/pipecat/telephony/twilio-daily-sip",
+                  "zh-CN/pipecat/telephony/twilio-websockets",
+                  "zh-CN/pipecat/telephony/telnyx-websockets",
+                  "zh-CN/pipecat/telephony/plivo-websockets",
+                  "zh-CN/pipecat/telephony/exotel-websockets"
+                ]
+              },
+              {
+                "group": "部署",
+                "pages": [
+                  "zh-CN/pipecat/deployment/overview",
+                  "zh-CN/pipecat/deployment/running-bots-locally",
+                  "zh-CN/pipecat/deployment/running-bots-in-production",
+                  {
+                    "group": "生产托管模式",
+                    "pages": [
+                      "zh-CN/pipecat/deployment/patterns/vm-per-session",
+                      "zh-CN/pipecat/deployment/patterns/warm-pool-subprocess",
+                      "zh-CN/pipecat/deployment/patterns/managed-runtime"
+                    ]
+                  },
+                  "zh-CN/pipecat/deployment/telephony-in-production",
+                  {
+                    "group": "托管平台",
+                    "pages": [
+                      "zh-CN/pipecat/deployment/platforms/fly",
+                      "zh-CN/pipecat/deployment/platforms/cerebrium",
+                      "zh-CN/pipecat/deployment/platforms/modal"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "示例与配方",
+                "pages": [
+                  "zh-CN/pipecat/examples/overview",
+                  "zh-CN/pipecat/examples/recipes"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat Clients",
+            "groups": [
+              {
+                "group": "快速开始",
+                "pages": [
+                  "zh-CN/client/introduction",
+                  "zh-CN/client/get-started/quickstart"
+                ]
+              },
+              {
+                "group": "核心概念",
+                "pages": [
+                  "zh-CN/client/concepts/choosing-a-transport",
+                  "zh-CN/client/concepts/session-lifecycle",
+                  "zh-CN/client/concepts/events-and-callbacks",
+                  "zh-CN/client/concepts/media-management"
+                ]
+              },
+              {
+                "group": "指南",
+                "pages": [
+                  "zh-CN/client/guides/building-a-voice-ui",
+                  "zh-CN/client/guides/custom-messaging"
+                ]
+              },
+              {
+                "group": "Pipecat UI",
+                "pages": ["zh-CN/client/pipecat-ui"]
+              }
+            ]
+          },
+          {
+            "tab": "Pipecat Cloud & Enterprise",
+            "groups": [
+              {
+                "group": "快速开始",
+                "pages": ["zh-CN/pipecat-cloud/introduction"]
+              },
+              {
+                "group": "核心概念",
+                "pages": [
+                  "zh-CN/pipecat-cloud/fundamentals/accounts-and-organizations",
+                  "zh-CN/pipecat-cloud/fundamentals/projects-and-environments",
+                  "zh-CN/pipecat-cloud/fundamentals/agent-images",
+                  "zh-CN/pipecat-cloud/fundamentals/deploy",
+                  "zh-CN/pipecat-cloud/guides/regions",
+                  "zh-CN/pipecat-cloud/fundamentals/active-sessions",
+                  "zh-CN/pipecat-cloud/fundamentals/secrets",
+                  "zh-CN/pipecat-cloud/fundamentals/scaling",
+                  "zh-CN/pipecat-cloud/fundamentals/health-checks",
+                  "zh-CN/pipecat-cloud/fundamentals/logging",
+                  "zh-CN/pipecat-cloud/fundamentals/error-codes"
+                ]
+              },
+              {
+                "group": "指南",
+                "pages": [
+                  {
+                    "group": "构建与部署",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/guides/cloud-builds",
+                      "zh-CN/pipecat-cloud/guides/deploy-from-github",
+                      "zh-CN/pipecat-cloud/guides/pr-previews",
+                      "zh-CN/pipecat-cloud/guides/ci-with-github-actions",
+                      {
+                        "group": "容器镜像仓库",
+                        "pages": [
+                          "zh-CN/pipecat-cloud/guides/container-registries/overview",
+                          "zh-CN/pipecat-cloud/guides/container-registries/docker-hub",
+                          "zh-CN/pipecat-cloud/guides/container-registries/aws-ecr",
+                          "zh-CN/pipecat-cloud/guides/container-registries/gcp-artifact-registry"
+                        ]
+                      }
+                    ]
+                  },
+                  "zh-CN/pipecat-cloud/guides/capacity-planning",
+                  "zh-CN/pipecat-cloud/guides/personal-access-tokens",
+                  "zh-CN/pipecat-cloud/guides/daily-webrtc",
+                  "zh-CN/pipecat-cloud/guides/moq",
+                  "zh-CN/pipecat-cloud/guides/krisp-viva",
+                  {
+                    "group": "日志与可观测性",
+                    "pages": ["zh-CN/pipecat-cloud/guides/using-datadog"]
+                  },
+                  "zh-CN/pipecat-cloud/guides/session-api",
+                  "zh-CN/pipecat-cloud/guides/smart-turn",
+                  {
+                    "group": "Webhooks",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/guides/webhooks",
+                      "zh-CN/pipecat-cloud/guides/webhook-events"
+                    ]
+                  },
+                  {
+                    "group": "WebSockets",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/guides/generic-websocket",
+                      "zh-CN/pipecat-cloud/guides/websocket-authentication"
+                    ]
+                  },
+                  "zh-CN/pipecat-cloud/guides/whatsapp",
+                  {
+                    "group": "电话语音",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/guides/telephony/overview",
+                      "zh-CN/pipecat-cloud/guides/telephony/twilio-websocket",
+                      "zh-CN/pipecat-cloud/guides/telephony/telnyx-websocket",
+                      "zh-CN/pipecat-cloud/guides/telephony/plivo-websocket",
+                      "zh-CN/pipecat-cloud/guides/telephony/exotel-websocket",
+                      "zh-CN/pipecat-cloud/guides/telephony/daily-dial-in",
+                      "zh-CN/pipecat-cloud/guides/telephony/daily-dial-out"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat 企业版",
+                "pages": [
+                  "zh-CN/pipecat-cloud/enterprise/overview",
+                  "zh-CN/pipecat-cloud/enterprise/architecture",
+                  "zh-CN/pipecat-cloud/enterprise/what-daily-can-see",
+                  {
+                    "group": "搭建区域",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/enterprise/requirements",
+                      "zh-CN/pipecat-cloud/enterprise/setup",
+                      "zh-CN/pipecat-cloud/enterprise/configuration",
+                      "zh-CN/pipecat-cloud/enterprise/secrets",
+                      "zh-CN/pipecat-cloud/enterprise/sizing",
+                      "zh-CN/pipecat-cloud/enterprise/websockets"
+                    ]
+                  },
+                  {
+                    "group": "运维",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/enterprise/logs",
+                      "zh-CN/pipecat-cloud/enterprise/operations",
+                      "zh-CN/pipecat-cloud/enterprise/diagnostics"
+                    ]
+                  },
+                  {
+                    "group": "参考架构",
+                    "pages": [
+                      "zh-CN/pipecat-cloud/enterprise/reference/aws-eks",
+                      "zh-CN/pipecat-cloud/enterprise/reference/oci-oke"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "安全与合规",
+                "pages": [
+                  "zh-CN/pipecat-cloud/security/security-and-compliance",
+                  "zh-CN/pipecat-cloud/security/hipaa"
+                ]
+              },
+              {
+                "group": "支持",
+                "pages": ["zh-CN/pipecat-cloud/support"]
+              }
+            ]
+          },
+          {
+            "tab": "API Reference",
+            "groups": [
+              {
+                "group": "快速开始",
+                "pages": ["zh-CN/api-reference/index"]
+              },
+              {
+                "group": "标准",
+                "pages": [
+                  "zh-CN/api-reference/standards/real-time-context-standard",
+                  {
+                    "group": "RTVI",
+                    "root": "zh-CN/api-reference/standards/rtvi-standard",
+                    "pages": [
+                      "zh-CN/api-reference/standards/rtvi/2.4.0",
+                      "zh-CN/api-reference/standards/rtvi/2.3.0"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat 服务端",
+                "pages": [
+                  "zh-CN/api-reference/server/introduction",
+                  {
+                    "group": "服务",
+                    "pages": [
+                      "zh-CN/api-reference/server/services/supported-services",
+                      "zh-CN/api-reference/server/services/community-integrations",
+                      {
+                        "group": "传输（Transport）",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/transport/beyond-presence",
+                          "zh-CN/api-reference/server/services/transport/daily",
+                          "zh-CN/api-reference/server/services/transport/fastapi-websocket",
+                          "zh-CN/api-reference/server/services/transport/heygen",
+                          "zh-CN/api-reference/server/services/transport/lemonslice",
+                          "zh-CN/api-reference/server/services/transport/livekit",
+                          "zh-CN/api-reference/server/services/transport/mcp",
+                          "zh-CN/api-reference/server/services/transport/moq",
+                          "zh-CN/api-reference/server/services/transport/sip",
+                          "zh-CN/api-reference/server/services/transport/small-webrtc",
+                          "zh-CN/api-reference/server/services/transport/tavus",
+                          "zh-CN/api-reference/server/services/transport/vonage",
+                          "zh-CN/api-reference/server/services/transport/websocket-server",
+                          "zh-CN/api-reference/server/services/transport/whatsapp",
+                          "zh-CN/api-reference/server/services/transport/transport-params"
+                        ]
+                      },
+                      {
+                        "group": "序列化器",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/serializers/introduction",
+                          "zh-CN/api-reference/server/services/serializers/acefone",
+                          "zh-CN/api-reference/server/services/serializers/amazon-connect",
+                          "zh-CN/api-reference/server/services/serializers/asterisk",
+                          "zh-CN/api-reference/server/services/serializers/awaazai",
+                          "zh-CN/api-reference/server/services/serializers/bandwidth",
+                          "zh-CN/api-reference/server/services/serializers/didlogic",
+                          "zh-CN/api-reference/server/services/serializers/exotel",
+                          "zh-CN/api-reference/server/services/serializers/freeswitch",
+                          "zh-CN/api-reference/server/services/serializers/genesys",
+                          "zh-CN/api-reference/server/services/serializers/jambonz",
+                          "zh-CN/api-reference/server/services/serializers/plivo",
+                          "zh-CN/api-reference/server/services/serializers/siphon",
+                          "zh-CN/api-reference/server/services/serializers/twilio",
+                          "zh-CN/api-reference/server/services/serializers/telnyx",
+                          "zh-CN/api-reference/server/services/serializers/vobiz",
+                          "zh-CN/api-reference/server/services/serializers/vonage",
+                          "zh-CN/api-reference/server/services/serializers/wavix"
+                        ]
+                      },
+                      {
+                        "group": "语音识别（STT）",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/stt/aircaps",
+                          "zh-CN/api-reference/server/services/stt/assemblyai",
+                          "zh-CN/api-reference/server/services/stt/aws",
+                          "zh-CN/api-reference/server/services/stt/azure",
+                          "zh-CN/api-reference/server/services/stt/bodhan",
+                          "zh-CN/api-reference/server/services/stt/cartesia",
+                          "zh-CN/api-reference/server/services/stt/chariot",
+                          "zh-CN/api-reference/server/services/stt/convozen",
+                          "zh-CN/api-reference/server/services/stt/deepdub",
+                          "zh-CN/api-reference/server/services/stt/deapi",
+                          "zh-CN/api-reference/server/services/stt/deepgram",
+                          "zh-CN/api-reference/server/services/stt/dotwave",
+                          "zh-CN/api-reference/server/services/stt/elevenlabs",
+                          "zh-CN/api-reference/server/services/stt/fal",
+                          "zh-CN/api-reference/server/services/stt/floe",
+                          "zh-CN/api-reference/server/services/stt/funasr",
+                          "zh-CN/api-reference/server/services/stt/giggy",
+                          "zh-CN/api-reference/server/services/stt/gladia",
+                          "zh-CN/api-reference/server/services/stt/gnani",
+                          "zh-CN/api-reference/server/services/stt/google",
+                          "zh-CN/api-reference/server/services/stt/gradium",
+                          "zh-CN/api-reference/server/services/stt/groq",
+                          "zh-CN/api-reference/server/services/stt/hakim",
+                          "zh-CN/api-reference/server/services/stt/lokutor",
+                          "zh-CN/api-reference/server/services/stt/meta",
+                          "zh-CN/api-reference/server/services/stt/mistral",
+                          "zh-CN/api-reference/server/services/stt/moonshine",
+                          "zh-CN/api-reference/server/services/stt/nvidia",
+                          "zh-CN/api-reference/server/services/stt/openai",
+                          "zh-CN/api-reference/server/services/stt/oruk",
+                          "zh-CN/api-reference/server/services/stt/p99lab",
+                          "zh-CN/api-reference/server/services/stt/quickdial",
+                          "zh-CN/api-reference/server/services/stt/pyai",
+                          "zh-CN/api-reference/server/services/stt/rime",
+                          "zh-CN/api-reference/server/services/stt/ringg",
+                          "zh-CN/api-reference/server/services/stt/rtzr",
+                          "zh-CN/api-reference/server/services/stt/saidwire",
+                          "zh-CN/api-reference/server/services/stt/sarvam",
+                          "zh-CN/api-reference/server/services/stt/simplismart",
+                          "zh-CN/api-reference/server/services/stt/slng",
+                          "zh-CN/api-reference/server/services/stt/smallest",
+                          "zh-CN/api-reference/server/services/stt/soniox",
+                          "zh-CN/api-reference/server/services/stt/speechmatics",
+                          "zh-CN/api-reference/server/services/stt/sprag",
+                          "zh-CN/api-reference/server/services/stt/together",
+                          "zh-CN/api-reference/server/services/stt/upliftai",
+                          "zh-CN/api-reference/server/services/stt/whisper",
+                          "zh-CN/api-reference/server/services/stt/xai",
+                          "zh-CN/api-reference/server/services/stt/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "大语言模型（LLM）",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/llm/anannas",
+                          "zh-CN/api-reference/server/services/llm/anthropic",
+                          "zh-CN/api-reference/server/services/llm/aws",
+                          "zh-CN/api-reference/server/services/llm/azure",
+                          "zh-CN/api-reference/server/services/llm/baseten",
+                          "zh-CN/api-reference/server/services/llm/cerebras",
+                          "zh-CN/api-reference/server/services/llm/crusoe",
+                          "zh-CN/api-reference/server/services/llm/deapi",
+                          "zh-CN/api-reference/server/services/llm/deepgram",
+                          "zh-CN/api-reference/server/services/llm/deepseek",
+                          "zh-CN/api-reference/server/services/llm/fireworks",
+                          "zh-CN/api-reference/server/services/llm/floe",
+                          "zh-CN/api-reference/server/services/llm/google",
+                          "zh-CN/api-reference/server/services/llm/google-interactions",
+                          "zh-CN/api-reference/server/services/llm/google-vertex",
+                          "zh-CN/api-reference/server/services/llm/gmicloud",
+                          "zh-CN/api-reference/server/services/llm/grok",
+                          "zh-CN/api-reference/server/services/llm/groq",
+                          "zh-CN/api-reference/server/services/llm/inception",
+                          "zh-CN/api-reference/server/services/llm/mistral",
+                          "zh-CN/api-reference/server/services/llm/nebius",
+                          "zh-CN/api-reference/server/services/llm/novita",
+                          "zh-CN/api-reference/server/services/llm/nvidia",
+                          "zh-CN/api-reference/server/services/llm/nvidia-omni",
+                          "zh-CN/api-reference/server/services/llm/ollama",
+                          "zh-CN/api-reference/server/services/llm/openai",
+                          "zh-CN/api-reference/server/services/llm/openai-responses",
+                          "zh-CN/api-reference/server/services/llm/openrouter",
+                          "zh-CN/api-reference/server/services/llm/perplexity",
+                          "zh-CN/api-reference/server/services/llm/qwen",
+                          "zh-CN/api-reference/server/services/llm/sambanova",
+                          "zh-CN/api-reference/server/services/llm/sarvam",
+                          "zh-CN/api-reference/server/services/llm/simplismart",
+                          "zh-CN/api-reference/server/services/llm/smallest",
+                          "zh-CN/api-reference/server/services/llm/sprag",
+                          "zh-CN/api-reference/server/services/llm/together"
+                        ]
+                      },
+                      {
+                        "group": "语音合成（TTS）",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/tts/assemblyai",
+                          "zh-CN/api-reference/server/services/tts/asyncai",
+                          "zh-CN/api-reference/server/services/tts/aws",
+                          "zh-CN/api-reference/server/services/tts/azure",
+                          "zh-CN/api-reference/server/services/tts/bland",
+                          "zh-CN/api-reference/server/services/tts/bodhan",
+                          "zh-CN/api-reference/server/services/tts/camb",
+                          "zh-CN/api-reference/server/services/tts/cartesia",
+                          "zh-CN/api-reference/server/services/tts/chariot",
+                          "zh-CN/api-reference/server/services/tts/convozen",
+                          "zh-CN/api-reference/server/services/tts/deepdub",
+                          "zh-CN/api-reference/server/services/tts/deapi",
+                          "zh-CN/api-reference/server/services/tts/deepgram",
+                          "zh-CN/api-reference/server/services/tts/elevenlabs",
+                          "zh-CN/api-reference/server/services/tts/fish",
+                          "zh-CN/api-reference/server/services/tts/floe",
+                          "zh-CN/api-reference/server/services/tts/gandr",
+                          "zh-CN/api-reference/server/services/tts/gnani",
+                          "zh-CN/api-reference/server/services/tts/giggy",
+                          "zh-CN/api-reference/server/services/tts/gmicloud",
+                          "zh-CN/api-reference/server/services/tts/google",
+                          "zh-CN/api-reference/server/services/tts/gradium",
+                          "zh-CN/api-reference/server/services/tts/groq",
+                          "zh-CN/api-reference/server/services/tts/hakim",
+                          "zh-CN/api-reference/server/services/tts/heygen",
+                          "zh-CN/api-reference/server/services/tts/inworld",
+                          "zh-CN/api-reference/server/services/tts/kalpa",
+                          "zh-CN/api-reference/server/services/tts/kokoro",
+                          "zh-CN/api-reference/server/services/tts/lokutor",
+                          "zh-CN/api-reference/server/services/tts/maya",
+                          "zh-CN/api-reference/server/services/tts/minimax",
+                          "zh-CN/api-reference/server/services/tts/mirai",
+                          "zh-CN/api-reference/server/services/tts/mistral",
+                          "zh-CN/api-reference/server/services/tts/murf",
+                          "zh-CN/api-reference/server/services/tts/neuphonic",
+                          "zh-CN/api-reference/server/services/tts/nvidia",
+                          "zh-CN/api-reference/server/services/tts/openai",
+                          "zh-CN/api-reference/server/services/tts/piper",
+                          "zh-CN/api-reference/server/services/tts/plivo",
+                          "zh-CN/api-reference/server/services/tts/pocket-tts",
+                          "zh-CN/api-reference/server/services/tts/readaloud",
+                          "zh-CN/api-reference/server/services/tts/resembleai",
+                          "zh-CN/api-reference/server/services/tts/respeecher",
+                          "zh-CN/api-reference/server/services/tts/quickdial",
+                          "zh-CN/api-reference/server/services/tts/pyai",
+                          "zh-CN/api-reference/server/services/tts/rime",
+                          "zh-CN/api-reference/server/services/tts/rumik",
+                          "zh-CN/api-reference/server/services/tts/sarvam",
+                          "zh-CN/api-reference/server/services/tts/silma",
+                          "zh-CN/api-reference/server/services/tts/simplismart",
+                          "zh-CN/api-reference/server/services/tts/slng",
+                          "zh-CN/api-reference/server/services/tts/smallest",
+                          "zh-CN/api-reference/server/services/tts/sonex",
+                          "zh-CN/api-reference/server/services/tts/soniox",
+                          "zh-CN/api-reference/server/services/tts/speechify",
+                          "zh-CN/api-reference/server/services/tts/speechmatics",
+                          "zh-CN/api-reference/server/services/tts/sprag",
+                          "zh-CN/api-reference/server/services/tts/supertonic",
+                          "zh-CN/api-reference/server/services/tts/together",
+                          "zh-CN/api-reference/server/services/tts/tts-cache",
+                          "zh-CN/api-reference/server/services/tts/typecast",
+                          "zh-CN/api-reference/server/services/tts/upliftai",
+                          "zh-CN/api-reference/server/services/tts/vakyam",
+                          "zh-CN/api-reference/server/services/tts/vartaloop",
+                          "zh-CN/api-reference/server/services/tts/voiceai",
+                          "zh-CN/api-reference/server/services/tts/xai",
+                          "zh-CN/api-reference/server/services/tts/xtts",
+                          "zh-CN/api-reference/server/services/tts/xtts-vllm",
+                          "zh-CN/api-reference/server/services/tts/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "实时 LLM",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/s2s/agione-realtime",
+                          "zh-CN/api-reference/server/services/s2s/aws",
+                          "zh-CN/api-reference/server/services/s2s/azure-voice-live",
+                          "zh-CN/api-reference/server/services/s2s/boson",
+                          "zh-CN/api-reference/server/services/s2s/familiar",
+                          "zh-CN/api-reference/server/services/s2s/gemini-live",
+                          "zh-CN/api-reference/server/services/s2s/gemini-live-vertex",
+                          "zh-CN/api-reference/server/services/s2s/grok",
+                          "zh-CN/api-reference/server/services/s2s/inworld",
+                          "zh-CN/api-reference/server/services/s2s/openai-live",
+                          "zh-CN/api-reference/server/services/s2s/openai",
+                          "zh-CN/api-reference/server/services/s2s/polyai",
+                          "zh-CN/api-reference/server/services/s2s/rime",
+                          "zh-CN/api-reference/server/services/s2s/sophon-realtime",
+                          "zh-CN/api-reference/server/services/s2s/thunderphone",
+                          "zh-CN/api-reference/server/services/s2s/ultravox",
+                          "zh-CN/api-reference/server/services/s2s/zoom-ai"
+                        ]
+                      },
+                      {
+                        "group": "图像生成",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/image-generation/azure",
+                          "zh-CN/api-reference/server/services/image-generation/fal",
+                          "zh-CN/api-reference/server/services/image-generation/google",
+                          "zh-CN/api-reference/server/services/image-generation/openai",
+                          "zh-CN/api-reference/server/services/image-generation/replicate"
+                        ]
+                      },
+                      {
+                        "group": "视频",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/video/akapulu",
+                          "zh-CN/api-reference/server/services/video/anam",
+                          "zh-CN/api-reference/server/services/video/bithuman",
+                          "zh-CN/api-reference/server/services/video/chatfx",
+                          "zh-CN/api-reference/server/services/video/heygen",
+                          "zh-CN/api-reference/server/services/video/meshlite",
+                          "zh-CN/api-reference/server/services/video/ojin",
+                          "zh-CN/api-reference/server/services/video/protoface",
+                          "zh-CN/api-reference/server/services/video/simli",
+                          "zh-CN/api-reference/server/services/video/spatialreal",
+                          "zh-CN/api-reference/server/services/video/stork",
+                          "zh-CN/api-reference/server/services/video/talksign",
+                          "zh-CN/api-reference/server/services/video/tavus"
+                        ]
+                      },
+                      {
+                        "group": "记忆",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/memory/harny",
+                          "zh-CN/api-reference/server/services/memory/mem0",
+                          "zh-CN/api-reference/server/services/memory/memcode",
+                          "zh-CN/api-reference/server/services/memory/memorysync",
+                          "zh-CN/api-reference/server/services/memory/ormem",
+                          "zh-CN/api-reference/server/services/memory/synap"
+                        ]
+                      },
+                      {
+                        "group": "视觉",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/vision/emotisense",
+                          "zh-CN/api-reference/server/services/vision/moondream",
+                          "zh-CN/api-reference/server/services/vision/smolvlm"
+                        ]
+                      },
+                      {
+                        "group": "智能体",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/agents/openclaw"
+                        ]
+                      },
+                      {
+                        "group": "分析与监控",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/analytics/finchvox",
+                          "zh-CN/api-reference/server/services/analytics/floe",
+                          "zh-CN/api-reference/server/services/analytics/future-agi",
+                          "zh-CN/api-reference/server/services/analytics/mlflow",
+                          "zh-CN/api-reference/server/services/analytics/noveum-trace",
+                          "zh-CN/api-reference/server/services/analytics/openinference",
+                          "zh-CN/api-reference/server/services/analytics/roark",
+                          "zh-CN/api-reference/server/services/analytics/sentry"
+                        ]
+                      },
+                      {
+                        "group": "知识检索",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/knowledge-retrieval/keenable",
+                          "zh-CN/api-reference/server/services/knowledge-retrieval/moss"
+                        ]
+                      },
+                      {
+                        "group": "翻译",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/translation/pinch"
+                        ]
+                      },
+                      {
+                        "group": "音频滤镜",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/audio-filters/aic-filter",
+                          "zh-CN/api-reference/server/services/audio-filters/alkove",
+                          "zh-CN/api-reference/server/services/audio-filters/arctan",
+                          "zh-CN/api-reference/server/services/audio-filters/hecttor",
+                          "zh-CN/api-reference/server/services/audio-filters/koala-filter",
+                          "zh-CN/api-reference/server/services/audio-filters/krisp-viva-filter",
+                          "zh-CN/api-reference/server/services/audio-filters/pipecat-effects",
+                          "zh-CN/api-reference/server/services/audio-filters/rnnoise-filter",
+                          "zh-CN/api-reference/server/services/audio-filters/voxlock"
+                        ]
+                      },
+                      {
+                        "group": "语音活动检测（VAD）",
+                        "pages": [
+                          "zh-CN/api-reference/server/services/vad/aic-quail-vad-analyzer",
+                          "zh-CN/api-reference/server/services/vad/alkove-vad",
+                          "zh-CN/api-reference/server/services/vad/fire-vad",
+                          "zh-CN/api-reference/server/services/vad/krisp-viva-vad-analyzer",
+                          "zh-CN/api-reference/server/services/vad/silero-vad-analyzer",
+                          "zh-CN/api-reference/server/services/vad/ten-vad"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "组合服务",
+                    "pages": [
+                      "zh-CN/api-reference/server/composite-services/service-switcher",
+                      "zh-CN/api-reference/server/composite-services/llm-switcher",
+                      "zh-CN/api-reference/server/composite-services/llm-with-backend"
+                    ]
+                  },
+                  {
+                    "group": "分类器",
+                    "pages": [
+                      "zh-CN/api-reference/server/classifiers/overview",
+                      "zh-CN/api-reference/server/classifiers/clef",
+                      "zh-CN/api-reference/server/classifiers/google",
+                      "zh-CN/api-reference/server/classifiers/hume-audio",
+                      "zh-CN/api-reference/server/classifiers/jev",
+                      "zh-CN/api-reference/server/classifiers/openai-decisions",
+                      "zh-CN/api-reference/server/classifiers/zoom-decisions",
+                      "zh-CN/api-reference/server/classifiers/llm"
+                    ]
+                  },
+                  {
+                    "group": "富表达对话",
+                    "pages": [
+                      "zh-CN/api-reference/server/expressive/overview",
+                      "zh-CN/api-reference/server/expressive/tts-services",
+                      "zh-CN/api-reference/server/expressive/pipecat-tone",
+                      "zh-CN/api-reference/server/expressive/pipecat-voice",
+                      "zh-CN/api-reference/server/expressive/behavioral-signals"
+                    ]
+                  },
+                  {
+                    "group": "扩展",
+                    "pages": [
+                      "zh-CN/api-reference/server/extensions/ivr",
+                      "zh-CN/api-reference/server/extensions/pipecat-backchannel",
+                      "zh-CN/api-reference/server/extensions/pipecat-duplexjev",
+                      "zh-CN/api-reference/server/extensions/pipecat-guardrails",
+                      "zh-CN/api-reference/server/extensions/pipecat-rabel",
+                      "zh-CN/api-reference/server/extensions/pipecat-turn-blend",
+                      "zh-CN/api-reference/server/extensions/voicemail"
+                    ]
+                  },
+                  {
+                    "group": "工具库",
+                    "pages": [
+                      {
+                        "group": "高级帧处理器",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/frame/llm-text-processor",
+                          "zh-CN/api-reference/server/utilities/frame/producer-consumer"
+                        ]
+                      },
+                      {
+                        "group": "音频处理",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/audio/audio-buffer-processor",
+                          "zh-CN/api-reference/server/utilities/audio/soundfile-mixer"
+                        ]
+                      },
+                      {
+                        "group": "上下文",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/context-summarization"
+                        ]
+                      },
+                      {
+                        "group": "文件处理",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/file-handling"
+                        ]
+                      },
+                      {
+                        "group": "帧过滤器",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/filters/frame-filter",
+                          "zh-CN/api-reference/server/utilities/filters/function-filter",
+                          "zh-CN/api-reference/server/utilities/filters/identify-filter",
+                          "zh-CN/api-reference/server/utilities/filters/null-filter",
+                          "zh-CN/api-reference/server/utilities/filters/wake-check-filter",
+                          "zh-CN/api-reference/server/utilities/filters/wake-notifier-filter"
+                        ]
+                      },
+                      {
+                        "group": "指标与遥测",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/opentelemetry"
+                        ]
+                      },
+                      {
+                        "group": "MCP",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/mcp/mcp"
+                        ]
+                      },
+                      {
+                        "group": "观察器",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/observers/observer-pattern",
+                          "zh-CN/api-reference/server/utilities/observers/aic-tyto-observer",
+                          "zh-CN/api-reference/server/utilities/observers/bot-speech-observer",
+                          "zh-CN/api-reference/server/utilities/observers/debug-observer",
+                          "zh-CN/api-reference/server/utilities/observers/error-observer",
+                          "zh-CN/api-reference/server/utilities/observers/eval-conversation-observer",
+                          "zh-CN/api-reference/server/utilities/observers/function-call-observer",
+                          "zh-CN/api-reference/server/utilities/observers/llm-observer",
+                          "zh-CN/api-reference/server/utilities/observers/service-metrics-observer",
+                          "zh-CN/api-reference/server/utilities/observers/speaking-observer",
+                          "zh-CN/api-reference/server/utilities/observers/transcription-observer",
+                          "zh-CN/api-reference/server/utilities/observers/startup-timing-observer",
+                          "zh-CN/api-reference/server/utilities/observers/turn-tracking-observer",
+                          "zh-CN/api-reference/server/utilities/observers/user-bot-latency-observer"
+                        ]
+                      },
+                      {
+                        "group": "Runner",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/runner/guide",
+                          "zh-CN/api-reference/server/utilities/runner/transport-utils"
+                        ]
+                      },
+                      {
+                        "group": "服务工具",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/daily/rest-helper"
+                        ]
+                      },
+                      {
+                        "group": "智能轮次检测",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/turn-detection/smart-turn-overview",
+                          "zh-CN/api-reference/server/utilities/turn-detection/krisp-viva-turn",
+                          "zh-CN/api-reference/server/utilities/turn-detection/turn-1-mini",
+                          "zh-CN/api-reference/server/utilities/turn-detection/alkove-turn",
+                          "zh-CN/api-reference/server/utilities/turn-detection/marimba-turn"
+                        ]
+                      },
+                      {
+                        "group": "电话语音",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/dtmf-aggregator"
+                        ]
+                      },
+                      {
+                        "group": "文本聚合器与过滤器",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/text/overview",
+                          "zh-CN/api-reference/server/utilities/text/markdown-text-filter",
+                          "zh-CN/api-reference/server/utilities/text/pattern-pair-aggregator",
+                          "zh-CN/api-reference/server/utilities/text/voice-formatter"
+                        ]
+                      },
+                      {
+                        "group": "用户与助手轮次管理",
+                        "pages": [
+                          "zh-CN/api-reference/server/utilities/turn-management/user-turn-strategies",
+                          "zh-CN/api-reference/server/utilities/turn-management/user-mute-strategies",
+                          "zh-CN/api-reference/server/utilities/turn-management/filter-incomplete-turns",
+                          "zh-CN/api-reference/server/utilities/turn-management/wait-reassurance",
+                          "zh-CN/api-reference/server/utilities/turn-management/turn-events",
+                          "zh-CN/api-reference/server/utilities/turn-management/transcriptions",
+                          "zh-CN/api-reference/server/utilities/turn-management/external-turn-management"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "事件",
+                    "pages": [
+                      "zh-CN/api-reference/server/events/overview",
+                      "zh-CN/api-reference/server/events/frame-processor-events",
+                      "zh-CN/api-reference/server/events/service-events"
+                    ]
+                  },
+                  {
+                    "group": "RTVI",
+                    "pages": [
+                      "zh-CN/api-reference/server/rtvi/introduction",
+                      "zh-CN/api-reference/server/rtvi/rtvi-processor",
+                      "zh-CN/api-reference/server/rtvi/rtvi-observer",
+                      "zh-CN/api-reference/server/rtvi/google-rtvi-observer"
+                    ]
+                  },
+                  {
+                    "group": "帧（Frames）",
+                    "pages": [
+                      "zh-CN/api-reference/server/frames/overview",
+                      "zh-CN/api-reference/server/frames/data-frames",
+                      "zh-CN/api-reference/server/frames/control-frames",
+                      "zh-CN/api-reference/server/frames/system-frames",
+                      "zh-CN/api-reference/server/frames/llm-frames"
+                    ]
+                  },
+                  {
+                    "group": "Workers",
+                    "pages": [
+                      "zh-CN/api-reference/server/workers/base-worker",
+                      "zh-CN/api-reference/server/workers/base-ui-worker",
+                      "zh-CN/api-reference/server/workers/llm-worker",
+                      "zh-CN/api-reference/server/workers/llm-context-worker",
+                      "zh-CN/api-reference/server/workers/backend-llm-worker",
+                      "zh-CN/api-reference/server/workers/ui-worker",
+                      "zh-CN/api-reference/server/workers/runner",
+                      "zh-CN/api-reference/server/workers/types",
+                      "zh-CN/api-reference/server/workers/exceptions"
+                    ]
+                  },
+                  {
+                    "group": "管道（Pipeline）",
+                    "pages": [
+                      "zh-CN/api-reference/server/pipeline/pipeline-params",
+                      "zh-CN/api-reference/server/pipeline/pipeline-worker",
+                      "zh-CN/api-reference/server/pipeline/pipeline-idle-detection",
+                      "zh-CN/api-reference/server/pipeline/heartbeats",
+                      "zh-CN/api-reference/server/pipeline/parallel-pipeline"
+                    ]
+                  },
+                  {
+                    "group": "总线（Bus）",
+                    "pages": [
+                      "zh-CN/api-reference/server/bus/bus",
+                      "zh-CN/api-reference/server/bus/messages",
+                      "zh-CN/api-reference/server/bus/serializers",
+                      "zh-CN/api-reference/server/bus/proxy"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "客户端 SDK",
+                "pages": [
+                  {
+                    "group": "JavaScript SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/js/overview",
+                      "zh-CN/api-reference/client/js/client-constructor",
+                      "zh-CN/api-reference/client/js/client-methods",
+                      "zh-CN/api-reference/client/js/callbacks",
+                      "zh-CN/api-reference/client/js/errors",
+                      {
+                        "group": "传输（Transports）",
+                        "pages": [
+                          "zh-CN/api-reference/client/js/transports/transport",
+                          "zh-CN/api-reference/client/js/transports/daily",
+                          "zh-CN/api-reference/client/js/transports/livekit",
+                          "zh-CN/api-reference/client/js/transports/moq",
+                          "zh-CN/api-reference/client/js/transports/small-webrtc",
+                          "zh-CN/api-reference/client/js/transports/websocket"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "React SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/react/overview",
+                      "zh-CN/api-reference/client/react/components",
+                      "zh-CN/api-reference/client/react/hooks"
+                    ]
+                  },
+                  {
+                    "group": "React Native SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/react-native/overview",
+                      "zh-CN/api-reference/client/react-native/api-reference",
+                      {
+                        "group": "传输（Transports）",
+                        "pages": [
+                          "zh-CN/api-reference/client/react-native/transports/daily",
+                          "zh-CN/api-reference/client/react-native/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "iOS SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/ios/overview",
+                      "zh-CN/api-reference/client/ios/api-reference",
+                      {
+                        "group": "传输（Transports）",
+                        "pages": [
+                          "zh-CN/api-reference/client/ios/transports/daily",
+                          "zh-CN/api-reference/client/ios/transports/gemini-websocket",
+                          "zh-CN/api-reference/client/ios/transports/openai-webrtc",
+                          "zh-CN/api-reference/client/ios/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "Android SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/android/overview",
+                      "zh-CN/api-reference/client/android/api-reference",
+                      {
+                        "group": "传输（Transports）",
+                        "pages": [
+                          "zh-CN/api-reference/client/android/transports/daily",
+                          "zh-CN/api-reference/client/android/transports/gemini-websocket",
+                          "zh-CN/api-reference/client/android/transports/openai-webrtc",
+                          "zh-CN/api-reference/client/android/transports/small-webrtc"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "group": "C++ SDK",
+                    "pages": [
+                      "zh-CN/api-reference/client/cpp/overview",
+                      "zh-CN/api-reference/client/cpp/api-reference",
+                      {
+                        "group": "传输（Transports）",
+                        "pages": [
+                          "zh-CN/api-reference/client/cpp/transports/daily",
+                          "zh-CN/api-reference/client/cpp/transports/websocket"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Flows",
+                "pages": [
+                  "zh-CN/api-reference/pipecat-flows/overview",
+                  "zh-CN/api-reference/pipecat-flows/flow-config",
+                  "zh-CN/api-reference/pipecat-flows/flow",
+                  "zh-CN/api-reference/pipecat-flows/flow-manager",
+                  "zh-CN/api-reference/pipecat-flows/types",
+                  "zh-CN/api-reference/pipecat-flows/exceptions"
+                ]
+              },
+              {
+                "group": "Pipecat Cloud",
+                "pages": [
+                  {
+                    "group": "REST 参考",
+                    "pages": [
+                      "zh-CN/api-reference/pipecat-cloud/rest-reference/overview"
+                    ]
+                  },
+                  {
+                    "group": "SDK 参考",
+                    "pages": [
+                      "zh-CN/api-reference/pipecat-cloud/sdk-reference/overview",
+                      "zh-CN/api-reference/pipecat-cloud/sdk-reference/sessions",
+                      "zh-CN/api-reference/pipecat-cloud/sdk-reference/session-arguments",
+                      "zh-CN/api-reference/pipecat-cloud/sdk-reference/exceptions",
+                      "zh-CN/api-reference/pipecat-cloud/sdk-reference/examples"
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "CLI",
+                "pages": [
+                  "zh-CN/api-reference/cli/overview",
+                  {
+                    "group": "命令",
+                    "pages": [
+                      "zh-CN/api-reference/cli/init",
+                      "zh-CN/api-reference/cli/eval",
+                      "zh-CN/api-reference/cli/context-hub",
+                      {
+                        "group": "cloud",
+                        "pages": [
+                          "zh-CN/api-reference/cli/cloud/output",
+                          "zh-CN/api-reference/cli/cloud/project",
+                          "zh-CN/api-reference/cli/cloud/auth",
+                          "zh-CN/api-reference/cli/cloud/build",
+                          "zh-CN/api-reference/cli/cloud/docker",
+                          "zh-CN/api-reference/cli/cloud/github",
+                          "zh-CN/api-reference/cli/cloud/deploy",
+                          "zh-CN/api-reference/cli/cloud/organizations",
+                          "zh-CN/api-reference/cli/cloud/secrets",
+                          "zh-CN/api-reference/cli/cloud/telephony",
+                          "zh-CN/api-reference/cli/cloud/spend-limit",
+                          "zh-CN/api-reference/cli/cloud/regions"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "group": "Pipecat Context Hub",
+                "pages": [
+                  "zh-CN/api-reference/context-hub/overview",
+                  "zh-CN/api-reference/context-hub/chatgpt-plugin"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
   },
   "logo": {
     "light": "/logo/light.svg",
@@ -1209,18 +2345,6 @@
       }
     ]
   },
-  "seo": {
-    "metatags": {
-      "og:site_name": "Pipecat",
-      "og:locale": "en_US",
-      "og:logo": "/logo/pipecat-logo.svg",
-      "article:publisher": "Pipecat AI",
-      "twitter:site": "@pipecat_ai",
-      "og:image:width": "1200",
-      "og:image:height": "630"
-    },
-    "indexing": "navigable"
-  },
   "footer": {
     "socials": {
       "x": "https://x.com/pipecat_ai",
@@ -1235,6 +2359,11 @@
     }
   },
   "redirects": [
+    {
+      "source": "/",
+      "destination": "/zh-CN/overview/introduction",
+      "permanent": false
+    },
     {
       "source": "/api-reference/standards/rtvi/latest",
       "destination": "/api-reference/standards/rtvi/2.4.0"

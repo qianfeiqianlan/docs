@@ -1,19 +1,26 @@
 #!/usr/bin/env node
 // @ts-check
 /**
- * Generate the custom llms.txt and llms-full.txt for docs.pipecat.ai.
+ * Generate the custom llms.txt and llms-full.txt for docs.pipecat.com.cn.
+ * (Upstream pipecat-ai/docs runs this same script against docs.pipecat.ai;
+ * this fork flips BASE to the zh mirror domain.)
  *
  * Root-level files override Mintlify's auto-generated ones (which truncate at
  * 100,000 characters). Two outputs share the same hand-written orientation
  * preamble:
  *   - llms.txt       a structured index: navigation-derived sections mirroring
  *                    the docs.json tab/group hierarchy, one entry per page
- *                    built from its frontmatter title and description.
+ *                    built from its frontmatter title and description, for the
+ *                    English tree plus a trailing 简体中文 section listing the
+ *                    zh-CN tree.
  *   - llms-full.txt  the complete dump: every navigation page's full MDX body
- *                    in nav order. Snippet imports and their component usages
- *                    are stripped (we cannot render them outside Mintlify);
- *                    OpenAPI-backed pages contribute their operation line and
- *                    description (the schema tables are Mintlify-rendered).
+ *                    in nav order (English tree only - at ~5.6MB it must stay
+ *                    a single-fetchable file; the preamble points agents at
+ *                    the zh index instead). Snippet imports and their component
+ *                    usages are stripped (we cannot render them outside
+ *                    Mintlify); OpenAPI-backed pages contribute their operation
+ *                    line and description (the schema tables are
+ *                    Mintlify-rendered).
  *
  * Usage:
  *   node scripts/gen-llms-txt.mjs                # rewrite both files in place
@@ -31,7 +38,14 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BASE = "https://docs.pipecat.ai/";
+const BASE = "https://docs.pipecat.com.cn/";
+
+/** File text with CRLF normalized to LF, so a local run on Windows
+ * (core.autocrlf=true checkout) matches the LF files CI checks in exactly.
+ * @param {string} path */
+function readPage(path) {
+  return readFileSync(path, "utf-8").replace(/\r\n/g, "\n");
+}
 
 const PREAMBLE = `# Pipecat
 
@@ -65,6 +79,13 @@ and multimodal AI agents. Its primary components:
 
 Server API reference lives under \`api-reference/server/\`: services (STT, TTS,
 LLM, transports, serializers), pipelines, frames, workers, and utilities.
+
+This deployment mirrors the official Pipecat documentation (docs.pipecat.ai)
+and additionally provides a complete Simplified Chinese translation: every
+page also exists under \`zh-CN/\` (e.g. ${BASE}zh-CN/overview/introduction.md).
+The \`## 简体中文文档\` section of this index lists all Chinese pages. When a
+question is asked in Simplified Chinese, prefer the \`zh-CN/\` page and keep
+the full URL when citing.
 `;
 
 const FOOTER = `
@@ -108,7 +129,7 @@ function navSlugs(docsJson) {
       }
     }
   };
-  for (const tab of docsJson.navigation.tabs) {
+  for (const tab of defaultTabs(docsJson)) {
     if (tab.pages)
       for (const p of tab.pages) if (typeof p === "string") slugs.push(p);
     for (const group of tab.groups) {
@@ -117,6 +138,28 @@ function navSlugs(docsJson) {
     }
   }
   return slugs;
+}
+
+/**
+ * Tabs of the default language. Supports both the legacy `navigation.tabs`
+ * shape and the `navigation.languages` shape (the zh locale uses the latter,
+ * see TRANSLATION.md).
+ * @param {any} docsJson @returns {any[]}
+ */
+function defaultTabs(docsJson) {
+  const nav = docsJson.navigation;
+  if (nav.languages) {
+    const def = nav.languages.find((l) => l.default) ?? nav.languages[0];
+    return def.tabs ?? [];
+  }
+  return nav.tabs;
+}
+
+/** Tabs of the zh-CN language, when this fork's zh tree is wired up.
+ * @param {any} docsJson @returns {any[]} */
+function zhTabs(docsJson) {
+  const zh = docsJson.navigation.languages?.find((l) => l.language === "zh-CN");
+  return zh?.tabs ?? [];
 }
 
 const SNIPPET_IMPORT_RE =
@@ -148,7 +191,7 @@ function generateFull() {
   /** @type {string[]} */
   const parts = [PREAMBLE];
   for (const slug of navSlugs(docsJson)) {
-    const raw = readFileSync(join(ROOT, `${slug}.mdx`), "utf-8");
+    const raw = readPage(join(ROOT, `${slug}.mdx`));
     const fm = frontmatter(raw);
     // url-stub pages are external links; point Source at the real target
     let page = `# ${fm.title}\nSource: ${fm.url ?? `${BASE}${slug}.md`}\n`;
@@ -170,7 +213,7 @@ function generate() {
   const walk = (pages, depth) => {
     for (const p of pages) {
       if (typeof p === "string") {
-        const fm = frontmatter(readFileSync(join(ROOT, `${p}.mdx`), "utf-8"));
+        const fm = frontmatter(readPage(join(ROOT, `${p}.mdx`)));
         const desc = fm.description ? `: ${fm.description}` : "";
         lines.push(`- [${fm.title}](${BASE}${p}.md)${desc}`);
       } else {
@@ -181,11 +224,11 @@ function generate() {
   };
 
   const entry = (p) => {
-    const fm = frontmatter(readFileSync(join(ROOT, `${p}.mdx`), "utf-8"));
+    const fm = frontmatter(readPage(join(ROOT, `${p}.mdx`)));
     const desc = fm.description ? `: ${fm.description}` : "";
     lines.push(`- [${fm.title}](${BASE}${p}.md)${desc}`);
   };
-  for (const tab of docsJson.navigation.tabs) {
+  for (const tab of defaultTabs(docsJson)) {
     lines.push("", `## ${tab.tab}`, "");
     if (tab.pages) {
       for (const p of tab.pages) if (typeof p === "string") entry(p);
@@ -196,6 +239,31 @@ function generate() {
       if (group.root) entry(group.root);
       walk(group.pages, 4);
       lines.push("");
+    }
+  }
+
+  const zh = zhTabs(docsJson);
+  if (zh.length > 0) {
+    lines.push(
+      "",
+      "## 简体中文文档 (Simplified Chinese)",
+      "",
+      "Every page is also published in Simplified Chinese under `zh-CN/`; " +
+        "these entries link the Chinese `.md` versions.",
+      "",
+    );
+    for (const tab of zh) {
+      lines.push("", `### ${tab.tab}`, "");
+      if (tab.pages) {
+        for (const p of tab.pages) if (typeof p === "string") entry(p);
+        lines.push("");
+      }
+      for (const group of tab.groups) {
+        lines.push(`#### ${group.group}`, "");
+        if (group.root) entry(group.root);
+        walk(group.pages, 5);
+        lines.push("");
+      }
     }
   }
   lines.push(FOOTER);
