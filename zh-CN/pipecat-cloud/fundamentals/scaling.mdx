@@ -15,7 +15,7 @@ description: "在生产环境中对 Pipecat Cloud 智能体部署进行扩缩容
 <Note>
   每个实例一次只运行**一个活动会话**（每个实例一个
   机器人）。总并发数等于正在运行的实例数，通过
-  [`max-agents`](#最大实例数-max-agents) 控制。选择更大的算力规格（compute
+  [`max-agents`](#最大实例数（max-agents）) 控制。选择更大的算力规格（compute
   profile，例如 `agent-2x` 或 `agent-3x`）会让单个会话获得更多 CPU
   和内存；但并不会让一个实例同时处理多个会话。
 </Note>
