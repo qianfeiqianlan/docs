@@ -82,7 +82,7 @@ async def get_current_weather(params: FunctionCallParams, location: str, format:
   `enum`。类枚举约束请改用 docstring 文字表达（例如 _'Must be either "celsius"
   or "fahrenheit"'_），如上例所示。如果需要在 schema 中使用严格的
   `enum`，请改用[冗长的
-  `FunctionSchema`](#进阶-使用-functionschema-定义工具)模式。
+  `FunctionSchema`](#进阶：使用-functionschema-定义工具)模式。
 </Note>
 
 ### 2. 将工具加入上下文
@@ -147,7 +147,7 @@ async def get_current_weather(params: FunctionCallParams, location: str, format:
 
 <Note>
   `@tool_options` 也可以为
-  [`FunctionSchema`](#进阶-使用-functionschema-定义工具)工具的处理器设置调用选项，而不只限于直接函数。
+  [`FunctionSchema`](#进阶：使用-functionschema-定义工具)工具的处理器设置调用选项，而不只限于直接函数。
 </Note>
 
 <Note>
